@@ -240,6 +240,9 @@ if (!databaseUrl) {
         "billed_tool_evidence_links",
       ]) {
         await expect(
+          sql.unsafe(`TRUNCATE ${table} CASCADE`),
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(
           sql.unsafe(`DELETE FROM ${table} WHERE application_id = $1`, [
             applicationId,
           ]),
@@ -272,6 +275,25 @@ if (!databaseUrl) {
       expect(event).toMatchObject({
         run_id: null,
         payload: { causationId: settled.id },
+      });
+      const evidenceStore = new PostgresEvidenceStore(sql);
+      const original = await evidenceStore.get(
+        applicationId,
+        first.evidenceIds[0]!,
+      );
+      if (!original) throw new Error("Missing projected evidence");
+      const runEvidence = await evidenceStore.record({
+        ...original,
+        id: randomUUID(),
+        causationId: runId,
+      });
+      const [runEvent] = await sql<
+        { run_id: string; payload: { causationId: string } }[]
+      >`
+        SELECT run_id::text, payload FROM company_events WHERE application_id = ${applicationId} AND aggregate_id = ${runEvidence.id} AND event_type = 'evidence.recorded'`;
+      expect(runEvent).toMatchObject({
+        run_id: runId,
+        payload: { causationId: runId },
       });
     });
 

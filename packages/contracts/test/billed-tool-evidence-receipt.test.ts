@@ -28,6 +28,7 @@ describe("billed research evidence contracts", () => {
       { ...input, links: [link, link] },
       { ...input, skippedResultCount: 20 },
       { ...input, actualCostMicros: "0" },
+      { ...input, links: [{ ...link, actualCostMicros: "100" }] },
       { ...input, dispatchPermissionGranted: true },
     ])
       expect(

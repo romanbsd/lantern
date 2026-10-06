@@ -39,6 +39,13 @@ opt-in idempotent observation writes. Defer the observation-evidence reference
 check to commit without permitting independent evidence deletion. Receipt/link
 immutability still refuses independent observation deletion and truncation.
 
+Receipt reads and inserts are batched under the same transaction and locks.
+The database guard enforces observation identity/membership plus normalized
+scoped foreign keys; TypeScript verifies the canonical observation JSON digest.
+PostgreSQL's JSON text serialization is not Lantern's canonical JSON, so the
+trigger deliberately does not pretend to recompute that hash. Run-causation
+resolution is embedded in the event insert, avoiding a query round-trip per item.
+
 ## Acceptance
 
 Test duplicate and foreign IDs, missing/wrong scope or causation, incompatible

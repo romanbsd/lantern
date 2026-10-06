@@ -358,25 +358,25 @@ export async function recordEvidenceInTransaction(
   }
   // Causation may identify a tool call/action, not a run. Never put an
   // unresolved or foreign cause into the event's run foreign key.
-  const [causingRun] = evidence.causationId
-    ? await transaction<{ id: string }[]>`SELECT id::text FROM agent_runs
-        WHERE application_id = ${evidence.applicationId} AND id = ${evidence.causationId}`
-    : [];
-  await insertCompanyEvent(transaction, {
-    companyId: evidence.companyId,
-    applicationId: evidence.applicationId,
-    runId: causingRun?.id ?? null,
-    eventType: "evidence.recorded",
-    aggregateType: "evidence",
-    aggregateId: evidence.id,
-    idempotencyKey: evidence.id,
-    payload: {
-      contentSha256: evidence.contentSha256,
-      source: evidence.source,
-      causationId: evidence.causationId,
+  await insertCompanyEvent(
+    transaction,
+    {
+      companyId: evidence.companyId,
+      applicationId: evidence.applicationId,
+      runId: null,
+      eventType: "evidence.recorded",
+      aggregateType: "evidence",
+      aggregateId: evidence.id,
+      idempotencyKey: evidence.id,
+      payload: {
+        contentSha256: evidence.contentSha256,
+        source: evidence.source,
+        causationId: evidence.causationId,
+      },
+      occurredAt: evidence.createdAt,
     },
-    occurredAt: evidence.createdAt,
-  });
+    evidence.causationId ? { runCausationId: evidence.causationId } : {},
+  );
   return mapEvidence(stored);
 }
 

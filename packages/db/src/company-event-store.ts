@@ -40,13 +40,22 @@ type CompanyEventRow = {
 export async function insertCompanyEvent(
   sql: Sql | TransactionSql,
   event: CompanyEventInput,
+  options: { runCausationId?: string } = {},
 ): Promise<CompanyEvent> {
+  // Causation is polymorphic. Resolve an optional cause only as scoped run
+  // metadata inside the insert, avoiding a round-trip per evidence item.
+  // Other callers retain the existing explicit run-ID/FK behavior.
+  const runId =
+    options.runCausationId === undefined
+      ? event.runId
+      : sql`(SELECT id FROM agent_runs WHERE application_id = ${event.applicationId}
+        AND company_id = ${event.companyId} AND id = ${options.runCausationId}::uuid)`;
   const rows = await sql<CompanyEventRow[]>`
     INSERT INTO company_events (
       id, company_id, application_id, run_id, event_type, aggregate_type,
       aggregate_id, idempotency_key, payload, occurred_at
     ) VALUES (
-      ${randomUUID()}, ${event.companyId}, ${event.applicationId}, ${event.runId},
+      ${randomUUID()}, ${event.companyId}, ${event.applicationId}, ${runId},
       ${event.eventType}, ${event.aggregateType}, ${event.aggregateId},
       ${event.idempotencyKey}, ${sql.json(toJsonValue(event.payload))},
       ${event.occurredAt ?? new Date().toISOString()}

@@ -60,7 +60,11 @@ export type ExperimentTransition =
 
 export interface LifecycleStore {
   snapshot(applicationId: string): Promise<LifecycleSnapshot>;
-  createObservation(value: Observation): Promise<Observation>;
+  /** Idempotent writes must serialize identical replay and refuse changed content. */
+  createObservation(
+    value: Observation,
+    options?: { idempotent?: boolean },
+  ): Promise<Observation>;
   createOpportunity(value: Opportunity): Promise<Opportunity>;
   createHypothesis(value: Hypothesis): Promise<Hypothesis>;
   materializeAgentCandidates(
