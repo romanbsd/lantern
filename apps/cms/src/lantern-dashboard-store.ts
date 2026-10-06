@@ -3,6 +3,7 @@ import {
   PostgresDashboardStore,
   PostgresCapabilityReliabilityStore,
   PostgresCapabilityAutonomyStore,
+  PostgresBilledToolAdmissionReadStore,
   PostgresPaidMediaDraftStore,
   PostgresPaidMediaReconciliationStore,
   PostgresIntegrationConnectionStore,
@@ -40,6 +41,12 @@ export function getLanternCapabilityReliabilityStore() {
 
 export function getLanternCapabilityAutonomyStore() {
   return new PostgresCapabilityAutonomyStore(
+    getDashboardResources().database.sql,
+  );
+}
+
+export function getLanternBilledToolAdmissionReadStore() {
+  return new PostgresBilledToolAdmissionReadStore(
     getDashboardResources().database.sql,
   );
 }

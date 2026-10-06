@@ -27,6 +27,7 @@ import {
 } from "@lantern/observability";
 import {
   PostgresBilledToolCallStore,
+  PostgresBilledToolAdmissionReadStore,
   PostgresBudgetStore,
   PostgresApplicationStore,
   PostgresAssetApprovalStore,
@@ -221,6 +222,7 @@ import { LearningPromotionService } from "./learning-promotion-service.js";
 import { MemoryRecallQualityService } from "./memory-recall-quality-service.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
+import { createBilledToolAdmissionsRouter } from "./routes/billed-tool-admissions.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
 import { createPaidMediaDraftRouter } from "./routes/paid-media-drafts.js";
 import { createPaidMediaReconciliationRouter } from "./routes/paid-media-reconciliation.js";
@@ -1083,6 +1085,12 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/capability-autonomy",
     createCapabilityAutonomyRouter(capabilityAutonomy, logger),
+  );
+  app.use(
+    "/api/applications/:applicationId/billed-tool-admissions",
+    createBilledToolAdmissionsRouter(
+      new PostgresBilledToolAdmissionReadStore(options.database.sql),
+    ),
   );
   app.use(
     "/api/applications/:applicationId/learning-promotions",

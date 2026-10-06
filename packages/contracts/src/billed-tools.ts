@@ -6,6 +6,7 @@ import {
   IntegrationConnectionIdSchema,
 } from "./identifiers.js";
 import { MoneyMicrosSchema } from "./budgets.js";
+import { BudgetReservationSchema } from "./budgets.js";
 import {
   AutonomyEvaluationSchema,
   CapabilityActionProposalSchema,
@@ -168,6 +169,80 @@ export const BilledToolCallSchema = z
   })
   .strict();
 export type BilledToolCall = z.infer<typeof BilledToolCallSchema>;
+
+export const BilledToolAdmissionHistoryQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.uuid().optional(),
+    decision: z.enum(["allowed", "refused"]).optional(),
+    billedToolCallId: BilledToolCallIdSchema.optional(),
+  })
+  .strict();
+export type BilledToolAdmissionHistoryQuery = z.infer<
+  typeof BilledToolAdmissionHistoryQuerySchema
+>;
+
+/** Safe operator projection: never include session IDs, provider bodies or credentials. */
+export const BilledToolAdmissionDiagnosticSchema = z
+  .object({
+    admission: BilledToolAdmissionSchema,
+    currentCall: BilledToolCallSchema.pick({
+      id: true,
+      applicationId: true,
+      runId: true,
+      toolId: true,
+      connectionId: true,
+      state: true,
+      estimatedCostMicros: true,
+      budgetReservationId: true,
+      updatedAt: true,
+    }),
+    currentReservation: z
+      .object({
+        id: z.uuid(),
+        status: BudgetReservationSchema.shape.status,
+        estimatedCostMicros: MoneyMicrosSchema,
+        actualCostMicros: MoneyMicrosSchema.nullable(),
+        settledAt: IsoDateTimeSchema.nullable(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict()
+  .refine(
+    ({ admission, currentCall, currentReservation }) =>
+      currentCall.id === admission.billedToolCallId &&
+      currentCall.applicationId === admission.applicationId &&
+      currentCall.budgetReservationId === admission.reservationId &&
+      (admission.reservationId === null
+        ? currentReservation === null
+        : currentReservation?.id === admission.reservationId),
+    "Diagnostic references must resolve within the admission's application and call",
+  );
+export type BilledToolAdmissionDiagnostic = z.infer<
+  typeof BilledToolAdmissionDiagnosticSchema
+>;
+
+export const BilledToolAdmissionHistorySchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    readCompletedAt: IsoDateTimeSchema,
+    items: z.array(BilledToolAdmissionDiagnosticSchema).max(100),
+    nextCursor: z.uuid().nullable(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    ({ applicationId, items, nextCursor }) =>
+      items.every(
+        ({ admission }) => admission.applicationId === applicationId,
+      ) &&
+      (nextCursor === null || items.at(-1)?.admission.id === nextCursor),
+    "History must be scoped; a cursor must identify the last displayed admission",
+  );
+export type BilledToolAdmissionHistory = z.infer<
+  typeof BilledToolAdmissionHistorySchema
+>;
 
 export const BilledToolAuthorizationSchema = z
   .object({

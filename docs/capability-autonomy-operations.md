@@ -17,6 +17,12 @@ controls, capability pauses, or the [platform emergency stop](platform-emergency
 
 ## Pause or resume a capability
 
+For the existing billed public-read tool, **View billed-tool admission history
+and refusal diagnostics** opens a read-only, paginated history. Historical
+decisions and policy/accounting provenance are shown separately from current
+call/reservation state. It exposes no replay, cancellation or execution controls.
+See [admission diagnostics](slice-m13-s01l-admission-diagnostics.md).
+
 Enter an audit reason, select **Review pause** or **Review resume**, inspect the
 application and capability, then confirm. The pause applies to every action
 type under that capability in this application. It holds newly claimed actions;
