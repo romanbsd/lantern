@@ -6,7 +6,11 @@ action type. The workspace shows application external-action controls, the
 capability pause, the active policy, and the latest 50 policy revisions.
 
 Policy evaluation supports current-policy previews and saved-draft simulation. Full policy enforcement at
-external-action dispatch remains a follow-on. Billed-tool rolling accounting is
+external-action dispatch remains a follow-on. M13-S01k now enforces atomic
+admission for `market.research.public_data` / `billed_tool_call`: an active
+operator-reviewed policy is mandatory before UnifAPI dispatch. See
+[setup, refusal and recovery](slice-m13-s01k-billed-tool-dispatch-admission.md).
+Billed-tool rolling accounting is
 available for read-only previews and simulations when attribution is complete.
 Activating a policy does not bypass existing approvals, budgets, application
 controls, capability pauses, or the [platform emergency stop](platform-emergency-stop-operations.md).
@@ -84,8 +88,9 @@ the evaluated revision ID and deterministic reasons.
 The UI deliberately supplies no evidence: minimum evidence requirements may
 refuse the proposal. It creates no approval, reservation, action, policy revision
 or command-ledger row. Even `authorize_without_approval` is advisory preview
-output, never execution permission. Full dispatch policy/evidence hydration and
-rolling spend enforcement remain separate work.
+output, never execution permission. The billed public-read dispatch performs its
+own atomic check; other action profiles and dispatch evidence hydration remain
+separate work.
 
 During an unresolved draft save, editing stays locked to prevent duplicate
 recording. Read-only current-policy previews remain available and do not change

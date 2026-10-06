@@ -1540,6 +1540,59 @@ export const budgetCallAttributions = pgTable(
   ],
 );
 
+export const billedToolAdmissions = pgTable(
+  "billed_tool_admissions",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    billedToolCallId: uuid("billed_tool_call_id").notNull(),
+    reservationId: uuid("reservation_id"),
+    requestSha256: text("request_sha256").notNull(),
+    capability: text("capability").notNull(),
+    policyRevisionId: uuid("policy_revision_id"),
+    proposal: jsonb("proposal").notNull(),
+    evaluation: jsonb("evaluation").notNull(),
+    guards: jsonb("guards").notNull(),
+    admitted: boolean("admitted").notNull(),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      columns: [table.applicationId, table.billedToolCallId],
+      foreignColumns: [billedToolCalls.applicationId, billedToolCalls.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.applicationId, table.reservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("cascade"),
+    // Policy revisions are SQL-only today; migration 0071 owns their scoped FK.
+    index("billed_tool_admissions_call_idx").on(
+      table.applicationId,
+      table.billedToolCallId,
+      table.evaluatedAt,
+    ),
+    check(
+      "billed_tool_admissions_request_sha256_check",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "billed_tool_admissions_admitted_check",
+      sql`${table.evaluation}->>'disposition' IS NOT NULL AND ${table.admitted} = (${table.evaluation}->>'disposition' = 'authorize_without_approval')`,
+    ),
+    check(
+      "billed_tool_admissions_policy_revision_id_check",
+      sql`(${table.evaluation}->>'policyRevisionId')::uuid IS NOT DISTINCT FROM ${table.policyRevisionId}`,
+    ),
+    check(
+      "billed_tool_admissions_guards_check",
+      sql`NOT ${table.admitted} OR (${table.reservationId} IS NOT NULL AND ${table.policyRevisionId} IS NOT NULL AND ${table.guards} = '{"supportedTool":true,"applicationActive":true,"runActive":true,"connectionAuthorized":true,"reservationHeld":true}'::jsonb)`,
+    ),
+  ],
+);
+
 export const budgetModelAttributions = pgTable(
   "budget_model_attributions",
   {

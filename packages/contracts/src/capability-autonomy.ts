@@ -132,6 +132,7 @@ export const AutonomyRollingSpendSnapshotSchema = z
     asOf: IsoDateTimeSchema,
     settledSpendMicros: MoneyMicrosSchema,
     outstandingReservedMicros: MoneyMicrosSchema,
+    excludedReservationId: z.uuid().optional(),
   })
   .strict()
   .refine(
@@ -429,6 +430,7 @@ export const AutonomyReasonCodes = [
   "evidence_insufficient",
   "evidence_stale",
   "within_policy",
+  "billed_tool_guard_failed",
 ] as const;
 export type AutonomyReasonCode = (typeof AutonomyReasonCodes)[number];
 
@@ -449,8 +451,12 @@ export const AutonomyEvaluationSchema = z
         (reasons.length === 1 && reasons[0] === "within_policy") &&
       (reasons.length === 1 || !reasons.includes("within_policy")) &&
       (disposition === "deny" ||
-        !reasons.some((reason) =>
-          AutonomyRollingSpendReasonCodes.some((blocked) => blocked === reason),
+        !reasons.some(
+          (reason) =>
+            reason === "billed_tool_guard_failed" ||
+            AutonomyRollingSpendReasonCodes.some(
+              (blocked) => blocked === reason,
+            ),
         )),
     { message: "disposition does not match reasons" },
   );

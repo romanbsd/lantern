@@ -450,6 +450,8 @@ export class PostgresBudgetStore {
     actualCostMicros: string | null,
   ): Promise<StoredReservation> {
     return this.sql.begin(async (tx) => {
+      // Match reserve/admission lock ordering, including settlement of inactive apps.
+      await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
       const current = await tx<StoredReservationRow[]>`
         SELECT ${reservationColumns(tx)}
           FROM budget_reservations

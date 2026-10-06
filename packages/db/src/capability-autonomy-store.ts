@@ -15,6 +15,68 @@ import { capabilityAutonomyAuthorityIncreases } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { readBilledToolRollingSpend } from "./billed-tool-rolling-spend.js";
 
+export async function readCapabilityAutonomyContext(
+  transaction: TransactionSql,
+  applicationId: string,
+  capability: string,
+  actionType: string,
+  accounting?: {
+    asOf: string;
+    draftRevisionId?: string;
+    excludeReservationId?: string;
+  },
+): Promise<CapabilityAutonomyEvaluationContext | null> {
+  // application_controls is keyed by application, so this is one row.
+  const [controls] = await transaction<{ external_actions_enabled: boolean }[]>`
+          SELECT coalesce(c.external_actions_enabled, false) AS external_actions_enabled
+          FROM applications a
+          LEFT JOIN application_controls c ON c.application_id = a.id
+          WHERE a.id = ${applicationId}
+        `;
+  if (!controls) return null;
+  const [kill] = await transaction<KillRow[]>`
+          SELECT * FROM capability_autonomy_kill_controls
+          WHERE application_id = ${applicationId} AND capability = ${capability}
+        `;
+  const rows = await transaction<RevisionRow[]>`
+          SELECT r.* FROM capability_autonomy_policy_revisions r
+          WHERE r.application_id = ${applicationId}
+            AND r.capability = ${capability} AND r.action_type = ${actionType}
+            AND r.status = 'active'
+          ORDER BY r.version
+        `;
+  const activeRevisions = rows.map(mapRevision);
+  const accountingRevisions = [...activeRevisions];
+  if (accounting?.draftRevisionId) {
+    const [draft] = await transaction<RevisionRow[]>`
+            SELECT * FROM capability_autonomy_policy_revisions
+            WHERE application_id = ${applicationId} AND id = ${accounting.draftRevisionId}
+              AND capability = ${capability} AND action_type = ${actionType}
+              AND status = 'draft'
+          `;
+    if (draft) accountingRevisions.push(mapRevision(draft));
+  }
+  const rollingSpendSnapshots: AutonomyRollingSpendSnapshot[] = [];
+  if (accounting) {
+    for (const revision of accountingRevisions) {
+      const snapshot = await readBilledToolRollingSpend(
+        transaction,
+        revision,
+        accounting.asOf,
+        accounting.excludeReservationId,
+      );
+      if (snapshot) rollingSpendSnapshots.push(snapshot);
+    }
+  }
+  return {
+    externalActionsEnabled: controls.external_actions_enabled,
+    capabilityKilled: kill?.killed ?? false,
+    killControl: kill ? mapKill(kill) : null,
+    activeRevisions,
+    ...(accounting ? { rollingSpendSnapshots } : {}),
+  };
+}
+
 export class CapabilityAutonomyNotFoundError extends Error {
   override readonly name = "CapabilityAutonomyNotFoundError";
 }
@@ -350,63 +412,22 @@ export class PostgresCapabilityAutonomyStore {
     applicationId: string,
     capability: string,
     actionType: string,
-    accounting?: { asOf: string; draftRevisionId?: string },
+    accounting?: {
+      asOf: string;
+      draftRevisionId?: string;
+      excludeReservationId?: string;
+    },
   ): Promise<CapabilityAutonomyEvaluationContext | null> {
-    // One snapshot, so a concurrent kill or retirement cannot be half-seen.
     return this.sql.begin(
       "isolation level repeatable read read only",
-      async (transaction) => {
-        // application_controls is keyed by application, so this is one row.
-        const [controls] = await transaction<
-          { external_actions_enabled: boolean }[]
-        >`
-          SELECT coalesce(c.external_actions_enabled, false) AS external_actions_enabled
-          FROM applications a
-          LEFT JOIN application_controls c ON c.application_id = a.id
-          WHERE a.id = ${applicationId}
-        `;
-        if (!controls) return null;
-        const [kill] = await transaction<KillRow[]>`
-          SELECT * FROM capability_autonomy_kill_controls
-          WHERE application_id = ${applicationId} AND capability = ${capability}
-        `;
-        const rows = await transaction<RevisionRow[]>`
-          SELECT r.* FROM capability_autonomy_policy_revisions r
-          WHERE r.application_id = ${applicationId}
-            AND r.capability = ${capability} AND r.action_type = ${actionType}
-            AND r.status = 'active'
-          ORDER BY r.version
-        `;
-        const activeRevisions = rows.map(mapRevision);
-        const accountingRevisions = [...activeRevisions];
-        if (accounting?.draftRevisionId) {
-          const [draft] = await transaction<RevisionRow[]>`
-            SELECT * FROM capability_autonomy_policy_revisions
-            WHERE application_id = ${applicationId} AND id = ${accounting.draftRevisionId}
-              AND capability = ${capability} AND action_type = ${actionType}
-              AND status = 'draft'
-          `;
-          if (draft) accountingRevisions.push(mapRevision(draft));
-        }
-        const rollingSpendSnapshots: AutonomyRollingSpendSnapshot[] = [];
-        if (accounting) {
-          for (const revision of accountingRevisions) {
-            const snapshot = await readBilledToolRollingSpend(
-              transaction,
-              revision,
-              accounting.asOf,
-            );
-            if (snapshot) rollingSpendSnapshots.push(snapshot);
-          }
-        }
-        return {
-          externalActionsEnabled: controls.external_actions_enabled,
-          capabilityKilled: kill?.killed ?? false,
-          killControl: kill ? mapKill(kill) : null,
-          activeRevisions,
-          ...(accounting ? { rollingSpendSnapshots } : {}),
-        };
-      },
+      (transaction) =>
+        readCapabilityAutonomyContext(
+          transaction,
+          applicationId,
+          capability,
+          actionType,
+          accounting,
+        ),
     );
   }
 
@@ -500,7 +521,7 @@ export class PostgresCapabilityAutonomyStore {
   }
 }
 
-async function lockTuple(
+export async function lockTuple(
   transaction: TransactionSql,
   applicationId: string,
   capability: string,
