@@ -84,5 +84,26 @@ Local validation passed on 2026-10-06: 24 focused contract/API/UI checks,
 full quality (3,490 tests plus 23 recorded-session tests), targeted CMS lint,
 and the production server/Eve/Payload build. Coverage: 87.95% lines,
 86.71% statements, 85.23% functions and 80.64% branches. The disposable
-PostgreSQL fixture was stopped. Committed-range OCR coverage is recorded after
-review; tests/docs excluded by OCR are inspected locally.
+PostgreSQL fixture was stopped. Committed-range OCR completed all 17 selected
+files (no failed items), with one reported round-timeout warning. Its two low
+findings were verified and addressed: queue filters now derive states from the
+canonical contract, and idle call-selection changes invalidate the old preview
+and update the prefill. In-flight or ambiguous saved requests deliberately keep
+their original identity across navigation. Two additional interaction tests
+exercise both navigation behaviors; the post-fix focused UI run passed 11 tests,
+with CMS lint and typechecking passing. Tests/docs excluded by OCR were inspected
+locally.
+
+Correction review (`3be6d9a..cbbeefe`) completed both selected source files with
+zero findings and no warnings. The post-fix Payload production build passed.
+The full quality rerun passed formatting, lint, typechecks and knip, but its
+54-minute coverage run ended with four timeout failures in three pre-existing
+subprocess-backed suites (delivery-gate CLI, AdPort and recovery scripts):
+3,488 tests passed, 86 skipped. All three affected suites then passed serially
+(27 tests, unchanged timeouts). This is a successful targeted rerun, not a claim
+that the original full rerun was green. The initial full quality/coverage pass
+above predates the two UI corrections. No test timeouts or safety gates were
+weakened.
+
+The isolated recorded-session suite also passed after the fix (23 tests), as did
+shell syntax checks and the final diff-whitespace check.
