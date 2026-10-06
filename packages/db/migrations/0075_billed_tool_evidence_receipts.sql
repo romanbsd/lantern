@@ -19,6 +19,8 @@ CREATE TABLE billed_tool_evidence_receipts (
   FOREIGN KEY (application_id, reservation_id)
     REFERENCES budget_reservations(application_id, id) ON DELETE CASCADE
 );
+CREATE INDEX billed_tool_evidence_receipts_reservation_idx
+  ON billed_tool_evidence_receipts(application_id, reservation_id);
 CREATE TABLE billed_tool_evidence_links (
   application_id uuid NOT NULL,
   billed_tool_call_id uuid NOT NULL,
@@ -31,6 +33,11 @@ CREATE TABLE billed_tool_evidence_links (
   FOREIGN KEY (application_id, observation_id, evidence_id)
     REFERENCES observation_evidence(application_id, observation_id, evidence_id) ON DELETE CASCADE
 );
+CREATE INDEX billed_tool_evidence_links_observation_idx
+  ON billed_tool_evidence_links(application_id, observation_id, evidence_id);
+
+-- Parent cascades support owning application deletion only. The immutable
+-- guards intentionally refuse independent call/reservation/observation cleanup.
 
 CREATE FUNCTION protect_billed_tool_evidence_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

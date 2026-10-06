@@ -1559,6 +1559,10 @@ export const billedToolEvidenceReceipts = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.applicationId, table.billedToolCallId] }),
+    index("billed_tool_evidence_receipts_reservation_idx").on(
+      table.applicationId,
+      table.reservationId,
+    ),
     foreignKey({
       columns: [table.applicationId, table.billedToolCallId],
       foreignColumns: [billedToolCalls.applicationId, billedToolCalls.id],
@@ -1589,6 +1593,11 @@ export const billedToolEvidenceLinks = pgTable(
     primaryKey({
       columns: [table.applicationId, table.billedToolCallId, table.evidenceId],
     }),
+    index("billed_tool_evidence_links_observation_idx").on(
+      table.applicationId,
+      table.observationId,
+      table.evidenceId,
+    ),
     unique().on(
       table.applicationId,
       table.billedToolCallId,

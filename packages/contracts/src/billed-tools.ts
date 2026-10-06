@@ -16,6 +16,7 @@ export const unifapiProvider = "unifapi";
 export const unifapiPublicDataCapability = "market.research.public_data";
 export const unifapiPublicDataScope = "unifapi.public_data.read";
 export const unifapiPublicDataTool = "unifapi.public_data";
+export const unifapiSerpEvidenceSource = "market_claim:unifapi:seo_serp";
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 
 export const BilledToolAdmissionSchema = z
