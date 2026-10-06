@@ -178,8 +178,10 @@ export const AutonomyLedgerDiagnosticSchema = z
     dispatchPermissionGranted: z.literal(false),
   })
   .strict()
-  .refine(
-    (value) =>
+  .refine((value) => {
+    const truncated = value.blockerCount > value.blockers.length;
+    const blocked = value.blockerCount > 0;
+    return (
       Date.parse(value.asOf) - Date.parse(value.windowStart) ===
         value.periodDays * 86_400_000 &&
       value.blockers.every(
@@ -189,10 +191,10 @@ export const AutonomyLedgerDiagnosticSchema = z
         Math.min(value.blockerCount, AUTONOMY_LEDGER_BLOCKER_LIMIT) &&
       new Set(value.blockers.map((b) => b.reservationId)).size ===
         value.blockers.length &&
-      value.truncated === value.blockerCount > value.blockers.length &&
-      (value.status === "blocked") === value.blockerCount > 0,
-    "Ledger diagnostic status must match bounded blocker evidence",
-  );
+      value.truncated === truncated &&
+      (value.status === "blocked") === blocked
+    );
+  }, "Ledger diagnostic status must match bounded blocker evidence");
 export type AutonomyLedgerDiagnostic = z.infer<
   typeof AutonomyLedgerDiagnosticSchema
 >;

@@ -10,6 +10,8 @@ const expected = {
   policyRevisionId: d.policyRevisionId,
   policySha256: d.policySha256,
   asOf: d.asOf,
+  periodDays: d.periodDays,
+  windowStart: d.windowStart,
 };
 function render(raw: unknown) {
   return renderToStaticMarkup(
@@ -37,6 +39,7 @@ describe("operator ledger blockers", () => {
       { ...d, policySha256: "c".repeat(64) },
       { ...d, capability: "foreign.capability" },
       { ...d, excludedReservationId: d.policyRevisionId },
+      { ...d, periodDays: 8, windowStart: "2026-05-24T12:00:00.000Z" },
     ]) {
       const html = render(raw);
       expect(html).toContain("unavailable or invalid");
