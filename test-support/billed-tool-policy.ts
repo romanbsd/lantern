@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { CapabilityAutonomyPolicyBodySchema } from "../packages/contracts/src/index.js";
+import {
+  CapabilityAutonomyPolicyBodySchema,
+  unifapiPublicDataCapability,
+} from "../packages/contracts/src/index.js";
 import {
   canonicalSha256,
   PostgresCapabilityAutonomyStore,
@@ -17,7 +20,7 @@ export async function enableBilledToolPolicy(
   const actor = { kind: "human" as const, id: "fixture-operator" };
   const now = new Date().toISOString();
   const policy = CapabilityAutonomyPolicyBodySchema.parse({
-    capability: "market.research.public_data",
+    capability: unifapiPublicDataCapability,
     actionType: "billed_tool_call",
     autonomyLevel: "bounded_spend",
     maxRiskClass: 1,
@@ -42,7 +45,7 @@ export async function enableBilledToolPolicy(
     reason: "fixture public read",
     now,
   });
-  await store.activate({
+  const activation = await store.activate({
     applicationId,
     revisionId: draft.result.revision.id,
     expectedActiveRevisionId: null,
@@ -55,5 +58,5 @@ export async function enableBilledToolPolicy(
     reason: "fixture operator approval",
     now,
   });
-  return draft.result.revision;
+  return activation.result.revision;
 }
