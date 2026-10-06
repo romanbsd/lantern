@@ -1847,6 +1847,14 @@ provenance and separate current call/reservation state. Both surfaces use one
 read-only PostgreSQL store and omit provider payloads, secrets and sessions.
 Historical decisions never become replay authority. See
 [operator admission diagnostics](slice-m13-s01l-admission-diagnostics.md).
+M13-S01m adds human recovery of canonical authorized, unexecuted billed-tool
+reservations through the Payload command relay: current-state preview, explicit
+reason/confirmation, stale-snapshot refusal, dispatch-compatible locking and an
+atomic outcome/accounting/immutable receipt transaction. Exact actor-scoped
+request replay recovers unknown responses. Executing/ambiguous calls, legacy
+attribution and other tool profiles remain ineligible; no provider dispatch or
+policy authority is added. See
+[unused reservation recovery](slice-m13-s01m-unexecuted-billed-tool-recovery.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

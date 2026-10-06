@@ -74,6 +74,7 @@ export default defineConfig({
               "packages/db/src/billed-tool-call-store.ts",
               "packages/db/src/billed-tool-admission.ts",
               "packages/db/src/billed-tool-admission-read-store.ts",
+              "packages/db/src/billed-tool-recovery-store.ts",
               "packages/db/src/posthog-contract-coverage-store.ts",
               "packages/db/src/release-object-locks.ts",
               "packages/db/src/social-publisher-reservation-store.ts",

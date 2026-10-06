@@ -443,50 +443,81 @@ export class PostgresBudgetStore {
     return this.changeStatus(applicationId, reservationId, "released", null);
   }
 
+  /** Compose outcome-first release with an enclosing domain transaction. */
+  async releaseInTransaction(
+    transaction: TransactionSql,
+    applicationId: string,
+    reservationId: string,
+  ): Promise<StoredReservation> {
+    return this.changeStatusInTransaction(
+      transaction,
+      applicationId,
+      reservationId,
+      "released",
+      null,
+    );
+  }
+
   private async changeStatus(
     applicationId: string,
     reservationId: string,
     status: "settled" | "released",
     actualCostMicros: string | null,
   ): Promise<StoredReservation> {
-    return this.sql.begin(async (tx) => {
-      // Match reserve/admission lock ordering, including settlement of inactive apps.
-      await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
-      const current = await tx<StoredReservationRow[]>`
+    return this.sql.begin((tx) =>
+      this.changeStatusInTransaction(
+        tx,
+        applicationId,
+        reservationId,
+        status,
+        actualCostMicros,
+      ),
+    );
+  }
+
+  private async changeStatusInTransaction(
+    tx: TransactionSql,
+    applicationId: string,
+    reservationId: string,
+    status: "settled" | "released",
+    actualCostMicros: string | null,
+  ): Promise<StoredReservation> {
+    // Match reserve/admission lock ordering, including settlement of inactive apps.
+    await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
+    const current = await tx<StoredReservationRow[]>`
         SELECT ${reservationColumns(tx)}
           FROM budget_reservations
          WHERE application_id = ${applicationId} AND id = ${reservationId}
          FOR UPDATE
       `;
-      if (!current[0])
-        throw new Error("Budget reservation not found in application");
-      if (current[0].status !== "reserved") {
-        // Replaying the same terminal state is idempotent. A released
-        // reservation may also be settled by a later retry of the same
-        // logical request: the failed attempt freed the estimate, so the
-        // retry's actual cost re-enters the ledger without double counting.
-        const idempotentReplay =
-          current[0].status === status &&
-          current[0].actual_cost_micros === actualCostMicros;
-        const retrySettlement =
-          status === "settled" && current[0].status === "released";
-        if (!idempotentReplay && !retrySettlement) {
-          throw new ReservationStateError(
-            `Cannot ${status} a ${current[0].status} reservation`,
-          );
-        }
-        if (idempotentReplay) return mapReservation(current[0]);
+    if (!current[0])
+      throw new Error("Budget reservation not found in application");
+    if (current[0].status !== "reserved") {
+      // Replaying the same terminal state is idempotent. A released
+      // reservation may also be settled by a later retry of the same
+      // logical request: the failed attempt freed the estimate, so the
+      // retry's actual cost re-enters the ledger without double counting.
+      const idempotentReplay =
+        current[0].status === status &&
+        current[0].actual_cost_micros === actualCostMicros;
+      const retrySettlement =
+        status === "settled" && current[0].status === "released";
+      if (!idempotentReplay && !retrySettlement) {
+        throw new ReservationStateError(
+          `Cannot ${status} a ${current[0].status} reservation`,
+        );
       }
+      if (idempotentReplay) return mapReservation(current[0]);
+    }
 
-      const updated = await tx<StoredReservationRow[]>`
+    const updated = await tx<StoredReservationRow[]>`
         UPDATE budget_reservations
            SET status = ${status}, actual_cost_micros = ${actualCostMicros}, settled_at = clock_timestamp()
          WHERE application_id = ${applicationId} AND id = ${reservationId}
         RETURNING ${reservationColumns(tx)}
       `;
-      if (!updated[0])
-        throw new Error("Budget reservation update returned no row");
-      return mapReservation(updated[0]);
-    });
+    if (!updated[0])
+      throw new Error("Budget reservation update returned no row");
+    return mapReservation(updated[0]);
   }
 }

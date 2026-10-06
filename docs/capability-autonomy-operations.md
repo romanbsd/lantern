@@ -235,6 +235,23 @@ input. Expired/not-yet-effective drafts may be simulated but cannot pass the
 corresponding time constraints. Local tests prove state preservation, not live
 production readiness.
 
-Next: persisted
-policy evaluations at dispatch and authoritative rolling spend checks. The
-global emergency stop remains operated through the trusted-host CLI.
+The reviewed billed public-read profile now uses persisted dispatch admission
+with authoritative rolling spend. Other action profiles and provider-mutation
+evidence hydration remain future work. The global emergency stop remains
+operated through the trusted-host CLI.
+
+## Recover unused billed-tool funds
+
+The admission-history workspace now includes **Recover an unused billed-tool
+reservation**. Enter the canonical call UUID, preview its current state, review
+the held estimate/reservation, enter an audit reason and explicitly confirm.
+Only authorized, unexecuted UnifAPI public-read calls with canonical held funds
+qualify. Executing or ambiguous calls cannot be released, regardless of historical
+admission decisions. Recovery never runs a provider, resumes an application/run,
+or changes policy, approvals or stop controls.
+
+Unknown responses retain the exact request UUID and command. Retry that saved
+request; copy the displayed command before leaving the mounted page. A verified
+receipt proves the historical accounting release, not current dispatch authority.
+See [the recovery slice](slice-m13-s01m-unexecuted-billed-tool-recovery.md) for
+atomicity, typed refusals and limitations.

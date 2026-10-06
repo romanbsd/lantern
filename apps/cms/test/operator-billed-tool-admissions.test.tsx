@@ -16,7 +16,10 @@ vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser: auth }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternBilledToolAdmissionReadStore: () => ({ list }),
 }));
-vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("next/navigation", () => ({
+  notFound,
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 const applicationId = "11111111-1111-4111-8111-111111111111";
 describe("operator billed-tool admission diagnostics", () => {
   it("does not read history after failed authentication or an invalid application ID", async () => {

@@ -243,6 +243,75 @@ export type BilledToolAdmissionHistory = z.infer<
   typeof BilledToolAdmissionHistorySchema
 >;
 
+export const BilledToolRecoveryPreviewInputSchema = z
+  .object({
+    billedToolCallId: BilledToolCallIdSchema,
+  })
+  .strict();
+
+export const BilledToolRecoveryReleaseInputSchema =
+  BilledToolRecoveryPreviewInputSchema.extend({
+    requestId: z.uuid(),
+    expectedSnapshotSha256: Sha256Schema,
+    reason: z.string().trim().min(1).max(1000),
+    confirmed: z.literal(true),
+  }).strict();
+
+export const BilledToolRecoveryPreviewSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    billedToolCallId: BilledToolCallIdSchema,
+    reservationId: z.uuid().nullable(),
+    callState: BilledToolCallSchema.shape.state,
+    estimatedCostMicros: MoneyMicrosSchema,
+    eligible: z.boolean(),
+    reasons: z.array(
+      z.enum([
+        "call_not_authorized",
+        "outcome_already_recorded",
+        "unsupported_tool",
+        "canonical_attribution_missing",
+        "reservation_not_held",
+      ]),
+    ),
+    snapshotSha256: Sha256Schema.nullable(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.eligible
+        ? value.callState === "authorized" &&
+          value.reservationId !== null &&
+          value.snapshotSha256 !== null &&
+          value.reasons.length === 0
+        : value.snapshotSha256 === null && value.reasons.length > 0,
+    "Recovery eligibility must match the canonical snapshot",
+  );
+export type BilledToolRecoveryPreview = z.infer<
+  typeof BilledToolRecoveryPreviewSchema
+>;
+
+export const BilledToolRecoveryReceiptSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    billedToolCallId: BilledToolCallIdSchema,
+    reservationId: z.uuid(),
+    requestId: z.uuid(),
+    actorId: z.string().min(1).max(200),
+    reason: z.string().min(1).max(1000),
+    releasedEstimateMicros: MoneyMicrosSchema,
+    snapshotSha256: Sha256Schema,
+    releasedAt: IsoDateTimeSchema,
+    callState: z.literal("released"),
+    reservationStatus: z.literal("released"),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict();
+export type BilledToolRecoveryReceipt = z.infer<
+  typeof BilledToolRecoveryReceiptSchema
+>;
+
 export const BilledToolAuthorizationSchema = z
   .object({
     call: BilledToolCallSchema,
