@@ -408,4 +408,68 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     await new PostgresBudgetStore(sql).release(applicationId, heldId);
     await store.finish(applicationId, call.id);
   });
+
+  it("does not deadlock a policy-command FK check while dispatch waits for the tuple", async () => {
+    const call = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: "admission",
+      callId: "policy-race",
+      toolId: "unifapi.public_data",
+      connectionId,
+      requestSha256: "e".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    await reserve(call);
+    let signalLocked!: (pid: number) => void;
+    let allowCommand!: () => void;
+    const locked = new Promise<number>((resolve) => {
+      signalLocked = resolve;
+    });
+    const writeCommand = new Promise<void>((resolve) => {
+      allowCommand = resolve;
+    });
+    // Hold the actual policy tuple, then finish its application FK write only
+    // after the production dispatcher has locked the application and is waiting.
+    const policyCommand = sql.begin(async (tx) => {
+      const [backend] = await tx<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:capability-autonomy:market.research.public_data:billed_tool_call`}, 0))`;
+      signalLocked(backend.pid);
+      await writeCommand;
+      await tx`INSERT INTO capability_autonomy_commands
+        (application_id, request_id, request_sha256, command, actor_kind, actor_id, result, created_at)
+        VALUES (${applicationId}, ${randomUUID()}, ${"e".repeat(64)}, 'create_draft', 'human', 'lock-fixture', '{}', now())`;
+    });
+    const policyPid = await locked;
+    const dispatch = store.dispatch(applicationId, call.id);
+    const finished = Promise.allSettled([dispatch, policyCommand]);
+    try {
+      let waiting = false;
+      const deadline = Date.now() + 3000;
+      while (!waiting && Date.now() < deadline) {
+        const blocked = await sql`SELECT 1 FROM pg_stat_activity
+          WHERE wait_event = 'advisory' AND ${policyPid} = ANY(pg_blocking_pids(pid))`;
+        waiting = blocked.length > 0;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+    } finally {
+      allowCommand();
+    }
+    const results = await finished;
+    expect(results.map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect(
+      await store.getByInvocation(applicationId, "admission", "policy-race"),
+    ).toMatchObject({ state: "executing" });
+    await store.markAmbiguous(
+      applicationId,
+      call.id,
+      "fixture_transport_uncertain",
+    );
+  }, 15000);
 });

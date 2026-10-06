@@ -34,6 +34,10 @@ Admission locks the application and call, the exact policy tuple and capability
 pause, global stop, application controls, parent run, connection, and held
 reservation. Reservation creation and settlement/release use the same
 application-first lock order, serializing ledger changes against admission.
+Admission uses `FOR NO KEY UPDATE` on the application: status/ledger mutations
+still serialize, while policy-command foreign-key key-share checks can finish
+when dispatch is waiting for their tuple lock. An actual PostgreSQL blocked-tuple
+race verifies both transactions complete without a deadlock.
 The server reads its clock after waiting for admission locks.
 
 The shared deterministic evaluator consumes current policy and authoritative
@@ -104,7 +108,7 @@ and platform stops, revoked connections, cancelled runs, immutable records,
 concurrent dispatch, SQL bypass refusal, cancellation and application deletion.
 These are local PostgreSQL checks, not live provider or VPS proof.
 
-Local verification passed: 128 focused/real-PostgreSQL checks, 67 focused
+Local verification passed: 129 focused/real-PostgreSQL checks, 67 focused
 service/core/contract tests, full quality (3,448 tests and 23 recorded-session
 tests), final lint/typechecks and runtime rebuild, and the production Eve/Payload
 build. Coverage: 87.88% lines, 86.65% statements, 85.15% functions, 80.51%

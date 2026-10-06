@@ -173,7 +173,9 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
 
   async dispatch(applicationId: string, id: string): Promise<BilledToolCall> {
     const result = await this.sql.begin(async (tx) => {
-      await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
+      // Serialize ledger/status mutations without blocking policy-command FK checks
+      // while those commands hold the tuple/pause locks we acquire next.
+      await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR NO KEY UPDATE`;
       const [row] = await tx<
         BilledToolCallRow[]
       >`SELECT ${tx.unsafe(columns)} FROM billed_tool_calls
