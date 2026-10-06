@@ -128,6 +128,12 @@ three malformed search expressions and one timed-out round, but the final
 manifest had no failed items. Test/document files excluded by OCR were inspected
 locally; final corrections receive their own committed-range review.
 
+The correction review completed three of six selected items with no new
+findings. Three CMS files (the admissions page, Autonomy controls and admission
+diagnostics component) timed out. Those final files passed targeted CMS lint,
+typechecked builds and rendering/interaction tests, but the partial OCR result
+is not a clean-review claim.
+
 No new dependencies, migration, persistent cache or new write authority is
 introduced. Next bounded follow-on: human recovery for canonical **authorized,
 unexecuted** calls whose reservations remain held. Use the existing outcome-before-
