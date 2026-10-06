@@ -15,6 +15,11 @@ import { capabilityAutonomyAuthorityIncreases } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { readBilledToolRollingSpend } from "./billed-tool-rolling-spend.js";
 
+/**
+ * Internal shared read. Callers must use a repeatable-read snapshot for previews,
+ * or hold the tuple/pause and all relevant control/ledger locks for admission.
+ * A plain read-committed transaction alone cannot provide a consistent decision.
+ */
 export async function readCapabilityAutonomyContext(
   transaction: TransactionSql,
   applicationId: string,

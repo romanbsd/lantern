@@ -206,10 +206,7 @@ export function evaluateCapabilityAutonomy(
       requested: proposal.proposedSpendMicros ?? null,
       maxPerAction: policy.maxSpendPerActionMicros,
       rollingCeiling: policy.rollingSpendCeiling,
-      // Strip optional undefined fields before embedding the typed snapshot in JSON.
-      rollingSpend: JSON.parse(
-        JSON.stringify(rollingSpend),
-      ) as AutonomyEvaluation["constraints"][string],
+      rollingSpend,
     },
     audience: {
       class: proposal.audienceClass,
@@ -270,7 +267,7 @@ function evaluateRollingSpend(
     reasons.add("rolling_spend_unavailable");
     return {
       status: "proposal_spend_undeclared",
-      snapshot: parsed.data,
+      snapshot: snapshotJson(parsed.data),
       projectedMicros: null,
     };
   }
@@ -282,9 +279,19 @@ function evaluateRollingSpend(
     reasons.add("rolling_spend_ceiling_exceeded");
   return {
     status: "checked",
-    snapshot: parsed.data,
+    snapshot: snapshotJson(parsed.data),
     projectedMicros: projected.toString(),
   };
+}
+
+/** Preserve typed accounting fields without putting undefined into JSON. */
+function snapshotJson(
+  snapshot: AutonomyRollingSpendSnapshot,
+): AutonomyEvaluation["constraints"][string] {
+  const { excludedReservationId, ...fields } = snapshot;
+  return excludedReservationId === undefined
+    ? fields
+    : { ...fields, excludedReservationId };
 }
 
 function finish(

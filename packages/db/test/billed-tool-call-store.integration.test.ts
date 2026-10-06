@@ -88,7 +88,10 @@ beforeAll(async () => {
      '2026-09-08T10:00:00.000Z')`;
   store = new PostgresBilledToolCallStore(sql);
   await sql`UPDATE agent_runs SET status = 'running' WHERE id = ${runId}`;
-  await enableBilledToolPolicy(sql, applicationId);
+  expect(await enableBilledToolPolicy(sql, applicationId)).toMatchObject({
+    status: "active",
+    activatedBy: { kind: "human", id: "fixture-operator" },
+  });
 });
 
 async function reserve(call: {
