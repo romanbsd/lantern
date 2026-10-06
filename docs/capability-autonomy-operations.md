@@ -265,3 +265,11 @@ request; copy the displayed command before leaving the mounted page. A verified
 receipt proves the historical accounting release, not current dispatch authority.
 See [the recovery slice](slice-m13-s01m-unexecuted-billed-tool-recovery.md) for
 atomicity, typed refusals and limitations.
+
+Use **Read recovery receipts** from the held-call queue, or **Look up a saved
+recovery request receipt** from the recovery form, to independently read back an
+exact request ID. Compare its call/reservation, actor, reason and snapshot with
+the saved command. A missing receipt is not proof of failure or safe replay;
+an unavailable read is an error, not an empty history. This history never sends
+a command and does not persist or reconstruct your saved request. See
+[receipt readback](slice-m13-s01o-recovery-receipt-history.md).

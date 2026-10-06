@@ -42,6 +42,9 @@ export function OperatorBilledToolRecoveryQueue({
       >
         Review autonomy controls
       </Link>
+      <Link className="underline block" href={`${path}/receipts`}>
+        Read recovery receipts
+      </Link>
       <form method="get" action={path} className="flex gap-3 items-end">
         <label>
           Call state

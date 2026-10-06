@@ -1562,6 +1562,11 @@ export const billedToolRecoveries = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.applicationId, table.requestId] }),
+    index("billed_tool_recoveries_history_idx").on(
+      table.applicationId,
+      table.createdAt.desc(),
+      table.requestId.desc(),
+    ),
     unique().on(table.applicationId, table.billedToolCallId),
     foreignKey({
       columns: [table.applicationId, table.billedToolCallId],
