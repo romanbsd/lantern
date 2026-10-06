@@ -88,7 +88,8 @@ claim of an atomic PostgreSQL/external-provider transaction.
 This slice covers only the existing reviewed UnifAPI public-read tool. External
 mutations retain their separate approval/action gates; other action-kind cost
 links, canonical dispatch profiles and evidence hydration remain follow-ons.
-Admission records are stored but do not yet have a dedicated dashboard browser.
+M13-S01l now exposes these records in the read-only
+[operator admission-history workspace](slice-m13-s01l-admission-diagnostics.md).
 
 Reproduce local database checks with a disposable normal `DATABASE_URL`:
 
@@ -122,7 +123,6 @@ lock-order correction and first four finding fixes completed with zero new
 findings. This is not a claim of complete OCR coverage; SQL, tests and docs were
 also inspected locally and the real PostgreSQL regression set passed.
 
-Next bounded follow-on: expose scoped admission history and deterministic refusal
-details in the operator dashboard, with policy/reservation links. Keep that
-workspace read-only; it must not replay executing calls, mutate admissions, or
-turn historical allow records into execution permits.
+M13-S01l implements the scoped history/refusal workspace. Human recovery for
+authorized, unexecuted held reservations remains separate work; history cannot
+replay executing calls, mutate admissions or grant execution permits.

@@ -1841,6 +1841,12 @@ Immutable allow/refuse decisions persist with the executing transition, and SQL
 requires a fresh same-transaction proof. Refusals keep the call unexecuted and
 funds held; unknown tool profiles refuse. See
 [billed-tool dispatch admission](slice-m13-s01k-billed-tool-dispatch-admission.md).
+M13-S01l exposes scoped admission diagnostics through the authenticated API and
+Payload Autonomy workspace: bounded keyset history, decision/guard/accounting
+provenance and separate current call/reservation state. Both surfaces use one
+read-only PostgreSQL store and omit provider payloads, secrets and sessions.
+Historical decisions never become replay authority. See
+[operator admission diagnostics](slice-m13-s01l-admission-diagnostics.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

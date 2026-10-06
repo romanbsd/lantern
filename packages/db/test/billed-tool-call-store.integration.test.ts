@@ -16,6 +16,8 @@ import {
   BilledToolAdmissionDeniedError,
   PostgresCapabilityAutonomyStore,
   PostgresPlatformEmergencyStopStore,
+  PostgresBilledToolAdmissionReadStore,
+  BilledToolAdmissionNotFoundError,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -475,4 +477,147 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       "fixture_transport_uncertain",
     );
   }, 15000);
+
+  it("reads a scoped immutable history with exact cursor boundaries and separate live accounting", async () => {
+    const reader = new PostgresBilledToolAdmissionReadStore(sql);
+    const oracle = await sql<
+      { id: string; admitted: boolean; billed_tool_call_id: string }[]
+    >`
+      SELECT id, admitted, billed_tool_call_id FROM billed_tool_admissions
+      WHERE application_id = ${applicationId} ORDER BY evaluated_at DESC, id DESC`;
+    expect(oracle.length).toBeGreaterThan(5);
+    const before =
+      await sql`SELECT state, count(*)::int FROM billed_tool_calls WHERE application_id = ${applicationId} GROUP BY state ORDER BY state`;
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await reader.list(applicationId, {
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(page.items.length).toBeLessThanOrEqual(2);
+      expect(page.dispatchPermissionGranted).toBe(false);
+      expect(page.applicationId).toBe(applicationId);
+      const payload = JSON.stringify(page);
+      for (const excluded of [
+        "provider-request-1",
+        "public review",
+        "eve-session-1",
+        '"outcome"',
+        '"secretRef"',
+        '"sessionId"',
+      ])
+        expect(payload).not.toContain(excluded);
+      ids.push(...page.items.map(({ admission }) => admission.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    expect(ids).toEqual(oracle.map(({ id }) => id));
+    expect(new Set(ids).size).toBe(ids.length);
+    const refused = await reader.list(applicationId, {
+      decision: "refused",
+      limit: 100,
+    });
+    expect(refused.items.map(({ admission }) => admission.id)).toEqual(
+      oracle.filter((r) => !r.admitted).map(({ id }) => id),
+    );
+    const succeeded = (
+      await reader.list(applicationId, { limit: 100 })
+    ).items.find(({ currentCall }) => currentCall.state === "succeeded");
+    expect(succeeded?.currentReservation).toMatchObject({
+      status: "settled",
+      actualCostMicros: "450",
+    });
+    const callId = oracle[0]!.billed_tool_call_id;
+    const byCall = await reader.list(applicationId, {
+      billedToolCallId: callId,
+    });
+    expect(
+      byCall.items.every(
+        ({ admission }) => admission.billedToolCallId === callId,
+      ),
+    ).toBe(true);
+    expect((await reader.list(otherApplicationId)).items).toEqual([]);
+    await expect(
+      reader.list(otherApplicationId, { cursor: oracle[0]!.id }),
+    ).rejects.toBeInstanceOf(BilledToolAdmissionNotFoundError);
+    await expect(
+      reader.list(applicationId, {
+        decision: "allowed",
+        cursor: refused.items[0]!.admission.id,
+      }),
+    ).rejects.toBeInstanceOf(BilledToolAdmissionNotFoundError);
+    await expect(reader.list(randomUUID())).rejects.toBeInstanceOf(
+      BilledToolAdmissionNotFoundError,
+    );
+    await expect(reader.list(applicationId, { limit: 101 })).rejects.toThrow();
+    expect(
+      await sql`SELECT state, count(*)::int FROM billed_tool_calls WHERE application_id = ${applicationId} GROUP BY state ORDER BY state`,
+    ).toEqual(before);
+    expect(
+      await sql`SELECT count(*)::int AS count FROM billed_tool_admissions WHERE application_id = ${applicationId}`,
+    ).toEqual([{ count: oracle.length }]);
+  });
+
+  it("paginates sub-millisecond database timestamps without dropping decisions", async () => {
+    const call = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: "history-precision",
+      callId: "precision",
+      toolId: "unifapi.public_data",
+      connectionId,
+      requestSha256: "f".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    const heldId = await reserve(call);
+    await sql`UPDATE integration_connections SET enabled = false WHERE id = ${connectionId}`;
+    await expect(store.dispatch(applicationId, call.id)).rejects.toBeInstanceOf(
+      BilledToolAdmissionDeniedError,
+    );
+    const [seed] = await sql<
+      { id: string; proposal: Record<string, unknown> }[]
+    >`
+      SELECT id, proposal FROM billed_tool_admissions WHERE billed_tool_call_id = ${call.id}`;
+    const base = new Date().toISOString().replace(/\.\d{3}Z$/, ".000Z");
+    const later = randomUUID();
+    const earlier = randomUUID();
+    // Future imported timestamps can retain PostgreSQL microseconds even though
+    // the public Date/ISO projection is millisecond precision. All are refusals.
+    for (const [id, suffix] of [
+      [later, ".000900Z"],
+      [earlier, ".000100Z"],
+    ]) {
+      await sql`INSERT INTO billed_tool_admissions
+        (application_id, id, billed_tool_call_id, reservation_id, request_sha256, capability,
+         policy_revision_id, proposal, evaluation, guards, admitted, evaluated_at)
+        SELECT application_id, ${id!}, billed_tool_call_id, reservation_id, request_sha256, capability,
+          policy_revision_id, ${sql.json({ ...seed.proposal, requestedAt: base })}, evaluation, guards, false,
+          ${base.replace(".000Z", suffix!)}::text::timestamptz FROM billed_tool_admissions WHERE id = ${seed.id}`;
+    }
+    expect(
+      await sql`SELECT to_char(evaluated_at, 'US') AS micros FROM billed_tool_admissions
+      WHERE id IN (${later}, ${earlier}) ORDER BY evaluated_at DESC`,
+    ).toEqual([{ micros: "000900" }, { micros: "000100" }]);
+    const reader = new PostgresBilledToolAdmissionReadStore(sql);
+    const actual: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await reader.list(applicationId, {
+        limit: 1,
+        billedToolCallId: call.id,
+        ...(cursor ? { cursor } : {}),
+      });
+      actual.push(...page.items.map(({ admission }) => admission.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    expect(actual.filter((id) => id !== seed.id)).toEqual([later, earlier]);
+    expect(actual).toHaveLength(3);
+    await sql`UPDATE integration_connections SET enabled = true WHERE id = ${connectionId}`;
+    await store.stageOutcome(applicationId, call.id, "f".repeat(64), {
+      kind: "release",
+      reasonCode: "fixture_cancelled",
+    });
+    await new PostgresBudgetStore(sql).release(applicationId, heldId);
+    await store.finish(applicationId, call.id);
+  });
 });

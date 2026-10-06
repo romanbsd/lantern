@@ -2,9 +2,11 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { z } from "zod";
 import {
   CapabilityKillResultSchema,
+  unifapiPublicDataCapability,
   PayloadOperatorCommandSchema,
   type CapabilityAutonomyPolicyRevision,
   type CapabilityKillControl,
@@ -162,10 +164,16 @@ export function OperatorAutonomy({
       <div>
         <h2 className="text-xl font-semibold">Capability autonomy</h2>
         <p className="mt-2 text-sm">
-          Policy rules currently support previews. Dispatch enforces approvals,
-          budgets, application controls and capability pauses; full policy
-          enforcement is a follow-on.
+          Policy previews are advisory. The reviewed UnifAPI public-read billed
+          tool rechecks policy and accounting atomically at dispatch. Other
+          action profiles retain their existing approval and safety gates.
         </p>
+        <Link
+          className="underline text-sm"
+          href={`/applications/${applicationId}/autonomy/admissions`}
+        >
+          View billed-tool admission history and refusal diagnostics
+        </Link>
       </div>
       <form
         method="get"
@@ -349,6 +357,11 @@ function PolicySummary({
 }: {
   revision: CapabilityAutonomyPolicyRevision;
 }) {
+  const rollingNote =
+    revision.policy.capability === unifapiPublicDataCapability &&
+    revision.policy.actionType === "billed_tool_call"
+      ? "enforced at public-read billed-tool admission; trusted accounting required"
+      : "advisory preview only; dispatch profile not integrated";
   return (
     <div className="space-y-1">
       <p>
@@ -384,7 +397,7 @@ function PolicySummary({
       <p>
         Rolling ceiling:{" "}
         {revision.policy.rollingSpendCeiling
-          ? `${formatMicrosAsUsd(revision.policy.rollingSpendCeiling.ceilingMicros)} per ${revision.policy.rollingSpendCeiling.periodDays} days (recorded, not yet enforced)`
+          ? `${formatMicrosAsUsd(revision.policy.rollingSpendCeiling.ceilingMicros)} per ${revision.policy.rollingSpendCeiling.periodDays} days (${rollingNote})`
           : "none"}
         .
       </p>

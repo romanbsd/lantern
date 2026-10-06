@@ -170,9 +170,40 @@ describe("operator capability controls", () => {
     expect(container.textContent).toContain("Maximum audience: 50");
     expect(container.textContent).toContain("UTC: days 1, 2, 09:00–17:00");
     expect(container.textContent).toContain(
-      "per 7 days (recorded, not yet enforced)",
+      "per 7 days (advisory preview only; dispatch profile not integrated)",
     );
     expect(container.textContent).toContain("Showing the latest 1 revisions");
+    const publicRevision = {
+      ...revision,
+      policy: {
+        ...revision.policy,
+        capability: "market.research.public_data",
+        actionType: "billed_tool_call",
+      },
+    };
+    await act(async () =>
+      root.render(
+        <OperatorAutonomy
+          applicationId={applicationId}
+          capability="market.research.public_data"
+          actionType="billed_tool_call"
+          externalActionsEnabled={false}
+          killControl={null}
+          activeRevision={publicRevision}
+          revisions={[publicRevision]}
+          hasMore={false}
+          queryError={null}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(
+      "per 7 days (enforced at public-read billed-tool admission; trusted accounting required)",
+    );
+    expect(
+      container.querySelector(
+        `a[href="/applications/${applicationId}/autonomy/admissions"]`,
+      ),
+    ).not.toBeNull();
     expect(submitLanternCommand).not.toHaveBeenCalled();
   });
 
