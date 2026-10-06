@@ -317,6 +317,94 @@ export type BilledToolRecoveryReceipt = z.infer<
   typeof BilledToolRecoveryReceiptSchema
 >;
 
+export const BilledToolRecoveryQueueStateSchema = z.enum([
+  "preparing",
+  "authorized",
+  "executing",
+  "settling",
+  "ambiguous",
+]);
+export const BilledToolRecoveryQueueQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: RecoveryUuidSchema.optional(),
+    state: BilledToolRecoveryQueueStateSchema.optional(),
+  })
+  .strict();
+export type BilledToolRecoveryQueueQuery = z.infer<
+  typeof BilledToolRecoveryQueueQuerySchema
+>;
+
+export const BilledToolRecoveryQueueItemSchema = z
+  .object({
+    call: BilledToolCallSchema.pick({
+      id: true,
+      applicationId: true,
+      runId: true,
+      toolId: true,
+      connectionId: true,
+      state: true,
+      estimatedCostMicros: true,
+      budgetReservationId: true,
+      createdAt: true,
+      updatedAt: true,
+    }),
+    heldReservation: z
+      .object({
+        id: RecoveryUuidSchema,
+        status: z.literal("reserved"),
+        estimatedCostMicros: MoneyMicrosSchema,
+        actualCostMicros: MoneyMicrosSchema.nullable(),
+      })
+      .strict(),
+    recovery: BilledToolRecoveryPreviewSchema,
+    latestAdmission: z
+      .object({
+        id: RecoveryUuidSchema,
+        admitted: z.boolean(),
+        evaluatedAt: IsoDateTimeSchema,
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict()
+  .refine(
+    ({ call, heldReservation, recovery }) =>
+      call.id === recovery.billedToolCallId &&
+      call.applicationId === recovery.applicationId &&
+      call.state === recovery.callState &&
+      call.estimatedCostMicros === recovery.estimatedCostMicros &&
+      call.budgetReservationId === recovery.reservationId &&
+      (!recovery.eligible ||
+        (heldReservation.estimatedCostMicros === call.estimatedCostMicros &&
+          heldReservation.actualCostMicros === null)) &&
+      BilledToolRecoveryQueueStateSchema.safeParse(call.state).success &&
+      (call.budgetReservationId === null ||
+        call.budgetReservationId === heldReservation.id),
+    "Queue call, accounting and recovery scope must agree",
+  );
+export type BilledToolRecoveryQueueItem = z.infer<
+  typeof BilledToolRecoveryQueueItemSchema
+>;
+export const BilledToolRecoveryQueueSchema = z
+  .object({
+    applicationId: BilledToolRecoveryApplicationIdSchema,
+    readCompletedAt: IsoDateTimeSchema,
+    items: z.array(BilledToolRecoveryQueueItemSchema).max(100),
+    nextCursor: RecoveryUuidSchema.nullable(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    ({ applicationId, items, nextCursor }) =>
+      items.every(({ call }) => call.applicationId === applicationId) &&
+      (nextCursor === null || items.at(-1)?.call.id === nextCursor),
+    "Queue must be scoped; cursor must identify the last displayed call",
+  );
+export type BilledToolRecoveryQueue = z.infer<
+  typeof BilledToolRecoveryQueueSchema
+>;
+
 export const BilledToolAuthorizationSchema = z
   .object({
     call: BilledToolCallSchema,

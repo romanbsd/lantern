@@ -52,9 +52,18 @@ export function OperatorBilledToolAdmissions({
           Review current public-read policy and controls
         </Link>
       </div>
+      <Link
+        className="underline"
+        href={`/applications/${applicationId}/autonomy/recovery`}
+      >
+        Find held billed-tool calls
+      </Link>
       <OperatorBilledToolRecovery
         key={applicationId}
         applicationId={applicationId}
+        {...(query.billedToolCallId
+          ? { initialCallId: query.billedToolCallId }
+          : {})}
       />
       <form
         method="get"

@@ -1855,6 +1855,13 @@ request replay recovers unknown responses. Executing/ambiguous calls, legacy
 attribution and other tool profiles remain ineligible; no provider dispatch or
 policy authority is added. See
 [unused reservation recovery](slice-m13-s01m-unexecuted-billed-tool-recovery.md).
+M13-S01n adds an authenticated, application-scoped held-call recovery queue shared
+by API and Payload, including calls with no admissions and unattached preparing
+holds. Bounded oldest-first pagination preserves exact database timestamps;
+current-state eligibility reuses the existing deterministic recovery evaluator.
+Eligible rows prefill the existing fresh-preview workflow without dispatching a
+command. Ambiguous/executing/settling/preparing, legacy and unsupported calls
+remain read-only. See [held-call discovery](slice-m13-s01n-held-billed-tool-recovery-queue.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

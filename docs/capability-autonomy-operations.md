@@ -242,6 +242,16 @@ operated through the trusted-host CLI.
 
 ## Recover unused billed-tool funds
 
+Start at **View held billed-tool recovery queue** in the Autonomy workspace.
+This shows held calls even without admission history and includes unattached
+preparing reservations. **Review unused reservation** pre-fills the eligible
+call's ID in the existing recovery form; opening the link makes no request.
+Executing, ambiguous, settling, preparing, legacy and unsupported calls remain
+read-only. Restart at **Back to oldest held calls** to revisit newly changed
+holds before a cursor. The call-centric queue is not a complete budget ledger
+or a provider-reconciliation tool. See
+[held-call discovery](slice-m13-s01n-held-billed-tool-recovery-queue.md).
+
 The admission-history workspace now includes **Recover an unused billed-tool
 reservation**. Enter the canonical call UUID, preview its current state, review
 the held estimate/reservation, enter an audit reason and explicitly confirm.

@@ -91,6 +91,30 @@ afterEach(async () => {
 });
 
 describe("operator unused reservation recovery", () => {
+  it("prefills a selected queued call without requesting preview or release automatically", async () => {
+    await act(async () =>
+      root.render(
+        <OperatorBilledToolRecovery
+          applicationId={applicationId}
+          initialCallId={callId}
+        />,
+      ),
+    );
+    expect(
+      container.querySelector<HTMLInputElement>("input[name=callId]")?.value,
+    ).toBe(callId);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    submitLanternCommand.mockResolvedValueOnce(
+      Response.json({ result: preview }),
+    );
+    await submit("Preview unused reservation");
+    expect(submitLanternCommand.mock.calls[0]?.[0]).toEqual({
+      type: "billed_tool.recovery.preview",
+      applicationId,
+      input: { billedToolCallId: callId },
+    });
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+  });
   it("previews without mutation, requires explicit confirmation, and refreshes only after a correlated receipt", async () => {
     submitLanternCommand.mockResolvedValueOnce(
       Response.json({ result: preview }),
