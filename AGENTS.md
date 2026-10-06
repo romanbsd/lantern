@@ -129,6 +129,8 @@ not required unless requested.
 - Run focused tests first, then `./scripts/quality.sh`, production build, and
   relevant real-PostgreSQL suites. Keep coverage above thresholds with margin,
   not exactly on the boundary.
+- Build changed workspace packages before validation; package imports resolve
+  `dist`. Keep source and shared artifacts stable until each full run finishes.
 - PostgreSQL suites that each install extensions can race when run in parallel.
   Serialize migration/bootstrap or run those suites independently; do not
   misclassify the harness race as product behavior.
