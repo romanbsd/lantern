@@ -14,6 +14,17 @@ describe("read-only admission history contracts", () => {
       currentReservation: { actualCostMicros: "0" },
     });
     expect(value.dispatchPermissionGranted).toBe(false);
+    const item = value.items[0]!;
+    expect(
+      new Set([
+        item.admission.id,
+        item.admission.evaluation.policyRevisionId,
+        item.currentCall.id,
+        item.currentCall.runId,
+        item.currentCall.connectionId,
+        item.currentReservation!.id,
+      ]).size,
+    ).toBe(6);
     expect(BilledToolAdmissionHistoryQuerySchema.parse({ limit: "2" })).toEqual(
       { limit: 2 },
     );

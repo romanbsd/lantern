@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SyntheticEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { z } from "zod";
@@ -32,7 +32,7 @@ function rejectionMessage(status: number): string {
   if (status === 409)
     return "The pause changed or this request conflicted. Review the refreshed state before submitting again.";
   if (status >= 500) return UNKNOWN_OUTCOME_MESSAGE;
-  return `Command rejected (${status}).`;
+  return `Command rejected (${String(status)}).`;
 }
 
 function buildCapabilityKillCommand(input: {
@@ -95,7 +95,7 @@ export function OperatorAutonomy({
           (killControl?.requestId ?? null)));
   const locked = busy || review !== null || pending !== null;
 
-  function prepare(event: FormEvent<HTMLFormElement>) {
+  function prepare(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
       setReview(
@@ -397,7 +397,7 @@ function PolicySummary({
       <p>
         Rolling ceiling:{" "}
         {revision.policy.rollingSpendCeiling
-          ? `${formatMicrosAsUsd(revision.policy.rollingSpendCeiling.ceilingMicros)} per ${revision.policy.rollingSpendCeiling.periodDays} days (${rollingNote})`
+          ? `${formatMicrosAsUsd(revision.policy.rollingSpendCeiling.ceilingMicros)} per ${String(revision.policy.rollingSpendCeiling.periodDays)} days (${rollingNote})`
           : "none"}
         .
       </p>

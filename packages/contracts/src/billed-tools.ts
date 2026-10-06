@@ -5,8 +5,7 @@ import {
   ApplicationIdSchema,
   IntegrationConnectionIdSchema,
 } from "./identifiers.js";
-import { MoneyMicrosSchema } from "./budgets.js";
-import { BudgetReservationSchema } from "./budgets.js";
+import { MoneyMicrosSchema, BudgetReservationSchema } from "./budgets.js";
 import {
   AutonomyEvaluationSchema,
   CapabilityActionProposalSchema,

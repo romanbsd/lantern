@@ -2,6 +2,7 @@ import Link from "next/link";
 import type {
   BilledToolAdmissionHistory,
   BilledToolAdmissionHistoryQuery,
+  BilledToolAdmissionDiagnostic,
 } from "@lantern/contracts";
 import { unifapiPublicDataCapability } from "@lantern/contracts";
 import { formatMicrosAsUsd } from "../operator-ui/money";
@@ -115,11 +116,7 @@ export function OperatorBilledToolAdmissions({
                   Current reservation:{" "}
                   {currentReservation?.status ?? "no reservation"}. Estimate:{" "}
                   {formatMicrosAsUsd(currentCall.estimatedCostMicros)}. Actual
-                  cost:{" "}
-                  {currentReservation?.actualCostMicros == null
-                    ? "not reported"
-                    : formatMicrosAsUsd(currentReservation.actualCostMicros)}
-                  .
+                  cost: {actualCostLabel(currentReservation)}.
                 </p>
                 <details>
                   <summary>Decision, policy and accounting provenance</summary>
@@ -190,4 +187,13 @@ export function OperatorBilledToolAdmissions({
       ) : null}
     </section>
   );
+}
+
+function actualCostLabel(
+  reservation: BilledToolAdmissionDiagnostic["currentReservation"],
+): string {
+  const cost = reservation?.actualCostMicros;
+  return cost === null || cost === undefined
+    ? "not reported"
+    : formatMicrosAsUsd(cost);
 }

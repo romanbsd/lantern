@@ -81,6 +81,9 @@ is a new read snapshot, not a portfolio-wide frozen export.
 Unauthenticated reads return 401, invalid queries 400, and missing applications
 or scoped/filter-mismatched cursors 404. Unexpected database errors or malformed
 stored/returned projections remain server failures, never healthy empty results.
+The authenticated API sends `Cache-Control: no-store` for these accounting
+snapshots; SSR pages are dynamically rendered behind the operator login.
+
 HTTP failures use existing app logging; mapped CMS not-found failures log
 `billed_tool.admission_history_not_found` with operator/application IDs and a
 normalized error, without stored provider content.
@@ -113,6 +116,17 @@ Autonomy interactions), 48 serialized real-PostgreSQL/store/migration checks,
 full quality (3,465 tests plus 23 recorded-session tests) and the production
 Eve/Payload build. Coverage was 87.90% lines, 86.67% statements, 85.18%
 functions and 80.55% branches. The disposable PostgreSQL container was stopped.
+
+Root ESLint intentionally excludes CMS sources. The changed CMS source files
+were additionally linted with `--no-ignore --parser-options
+'{"project":["apps/cms/tsconfig.json"]}'`, alongside Next's typechecked build
+and render/interaction tests. No global lint configuration was weakened.
+
+The original configured OCR review completed all 12 selected source files and
+returned three low-severity findings, all addressed. Its diagnostics included
+three malformed search expressions and one timed-out round, but the final
+manifest had no failed items. Test/document files excluded by OCR were inspected
+locally; final corrections receive their own committed-range review.
 
 No new dependencies, migration, persistent cache or new write authority is
 introduced. Next bounded follow-on: human recovery for canonical **authorized,

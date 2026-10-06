@@ -527,6 +527,11 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       status: "settled",
       actualCostMicros: "450",
     });
+    expect(succeeded?.currentCall).toMatchObject({
+      runId,
+      connectionId,
+      toolId: "unifapi.public_data",
+    });
     const callId = oracle[0]!.billed_tool_call_id;
     const byCall = await reader.list(applicationId, {
       billedToolCallId: callId,
