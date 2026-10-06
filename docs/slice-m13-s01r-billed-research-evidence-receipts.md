@@ -75,3 +75,46 @@ Add another real producer only with a reviewed deterministic capability profile,
 canonical cost identity and outcome evidence. Broader external-action cost
 links and policy hydration remain open; unknown manual/historical costs continue
 to block rolling-spend checks.
+
+## Validation and review evidence
+
+Implemented and locally tested on 2026-10-06/07. Focused contracts, projector,
+rendered dashboard, event-correlation refusal and API suites passed. Serialized
+PostgreSQL accounting/call-store suites passed all 33 tests; subsequent tests also
+verified truncate refusal, independent evidence/observation deletion refusal,
+typed invariant errors, both run/tool causation and owning application cascade.
+The final full quality run passed 3,535 tests (89 skipped), followed by all 23
+recorded-session tests. Coverage: 87.98% lines, 86.75% statements, 85.31%
+functions and 80.74% branches. No thresholds or safety guards were relaxed.
+
+One intervening full run overlapped a contracts rebuild and imported an older
+cached artifact without the newly shared source constant. That run failed and
+is not acceptance evidence. The fresh focused/PostgreSQL and full quality runs
+passed with stable rebuilt artifacts. `AGENTS.md` now records that validation
+must not overlap source/artifact changes. The final row-type cleanup passed lint
+and build and produced byte-identical `lifecycle-store.js` (SHA-256
+`5fac5e17aeae104fdf7747426275a4195366492b7c80681b717ca8c8134421e1`).
+
+Committed-range OCR used its configured provider/model without overrides:
+
+- Initial range `43aaa95..16dd700`, session
+  `fe718eba-7cd7-49ef-b9b5-d4a229325c09`, was **partial**: 11/13 files completed,
+  two failed and two warnings. Its five findings were verified and corrected;
+  the partial run was not treated as a clean review.
+- Full-file reruns completed the originally timed-out receipt store and
+  migration, and reviewed the changed lifecycle, evidence and event helpers.
+  Three reruns had round-timeout warnings but no failed items. Findings led to
+  batched persistence, explicit shared-interface semantics, typed invariant
+  errors, observation membership guards, shared source/link keys, FK indexes,
+  cascade documentation and mutually exclusive event correlation inputs.
+- Evidence-store review (`21a615af-380b-4ce7-a445-fcce2bada9d6`), event-guard
+  correction (`82741336-76fd-4a6d-bb8d-9fb7e2b7346c`), five-file identity/index
+  correction (`bab744c2-bd7f-44a4-a484-8780bc728a8a`) and final type-only cleanup
+  (`5cd8014a-41ad-45a9-94f1-7bf02ddf489a`) completed without findings or warnings.
+
+Combined manifests cover every selected source file and all later source
+corrections; excluded tests and documentation were inspected locally. Final
+production server/package, all-eight-Eve-role and Payload builds plus standalone
+packaging passed. The disposable PostgreSQL container and its anonymous test
+volume were removed; other local services were not changed. This is not
+live-provider, browser, Linux VPS or production-proven evidence.
