@@ -78,10 +78,15 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM billed_tool_evidence_receipts r, jsonb_array_elements(r.receipt->'links') link
     JOIN evidence_records e ON e.application_id = NEW.application_id AND e.id = NEW.evidence_id
+    JOIN observations o ON o.application_id = NEW.application_id AND o.id = NEW.observation_id
+    JOIN observation_evidence oe ON oe.application_id = o.application_id AND oe.observation_id = o.id AND oe.evidence_id = e.id
     WHERE r.application_id = NEW.application_id AND r.billed_tool_call_id = NEW.billed_tool_call_id
       AND link->>'evidenceId' = NEW.evidence_id::text AND link->>'observationId' = NEW.observation_id::text
       AND e.causation_id = NEW.billed_tool_call_id
       AND e.source = 'market_claim:unifapi:seo_serp' AND e.content_sha256 = link->>'evidenceSha256'
+      AND o.specification->>'applicationId' = NEW.application_id::text
+      AND o.specification->>'id' = NEW.observation_id::text
+      AND o.specification->'evidenceIds' @> jsonb_build_array(NEW.evidence_id::text)
   ) THEN
     RAISE EXCEPTION 'Evidence link requires matching receipt and canonical evidence' USING ERRCODE = '23514';
   END IF;
