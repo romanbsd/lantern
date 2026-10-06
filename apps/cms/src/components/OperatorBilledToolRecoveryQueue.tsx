@@ -1,7 +1,8 @@
 import Link from "next/link";
-import type {
-  BilledToolRecoveryQueue,
-  BilledToolRecoveryQueueQuery,
+import {
+  BilledToolRecoveryQueueStateSchema,
+  type BilledToolRecoveryQueue,
+  type BilledToolRecoveryQueueQuery,
 } from "@lantern/contracts";
 import { formatMicrosAsUsd } from "../operator-ui/money";
 
@@ -50,15 +51,7 @@ export function OperatorBilledToolRecoveryQueue({
             className="block border p-2"
           >
             <option value="">All held calls</option>
-            {(
-              [
-                "preparing",
-                "authorized",
-                "executing",
-                "settling",
-                "ambiguous",
-              ] as const
-            ).map((state) => (
+            {BilledToolRecoveryQueueStateSchema.options.map((state) => (
               <option key={state} value={state}>
                 {state}
               </option>
