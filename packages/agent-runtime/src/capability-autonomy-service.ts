@@ -9,6 +9,8 @@ import {
   DraftPolicySimulationResultSchema,
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
+  AutonomyLedgerDiagnosticSchema,
+  type CapabilityAutonomyPolicyRevision,
   type ActivatePolicyRevisionInput,
   type AutonomyEvaluation,
   type AutonomyRollingSpendSnapshot,
@@ -37,6 +39,43 @@ import {
 import { z } from "zod";
 
 export const HistoryLimitSchema = z.number().int().min(1).max(200);
+
+function addLedgerDiagnostic(
+  evaluation: AutonomyEvaluation,
+  context: { ledgerDiagnostics?: readonly unknown[] },
+  revision: CapabilityAutonomyPolicyRevision | undefined,
+  asOf: string,
+): void {
+  if (!revision || !context.ledgerDiagnostics) return;
+  for (const raw of context.ledgerDiagnostics) {
+    const parsed = AutonomyLedgerDiagnosticSchema.safeParse(raw);
+    if (!parsed.success)
+      throw new Error("Invalid ledger diagnostic context", {
+        cause: parsed.error,
+      });
+    const d = parsed.data;
+    if (d.policyRevisionId !== revision.id) continue;
+    const ceiling = revision.policy.rollingSpendCeiling;
+    if (
+      !ceiling ||
+      d.applicationId !== revision.applicationId ||
+      d.capability !== revision.policy.capability ||
+      d.actionType !== revision.policy.actionType ||
+      d.policySha256 !== revision.policySha256 ||
+      d.asOf !== asOf ||
+      d.periodDays !== ceiling.periodDays ||
+      d.excludedReservationId !== undefined ||
+      d.windowStart !==
+        new Date(
+          Date.parse(asOf) - ceiling.periodDays * 86_400_000,
+        ).toISOString()
+    )
+      throw new Error("Ledger diagnostic provenance mismatch");
+    if (evaluation.constraints.ledgerCompleteness !== undefined)
+      throw new Error("Duplicate ledger diagnostic context");
+    evaluation.constraints.ledgerCompleteness = z.json().parse(d);
+  }
+}
 
 function snapshotForRevision(
   snapshots: readonly AutonomyRollingSpendSnapshot[] | undefined,
@@ -307,6 +346,12 @@ export class CapabilityAutonomyService {
       },
       platformEmergencyStop: await this.platformEmergencyStop(),
     });
+    addLedgerDiagnostic(
+      evaluation,
+      context,
+      context.activeRevisions[0],
+      proposal.requestedAt,
+    );
     this.logger[evaluation.disposition === "deny" ? "warn" : "info"](
       {
         eventType: "capability_autonomy.preview_evaluated",
@@ -389,6 +434,13 @@ export class CapabilityAutonomyService {
         draft.id,
       ),
     });
+    addLedgerDiagnostic(
+      currentEvaluation,
+      context,
+      context.activeRevisions[0],
+      proposal.requestedAt,
+    );
+    addLedgerDiagnostic(draftEvaluation, context, draft, proposal.requestedAt);
     const result = DraftPolicySimulationResultSchema.parse({
       mode: "draft_policy_simulation",
       advisoryOnly: true,

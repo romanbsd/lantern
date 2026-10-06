@@ -19,14 +19,14 @@ const asOf = "2026-06-01T12:00:00.000Z";
 describe("canonical rolling-spend hydration", () => {
   it("pins exact money, window, scope and policy provenance", async () => {
     const query = vi.fn(async () => [
-      { settled: "400", outstanding: "600", incomplete: false },
+      { settled: "400", outstanding: "600", blocker_count: "0", blockers: [] },
     ]);
     const result = await readBilledToolRollingSpend(
       query as unknown as TransactionSql,
       revision,
       asOf,
     );
-    expect(result).toEqual({
+    expect(result.snapshot).toEqual({
       snapshotId: expect.any(String),
       source: "budget_ledger",
       applicationId: revision.applicationId,
@@ -40,27 +40,55 @@ describe("canonical rolling-spend hydration", () => {
       settledSpendMicros: "400",
       outstandingReservedMicros: "600",
     });
+    expect(result.diagnostic).toMatchObject({
+      status: "complete",
+      blockerCount: 0,
+      blockers: [],
+      truncated: false,
+      dispatchPermissionGranted: false,
+    });
   });
 
   it.each([
-    { rows: [{ settled: "0", outstanding: "0", incomplete: true }] },
     {
       rows: [
-        { settled: "9223372036854775808", outstanding: "0", incomplete: false },
+        {
+          settled: "0",
+          outstanding: "0",
+          blocker_count: "1",
+          blockers: [
+            {
+              reservationId: "11111111-1111-4111-8111-111111111111",
+              status: "reserved",
+              reasons: ["unclassified_exposure"],
+            },
+          ],
+        },
       ],
     },
-    { rows: [] },
+    {
+      rows: [
+        {
+          settled: "9223372036854775808",
+          outstanding: "0",
+          blocker_count: "0",
+          blockers: [],
+        },
+      ],
+    },
   ])(
     "refuses incomplete or unrepresentable accounting (%j)",
     async ({ rows }) => {
       const query = vi.fn(async () => rows);
-      expect(
-        await readBilledToolRollingSpend(
-          query as unknown as TransactionSql,
-          revision,
-          asOf,
-        ),
-      ).toBeNull();
+      const result = await readBilledToolRollingSpend(
+        query as unknown as TransactionSql,
+        revision,
+        asOf,
+      );
+      expect(result.snapshot).toBeNull();
+      expect(result.diagnostic?.status).toBe(
+        rows[0]!.blocker_count === "1" ? "blocked" : "out_of_range",
+      );
     },
   );
 
@@ -76,7 +104,7 @@ describe("canonical rolling-spend hydration", () => {
           { ...revision, policy },
           asOf,
         ),
-      ).toBeNull();
+      ).toEqual({ snapshot: null, diagnostic: null });
     }
     expect(query).not.toHaveBeenCalled();
   });
@@ -92,5 +120,20 @@ describe("canonical rolling-spend hydration", () => {
         asOf,
       ),
     ).rejects.toThrow("ledger unavailable");
+  });
+  it("rejects missing or malformed aggregate diagnostics instead of claiming completeness", async () => {
+    for (const rows of [
+      [],
+      [{ settled: "0", outstanding: "0", blocker_count: "1", blockers: [] }],
+    ]) {
+      const query = vi.fn(async () => rows);
+      await expect(
+        readBilledToolRollingSpend(
+          query as unknown as TransactionSql,
+          revision,
+          asOf,
+        ),
+      ).rejects.toThrow();
+    }
   });
 });

@@ -145,6 +145,58 @@ export type AutonomyRollingSpendSnapshot = z.infer<
   typeof AutonomyRollingSpendSnapshotSchema
 >;
 
+export const AUTONOMY_LEDGER_BLOCKER_LIMIT = 25;
+export const AutonomyLedgerDiagnosticSchema = z
+  .object({
+    source: z.literal("budget_ledger"),
+    applicationId: ApplicationIdSchema,
+    capability: CapabilityNameSchema,
+    actionType: z.literal("billed_tool_call"),
+    policyRevisionId: z.uuid(),
+    policySha256: Sha256Schema,
+    periodDays: RollingSpendCeilingSchema.shape.periodDays,
+    windowStart: IsoDateTimeSchema,
+    asOf: IsoDateTimeSchema,
+    excludedReservationId: z.uuid().optional(),
+    status: z.enum(["complete", "blocked", "out_of_range"]),
+    blockerCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    blockers: z
+      .array(
+        z
+          .object({
+            reservationId: z.uuid(),
+            status: z.enum(["reserved", "settled", "released"]),
+            reasons: z
+              .array(z.enum(["unclassified_exposure", "invalid_settlement"]))
+              .min(1)
+              .max(2),
+          })
+          .strict(),
+      )
+      .max(AUTONOMY_LEDGER_BLOCKER_LIMIT),
+    truncated: z.boolean(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      Date.parse(value.asOf) - Date.parse(value.windowStart) ===
+        value.periodDays * 86_400_000 &&
+      value.blockers.every(
+        (b) => new Set(b.reasons).size === b.reasons.length,
+      ) &&
+      value.blockers.length ===
+        Math.min(value.blockerCount, AUTONOMY_LEDGER_BLOCKER_LIMIT) &&
+      new Set(value.blockers.map((b) => b.reservationId)).size ===
+        value.blockers.length &&
+      value.truncated === value.blockerCount > value.blockers.length &&
+      (value.status === "blocked") === value.blockerCount > 0,
+    "Ledger diagnostic status must match bounded blocker evidence",
+  );
+export type AutonomyLedgerDiagnostic = z.infer<
+  typeof AutonomyLedgerDiagnosticSchema
+>;
+
 /** The authority-bearing policy body; its canonical digest is policySha256. */
 export const CapabilityAutonomyPolicyBodySchema = z
   .object({

@@ -281,3 +281,10 @@ unknown costs are never treated as zero or no provider activity. Outcome bodies
 and session text are excluded. This is read-only, not a complete transition
 timeline or a reconciliation command. See
 [call checkpoints](slice-m13-s01p-billed-call-diagnostic-checkpoints.md).
+
+Draft simulation now shows **Current/Draft policy: ledger completeness** for
+billed-tool rolling ceilings. Blocked reads identify unknown exposure or invalid
+settlement with a total count and at most 25 scoped reservation IDs; truncation is
+explicit. Complete diagnostic text is not an execution grant, and missing/error
+diagnostics are not complete accounting. Do not reclassify or release unknown
+costs from this view. See [ledger blockers](slice-m13-s01q-rolling-spend-completeness-diagnostics.md).

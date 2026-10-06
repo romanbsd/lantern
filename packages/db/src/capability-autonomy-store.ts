@@ -10,6 +10,7 @@ import {
   type CapabilityAutonomyPolicyRevision,
   type CapabilityKillControl,
   type AutonomyRollingSpendSnapshot,
+  type AutonomyLedgerDiagnostic,
 } from "@lantern/contracts";
 import { capabilityAutonomyAuthorityIncreases } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
@@ -62,15 +63,17 @@ export async function readCapabilityAutonomyContext(
     if (draft) accountingRevisions.push(mapRevision(draft));
   }
   const rollingSpendSnapshots: AutonomyRollingSpendSnapshot[] = [];
+  const ledgerDiagnostics: AutonomyLedgerDiagnostic[] = [];
   if (accounting) {
     for (const revision of accountingRevisions) {
-      const snapshot = await readBilledToolRollingSpend(
+      const { snapshot, diagnostic } = await readBilledToolRollingSpend(
         transaction,
         revision,
         accounting.asOf,
         accounting.excludeReservationId,
       );
       if (snapshot) rollingSpendSnapshots.push(snapshot);
+      if (diagnostic) ledgerDiagnostics.push(diagnostic);
     }
   }
   return {
@@ -78,7 +81,7 @@ export async function readCapabilityAutonomyContext(
     capabilityKilled: kill?.killed ?? false,
     killControl: kill ? mapKill(kill) : null,
     activeRevisions,
-    ...(accounting ? { rollingSpendSnapshots } : {}),
+    ...(accounting ? { rollingSpendSnapshots, ledgerDiagnostics } : {}),
   };
 }
 
@@ -166,6 +169,7 @@ export type CapabilityAutonomyEvaluationContext = {
   killControl: CapabilityKillControl | null;
   activeRevisions: readonly CapabilityAutonomyPolicyRevision[];
   rollingSpendSnapshots?: readonly AutonomyRollingSpendSnapshot[];
+  ledgerDiagnostics?: readonly AutonomyLedgerDiagnostic[];
 };
 
 type CommandKind = "create_draft" | "activate" | "retire" | "set_kill";
