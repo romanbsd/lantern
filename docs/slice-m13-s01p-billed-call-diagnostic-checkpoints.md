@@ -88,10 +88,36 @@ actual refused admissions and compares bounded results against independent SQL
 ordering; diagnostic reads remain available for paused applications. Existing
 recovery/migration suites run alongside these tests.
 
-Validation results are recorded after the full quality/build and committed-range
-OCR gates. Local checks do not establish browser, live-provider, VPS or production
-proof. The system still lacks a full append-only call transition history; no
-timestamps for unrecorded transitions are invented here.
+Local validation passed on 2026-10-06: 17 focused contract/API/dashboard tests,
+45 serialized real-PostgreSQL diagnostic/recovery/migration tests, CMS lint,
+full quality (3,516 tests, 89 skipped, plus 23 recorded-session tests), production
+server/all-eight-Eve-role builds, and the corrected Payload build/standalone
+packaging. Coverage: 87.97% lines, 86.74% statements, 85.26% functions and 80.68%
+branches. The disposable PostgreSQL fixture was stopped and removed. Initial
+checks caught refined-schema projection, fixture money-format expectations and
+branded fixture types; these were corrected without weakening validation or
+changing accounting semantics.
+
+Committed-range OCR (`c4da79c..7a9df60`) completed all 13 selected files with no
+failed items, three low findings and two round-timeout warnings. The unattached
+reservation wording now explicitly distinguishes a null call pointer from
+different attached/attributed IDs, and null/undefined reference filtering uses
+strict string narrowing. A proposed removal of API response validation was not
+applied: API/Payload intentionally enforce the expected application/call at
+their replaceable store boundaries using the same shared validator. Existing
+wrong-scope/wrong-call/corrupt-port tests verify that defensive behavior.
+The post-fix focused run passed 18 tests, including the new unattached-versus-
+missing-attribution test, with CMS lint and typechecking passing. Tests/docs
+excluded by OCR were inspected locally. Correction OCR (`7a9df60..b9a29d3`)
+completed its one selected source file with zero findings and no warnings.
+Corrected Payload production build and standalone packaging passed. Final full
+quality passed: 3,517 tests, 89 skipped, plus 23 recorded-session tests; coverage
+87.97% lines, 86.74% statements, 85.26% functions and 80.70% branches. No accounting,
+authorization or retry-safety gates were weakened.
+
+Local checks do not establish browser, live-provider, VPS or production proof.
+The system still lacks a full append-only call transition history; no timestamps
+for unrecorded transitions are invented here.
 
 Next M13 work should return to canonical ledger-producer completeness and
 additional governed dispatch profiles rather than widening this snapshot into
