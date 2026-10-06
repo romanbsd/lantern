@@ -273,3 +273,11 @@ the saved command. A missing receipt is not proof of failure or safe replay;
 an unavailable read is an error, not an empty history. This history never sends
 a command and does not persist or reconstruct your saved request. See
 [receipt readback](slice-m13-s01o-recovery-receipt-history.md).
+
+Choose **Call diagnostic checkpoints** from a held-call or receipt row to join
+safe current accounting and historical admission/recovery facts for one call.
+Attached and attributed holds are shown independently; missing records and
+unknown costs are never treated as zero or no provider activity. Outcome bodies
+and session text are excluded. This is read-only, not a complete transition
+timeline or a reconciliation command. See
+[call checkpoints](slice-m13-s01p-billed-call-diagnostic-checkpoints.md).

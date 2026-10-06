@@ -1868,6 +1868,12 @@ rendering and explicit missing/error distinctions. Historical accounting receipt
 do not prove current provider state or grant dispatch/release authority; existing
 mutation identity and confirmation are unchanged. See
 [receipt readback](slice-m13-s01o-recovery-receipt-history.md).
+M13-S01p adds shared read-only API/Payload billed-call diagnostic checkpoints:
+safe current call/accounting metadata, independent attached/attributed reservation
+references, outcome presence/kind/digest, bounded historical admissions and exact
+recovery receipt links. Missing evidence never proves no execution or authorizes
+replay/release; this is not a complete state-transition history. See
+[call checkpoints](slice-m13-s01p-billed-call-diagnostic-checkpoints.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

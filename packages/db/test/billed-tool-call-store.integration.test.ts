@@ -24,6 +24,8 @@ import {
   BilledToolRecoveryQueueNotFoundError,
   PostgresBilledToolRecoveryHistoryStore,
   BilledToolRecoveryHistoryNotFoundError,
+  PostgresBilledToolDiagnosticStore,
+  BilledToolDiagnosticNotFoundError,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -403,6 +405,128 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     expect(index?.indexdef).toContain(
       "(application_id, created_at DESC, request_id DESC)",
     );
+  });
+
+  it("hydrates safe diagnostic checkpoints for unattached, ambiguous and recovered calls without changing state", async () => {
+    const diagnostics = new PostgresBilledToolDiagnosticStore(sql);
+    const preparing = await recoverableCall(undefined, false);
+    const prepared = await diagnostics.get(applicationId, preparing.call.id);
+    expect(prepared.call).toMatchObject({
+      state: "preparing",
+      budgetReservationId: null,
+    });
+    expect(prepared.attribution?.reservationId).toBe(preparing.reservation);
+    expect(prepared.reservations).toMatchObject([
+      {
+        reservationId: preparing.reservation,
+        status: "reserved",
+        actualCostMicros: null,
+      },
+    ]);
+    expect(prepared.admissions).toEqual([]);
+    expect(prepared.recoveryReceipt).toBeNull();
+    const { call } = await recoverableCall();
+    await store.dispatch(applicationId, call.id);
+    await store.markAmbiguous(
+      applicationId,
+      call.id,
+      "private_ambiguity_reason",
+    );
+    const before =
+      await sql`SELECT state, outcome_sha256, updated_at FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ${call.id}`;
+    const ambiguous = await diagnostics.get(applicationId, call.id);
+    expect(ambiguous.call.state).toBe("ambiguous");
+    expect(ambiguous.outcome).toEqual({
+      recorded: false,
+      sha256: null,
+      kind: null,
+    });
+    expect(ambiguous.admissions).toHaveLength(1);
+    expect(ambiguous.admissions[0]!.admitted).toBe(true);
+    expect(ambiguous.dispatchPermissionGranted).toBe(false);
+    expect(JSON.stringify(ambiguous)).not.toContain("private_ambiguity_reason");
+    expect(JSON.stringify(ambiguous)).not.toContain("sessionId");
+    expect(
+      await sql`SELECT state, outcome_sha256, updated_at FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ${call.id}`,
+    ).toEqual(before);
+    const recovered = await recoverableCall();
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    const preview = await recovery.preview(applicationId, {
+      billedToolCallId: recovered.call.id,
+    });
+    const receipt = await recovery.release(
+      applicationId,
+      {
+        billedToolCallId: recovered.call.id,
+        requestId: randomUUID(),
+        expectedSnapshotSha256: preview.snapshotSha256,
+        reason: "Diagnostic receipt",
+        confirmed: true,
+      },
+      "operator-diagnostic",
+    );
+    const readback = await diagnostics.get(applicationId, recovered.call.id);
+    expect(readback.recoveryReceipt).toEqual(receipt);
+    expect(readback.outcome).toEqual({
+      recorded: true,
+      sha256: readback.outcome.sha256,
+      kind: "release",
+    });
+    expect(readback.reservations).toMatchObject([
+      { status: "released", actualCostMicros: null },
+    ]);
+    await expect(
+      diagnostics.get(otherApplicationId, call.id),
+    ).rejects.toBeInstanceOf(BilledToolDiagnosticNotFoundError);
+    await expect(diagnostics.get(randomUUID(), call.id)).rejects.toBeInstanceOf(
+      BilledToolDiagnosticNotFoundError,
+    );
+    await expect(
+      diagnostics.get(applicationId, randomUUID()),
+    ).rejects.toBeInstanceOf(BilledToolDiagnosticNotFoundError);
+  });
+  it("reports settled provider outcome summaries without bodies and bounds historical admissions", async () => {
+    const diagnostics = new PostgresBilledToolDiagnosticStore(sql);
+    const { call, reservation } = await recoverableCall();
+    await store.dispatch(applicationId, call.id);
+    await store.stageOutcome(applicationId, call.id, "a".repeat(64), {
+      kind: "success",
+      actualCostMicros: "0",
+      providerRequestId: "private_request_identifier",
+      result: { private: "private_provider_body" },
+    });
+    await new PostgresBudgetStore(sql).settle(applicationId, reservation, "0");
+    await store.finish(applicationId, call.id);
+    const settled = await diagnostics.get(applicationId, call.id);
+    expect(settled.call.state).toBe("succeeded");
+    expect(settled.outcome).toEqual({
+      recorded: true,
+      sha256: "a".repeat(64),
+      kind: "success",
+    });
+    expect(settled.reservations[0]!.actualCostMicros).toBe("0");
+    expect(JSON.stringify(settled)).not.toMatch(
+      /private_request_identifier|private_provider_body|sessionId|errorMessage/,
+    );
+    const refused = await recoverableCall();
+    await sql`UPDATE applications SET status = 'paused' WHERE id = ${applicationId}`;
+    try {
+      for (let index = 0; index < 26; index++)
+        await expect(
+          store.dispatch(applicationId, refused.call.id),
+        ).rejects.toBeInstanceOf(BilledToolAdmissionDeniedError);
+      const result = await diagnostics.get(applicationId, refused.call.id);
+      const expected = await sql<
+        { id: string }[]
+      >`SELECT id::text FROM billed_tool_admissions WHERE application_id = ${applicationId} AND billed_tool_call_id = ${refused.call.id} ORDER BY evaluated_at DESC, id DESC LIMIT 25`;
+      expect(result.admissions.map((a) => a.id)).toEqual(
+        expected.map((a) => a.id),
+      );
+      expect(result.hasOlderAdmissions).toBe(true);
+      expect(result.admissions.every((a) => !a.admitted)).toBe(true);
+    } finally {
+      await sql`UPDATE applications SET status = 'active' WHERE id = ${applicationId}`;
+    }
   });
 
   it("atomically releases unused funds with immutable scoped human receipts and exact replay", async () => {

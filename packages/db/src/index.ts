@@ -7,6 +7,7 @@ export * from "./billed-tool-admission-read-store.js";
 export * from "./billed-tool-recovery-store.js";
 export * from "./billed-tool-recovery-queue-store.js";
 export * from "./billed-tool-recovery-history-store.js";
+export * from "./billed-tool-diagnostic-store.js";
 export * from "./campaign-store.js";
 export * from "./canonical-json.js";
 export * from "./client.js";

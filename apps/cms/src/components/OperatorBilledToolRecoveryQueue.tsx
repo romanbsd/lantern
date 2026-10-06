@@ -88,6 +88,12 @@ export function OperatorBilledToolRecoveryQueue({
                   <h3 className="font-semibold">
                     {call.toolId} · {call.state}
                   </h3>
+                  <Link
+                    className="underline"
+                    href={`/applications/${applicationId}/autonomy/calls/${call.id}`}
+                  >
+                    Call diagnostic checkpoints
+                  </Link>
                   <p>
                     Call {call.id} · Run {call.runId} · Connection{" "}
                     {call.connectionId}

@@ -6,6 +6,7 @@ import {
   PostgresBilledToolAdmissionReadStore,
   PostgresBilledToolRecoveryQueueStore,
   PostgresBilledToolRecoveryHistoryStore,
+  PostgresBilledToolDiagnosticStore,
   PostgresPaidMediaDraftStore,
   PostgresPaidMediaReconciliationStore,
   PostgresIntegrationConnectionStore,
@@ -61,6 +62,12 @@ export function getLanternBilledToolRecoveryQueueStore() {
 
 export function getLanternBilledToolRecoveryHistoryStore() {
   return new PostgresBilledToolRecoveryHistoryStore(
+    getDashboardResources().database.sql,
+  );
+}
+
+export function getLanternBilledToolDiagnosticStore() {
+  return new PostgresBilledToolDiagnosticStore(
     getDashboardResources().database.sql,
   );
 }
