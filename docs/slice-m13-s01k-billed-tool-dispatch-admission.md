@@ -114,6 +114,14 @@ tests), final lint/typechecks and runtime rebuild, and the production Eve/Payloa
 build. Coverage: 87.88% lines, 86.65% statements, 85.15% functions, 80.51%
 branches. The disposable database was stopped after testing.
 
+OCR used its configured provider/model without overrides. The original range
+review and one resume were partial: four files still timed out (migration,
+Drizzle schema, admission store and admission evaluator). All six returned
+findings were checked against source and addressed. Separate reviews of the
+lock-order correction and first four finding fixes completed with zero new
+findings. This is not a claim of complete OCR coverage; SQL, tests and docs were
+also inspected locally and the real PostgreSQL regression set passed.
+
 Next bounded follow-on: expose scoped admission history and deterministic refusal
 details in the operator dashboard, with policy/reservation links. Keep that
 workspace read-only; it must not replay executing calls, mutate admissions, or

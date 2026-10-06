@@ -213,6 +213,7 @@ export class BilledToolCallService {
       );
       throw new BilledToolPolicyError(
         `Dispatch admission refused: ${error.admission.evaluation.reasons.join(",")}`,
+        { cause: error },
       );
     }
     if (dispatched.state === "executing") {
