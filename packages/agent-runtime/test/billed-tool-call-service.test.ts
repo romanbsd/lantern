@@ -342,9 +342,13 @@ describe("BilledToolCallService", () => {
       .spyOn(calls, "dispatch")
       .mockRejectedValueOnce(new BilledToolAdmissionDeniedError(admission));
     const warn = vi.spyOn(logger, "warn");
-    await expect(service.dispatch(session(), "call-1")).rejects.toBeInstanceOf(
-      BilledToolPolicyError,
-    );
+    await expect(service.dispatch(session(), "call-1")).rejects.toMatchObject({
+      name: "BilledToolPolicyError",
+      cause: {
+        name: "BilledToolAdmissionDeniedError",
+        admission: { id: admission.id },
+      },
+    });
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: "billed_tool.admission_denied",

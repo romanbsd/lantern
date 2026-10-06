@@ -16,6 +16,7 @@ export const unifapiProvider = "unifapi";
 export const unifapiPublicDataCapability = "market.research.public_data";
 export const unifapiPublicDataScope = "unifapi.public_data.read";
 export const unifapiPublicDataTool = "unifapi.public_data";
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 
 export const BilledToolAdmissionSchema = z
   .object({
@@ -23,7 +24,7 @@ export const BilledToolAdmissionSchema = z
     applicationId: ApplicationIdSchema,
     billedToolCallId: z.uuid(),
     reservationId: z.uuid().nullable(),
-    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    requestSha256: Sha256Schema,
     capability: z.literal(unifapiPublicDataCapability),
     proposal: CapabilityActionProposalSchema,
     evaluation: AutonomyEvaluationSchema,
@@ -55,7 +56,6 @@ export const BilledToolAdmissionSchema = z
   );
 export type BilledToolAdmission = z.infer<typeof BilledToolAdmissionSchema>;
 
-const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const BoundedRequestSchema = z
   .json()
   .refine(
