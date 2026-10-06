@@ -174,7 +174,7 @@ export class PostgresLifecycleStore implements LifecycleStore {
       if (options.idempotent) {
         await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${value.applicationId}:observation:${value.id}`}, 0))`;
         const [existing] = await tx<
-          { specification: unknown }[]
+          SpecificationRow[]
         >`SELECT specification FROM observations
           WHERE application_id = ${value.applicationId} AND id = ${value.id}`;
         if (existing) {
