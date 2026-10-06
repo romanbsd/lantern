@@ -243,15 +243,20 @@ export type BilledToolAdmissionHistory = z.infer<
   typeof BilledToolAdmissionHistorySchema
 >;
 
+const RecoveryUuidSchema = z.uuid().transform((id) => id.toLowerCase());
+export const BilledToolRecoveryApplicationIdSchema =
+  RecoveryUuidSchema.pipe(ApplicationIdSchema);
+const RecoveryCallIdSchema = RecoveryUuidSchema.pipe(BilledToolCallIdSchema);
+
 export const BilledToolRecoveryPreviewInputSchema = z
   .object({
-    billedToolCallId: BilledToolCallIdSchema,
+    billedToolCallId: RecoveryCallIdSchema,
   })
   .strict();
 
 export const BilledToolRecoveryReleaseInputSchema =
   BilledToolRecoveryPreviewInputSchema.extend({
-    requestId: z.uuid(),
+    requestId: RecoveryUuidSchema,
     expectedSnapshotSha256: Sha256Schema,
     reason: z.string().trim().min(1).max(1000),
     confirmed: z.literal(true),
@@ -259,9 +264,9 @@ export const BilledToolRecoveryReleaseInputSchema =
 
 export const BilledToolRecoveryPreviewSchema = z
   .object({
-    applicationId: ApplicationIdSchema,
-    billedToolCallId: BilledToolCallIdSchema,
-    reservationId: z.uuid().nullable(),
+    applicationId: BilledToolRecoveryApplicationIdSchema,
+    billedToolCallId: RecoveryCallIdSchema,
+    reservationId: RecoveryUuidSchema.nullable(),
     callState: BilledToolCallSchema.shape.state,
     estimatedCostMicros: MoneyMicrosSchema,
     eligible: z.boolean(),
@@ -294,12 +299,12 @@ export type BilledToolRecoveryPreview = z.infer<
 
 export const BilledToolRecoveryReceiptSchema = z
   .object({
-    applicationId: ApplicationIdSchema,
-    billedToolCallId: BilledToolCallIdSchema,
-    reservationId: z.uuid(),
-    requestId: z.uuid(),
+    applicationId: BilledToolRecoveryApplicationIdSchema,
+    billedToolCallId: RecoveryCallIdSchema,
+    reservationId: RecoveryUuidSchema,
+    requestId: RecoveryUuidSchema,
     actorId: z.string().min(1).max(200),
-    reason: z.string().min(1).max(1000),
+    reason: z.string().trim().min(1).max(1000),
     releasedEstimateMicros: MoneyMicrosSchema,
     snapshotSha256: Sha256Schema,
     releasedAt: IsoDateTimeSchema,

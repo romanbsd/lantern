@@ -3,7 +3,10 @@ import {
   BilledToolRecoveryPreviewSchema,
   BilledToolRecoveryReceiptSchema,
 } from "@lantern/contracts";
-import { BilledToolCallStateError } from "@lantern/db";
+import {
+  BilledToolCallStateError,
+  BilledToolCallNotFoundError,
+} from "@lantern/db";
 import { BilledToolRecoveryService } from "../src/billed-tool-recovery-service.js";
 import express from "express";
 import supertest from "supertest";
@@ -50,6 +53,26 @@ const receipt = BilledToolRecoveryReceiptSchema.parse({
 });
 
 describe("operator recovery service", () => {
+  it("does not mislabel an already committed recovery as failed when secondary audit throws", async () => {
+    const store = {
+      preview: vi.fn(),
+      release: vi.fn().mockResolvedValue(receipt),
+    };
+    const fault = new Error("Operational logger unavailable");
+    const audit = vi.fn().mockRejectedValueOnce(fault);
+    const service = new BilledToolRecoveryService(store, audit);
+    await expect(
+      service.release(applicationId, request, "operator"),
+    ).rejects.toBe(fault);
+    expect(store.release).toHaveBeenCalledOnce();
+    expect(audit).toHaveBeenCalledOnce();
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "billed_tool.recovery_released" }),
+    );
+    expect(await service.release(applicationId, request, "operator")).toEqual(
+      receipt,
+    );
+  });
   it("exposes both commands only through the authenticated Payload relay", async () => {
     const store = {
       preview: vi.fn().mockResolvedValue(preview),
@@ -158,6 +181,7 @@ describe("operator recovery service", () => {
     expect(store.release).not.toHaveBeenCalled();
     for (const [error, level] of [
       [new BilledToolCallStateError("executing"), "warn"],
+      [new BilledToolCallNotFoundError("foreign application"), "warn"],
       [new Error("database unavailable"), "error"],
     ] as const) {
       store.release.mockRejectedValueOnce(error);

@@ -60,6 +60,13 @@ or actor is a conflict. Receipts are durable audit even if the searchable audit
 sink is unavailable. The service also emits scoped audit/operational events,
 without logging the free-text reason, sessions, secrets or provider payloads.
 
+Recovery UUIDs are normalized to lowercase by the shared contracts before
+snapshot correlation, persistence and request hashing. Mixed-case aliases replay
+the same logical request rather than failing PostgreSQL UUID/string guards.
+Receipt reasons share the input's nonblank trimmed validator. A post-commit
+secondary audit/logger error propagates as an unknown response without emitting
+a false recovery-failure event; the transactional receipt remains recoverable.
+
 ## Verification and limits
 
 Contracts and authenticated-relay tests check confirmation, scope and actor
@@ -78,11 +85,19 @@ authorized and ambiguous calls, including those with no admission history,
 while keeping ambiguous items read-only until provider-specific reconciliation
 is designed and tested.
 
-Local validation passed on 2026-10-06: 25 focused contract/relay/accounting/UI
+Before OCR, local validation passed on 2026-10-06: 25 focused contract/relay/accounting/UI
 checks, 66 serialized real-PostgreSQL admission/recovery/attribution/budget/
 migration checks, full quality (3,474 tests and 23 recorded-session tests),
 targeted CMS lint, and the production server/Eve/Payload build. Final UI
 hardening also passed 10 rendering/interaction checks and a fresh Payload
 build/package. Coverage: 87.93% lines, 86.69% statements, 85.24% functions,
-80.49% branches. The disposable PostgreSQL container was stopped. OCR review
-status is recorded after the committed-range review.
+80.49% branches. The disposable PostgreSQL container was stopped.
+
+Configured OCR completed all 15 selected source items and returned five
+findings, all addressed: UUID canonicalization, receipt reason normalization,
+explicit first-attempt capture and retry-button type, and separating committed
+recovery from secondary audit failure. Two LLM rounds timed out, but the final
+manifest reports complete coverage with no failed items. Tests and docs excluded
+from OCR were inspected locally. Corrections passed 27 focused checks, the same
+66 serialized PostgreSQL checks, targeted server/CMS lint and package builds;
+the corrected Payload build and committed correction review are tracked next.

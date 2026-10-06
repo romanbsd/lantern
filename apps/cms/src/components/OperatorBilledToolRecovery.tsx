@@ -4,6 +4,7 @@ import { useRef, useState, type SyntheticEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   BilledToolRecoveryPreviewSchema,
+  BilledToolRecoveryApplicationIdSchema,
   BilledToolRecoveryReceiptSchema,
   PayloadOperatorCommandSchema,
   type BilledToolRecoveryPreview,
@@ -27,10 +28,12 @@ const UNKNOWN =
   "Outcome unknown. Retry the saved recovery request; do not create another release.";
 
 export function OperatorBilledToolRecovery({
-  applicationId,
+  applicationId: rawApplicationId,
 }: {
   applicationId: string;
 }) {
+  const applicationId =
+    BilledToolRecoveryApplicationIdSchema.parse(rawApplicationId);
   const router = useRouter();
   const [preview, setPreview] = useState<BilledToolRecoveryPreview | null>(
     null,
@@ -89,6 +92,7 @@ export function OperatorBilledToolRecovery({
       return;
     inFlight.current = true;
     setBusy(true);
+    const isFirstAttempt = saved === null;
     setSaved(command);
     try {
       const response = await sendLanternCommand(command);
@@ -98,7 +102,7 @@ export function OperatorBilledToolRecovery({
         if (
           response.status < 500 &&
           response.status !== 408 &&
-          saved === null
+          isFirstAttempt
         ) {
           setSaved(null);
           setPreview(null);
@@ -245,6 +249,7 @@ export function OperatorBilledToolRecovery({
       {saved ? (
         <div>
           <button
+            type="button"
             disabled={busy || saved.applicationId !== applicationId}
             onClick={() => void release(saved)}
           >
