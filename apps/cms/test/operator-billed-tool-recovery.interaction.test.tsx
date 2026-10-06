@@ -115,6 +115,81 @@ describe("operator unused reservation recovery", () => {
     });
     expect(submitLanternCommand).toHaveBeenCalledTimes(1);
   });
+  it("follows idle selection changes and invalidates the old preview without dispatch", async () => {
+    await act(async () =>
+      root.render(
+        <OperatorBilledToolRecovery
+          applicationId={applicationId}
+          initialCallId={callId}
+        />,
+      ),
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      Response.json({ result: preview }),
+    );
+    await submit("Preview unused reservation");
+    expect(container.textContent).toContain(
+      "Confirm unused reservation release",
+    );
+    await act(async () =>
+      root.render(
+        <OperatorBilledToolRecovery
+          applicationId={applicationId}
+          initialCallId={reservationId}
+        />,
+      ),
+    );
+    expect(
+      container.querySelector<HTMLInputElement>("input[name=callId]")?.value,
+    ).toBe(reservationId);
+    expect(container.textContent).not.toContain(
+      "Confirm unused reservation release",
+    );
+    await act(async () =>
+      root.render(<OperatorBilledToolRecovery applicationId={applicationId} />),
+    );
+    expect(
+      container.querySelector<HTMLInputElement>("input[name=callId]")?.value,
+    ).toBe("");
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+  });
+  it("preserves an ambiguous saved request when navigation selects another call", async () => {
+    await act(async () =>
+      root.render(
+        <OperatorBilledToolRecovery
+          applicationId={applicationId}
+          initialCallId={callId}
+        />,
+      ),
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      Response.json({ result: preview }),
+    );
+    await submit("Preview unused reservation");
+    fillReason();
+    submitLanternCommand.mockResolvedValueOnce(
+      Response.json({}, { status: 408 }),
+    );
+    await submit("Confirm unused reservation release");
+    const saved = submitLanternCommand.mock.calls[1]?.[0];
+    await act(async () =>
+      root.render(
+        <OperatorBilledToolRecovery
+          applicationId={applicationId}
+          initialCallId={reservationId}
+        />,
+      ),
+    );
+    expect(
+      container.querySelector<HTMLInputElement>("input[name=callId]")?.value,
+    ).toBe(callId);
+    expect(button("Preview unused reservation").disabled).toBe(true);
+    submitLanternCommand.mockResolvedValueOnce(
+      Response.json({}, { status: 408 }),
+    );
+    await act(async () => button("Retry saved recovery request").click());
+    expect(submitLanternCommand.mock.calls[2]?.[0]).toEqual(saved);
+  });
   it("previews without mutation, requires explicit confirmation, and refreshes only after a correlated receipt", async () => {
     submitLanternCommand.mockResolvedValueOnce(
       Response.json({ result: preview }),

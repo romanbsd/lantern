@@ -44,6 +44,15 @@ export function OperatorBilledToolRecovery({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const inFlight = useRef(false);
+  const [selectedCallId, setSelectedCallId] = useState(initialCallId ?? "");
+
+  // Navigation may reuse this component. Follow the selection only when idle:
+  // an in-flight or ambiguous saved command must retain its original identity.
+  if (!busy && !saved && selectedCallId !== (initialCallId ?? "")) {
+    setSelectedCallId(initialCallId ?? "");
+    setPreview(null);
+    setMessage("");
+  }
 
   async function review(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -192,8 +201,9 @@ export function OperatorBilledToolRecovery({
         <label>
           Canonical billed-tool call ID
           <input
+            key={selectedCallId}
             name="callId"
-            defaultValue={initialCallId ?? ""}
+            defaultValue={selectedCallId}
             required
             disabled={busy || saved !== null}
             onChange={() => {
