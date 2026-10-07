@@ -7,6 +7,8 @@ import {
   ExternalActionTriageInputSchema,
   ExternalActionTriageReceiptSchema,
   MastodonTriageFailureCodeSchema,
+  maxExternalActionTriageAdmissions,
+  type MastodonTriageFailureCode,
 } from "@lantern/contracts";
 import {
   classifyExternalActionTriage,
@@ -146,10 +148,13 @@ export class PostgresExternalActionAdmissionReadStore {
         >`SELECT a.* FROM external_action_admissions a
         WHERE a.application_id=${applicationId} AND a.action_id=${actionId}
           AND (a.record->>'attempt')::integer=${row.execution_attempt_count}
-        ORDER BY a.evaluated_at DESC,a.id DESC LIMIT 26`;
+        ORDER BY a.evaluated_at DESC,a.id DESC LIMIT ${maxExternalActionTriageAdmissions + 1}`;
         const failure = MastodonTriageFailureCodeSchema.safeParse(
           row.last_error_code,
         );
+        let lastFailureCode: MastodonTriageFailureCode | null = null;
+        if (row.last_error_code !== null)
+          lastFailureCode = failure.success ? failure.data : "unrecognized";
         const [clock] = await tx<
           { now: Date }[]
         >`SELECT clock_timestamp() AS now`;
@@ -157,20 +162,16 @@ export class PostgresExternalActionAdmissionReadStore {
         try {
           const input = ExternalActionTriageInputSchema.parse({
             currentAction: actionMetadata(row),
-            lastFailureCode:
-              row.last_error_code === null
-                ? null
-                : failure.success
-                  ? failure.data
-                  : "unrecognized",
+            lastFailureCode,
             currentAttemptAdmissions: receipts
-              .slice(0, 25)
+              .slice(0, maxExternalActionTriageAdmissions)
               .map((r) =>
                 ExternalActionTriageReceiptSchema.strip().parse(
                   readAdmissionRecord(r),
                 ),
               ),
-            hasOlderCurrentAttemptAdmissions: receipts.length > 25,
+            hasOlderCurrentAttemptAdmissions:
+              receipts.length > maxExternalActionTriageAdmissions,
           });
           return parseExternalActionTriage(applicationId, actionId, {
             ...input,

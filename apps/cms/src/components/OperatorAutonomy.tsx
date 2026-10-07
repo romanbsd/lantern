@@ -14,6 +14,7 @@ import {
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import { formatMicrosAsUsd } from "../operator-ui/money";
+import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 import { OperatorAutonomyAuthoring } from "./OperatorAutonomyAuthoring";
 import { OperatorAutonomyRevisions } from "./OperatorAutonomyRevisions";
 import { OperatorAutonomySimulation } from "./OperatorAutonomySimulation";
@@ -178,7 +179,7 @@ export function OperatorAutonomy({
         </Link>
         <Link
           className="underline text-sm block"
-          href={`/applications/${applicationId}/autonomy/external-admissions`}
+          href={externalActionAdmissionsPath(applicationId)}
         >
           View Mastodon admission history and refusal diagnostics
         </Link>

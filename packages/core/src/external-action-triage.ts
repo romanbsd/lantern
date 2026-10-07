@@ -6,33 +6,49 @@ import {
   type MastodonTriageFailureCode,
 } from "@lantern/contracts";
 
-const preflightCodes = new Set<MastodonTriageFailureCode>([
-  "publication_disabled",
-  "publication_connection_unauthorized",
-  "social_publication_package_unavailable",
-  "social_publication_campaign_unavailable",
-  "social_publication_stale_campaign",
-  "social_publication_stale_deliverable",
-  "social_publication_digest_mismatch",
-  "social_publication_stale_revision",
-  "social_publication_schedule_drift",
-  "social_publication_outside_campaign_schedule",
-  "social_publication_constraint_pack_unknown",
-  "social_publication_status_too_long",
-  "social_publication_unresolved_prior_outcome",
-  "social_publication_rate_limited_min_gap",
-  "social_publication_rate_limited_window_limit",
-  "social_publication_account_mismatch",
-  "social_publication_authority_unstable",
-  "mastodon_verify_timeout",
-]);
-const uncertaintyCodes = new Set<MastodonTriageFailureCode>([
-  "social_publication_outcome_unknown",
-  "social_publication_evidence_unrecorded",
-  "social_publication_commit_unresolved",
-  "execution_lease_expired",
-  "execution_timeout",
-]);
+// Exhaustive: adding a reviewed code requires an explicit classification choice.
+const failureCategories = {
+  publication_disabled: "preflight",
+  publication_connection_unauthorized: "preflight",
+  social_publication_package_unavailable: "preflight",
+  social_publication_campaign_unavailable: "preflight",
+  social_publication_stale_campaign: "preflight",
+  social_publication_stale_deliverable: "preflight",
+  social_publication_digest_mismatch: "preflight",
+  social_publication_stale_revision: "preflight",
+  social_publication_schedule_drift: "preflight",
+  social_publication_outside_campaign_schedule: "preflight",
+  social_publication_constraint_pack_unknown: "preflight",
+  social_publication_status_too_long: "preflight",
+  social_publication_unresolved_prior_outcome: "preflight",
+  social_publication_rate_limited_min_gap: "preflight",
+  social_publication_rate_limited_window_limit: "preflight",
+  social_publication_account_mismatch: "preflight",
+  social_publication_authority_unstable: "preflight",
+  mastodon_verify_timeout: "preflight",
+  social_publication_outcome_unknown: "uncertainty",
+  social_publication_evidence_unrecorded: "uncertainty",
+  social_publication_commit_unresolved: "uncertainty",
+  execution_lease_expired: "uncertainty",
+  execution_timeout: "uncertainty",
+  social_publication_admission_claim_missing: "unclassified",
+  social_publication_admission_identity_mismatch: "unclassified",
+  social_publication_admission_replay: "unclassified",
+  social_publication_admission_refused: "unclassified",
+  social_publication_admission_aborted: "unclassified",
+  mastodon_authentication: "unclassified",
+  mastodon_authorization_scope: "unclassified",
+  mastodon_rate_limit: "unclassified",
+  mastodon_outage: "unclassified",
+  mastodon_integrity: "unclassified",
+  mastodon_network: "unclassified",
+  mastodon_dns: "unclassified",
+  mastodon_unreachable: "unclassified",
+  unrecognized: "unclassified",
+} satisfies Record<
+  MastodonTriageFailureCode,
+  "preflight" | "uncertainty" | "unclassified"
+>;
 /** Recorded-checkpoint inference, not a provider-attempt proof or a recovery decision. */
 export function classifyExternalActionTriage(
   raw: ExternalActionTriageInput,
@@ -46,7 +62,7 @@ export function classifyExternalActionTriage(
   if (currentAction.status === "reconciling") return "reconciliation_required";
   if (currentAction.status === "executing") return "in_progress";
   if (currentAction.status === "succeeded") return "no_recorded_failure";
-  if (code !== null && uncertaintyCodes.has(code))
+  if (code !== null && failureCategories[code] === "uncertainty")
     return "reconciliation_required";
   if (code === null)
     return currentAction.status === "failed"
@@ -59,7 +75,7 @@ export function classifyExternalActionTriage(
   )
     return "admission_refused";
   if (refs.some((r) => r.admitted)) return "post_admission_failure";
-  if (refs.length === 0 && preflightCodes.has(code))
+  if (refs.length === 0 && failureCategories[code] === "preflight")
     return "preflight_class_failure";
   return "unclassified_failure";
 }

@@ -10,6 +10,7 @@ import { createLogger, normalizeError } from "@lantern/observability";
 import { requireOperatorUser } from "../../../../../../operator-auth";
 import { getLanternExternalActionAdmissionReadStore } from "../../../../../../lantern-dashboard-store";
 import { OperatorExternalActionAdmissions } from "../../../../../../components/OperatorExternalActionAdmissions";
+import { externalActionAdmissionsPath } from "../../../../../../operator-ui/external-action-routes";
 
 const logger = createLogger({ service: "lantern-cms" });
 export default async function ExternalAdmissionHistoryPage({
@@ -21,7 +22,7 @@ export default async function ExternalAdmissionHistoryPage({
 }) {
   const { applicationId } = await params;
   const operator = await requireOperatorUser(
-    `/applications/${applicationId}/autonomy/external-admissions`,
+    externalActionAdmissionsPath(applicationId),
   );
   if (!ApplicationIdSchema.safeParse(applicationId).success) notFound();
   const raw = await searchParams;
@@ -35,16 +36,22 @@ export default async function ExternalAdmissionHistoryPage({
   if (parsed.success) {
     try {
       const store = getLanternExternalActionAdmissionReadStore();
+      const [rawHistory, rawTriage] = await Promise.all([
+        store.list(applicationId, parsed.data),
+        parsed.data.actionId
+          ? store.diagnose(applicationId, parsed.data.actionId)
+          : Promise.resolve(null),
+      ]);
       history = parseExternalActionAdmissionHistory(
         applicationId,
         parsed.data,
-        await store.list(applicationId, parsed.data),
+        rawHistory,
       );
       if (parsed.data.actionId)
         triage = parseExternalActionTriage(
           applicationId,
           parsed.data.actionId,
-          await store.diagnose(applicationId, parsed.data.actionId),
+          rawTriage,
         );
     } catch (error) {
       if (error instanceof ExternalActionAdmissionNotFoundError) {
