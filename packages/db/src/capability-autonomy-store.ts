@@ -18,6 +18,13 @@ import type { Sql, TransactionSql } from "postgres";
 import { readBilledToolRollingSpend } from "./billed-tool-rolling-spend.js";
 import { readAutonomyEvidenceSnapshot } from "./autonomy-evidence.js";
 
+type CapabilityAutonomyReadOptions = {
+  asOf: string;
+  draftRevisionId?: string;
+  excludeReservationId?: string;
+  evidenceIds?: readonly string[];
+};
+
 /**
  * Internal shared read. Callers must use a repeatable-read snapshot for previews,
  * or hold the tuple/pause and all relevant control/ledger locks for admission.
@@ -28,12 +35,7 @@ export async function readCapabilityAutonomyContext(
   applicationId: string,
   capability: string,
   actionType: string,
-  accounting?: {
-    asOf: string;
-    draftRevisionId?: string;
-    excludeReservationId?: string;
-    evidenceIds?: readonly string[];
-  },
+  accounting?: CapabilityAutonomyReadOptions,
 ): Promise<CapabilityAutonomyEvaluationContext | null> {
   // application_controls is keyed by application, so this is one row.
   const [controls] = await transaction<{ external_actions_enabled: boolean }[]>`
@@ -437,12 +439,7 @@ export class PostgresCapabilityAutonomyStore {
     applicationId: string,
     capability: string,
     actionType: string,
-    accounting?: {
-      asOf: string;
-      draftRevisionId?: string;
-      excludeReservationId?: string;
-      evidenceIds?: readonly string[];
-    },
+    accounting?: CapabilityAutonomyReadOptions,
   ): Promise<CapabilityAutonomyEvaluationContext | null> {
     return this.sql.begin(
       "isolation level repeatable read read only",

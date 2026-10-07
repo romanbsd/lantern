@@ -500,4 +500,72 @@ describe("saved draft counterfactual simulation", () => {
       }).success,
     ).toBe(true); // A resumed kill control retains its request ID.
   });
+  it("compares canonical reference sets and equivalent timestamps without relying on JSON order", async () => {
+    const secondId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    context.evidenceSnapshot!.references.push({
+      ...context.evidenceSnapshot!.references[0]!,
+      id: secondId,
+    });
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      {
+        ...input,
+        proposal: {
+          ...input.proposal,
+          evidence: [...input.proposal.evidence, { id: secondId }],
+        },
+      },
+      actor,
+    );
+    const reordered = {
+      ...result,
+      evidenceSnapshot: {
+        ...result.evidenceSnapshot,
+        asOf: "2026-06-01T12:00:00+00:00",
+        references: result.evidenceSnapshot.references
+          .toReversed()
+          .map((reference) => ({
+            ...reference,
+            id: reference.id.toUpperCase(),
+            observedAt: "2026-06-01T11:30:00+00:00",
+          })),
+      },
+    };
+    expect(DraftPolicySimulationResultSchema.safeParse(reordered).success).toBe(
+      true,
+    );
+    expect(
+      DraftPolicySimulationResultSchema.safeParse({
+        ...result,
+        proposal: {
+          ...result.proposal,
+          evidence: [result.proposal.evidence[0], result.proposal.evidence[0]],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      DraftPolicySimulationResultSchema.safeParse({
+        ...reordered,
+        evidenceSnapshot: {
+          ...reordered.evidenceSnapshot,
+          asOf: "2026-06-01T12:00:01+00:00",
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      DraftPolicySimulationResultSchema.safeParse({
+        ...reordered,
+        evidenceSnapshot: {
+          ...reordered.evidenceSnapshot,
+          references: reordered.evidenceSnapshot.references.map(
+            (reference) => ({
+              ...reference,
+              observedAt: "2026-06-01T11:30:01+00:00",
+            }),
+          ),
+        },
+      }).success,
+    ).toBe(false);
+  });
 });

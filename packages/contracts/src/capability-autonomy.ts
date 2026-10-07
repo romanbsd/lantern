@@ -433,13 +433,12 @@ export type CapabilityActionProposal = z.infer<
   typeof CapabilityActionProposalSchema
 >;
 
+const AutonomyEvidenceIdSchema = z.uuid().transform((id) => id.toLowerCase());
 /** Preview input: the server clock, not the caller, supplies requestedAt. */
 export const CapabilityActionPreviewSchema =
   CapabilityActionProposalSchema.omit({ requestedAt: true }).extend({
     evidence: z
-      .array(
-        z.object({ id: z.uuid().transform((id) => id.toLowerCase()) }).strict(),
-      )
+      .array(z.object({ id: AutonomyEvidenceIdSchema }).strict())
       .max(200)
       .refine(
         (references) =>
@@ -467,7 +466,7 @@ export const AutonomyEvidenceSnapshotSchema = z
       .array(
         z
           .object({
-            id: z.uuid(),
+            id: AutonomyEvidenceIdSchema,
             observedAt: IsoDateTimeSchema,
             expiresAt: IsoDateTimeSchema.nullable(),
             contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -475,7 +474,7 @@ export const AutonomyEvidenceSnapshotSchema = z
           .strict(),
       )
       .max(200),
-    unavailableIds: z.array(z.uuid()).max(200),
+    unavailableIds: z.array(AutonomyEvidenceIdSchema).max(200),
     dispatchPermissionGranted: z.literal(false),
   })
   .strict()
@@ -641,18 +640,24 @@ export const DraftPolicySimulationResultSchema = z
   .strict()
   .superRefine((result, context) => {
     const snapshot = result.evidenceSnapshot;
+    const proposedReferences = new Map(
+      result.proposal.evidence.map((reference) => [
+        reference.id.toLowerCase(),
+        Date.parse(reference.observedAt),
+      ]),
+    );
     if (
       snapshot.applicationId !== result.applicationId ||
       snapshot.capability !== result.proposal.capability ||
       snapshot.actionType !== result.proposal.actionType ||
-      snapshot.asOf !== result.proposal.requestedAt ||
-      JSON.stringify(result.proposal.evidence) !==
-        JSON.stringify(
-          snapshot.references.map((reference) => ({
-            id: reference.id,
-            observedAt: reference.observedAt,
-          })),
-        )
+      Date.parse(snapshot.asOf) !== Date.parse(result.proposal.requestedAt) ||
+      proposedReferences.size !== result.proposal.evidence.length ||
+      proposedReferences.size !== snapshot.references.length ||
+      snapshot.references.some(
+        (reference) =>
+          proposedReferences.get(reference.id) !==
+          Date.parse(reference.observedAt),
+      )
     )
       context.addIssue({
         code: "custom",

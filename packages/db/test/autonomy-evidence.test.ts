@@ -110,4 +110,27 @@ describe("canonical autonomy evidence reader", () => {
       ]),
     ).rejects.toBe(failure);
   });
+  it("normalizes direct-store UUID callers without silently treating valid uppercase IDs as unavailable", async () => {
+    const lowercase = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const { sql, array, query } = handle([{ ...row, id: lowercase }]);
+    expect(
+      await readAutonomyEvidenceSnapshot(
+        sql,
+        app,
+        "social.publish",
+        "post",
+        clock,
+        [lowercase.toUpperCase()],
+      ),
+    ).toMatchObject({ references: [{ id: lowercase }], unavailableIds: [] });
+    expect(array).toHaveBeenCalledWith([lowercase]);
+    query.mockClear();
+    await expect(
+      readAutonomyEvidenceSnapshot(sql, app, "social.publish", "post", clock, [
+        lowercase,
+        lowercase.toUpperCase(),
+      ]),
+    ).rejects.toThrow();
+    expect(query).not.toHaveBeenCalled();
+  });
 });
