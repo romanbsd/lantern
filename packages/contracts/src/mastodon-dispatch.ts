@@ -76,6 +76,14 @@ export const MastodonDispatchOutcomeSchema = z
 export type MastodonDispatchOutcome = z.infer<
   typeof MastodonDispatchOutcomeSchema
 >;
+function validOutcome(r: MastodonDispatchOutcome) {
+  return MastodonDispatchOutcomeSchema.safeParse({
+    outcome: r.outcome,
+    failureKind: r.failureKind,
+    statusCode: r.statusCode,
+    responseSha256: r.responseSha256,
+  }).success;
+}
 export const MastodonDispatchResultSchema = z
   .object({
     ...identity,
@@ -84,16 +92,7 @@ export const MastodonDispatchResultSchema = z
     ...MastodonDispatchOutcomeSchema.shape,
   })
   .strict()
-  .refine(
-    (r) =>
-      MastodonDispatchOutcomeSchema.safeParse({
-        outcome: r.outcome,
-        failureKind: r.failureKind,
-        statusCode: r.statusCode,
-        responseSha256: r.responseSha256,
-      }).success,
-    "Invalid provider checkpoint outcome",
-  );
+  .refine(validOutcome, "Invalid provider checkpoint outcome");
 export type MastodonDispatchResult = z.infer<
   typeof MastodonDispatchResultSchema
 >;
@@ -111,16 +110,7 @@ export const MastodonDispatchFinishInputSchema = z
     ...MastodonDispatchOutcomeSchema.shape,
   })
   .strict()
-  .refine(
-    (r) =>
-      MastodonDispatchOutcomeSchema.safeParse({
-        outcome: r.outcome,
-        failureKind: r.failureKind,
-        statusCode: r.statusCode,
-        responseSha256: r.responseSha256,
-      }).success,
-    "Invalid dispatch finish input",
-  );
+  .refine(validOutcome, "Invalid dispatch finish input");
 export type MastodonDispatchFinishInput = z.infer<
   typeof MastodonDispatchFinishInputSchema
 >;
