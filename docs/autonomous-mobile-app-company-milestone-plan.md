@@ -1895,6 +1895,13 @@ are enforced before evaluation; unavailable references hard-deny and raw content
 never enters the diagnostics. Payload verifies and displays the same snapshot.
 This is read-only policy tooling, not semantic relevance or new dispatch
 authority. See [canonical evidence](slice-m13-s01s-canonical-autonomy-evidence.md).
+M13-S01t adds action-bound Mastodon policy previews: the service verifies a
+persisted request and exact immutable export revision, derives a versioned
+highest-risk/public/irreversible profile and canonical evidence IDs, and exposes
+the same read-only evaluation through API, signed Payload commands and a bounded
+dashboard picker. No descriptors are caller-authored and no content/account
+identity is returned. This is not publisher readiness or dispatch admission. See
+[action-bound preview](slice-m13-s01t-action-bound-mastodon-policy-preview.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and action-specific external-mutation policy/evidence admission remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

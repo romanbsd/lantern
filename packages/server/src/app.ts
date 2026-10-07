@@ -7,6 +7,7 @@ import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import {
   BilledToolCallService,
   CapabilityAutonomyService,
+  ExternalActionAutonomyService,
   CapabilityReliabilityService,
   type BilledToolPolicy,
   type BilledToolBudgetPort,
@@ -839,6 +840,12 @@ export function createApp(options: {
     capabilityAutonomy,
     recordAudit,
   );
+  const externalActionAutonomy = new ExternalActionAutonomyService(
+    new PostgresExternalActionStore(options.database.sql),
+    socialExportStore,
+    capabilityAutonomy,
+    logger,
+  );
   const paidMediaDrafts = new PaidMediaDraftService({
     evidence,
     drafts: new PostgresPaidMediaDraftStore(options.database.sql),
@@ -890,6 +897,7 @@ export function createApp(options: {
     capabilityReliability,
     capabilityAutonomy,
     supportProductSignals,
+    externalActionAutonomy,
     growthBookExperiments,
     lifecycleRecords: new LifecycleRecordCommandService(
       lifecycleStore,
@@ -1098,7 +1106,11 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/capability-autonomy",
-    createCapabilityAutonomyRouter(capabilityAutonomy, logger),
+    createCapabilityAutonomyRouter(
+      capabilityAutonomy,
+      logger,
+      externalActionAutonomy,
+    ),
   );
   app.use(
     "/api/applications/:applicationId/billed-tool-admissions",

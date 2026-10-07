@@ -185,6 +185,31 @@ authorize execution.
 
 ## Verification and follow-ons
 
+### Preview a recorded Mastodon action
+
+On an application's Autonomy page, select one of the latest 20 recorded Mastodon
+action identities and choose **Evaluate recorded action policy**. Lantern verifies
+the pinned request SHA and exact immutable export revision, then derives profile
+`mastodon_public_text_v1`: capability `social.publication.publish.mastodon`, action
+type `publish_status`, risk class 4, public audience of unknown size, irreversible
+mutation and no ad-spend instruction. Source evidence IDs come only from the
+canonical revision and use the public-only hydration boundary above. No ad-spend
+instruction is not a claim of zero total execution cost.
+
+API: `POST /api/applications/:applicationId/capability-autonomy/actions/:actionId/preview`
+with `{"expectedRequestSha256":"<the recorded request digest>"}`. The signed
+Payload command is `capability_autonomy.external_action.preview` with the same
+`applicationId`, `actionId` and `input`. Caller-supplied descriptors are rejected.
+Other capabilities return 422; a stale request pin returns 409; missing/foreign
+records return 404; canonical corruption fails closed as an unexpected error.
+
+The result is an advisory historical policy snapshot. It does not verify current
+connection grants, campaign/content readiness, schedule or provider state; it
+does not create approval, reserve money or publish. Existing execution-level
+policies require reversible actions, so this irreversible profile cannot earn
+approval-free execution through those policies. See
+[M13-S01t](slice-m13-s01t-action-bound-mastodon-policy-preview.md).
+
 The real-PostgreSQL mounted-application tests exercise the production router
 registration, authentication gate, trusted-origin gate, signed Payload relay,
 audited actor attribution, all four command families, platform-stop previews,

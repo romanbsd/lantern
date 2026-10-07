@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ExternalActionAutonomyPreviewInputSchema } from "./external-action-autonomy.js";
 import {
   BilledToolRecoveryApplicationIdSchema,
   BilledToolRecoveryPreviewInputSchema,
@@ -1027,6 +1028,14 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("capability_autonomy.preview"),
       applicationId: ApplicationIdSchema,
       input: CapabilityActionPreviewSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_autonomy.external_action.preview"),
+      applicationId: ApplicationIdSchema,
+      actionId: z.uuid(),
+      input: ExternalActionAutonomyPreviewInputSchema,
     })
     .strict(),
   z

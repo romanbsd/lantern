@@ -7,15 +7,22 @@ import {
   createDatabaseClient,
   PostgresAuditStore,
   PostgresPlatformEmergencyStopStore,
+  PostgresExternalActionStore,
+  PostgresEvidenceStore,
   type DatabaseClient,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import {
   CapabilityAutonomyPolicyRevisionSchema,
   DraftPolicySimulationResultSchema,
+  ExternalActionAutonomyPreviewResultSchema,
+  mastodonPublicationCapability,
+  mastodonAutonomyActionType,
 } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createApp } from "../src/app.js";
+import { actionAutonomyFixture } from "../../../test-support/external-action-autonomy-fixture.js";
+import { canonicalSha256 } from "@lantern/core";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -669,6 +676,240 @@ if (!databaseUrl) {
       expect(concurrent.map((response) => response.status).sort()).toEqual([
         200, 409,
       ]);
+    });
+    it("derives an immutable action-bound preview through API and signed relay without writing state", async () => {
+      const fixture = actionAutonomyFixture(applicationId, companyId);
+      const r = fixture.revision;
+      const sql = database.sql;
+      await sql`INSERT INTO campaigns(application_id,id,name,brief,created_by)
+        VALUES (${applicationId},${r.campaignId},'Profile fixture','{}','operator')`;
+      await sql`INSERT INTO campaign_deliverables(application_id,id,campaign_id,name,channel,format,brief,risk,distribution,target_metric)
+        VALUES (${applicationId},${r.deliverableId},${r.campaignId},'Profile post','social','mastodon_post','Fixture','low','{}','{}')`;
+      await sql`INSERT INTO social_export_packages(application_id,id,campaign_id,deliverable_id,request_id,request_sha256,created_by)
+        VALUES (${applicationId},${r.packageId},${r.campaignId},${r.deliverableId},${randomUUID()},${"a".repeat(64)},'operator')`;
+      await sql`INSERT INTO social_export_package_revisions(application_id,package_id,campaign_id,deliverable_id,
+        revision,package_sha256,campaign_revision,deliverable_revision,constraint_pack_key,constraint_pack_revision,
+        constraint_pack_platform,constraint_pack_placement,account_ref,locale,copy,thread,media,destination,scheduled_at,
+        checklist,source_evidence_ids,request_id,request_sha256,created_by,created_at)
+        VALUES (${applicationId},${r.packageId},${r.campaignId},${r.deliverableId},1,${r.sha256},1,1,'mastodon_post',1,
+          'mastodon','status',${r.accountRef},${r.locale},${r.copy},'[]','[]',NULL,NULL,'[]',${sql.array(r.sourceEvidenceIds)}::uuid[],
+          ${randomUUID()},${"b".repeat(64)},${r.createdBy},${r.createdAt})`;
+      const store = new PostgresExternalActionStore(sql);
+      await store.propose(fixture.action);
+      const now = new Date(Date.now() - 500).toISOString();
+      const content = { kind: "source_claim", claim: "untrusted fixture" };
+      await new PostgresEvidenceStore(sql).record({
+        id: r.sourceEvidenceIds[0]!,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        source: "fixture",
+        observedAt: now,
+        createdAt: now,
+        createdBy: { kind: "service", id: "fixture" },
+        traceId: randomUUID(),
+        causationId: null,
+        correlationId: null,
+        provenance: [],
+        content,
+        contentSha256: canonicalSha256(content),
+        confidence: 1,
+        sensitivity: "public",
+        expiresAt: null,
+        artifactId: null,
+      });
+      const policy = {
+        capability: mastodonPublicationCapability,
+        actionType: mastodonAutonomyActionType,
+        autonomyLevel: "low_risk_execute",
+        maxRiskClass: 4,
+        reversibleOnly: true,
+        permittedAudienceClasses: ["public"],
+        maxAudienceSize: null,
+        timeWindows: null,
+        maxSpendPerActionMicros: "0",
+        rollingSpendCeiling: null,
+        evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
+        effectiveFrom: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+      };
+      const draft = await relay({
+        type: "capability_autonomy.draft.create",
+        applicationId,
+        input: {
+          requestId: randomUUID(),
+          policy,
+          reason: "Diagnostic profile fixture",
+        },
+      });
+      expect(draft.status).toBe(200);
+      expect(
+        (
+          await relay({
+            type: "capability_autonomy.revision.activate",
+            applicationId,
+            revisionId: draft.body.result.revision.id,
+            input: {
+              requestId: randomUUID(),
+              expectedActiveRevisionId: null,
+              reason: "Reviewed diagnostic fixture",
+            },
+          })
+        ).status,
+      ).toBe(200);
+      const state = async () => {
+        const [counts] = await sql`SELECT
+          (SELECT count(*) FROM external_action_approvals WHERE application_id=${applicationId}) AS approvals,
+          (SELECT count(*) FROM budget_reservations WHERE application_id=${applicationId}) AS reservations,
+          (SELECT count(*) FROM company_events WHERE application_id=${applicationId}) AS events,
+          (SELECT count(*) FROM audit_events WHERE application_id=${applicationId}) AS audits`;
+        return {
+          counts,
+          action: await store.get(applicationId, fixture.action.id),
+        };
+      };
+      const before = await state();
+      const path = `${base}/actions/${fixture.action.id}/preview`;
+      expect(
+        (
+          await request(app)
+            .post(path)
+            .set("origin", origin)
+            .send(fixture.input)
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await request(app)
+            .post(path)
+            .set("authorization", headers.authorization)
+            .send(fixture.input)
+        ).status,
+      ).toBe(403);
+      const api = await request(app)
+        .post(path)
+        .set(headers)
+        .send(fixture.input);
+      expect(api.status).toBe(200);
+      const result = ExternalActionAutonomyPreviewResultSchema.parse(
+        api.body.result,
+      );
+      expect(result).toMatchObject({
+        dispatchPermissionGranted: false,
+        advisoryOnly: true,
+        action: {
+          id: fixture.action.id,
+          requestSha256: fixture.action.requestSha256,
+        },
+        package: { sha256: r.sha256 },
+        proposal: {
+          riskClass: 4,
+          reversible: false,
+          evidence: r.sourceEvidenceIds.map((id) => ({ id })),
+        },
+        evaluation: {
+          disposition: "require_approval",
+          reasons: ["irreversible_action"],
+        },
+      });
+      expect(result.evaluation.constraints.evidenceHydration).toMatchObject({
+        resolvedCount: 1,
+        unavailableIds: [],
+      });
+      const command = {
+        type: "capability_autonomy.external_action.preview",
+        applicationId,
+        actionId: fixture.action.id,
+        input: fixture.input,
+      };
+      expect((await relay(command)).body.result).toMatchObject({
+        action: result.action,
+        package: result.package,
+        profile: result.profile,
+      });
+      expect(JSON.stringify(api.body)).not.toContain(r.copy);
+      expect(JSON.stringify(api.body)).not.toContain("fixture.example");
+      expect(await state()).toEqual(before);
+      expect(await store.get(otherApplicationId, fixture.action.id)).toBeNull();
+      expect(
+        await store.autonomyPreviewCandidates(
+          otherApplicationId,
+          mastodonPublicationCapability,
+        ),
+      ).toEqual([]);
+      expect(
+        await store.autonomyPreviewCandidates(
+          applicationId,
+          mastodonPublicationCapability,
+          1,
+        ),
+      ).toEqual([result.action]);
+      await expect(
+        store.autonomyPreviewCandidates(
+          applicationId,
+          mastodonPublicationCapability,
+          101,
+        ),
+      ).rejects.toThrow("Invalid action preview candidate limit");
+      expect(
+        (await relay({ ...command, applicationId: otherApplicationId })).status,
+      ).toBe(404);
+      expect(
+        (
+          await relay({
+            ...command,
+            input: { expectedRequestSha256: "c".repeat(64) },
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (await relay({ ...command, input: { ...fixture.input, riskClass: 0 } }))
+          .status,
+      ).toBe(400);
+      const unsupported = {
+        ...fixture.action,
+        id: randomUUID(),
+        approvalId: randomUUID(),
+        idempotencyKey: randomUUID(),
+        capability: "other.write",
+      };
+      await store.propose(unsupported);
+      expect(
+        (await relay({ ...command, actionId: unsupported.id })).status,
+      ).toBe(422);
+      const paused = await relay({
+        type: "capability_autonomy.kill.set",
+        applicationId,
+        capability: mastodonPublicationCapability,
+        input: {
+          requestId: randomUUID(),
+          killed: true,
+          reason: "Fixture pause",
+        },
+      });
+      expect(paused.status).toBe(200);
+      expect((await relay(command)).body.result.evaluation).toMatchObject({
+        disposition: "deny",
+        reasons: ["capability_killed", "irreversible_action"],
+      });
+      expect((await store.get(applicationId, fixture.action.id))?.status).toBe(
+        "pending_approval",
+      );
+      const corrupt = {
+        ...fixture.action,
+        id: randomUUID(),
+        approvalId: randomUUID(),
+        idempotencyKey: randomUUID(),
+        requestSha256: "d".repeat(64),
+      };
+      await store.propose(corrupt);
+      const invariant = await request(app)
+        .post(`${base}/actions/${corrupt.id}/preview`)
+        .set(headers)
+        .send({ expectedRequestSha256: corrupt.requestSha256 });
+      expect(invariant.status).toBe(500);
+      expect(JSON.stringify(invariant.body)).not.toContain(r.copy);
     });
   });
 }

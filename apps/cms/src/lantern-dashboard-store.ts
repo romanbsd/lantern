@@ -1,6 +1,7 @@
 import {
   createDatabaseClient,
   PostgresDashboardStore,
+  PostgresExternalActionStore,
   PostgresCapabilityReliabilityStore,
   PostgresCapabilityAutonomyStore,
   PostgresBilledToolAdmissionReadStore,
@@ -25,6 +26,10 @@ const dashboardGlobal = globalThis as typeof globalThis & {
 
 export function getLanternDashboardStore(): PostgresDashboardStore {
   return getDashboardResources().store;
+}
+
+export function getLanternExternalActionStore() {
+  return new PostgresExternalActionStore(getDashboardResources().database.sql);
 }
 
 export function getLanternPaidMediaStores() {
