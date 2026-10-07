@@ -52,17 +52,31 @@ fixture-backed checks.
 
 ## Validation record (2026-10-07)
 
-- Focused service and dashboard tests: 27 passed.
+- Focused service and dashboard tests: 30 passed after review fixes.
 - Real PostgreSQL suites (mounted API and signed relay, canonical hydration,
   immutable social exports): 34 passed, serialized against a disposable PG18
   fixture using `DATABASE_URL`.
 - `./scripts/quality.sh`: passed, including formatting, lint, type checking,
-  unused-code checks, shell validation, 3,584 tests (89 skipped) and 23 recorded
+  unused-code checks, shell validation, 3,587 tests (89 skipped) and 23 recorded
   provider replay tests. Coverage: 87.96% lines and 80.69% branches.
-- `./scripts/build.sh`: passed for workspace packages, server, all eight Eve
-  roles and the production Payload dashboard. Existing optional-sandbox and
-  native-library packaging warnings remain; this is not a host-runtime drill.
-- Committed-range OCR: pending at this checkpoint.
+- `./scripts/build.sh`: passed again after review fixes for workspace packages,
+  server, all eight Eve roles and the production Payload dashboard. Eve's existing
+  bundler debug-name notices remain; this is not a host-runtime drill.
+- Configured OCR reviewed `cd3b5fc..4cb971d`: all 14 selected files completed,
+  six findings, no failed files, but five reported lookup-tool failures and a
+  recovered deadline warning. This is not recorded as a clean review.
+- All six findings were addressed in `bffc319`: preserve missing/malformed
+  pinned-revision failures as integrity errors, retain infrastructure failures,
+  normalize IDs without parameter reassignment, move the scope ref update into
+  an effect, remove the duplicated UI cap, clarify cost copy and reuse the shared
+  command-response helper. Production PostgreSQL tests now corrupt and remove
+  the referenced revision to exercise the actual store mapper through both
+  transports, rather than relying on a nullable fake.
+- Fix-range OCR (`4cb971d..bffc319`) completed both selected files with zero
+  findings, warnings, failed files or tool failures. Neither review overrides
+  the configured provider or model. Tests and docs were inspected locally.
+- The disposable PostgreSQL fixture and its temporary volume were removed;
+  application data and other containers were untouched.
 
 No live Mastodon call, browser end-to-end drill, Linux VPS deployment or production
 readiness is inferred from these checks.
