@@ -81,9 +81,8 @@ export const ExternalActionTriageInputSchema = z
     hasOlderCurrentAttemptAdmissions: z.boolean(),
     currentAttemptDispatches: z
       .array(MastodonDispatchCheckpointSchema)
-      .max(maxMastodonDispatchCheckpoints)
-      .default([]),
-    hasOlderCurrentAttemptDispatches: z.boolean().default(false),
+      .max(maxMastodonDispatchCheckpoints),
+    hasOlderCurrentAttemptDispatches: z.boolean(),
   })
   .strict()
   .refine(

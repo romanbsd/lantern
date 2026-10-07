@@ -36,6 +36,58 @@ function receipt(i: ExternalActionTriageInput, admitted = true) {
   };
 }
 describe("bounded Mastodon checkpoint triage", () => {
+  it("fails closed when either dispatch snapshot field is omitted", () => {
+    const i = input();
+    expect(
+      ExternalActionTriageInputSchema.safeParse({
+        ...i,
+        currentAttemptDispatches: undefined,
+      }).success,
+    ).toBe(false);
+    expect(
+      ExternalActionTriageInputSchema.safeParse({
+        ...i,
+        hasOlderCurrentAttemptDispatches: undefined,
+      }).success,
+    ).toBe(false);
+  });
+  it("keeps reviewed uncertainty ahead of truncated dispatch inference", () => {
+    const i = input();
+    i.currentAttemptAdmissions = Array.from({ length: 25 }, () => receipt(i));
+    i.currentAttemptDispatches = i.currentAttemptAdmissions.flatMap((r) => {
+      const s = {
+        id: randomUUID(),
+        applicationId: r.applicationId,
+        companyId: r.companyId,
+        actionId: r.actionId,
+        admissionId: r.id,
+        leaseId: r.leaseId,
+        attempt: r.attempt,
+        dispatchSequence: r.dispatchSequence,
+        requestSha256: r.requestSha256,
+        recordedAt: r.evaluatedAt,
+        phase: "dispatch_started" as const,
+      };
+      return [
+        s,
+        {
+          ...s,
+          phase: "provider_result" as const,
+          id: randomUUID(),
+          startedId: s.id,
+          outcome: "definite_rejection" as const,
+          failureKind: "rate_limit" as const,
+          statusCode: 429,
+          responseSha256: null,
+        },
+      ];
+    });
+    i.hasOlderCurrentAttemptDispatches = true;
+    i.lastFailureCode = "social_publication_outcome_unknown";
+    expect(classifyExternalActionTriage(i)).toBe("reconciliation_required");
+    i.lastFailureCode = "unrecognized";
+    expect(classifyExternalActionTriage(i)).toBe("unclassified_failure");
+  });
   it("treats an unfinished dispatch as unknown even after a generic failure", () => {
     const i = input();
     const r = receipt(i);
