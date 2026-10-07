@@ -5,6 +5,11 @@ import {
 } from "./mastodon-dispatch.js";
 
 export const mastodonReconciliationReadLimit = 20;
+export const mastodonReconciliationReadTimeoutMs = 15_000;
+export const maxMastodonReconciliationCandidates = 200;
+export const MastodonReconciliationStatusIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,200}$/);
 export const mastodonReconciliationClockSkewMs = 30_000;
 export const mastodonReconciliationWindowMs = 120_000;
 export const maxMastodonReconciliationObservations = 25;
@@ -24,13 +29,20 @@ export const MastodonReconciliationObservationSchema = z
     windowEndedAt: z.iso.datetime(),
     readStartedAt: z.iso.datetime(),
     readCompletedAt: z.iso.datetime(),
-    candidateCount: z.number().int().min(0).max(200).nullable(),
-    matchingCandidateCount: z.number().int().min(0).max(200).nullable(),
-    responseSha256: sha.nullable(),
-    observedStatusId: z
-      .string()
-      .regex(/^[A-Za-z0-9_-]{1,200}$/)
+    candidateCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(maxMastodonReconciliationCandidates)
       .nullable(),
+    matchingCandidateCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(maxMastodonReconciliationCandidates)
+      .nullable(),
+    responseSha256: sha.nullable(),
+    observedStatusId: MastodonReconciliationStatusIdSchema.nullable(),
     observedStatusSha256: sha.nullable(),
     failureKind: z
       .enum([
@@ -82,33 +94,30 @@ export const MastodonReconciliationObservationSchema = z
       return false;
     if (r.outcome === "invalid_response") return true;
     if (r.responseSha256 === null) return false;
-    return r.outcome === "incomplete_response"
-      ? r.candidateCount >= mastodonReconciliationReadLimit
-      : r.outcome === "no_match"
-        ? r.matchingCandidateCount === 0
-        : r.matchingCandidateCount > 1;
+    if (r.outcome === "incomplete_response")
+      return r.candidateCount >= mastodonReconciliationReadLimit;
+    if (r.outcome === "no_match") return r.matchingCandidateCount === 0;
+    return r.matchingCandidateCount > 1;
   }, "Reconciliation observation must preserve bounded uncertainty");
 export type MastodonReconciliationObservation = z.infer<
   typeof MastodonReconciliationObservationSchema
 >;
 export function reconciliationObservationFields(r: Record<string, unknown>) {
   return MastodonReconciliationObservationSchema.parse(
-    Object.fromEntries(
-      Object.keys(MastodonReconciliationObservationSchema.shape).map((key) => [
-        key,
-        r[key],
-      ]),
-    ),
+    observationProjection(r),
+  );
+}
+function observationProjection(r: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.keys(MastodonReconciliationObservationSchema.shape).map((key) => [
+      key,
+      r[key],
+    ]),
   );
 }
 function validObservation(r: Record<string, unknown>) {
   return MastodonReconciliationObservationSchema.safeParse(
-    Object.fromEntries(
-      Object.keys(MastodonReconciliationObservationSchema.shape).map((key) => [
-        key,
-        r[key],
-      ]),
-    ),
+    observationProjection(r),
   ).success;
 }
 export const MastodonReconciliationInputSchema = z

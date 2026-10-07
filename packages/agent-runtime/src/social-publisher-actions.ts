@@ -17,6 +17,7 @@ import {
   mastodonAdapterRevision,
   mastodonProvider,
   mastodonPublicationCapability,
+  mastodonReconciliationReadLimit,
   parseMastodonAccountIdentity,
   type MastodonPublicationResult,
 } from "@lantern/contracts";
@@ -34,7 +35,6 @@ import {
 } from "@lantern/core";
 import { createMastodonAdmissionGate } from "./mastodon-admission.js";
 import { createMastodonReconciler } from "./mastodon-reconciliation.js";
-import { mastodonReconciliationReadLimit } from "@lantern/contracts";
 import {
   createMastodonDispatchRecorder,
   isMastodonWriteOutcomeUnknown,
