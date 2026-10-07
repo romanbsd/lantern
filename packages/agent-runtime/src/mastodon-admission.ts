@@ -4,6 +4,7 @@ import {
 } from "@lantern/contracts";
 import type { PostgresExternalActionAdmissionStore } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
+import { mastodonPublisherActor } from "./mastodon-publisher-context.js";
 import {
   ExternalActionExecutionError,
   type ExternalActionAdapterContext,
@@ -39,7 +40,7 @@ export function createMastodonAdmissionGate(
     );
     const admission = ExternalActionAdmissionSchema.parse(rawAdmission);
     const identity = {
-      actor: { kind: "service", id: "mastodon-publisher" },
+      actor: mastodonPublisherActor,
       applicationId: context.action.applicationId,
       companyId: context.action.companyId,
       actionId: context.action.id,

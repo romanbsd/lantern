@@ -11,6 +11,7 @@ import {
   mastodonPublicationCapability,
   type MastodonDispatchBeginInput,
   type MastodonDispatchFinishInput,
+  type MastodonDispatchCheckpoint,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 export class MastodonDispatchStateError extends Error {
@@ -64,15 +65,7 @@ export class PostgresMastodonDispatchStore {
           "Current admitted execution claim unavailable",
         );
       const a = ExternalActionAdmissionSchema.parse(row.record);
-      for (const key of [
-        "applicationId",
-        "companyId",
-        "actionId",
-        "leaseId",
-        "attempt",
-        "dispatchSequence",
-        "requestSha256",
-      ] as const)
+      for (const key of MastodonDispatchBeginInputSchema.keyof().options)
         if (a[key] !== input[key])
           throw new MastodonDispatchStateError(
             "Dispatch admission identity mismatch",
@@ -90,8 +83,7 @@ export class PostgresMastodonDispatchStore {
         phase: "dispatch_started",
         recordedAt: await readClock(tx),
       });
-      await tx`INSERT INTO mastodon_dispatch_checkpoints(application_id,id,action_id,admission_id,phase,record,recorded_at)
-        VALUES (${record.applicationId},${record.id},${record.actionId},${record.admissionId},${record.phase},${tx.json(record)},${record.recordedAt})`;
+      await insertCheckpoint(tx, record);
       return record;
     });
   }
@@ -132,11 +124,17 @@ export class PostgresMastodonDispatchStore {
         return existing;
       }
       // May complete after lease expiry: observed provider work must not disappear.
-      await tx`INSERT INTO mastodon_dispatch_checkpoints(application_id,id,action_id,admission_id,phase,record,recorded_at)
-        VALUES (${record.applicationId},${record.id},${record.actionId},${record.admissionId},${record.phase},${tx.json(record)},${record.recordedAt})`;
+      await insertCheckpoint(tx, record);
       return record;
     });
   }
+}
+async function insertCheckpoint(
+  tx: TransactionSql,
+  record: MastodonDispatchCheckpoint,
+) {
+  await tx`INSERT INTO mastodon_dispatch_checkpoints(application_id,id,action_id,admission_id,phase,record,recorded_at)
+    VALUES (${record.applicationId},${record.id},${record.actionId},${record.admissionId},${record.phase},${tx.json(record)},${record.recordedAt})`;
 }
 function outcomeFields(r: {
   outcome: string;

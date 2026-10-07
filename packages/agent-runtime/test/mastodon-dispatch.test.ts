@@ -83,6 +83,15 @@ function fixture() {
   };
 }
 
+const identityDrifts = [
+  ["applicationId", randomUUID()],
+  ["companyId", randomUUID()],
+  ["actionId", randomUUID()],
+  ["leaseId", randomUUID()],
+  ["attempt", 2],
+  ["dispatchSequence", 2],
+  ["requestSha256", "f".repeat(64)],
+] as const;
 describe("durable Mastodon dispatch boundary", () => {
   it("persists intent before invocation, then only a safe response digest", async () => {
     const t = fixture();
@@ -111,14 +120,39 @@ describe("durable Mastodon dispatch boundary", () => {
     expect(t.finish).not.toHaveBeenCalled();
     expect(t.errorLog).toHaveBeenCalled();
   });
-  it("refuses returned intent from another scope", async () => {
-    const t = fixture();
-    t.begin.mockResolvedValue({ ...t.start, companyId: randomUUID() });
-    await expect(t.run()).rejects.toMatchObject({
-      code: "social_publication_checkpoint_unavailable",
-    });
-    expect(t.invoke).not.toHaveBeenCalled();
-  });
+  it.each(identityDrifts)(
+    "refuses returned intent with mismatched %s",
+    async (key, value) => {
+      const t = fixture();
+      t.begin.mockResolvedValue(
+        MastodonDispatchStartedSchema.parse({ ...t.start, [key]: value }),
+      );
+      await expect(t.run()).rejects.toMatchObject({
+        code: "social_publication_checkpoint_unavailable",
+      });
+      expect(t.invoke).not.toHaveBeenCalled();
+    },
+  );
+  it.each(identityDrifts)(
+    "refuses returned result with mismatched %s without replay",
+    async (key, value) => {
+      const t = fixture();
+      t.finish.mockImplementation(async (input) =>
+        MastodonDispatchResultSchema.parse({
+          ...t.start,
+          ...input,
+          id: randomUUID(),
+          phase: "provider_result",
+          [key]: value,
+        }),
+      );
+      await expect(t.run()).rejects.toMatchObject({
+        code: "social_publication_checkpoint_unavailable",
+        outcomeUnknown: true,
+      });
+      expect(t.invoke).toHaveBeenCalledTimes(1);
+    },
+  );
   it("records abort before invocation as not sent", async () => {
     const t = fixture();
     t.controller.abort();

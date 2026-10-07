@@ -4,11 +4,14 @@ import {
   MastodonDispatchOutcomeSchema,
   MastodonDispatchBeginInputSchema,
   type MastodonDispatchOutcome,
+  type MastodonDispatchStarted,
+  type MastodonDispatchBeginInput,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { MastodonError, type MastodonStatus } from "@lantern/adapters";
 import type { PostgresMastodonDispatchStore } from "@lantern/db";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
+import { mastodonPublisherActor } from "./mastodon-publisher-context.js";
 import {
   ExternalActionExecutionError,
   type ExternalActionAdapterContext,
@@ -73,7 +76,7 @@ export function createMastodonDispatchRecorder(
       applicationId: context.action.applicationId,
       companyId: context.action.companyId,
       actionId: context.action.id,
-      actor: { kind: "service", id: "mastodon-publisher" },
+      actor: mastodonPublisherActor,
       attempt: claim?.attempt,
       dispatchSequence,
     };
@@ -83,31 +86,19 @@ export function createMastodonDispatchRecorder(
         "social_publication_checkpoint_unavailable",
         false,
       );
-    let start;
+    let start: MastodonDispatchStarted;
     try {
-      start = MastodonDispatchStartedSchema.parse(
-        await store.begin(
-          MastodonDispatchBeginInputSchema.parse({
-            applicationId: context.action.applicationId,
-            companyId: context.action.companyId,
-            actionId: context.action.id,
-            leaseId: claim.leaseId,
-            attempt: claim.attempt,
-            dispatchSequence,
-            requestSha256: context.action.requestSha256,
-          }),
-        ),
-      );
-      if (
-        start.applicationId !== context.action.applicationId ||
-        start.companyId !== context.action.companyId ||
-        start.actionId !== context.action.id ||
-        start.leaseId !== claim.leaseId ||
-        start.attempt !== claim.attempt ||
-        start.dispatchSequence !== dispatchSequence ||
-        start.requestSha256 !== context.action.requestSha256
-      )
-        throw new Error("Dispatch checkpoint scope mismatch");
+      const expected = MastodonDispatchBeginInputSchema.parse({
+        applicationId: context.action.applicationId,
+        companyId: context.action.companyId,
+        actionId: context.action.id,
+        leaseId: claim.leaseId,
+        attempt: claim.attempt,
+        dispatchSequence,
+        requestSha256: context.action.requestSha256,
+      });
+      start = MastodonDispatchStartedSchema.parse(await store.begin(expected));
+      assertCheckpointIdentity(start, expected);
     } catch (error) {
       logger.error(
         { ...identity, err: normalizeError(error) },
@@ -139,16 +130,10 @@ export function createMastodonDispatchRecorder(
             ...parsed,
           }),
         );
+        assertCheckpointIdentity(r, start);
         if (
-          r.applicationId !== start.applicationId ||
-          r.companyId !== start.companyId ||
-          r.actionId !== start.actionId ||
           r.admissionId !== start.admissionId ||
           r.startedId !== start.id ||
-          r.leaseId !== start.leaseId ||
-          r.attempt !== start.attempt ||
-          r.dispatchSequence !== start.dispatchSequence ||
-          r.requestSha256 !== start.requestSha256 ||
           r.outcome !== parsed.outcome ||
           r.failureKind !== parsed.failureKind ||
           r.statusCode !== parsed.statusCode ||
@@ -222,4 +207,13 @@ export function createMastodonDispatchRecorder(
     });
     return response;
   };
+}
+
+function assertCheckpointIdentity(
+  actual: MastodonDispatchBeginInput,
+  expected: MastodonDispatchBeginInput,
+) {
+  for (const key of MastodonDispatchBeginInputSchema.keyof().options)
+    if (actual[key] !== expected[key])
+      throw new Error("Dispatch checkpoint scope mismatch");
 }
