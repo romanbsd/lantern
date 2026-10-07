@@ -5,7 +5,9 @@ import {
   type ExternalActionAdmissionHistory,
   type ExternalActionAdmissionHistoryQuery,
   type ExternalActionAdmission,
+  type ExternalActionTriage,
 } from "@lantern/contracts";
+import { OperatorExternalActionTriage } from "./OperatorExternalActionTriage";
 
 const guardLabels = {
   applicationActive: "Application active",
@@ -23,11 +25,13 @@ export function OperatorExternalActionAdmissions({
   history,
   query,
   queryError,
+  triage = null,
 }: {
   applicationId: string;
   history: ExternalActionAdmissionHistory | null;
   query: ExternalActionAdmissionHistoryQuery;
   queryError: string | null;
+  triage?: ExternalActionTriage | null;
 }) {
   const path = `/applications/${applicationId}/autonomy/external-admissions`;
   const policyPath = `/applications/${applicationId}/autonomy?${new URLSearchParams({ capability: mastodonPublicationCapability, actionType: mastodonAutonomyActionType })}`;
@@ -84,6 +88,11 @@ export function OperatorExternalActionAdmissions({
         </button>
       </form>
       {queryError ? <p role="alert">{queryError}</p> : null}
+      <p className="text-sm">
+        Filter by canonical action ID to inspect refusal triage, even when no
+        admission receipt exists.
+      </p>
+      {triage ? <OperatorExternalActionTriage triage={triage} /> : null}
       {history ? (
         <>
           <p className="text-sm">

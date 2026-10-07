@@ -31,6 +31,7 @@ export * from "./application-lifecycle.js";
 export * from "./repository-ci-evidence.js";
 export * from "./capability-autonomy.js";
 export * from "./external-action-autonomy.js";
+export * from "./external-action-triage.js";
 export * from "./autonomy-evidence.js";
 export * from "./capability-reliability.js";
 export * from "./paid-media-draft-simulation.js";

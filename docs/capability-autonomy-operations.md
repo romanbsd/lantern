@@ -31,6 +31,13 @@ lease/attempt and guards separately from current action state. A permitted recei
 does not prove publication or authorize retry. No matching receipt is not proof
 of provider inactivity: preflight refusals can occur before admission. See
 [Mastodon history and API](slice-m13-s01v-mastodon-admission-history.md).
+Filtering that page by canonical action ID also displays selected-action refusal
+triage, independently of decision filters and pagination. It distinguishes
+preflight-class codes without a current-attempt admission, recorded admission
+refusals, failures with an allowed receipt and reconciliation-required state.
+This is advisory checkpoint inference; no receipt is not proof of no write, and
+no triage result authorizes retry. Unknown error strings are redacted. See
+[triage limits and operator interpretation](slice-m13-s01w-mastodon-refusal-triage.md).
 
 For the existing billed public-read tool, **View billed-tool admission history
 and refusal diagnostics** opens a read-only, paginated history. Historical
