@@ -24,6 +24,8 @@ export function externalActionTriageFixture(
     hasOlderCurrentAttemptAdmissions: false,
     currentAttemptDispatches: [],
     hasOlderCurrentAttemptDispatches: false,
+    currentAttemptReconciliations: [],
+    hasOlderCurrentAttemptReconciliations: false,
     ...overrides,
   };
   return ExternalActionTriageSchema.parse({

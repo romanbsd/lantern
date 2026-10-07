@@ -1,0 +1,143 @@
+import { z } from "zod";
+import {
+  MastodonDispatchBeginInputSchema,
+  MastodonDispatchStartedSchema,
+} from "./mastodon-dispatch.js";
+
+export const mastodonReconciliationReadLimit = 20;
+export const mastodonReconciliationClockSkewMs = 30_000;
+export const mastodonReconciliationWindowMs = 120_000;
+export const maxMastodonReconciliationObservations = 25;
+const sha = z.string().regex(/^[a-f0-9]{64}$/);
+export const MastodonReconciliationObservationSchema = z
+  .object({
+    outcome: z.enum([
+      "unique_candidate",
+      "no_match",
+      "multiple_matches",
+      "incomplete_response",
+      "invalid_response",
+      "read_failed",
+    ]),
+    targetTextSha256: sha,
+    windowStartedAt: z.iso.datetime(),
+    windowEndedAt: z.iso.datetime(),
+    readStartedAt: z.iso.datetime(),
+    readCompletedAt: z.iso.datetime(),
+    candidateCount: z.number().int().min(0).max(200).nullable(),
+    matchingCandidateCount: z.number().int().min(0).max(200).nullable(),
+    responseSha256: sha.nullable(),
+    observedStatusId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,200}$/)
+      .nullable(),
+    observedStatusSha256: sha.nullable(),
+    failureKind: z
+      .enum([
+        "authentication",
+        "authorization_scope",
+        "rate_limit",
+        "outage",
+        "integrity",
+        "network",
+        "dns",
+        "unreachable",
+        "timeout",
+        "unknown",
+      ])
+      .nullable(),
+  })
+  .strict()
+  .refine((r) => {
+    if (
+      Date.parse(r.windowStartedAt) > Date.parse(r.windowEndedAt) ||
+      Date.parse(r.readStartedAt) > Date.parse(r.readCompletedAt)
+    )
+      return false;
+    if (r.outcome === "read_failed")
+      return (
+        r.failureKind !== null &&
+        r.candidateCount === null &&
+        r.matchingCandidateCount === null &&
+        r.responseSha256 === null &&
+        r.observedStatusId === null &&
+        r.observedStatusSha256 === null
+      );
+    if (
+      r.failureKind !== null ||
+      r.candidateCount === null ||
+      r.matchingCandidateCount === null ||
+      r.matchingCandidateCount > r.candidateCount
+    )
+      return false;
+    if (r.outcome === "unique_candidate")
+      return (
+        r.candidateCount < mastodonReconciliationReadLimit &&
+        r.matchingCandidateCount === 1 &&
+        r.observedStatusId !== null &&
+        r.observedStatusSha256 !== null &&
+        r.responseSha256 !== null
+      );
+    if (r.observedStatusId !== null || r.observedStatusSha256 !== null)
+      return false;
+    if (r.outcome === "invalid_response") return true;
+    if (r.responseSha256 === null) return false;
+    return r.outcome === "incomplete_response"
+      ? r.candidateCount >= mastodonReconciliationReadLimit
+      : r.outcome === "no_match"
+        ? r.matchingCandidateCount === 0
+        : r.matchingCandidateCount > 1;
+  }, "Reconciliation observation must preserve bounded uncertainty");
+export type MastodonReconciliationObservation = z.infer<
+  typeof MastodonReconciliationObservationSchema
+>;
+export function reconciliationObservationFields(r: Record<string, unknown>) {
+  return MastodonReconciliationObservationSchema.parse(
+    Object.fromEntries(
+      Object.keys(MastodonReconciliationObservationSchema.shape).map((key) => [
+        key,
+        r[key],
+      ]),
+    ),
+  );
+}
+function validObservation(r: Record<string, unknown>) {
+  return MastodonReconciliationObservationSchema.safeParse(
+    Object.fromEntries(
+      Object.keys(MastodonReconciliationObservationSchema.shape).map((key) => [
+        key,
+        r[key],
+      ]),
+    ),
+  ).success;
+}
+export const MastodonReconciliationInputSchema = z
+  .object({
+    ...MastodonDispatchBeginInputSchema.shape,
+    id: z.uuid(),
+    dispatchStartedId: z.uuid(),
+    providerResultId: z.uuid(),
+    ...MastodonReconciliationObservationSchema.shape,
+  })
+  .strict()
+  .refine(validObservation, "Invalid reconciliation observation");
+export type MastodonReconciliationInput = z.infer<
+  typeof MastodonReconciliationInputSchema
+>;
+export const MastodonReconciliationRecordSchema = z
+  .object({
+    ...MastodonDispatchStartedSchema.shape,
+    phase: z.literal("reconciliation_observed"),
+    version: z.literal("mastodon_reconciliation_observation_v1"),
+    dispatchStartedId: z.uuid(),
+    providerResultId: z.uuid(),
+    ...MastodonReconciliationObservationSchema.shape,
+    sourceClaim: z.literal(true),
+    dispatchPermissionGranted: z.literal(false),
+    replayPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(validObservation, "Invalid stored reconciliation observation");
+export type MastodonReconciliationRecord = z.infer<
+  typeof MastodonReconciliationRecordSchema
+>;

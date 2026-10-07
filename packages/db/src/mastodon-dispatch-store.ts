@@ -12,6 +12,10 @@ import {
   type MastodonDispatchBeginInput,
   type MastodonDispatchFinishInput,
   type MastodonDispatchCheckpoint,
+  MastodonReconciliationInputSchema,
+  MastodonReconciliationRecordSchema,
+  maxMastodonReconciliationObservations,
+  type MastodonReconciliationInput,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 export class MastodonDispatchStateError extends Error {
@@ -29,6 +33,57 @@ type Row = {
 
 export class PostgresMastodonDispatchStore {
   constructor(private readonly sql: Sql) {}
+  getUncertainDispatch(raw: MastodonDispatchBeginInput) {
+    return readUncertainDispatch(
+      this.sql,
+      MastodonDispatchBeginInputSchema.parse(raw),
+    );
+  }
+  async recordReconciliation(raw: MastodonReconciliationInput) {
+    const input = MastodonReconciliationInputSchema.parse(raw);
+    return this.sql.begin(async (tx) => {
+      // Serialize a logical observation ID; a replay never starts another provider read.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`mastodon-reconciliation:${input.applicationId}:${input.id}`},0))`;
+      const [prior] = await tx<
+        ReconciliationRow[]
+      >`SELECT * FROM mastodon_reconciliation_observations WHERE application_id=${input.applicationId} AND id=${input.id}`;
+      if (prior) {
+        const existing = readReconciliationRecord(prior);
+        const existingInput = Object.fromEntries(
+          Object.keys(MastodonReconciliationInputSchema.shape).map((key) => [
+            key,
+            existing[key as keyof typeof existing],
+          ]),
+        );
+        if (canonicalSha256(existingInput) !== canonicalSha256(input))
+          throw new MastodonDispatchStateError(
+            "Reconciliation observation conflicts",
+          );
+        return existing;
+      }
+      const { started, result } = await readUncertainDispatch(tx, input);
+      if (
+        started.id !== input.dispatchStartedId ||
+        result.id !== input.providerResultId
+      )
+        throw new MastodonDispatchStateError(
+          "Reconciliation checkpoint identity mismatch",
+        );
+      const record = MastodonReconciliationRecordSchema.parse({
+        ...started,
+        ...input,
+        phase: "reconciliation_observed",
+        version: "mastodon_reconciliation_observation_v1",
+        recordedAt: await readClock(tx),
+        sourceClaim: true,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      await tx`INSERT INTO mastodon_reconciliation_observations(application_id,id,action_id,dispatch_started_id,provider_result_id,record,recorded_at)
+        VALUES (${record.applicationId},${record.id},${record.actionId},${record.dispatchStartedId},${record.providerResultId},${tx.json(record)},${record.recordedAt})`;
+      return record;
+    });
+  }
   /** Called under the publisher's company/account advisory lock. Cross-app sharing is intentional. */
   async hasUnresolvedPublication(
     companyId: string,
@@ -128,6 +183,77 @@ export class PostgresMastodonDispatchStore {
       return record;
     });
   }
+}
+async function readUncertainDispatch(
+  sql: Sql | TransactionSql,
+  input: MastodonDispatchBeginInput,
+) {
+  const rows = await sql<Row[]>`SELECT s.* FROM mastodon_dispatch_checkpoints s
+    JOIN external_actions a ON a.application_id=s.application_id AND a.id=s.action_id
+    JOIN applications app ON app.id=a.application_id AND app.company_id=a.company_id
+    WHERE s.application_id=${input.applicationId} AND s.action_id=${input.actionId} AND a.company_id=${input.companyId}
+      AND a.request_sha256=${input.requestSha256} AND s.record->>'leaseId'=${input.leaseId}
+      AND (s.record->>'attempt')::integer=${input.attempt} AND (s.record->>'dispatchSequence')::integer=${input.dispatchSequence}`;
+  const records = rows.map(readMastodonDispatchCheckpoint);
+  const started = records.find((r) => r.phase === "dispatch_started");
+  const result = records.find((r) => r.phase === "provider_result");
+  if (
+    !started ||
+    result?.outcome !== "uncertain" ||
+    result.startedId !== started.id ||
+    result.admissionId !== started.admissionId
+  )
+    throw new MastodonDispatchStateError(
+      "Scoped uncertain dispatch unavailable",
+    );
+  for (const key of MastodonDispatchBeginInputSchema.keyof().options)
+    if (started[key] !== input[key] || result[key] !== input[key])
+      throw new MastodonDispatchStateError(
+        "Reconciliation dispatch scope mismatch",
+      );
+  return { started, result };
+}
+type ReconciliationRow = {
+  id: string;
+  application_id: string;
+  action_id: string;
+  dispatch_started_id: string;
+  provider_result_id: string;
+  record: unknown;
+  recorded_at: Date;
+};
+function readReconciliationRecord(row: ReconciliationRow) {
+  const r = MastodonReconciliationRecordSchema.parse(row.record);
+  if (
+    r.id !== row.id ||
+    r.applicationId !== row.application_id ||
+    r.actionId !== row.action_id ||
+    r.dispatchStartedId !== row.dispatch_started_id ||
+    r.providerResultId !== row.provider_result_id ||
+    Date.parse(r.recordedAt) !== row.recorded_at.getTime()
+  )
+    throw new MastodonDispatchStateError(
+      "Stored reconciliation header mismatch",
+    );
+  return r;
+}
+export async function readMastodonReconciliationSnapshot(
+  tx: TransactionSql,
+  applicationId: string,
+  actionId: string,
+  attempt: number,
+) {
+  const rows = await tx<
+    ReconciliationRow[]
+  >`SELECT * FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND action_id=${actionId}
+    AND (record->>'attempt')::integer=${attempt} ORDER BY recorded_at DESC,id DESC LIMIT ${maxMastodonReconciliationObservations + 1}`;
+  return {
+    currentAttemptReconciliations: rows
+      .slice(0, maxMastodonReconciliationObservations)
+      .map(readReconciliationRecord),
+    hasOlderCurrentAttemptReconciliations:
+      rows.length > maxMastodonReconciliationObservations,
+  };
 }
 async function insertCheckpoint(
   tx: TransactionSql,

@@ -58,6 +58,7 @@ export * from "./capability-autonomy.js";
 export * from "./external-action-autonomy.js";
 export * from "./external-action-triage.js";
 export * from "./mastodon-dispatch.js";
+export * from "./mastodon-reconciliation.js";
 export * from "./capability-reliability.js";
 export * from "./platform-emergency-stop.js";
 export * from "./paid-media-drafts.js";

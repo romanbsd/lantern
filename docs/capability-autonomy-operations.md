@@ -45,6 +45,13 @@ missing result and `uncertain` require reconciliation, not replay. A response
 digest is not an attributable business outcome. Legacy absence remains unknown.
 See [dispatch checkpoint semantics](slice-m13-s01x-mastodon-dispatch-checkpoints.md).
 
+The same card shows current-attempt read-only recovery observations linked to an
+uncertain dispatch/result. A unique candidate is a heuristic provider source
+claim, not independent confirmation; no match is not proof of absence, and a
+failed read has unknown counts. These records alone cannot unblock publishing
+or authorize replay. Post-crash operator recovery is not implemented here. See
+[reconciliation observations and limits](slice-m13-s01y-mastodon-reconciliation-observations.md).
+
 For the existing billed public-read tool, **View billed-tool admission history
 and refusal diagnostics** opens a read-only, paginated history. Historical
 decisions and policy/accounting provenance are shown separately from current

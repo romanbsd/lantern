@@ -9,6 +9,10 @@ import {
   ExternalActionAdmissionHistorySchema,
   ExternalActionAdmissionSchema,
   ExternalActionTriageSchema,
+  MastodonDispatchStartedSchema,
+  MastodonDispatchResultSchema,
+  MastodonReconciliationRecordSchema,
+  MastodonReconciliationInputSchema,
   SocialExportPackageRevisionSchema,
   SocialExportPackageSchema,
   SocialPublicationActionRequestSchema,
@@ -45,6 +49,8 @@ import { createApp } from "../../server/src/app.js";
 import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
 import { createMastodonAdmissionGate } from "../src/mastodon-admission.js";
 import { createMastodonDispatchRecorder } from "../src/mastodon-dispatch.js";
+import { createMastodonReconciler } from "../src/mastodon-reconciliation.js";
+import { mastodonReconciliationPortFixture } from "../../../test-support/mastodon-reconciliation-port.js";
 import { PostgresMastodonDispatchStore } from "@lantern/db";
 import { MastodonError } from "@lantern/adapters";
 import {
@@ -275,6 +281,7 @@ function harness(
     dispatchPublication?: Parameters<
       typeof createSocialPublisherActionAdapter
     >[0]["dispatchPublication"];
+    reconcilePublication?: ReturnType<typeof createMastodonReconciler>;
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
@@ -324,6 +331,12 @@ function harness(
     recentStatuses,
   };
   const dependencies = {
+    reconcilePublication: vi.fn(
+      overrides.reconcilePublication ??
+        mastodonReconciliationPortFixture(
+          overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
+        ),
+    ),
     admitPublication: vi.fn(overrides.admitPublication ?? (async () => {})),
     dispatchPublication: vi.fn(
       overrides.dispatchPublication ??
@@ -676,6 +689,10 @@ if (!admissionDatabaseUrl) {
           },
         ],
         admitPublication: createMastodonAdmissionGate(admissions, logger),
+        reconcilePublication: createMastodonReconciler(
+          new PostgresMastodonDispatchStore(sql),
+          logger,
+        ),
         dispatchPublication: createMastodonDispatchRecorder(
           new PostgresMastodonDispatchStore(sql),
           logger,
@@ -775,7 +792,26 @@ if (!admissionDatabaseUrl) {
       ).toBe("clear");
     });
     it("reads real admission history through the mounted operator API without dispatch or content exposure", async () => {
-      const t = await prepared();
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError(
+            "fixture ambiguous API publication",
+            "network",
+            true,
+            null,
+          );
+        }),
+        recentStatuses: vi.fn(async () => [
+          {
+            ...(await harness().postStatus(
+              { status: revision.copy },
+              new AbortController().signal,
+            )),
+            id: "recovered-api",
+            created_at: new Date().toISOString(),
+          },
+        ]),
+      });
       await t.runtime.drainOnce();
       const read = new PostgresExternalActionAdmissionReadStore(sql);
       const history = await read.list(applicationId, {
@@ -848,6 +884,15 @@ if (!admissionDatabaseUrl) {
             currentAction: { status: "succeeded", attemptCount: 1 },
           });
           expect(triage.currentAttemptAdmissions).toHaveLength(1);
+          expect(triage.currentAttemptReconciliations).toMatchObject([
+            {
+              outcome: "unique_candidate",
+              observedStatusId: "recovered-api",
+              sourceClaim: true,
+              dispatchPermissionGranted: false,
+              replayPermissionGranted: false,
+            },
+          ]);
           expect(
             (
               await fetch(
@@ -1458,9 +1503,207 @@ if (!admissionDatabaseUrl) {
         sql`DELETE FROM mastodon_dispatch_checkpoints WHERE application_id=${applicationId} AND id=${start.value.id}`,
       ).rejects.toMatchObject({ code: "23514" });
       await expect(
-        sql`TRUNCATE mastodon_dispatch_checkpoints`,
+        sql`TRUNCATE mastodon_dispatch_checkpoints CASCADE`,
       ).rejects.toMatchObject({ code: "23514" });
       expect(t.postStatus).not.toHaveBeenCalled();
+    });
+    it("persists the recovery source claim before canonical publication and retains the uncertain dispatch", async () => {
+      const store = new PostgresMastodonDispatchStore(sql);
+      const record = vi.fn(async (e: Evidence) => {
+        const snapshot = await new PostgresExternalActionAdmissionReadStore(
+          sql,
+        ).diagnose(applicationId, t.action.id);
+        expect(snapshot.currentAttemptReconciliations).toMatchObject([
+          {
+            outcome: "unique_candidate",
+            sourceClaim: true,
+            dispatchPermissionGranted: false,
+            replayPermissionGranted: false,
+          },
+        ]);
+        expect(
+          await store.hasUnresolvedPublication(
+            companyId,
+            accountIdentity,
+            randomUUID(),
+          ),
+        ).toBe("unresolved");
+        return new PostgresEvidenceStore(sql).record(e);
+      });
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError(
+            "fixture ambiguous POST",
+            "network",
+            true,
+            null,
+          );
+        }),
+        recentStatuses: vi.fn(async () => [
+          {
+            ...(await harness().postStatus(
+              { status: revision.copy },
+              new AbortController().signal,
+            )),
+            id: "recovered-pg",
+            created_at: new Date().toISOString(),
+          },
+        ]),
+        recordEvidence: record,
+      });
+      await t.runtime.drainOnce();
+      expect(t.postStatus).toHaveBeenCalledOnce();
+      expect(t.recentStatuses).toHaveBeenCalledOnce();
+      expect(record).toHaveBeenCalledOnce();
+      expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+        "succeeded",
+      );
+      const checkpoints = await t.checkpoints();
+      expect(checkpoints).toMatchObject([
+        { phase: "dispatch_started" },
+        { phase: "provider_result", outcome: "uncertain" },
+      ]);
+      const triage = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      expect(triage.currentAttemptReconciliations).toMatchObject([
+        {
+          dispatchStartedId: checkpoints[0]!.id,
+          providerResultId: checkpoints[1]!.id,
+          observedStatusId: "recovered-pg",
+        },
+      ]);
+      expect(
+        await store.hasUnresolvedPublication(
+          companyId,
+          accountIdentity,
+          randomUUID(),
+        ),
+      ).toBe("unresolved"); // Earlier fixture actions remain unresolved; success does not clear them.
+    });
+    it("keeps duplicate recovery candidates uncertain without evidence materialization or write replay", async () => {
+      const recentStatuses = vi.fn(async () => {
+        const candidate = {
+          ...(await harness().postStatus(
+            { status: revision.copy },
+            new AbortController().signal,
+          )),
+          created_at: new Date().toISOString(),
+        };
+        return [candidate, { ...candidate, id: "second-candidate" }];
+      });
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError("fixture uncertain", "network", true, null);
+        }),
+        recentStatuses,
+      });
+      await t.runtime.drainOnce();
+      await t.runtime.drainOnce();
+      expect(t.postStatus).toHaveBeenCalledOnce();
+      expect(recentStatuses).toHaveBeenCalledOnce();
+      expect(t.dependencies.evidence.record).not.toHaveBeenCalled();
+      const triage = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      expect(triage.classification).toBe("reconciliation_required");
+      expect(triage.currentAttemptReconciliations).toMatchObject([
+        {
+          outcome: "multiple_matches",
+          candidateCount: 2,
+          matchingCandidateCount: 2,
+          observedStatusId: null,
+        },
+      ]);
+    });
+    it("replays only identical observation storage, rejects tampering and bounds current-attempt diagnostics", async () => {
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError("fixture uncertain", "network", true, null);
+        }),
+        recentStatuses: vi.fn(async () => {
+          throw new MastodonError(
+            "secret-provider-body",
+            "rate_limit",
+            true,
+            429,
+          );
+        }),
+      });
+      await t.runtime.drainOnce();
+      const readStore = new PostgresExternalActionAdmissionReadStore(sql);
+      const first = (await readStore.diagnose(applicationId, t.action.id))
+        .currentAttemptReconciliations[0]!;
+      expect(first).toMatchObject({
+        outcome: "read_failed",
+        candidateCount: null,
+        failureKind: "rate_limit",
+      });
+      const input = MastodonReconciliationInputSchema.parse(
+        Object.fromEntries(
+          Object.keys(MastodonReconciliationInputSchema.shape).map((key) => [
+            key,
+            first[key as keyof typeof first],
+          ]),
+        ),
+      );
+      const store = new PostgresMastodonDispatchStore(sql);
+      expect(await store.recordReconciliation(input)).toEqual(first);
+      await expect(
+        store.recordReconciliation({ ...input, failureKind: "timeout" }),
+      ).rejects.toThrow("conflicts");
+      await expect(
+        store.recordReconciliation({
+          ...input,
+          id: randomUUID(),
+          applicationId: otherApplicationId as typeof input.applicationId,
+        }),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        store.recordReconciliation({
+          ...input,
+          id: randomUUID(),
+          providerResultId: randomUUID(),
+        }),
+      ).rejects.toThrow("identity mismatch");
+      // The runtime has relinquished its lease; read facts still grant no dispatch authority.
+      expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+        "reconciling",
+      );
+      for (let i = 0; i < 26; i++)
+        await store.recordReconciliation({ ...input, id: randomUUID() });
+      const bounded = await readStore.diagnose(applicationId, t.action.id);
+      expect(bounded.currentAttemptReconciliations).toHaveLength(25);
+      expect(bounded.hasOlderCurrentAttemptReconciliations).toBe(true);
+      expect(bounded.classification).toBe("reconciliation_required");
+      await expect(
+        readStore.diagnose(otherApplicationId, t.action.id),
+      ).rejects.toThrow();
+      await expect(
+        sql`UPDATE mastodon_reconciliation_observations SET record=record WHERE application_id=${applicationId} AND id=${first.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`DELETE FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND id=${first.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`TRUNCATE mastodon_reconciliation_observations`,
+      ).rejects.toMatchObject({ code: "23514" });
+      const forged = { ...first, id: randomUUID(), sourceClaim: false };
+      await expect(
+        sql`INSERT INTO mastodon_reconciliation_observations(application_id,id,action_id,dispatch_started_id,provider_result_id,record,recorded_at) VALUES (${applicationId},${forged.id},${t.action.id},${first.dispatchStartedId},${first.providerResultId},${sql.json(forged)},${first.recordedAt})`,
+      ).rejects.toMatchObject({ code: "23514" });
+      const wrongWindow = {
+        ...first,
+        id: randomUUID(),
+        windowStartedAt: first.readStartedAt,
+      };
+      await expect(
+        sql`INSERT INTO mastodon_reconciliation_observations(application_id,id,action_id,dispatch_started_id,provider_result_id,record,recorded_at) VALUES (${applicationId},${wrongWindow.id},${t.action.id},${first.dispatchStartedId},${first.providerResultId},${sql.json(wrongWindow)},${first.recordedAt})`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      const later = await readStore.diagnose(applicationId, t.action.id);
+      expect(later.currentAttemptReconciliations).toEqual([]);
+      expect(later.hasOlderCurrentAttemptReconciliations).toBe(false);
     });
     it("serializes duplicate admissions and never upgrades replay to provider authority; receipts are immutable and scoped", async () => {
       const t = await prepared();
@@ -1560,6 +1803,302 @@ if (!admissionDatabaseUrl) {
 }
 
 describe("Social publisher (Mastodon) external action", () => {
+  describe("durable read-only reconciliation", () => {
+    function fixture() {
+      const action = harness().action;
+      const executionClaim = { leaseId: randomUUID(), attempt: 1 };
+      const context = {
+        action,
+        executionClaim,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      };
+      const started = MastodonDispatchStartedSchema.parse({
+        applicationId,
+        companyId,
+        actionId: action.id,
+        ...executionClaim,
+        dispatchSequence: 1,
+        requestSha256: action.requestSha256,
+        id: randomUUID(),
+        admissionId: randomUUID(),
+        phase: "dispatch_started",
+        recordedAt: "2026-09-09T12:05:00.000Z",
+      });
+      const result = MastodonDispatchResultSchema.parse({
+        ...started,
+        id: randomUUID(),
+        phase: "provider_result",
+        startedId: started.id,
+        outcome: "uncertain",
+        failureKind: "network",
+        statusCode: null,
+        responseSha256: null,
+      });
+      const store = {
+        getUncertainDispatch: vi.fn(async () => ({ started, result })),
+        recordReconciliation: vi.fn<
+          PostgresMastodonDispatchStore["recordReconciliation"]
+        >(async (input) =>
+          MastodonReconciliationRecordSchema.parse({
+            ...started,
+            ...input,
+            phase: "reconciliation_observed",
+            version: "mastodon_reconciliation_observation_v1",
+            recordedAt: "2026-09-09T12:05:02.000Z",
+            sourceClaim: true,
+            dispatchPermissionGranted: false,
+            replayPermissionGranted: false,
+          }),
+        ),
+      };
+      const logger = createLogger({
+        service: "recovery-test",
+        level: "silent",
+      });
+      const warn = vi.spyOn(logger, "warn");
+      const error = vi.spyOn(logger, "error");
+      const candidate = {
+        id: "recovered",
+        uri: "https://mastodon.social/@spore/recovered",
+        content: "<p>Spore makes the first grow calm.</p>",
+        created_at: "2026-09-09T12:05:01.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      };
+      const reconcile = createMastodonReconciler(
+        store,
+        logger,
+        () => new Date("2026-09-09T12:05:02.000Z"),
+      );
+      const invoke = (read: MastodonClientLike["recentStatuses"]) =>
+        reconcile(
+          context,
+          1,
+          { accountId: "42", statusText: revision.copy },
+          (signal) => read("42", { limit: 20 }, signal),
+        );
+      return {
+        context,
+        started,
+        result,
+        store,
+        candidate,
+        invoke,
+        warn,
+        error,
+      };
+    }
+    it("accepts a unique account-bound source claim only after immutable persistence, using the dispatch clock", async () => {
+      const t = fixture();
+      t.context.signal = AbortSignal.abort();
+      const read = vi.fn<MastodonClientLike["recentStatuses"]>(
+        async (_account, _options, signal) => {
+          expect(signal.aborted).toBe(false);
+          expect(t.store.getUncertainDispatch).toHaveBeenCalledOnce();
+          expect(t.store.recordReconciliation).not.toHaveBeenCalled();
+          return [t.candidate];
+        },
+      );
+      const recovered = await t.invoke(read);
+      expect(recovered).toEqual(t.candidate);
+      expect(t.store.recordReconciliation).toHaveBeenCalledOnce();
+      expect(t.store.recordReconciliation.mock.calls[0]![0]).toMatchObject({
+        dispatchStartedId: t.started.id,
+        providerResultId: t.result.id,
+        outcome: "unique_candidate",
+        candidateCount: 1,
+        matchingCandidateCount: 1,
+        observedStatusId: "recovered",
+        windowStartedAt: "2026-09-09T12:04:30.000Z",
+        windowEndedAt: "2026-09-09T12:05:32.000Z",
+      });
+      expect(
+        await t.store.recordReconciliation.mock.results[0]!.value,
+      ).toMatchObject({
+        sourceClaim: true,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      expect(t.result.outcome).toBe("uncertain");
+    });
+    it("rejects fabricated permission flags and full-page positive claims at the shared contract boundary", async () => {
+      const t = fixture();
+      await t.invoke(async () => [t.candidate]);
+      const record = await t.store.recordReconciliation.mock.results[0]!.value;
+      for (const field of [
+        "sourceClaim",
+        "dispatchPermissionGranted",
+        "replayPermissionGranted",
+      ] as const) {
+        expect(
+          MastodonReconciliationRecordSchema.safeParse({
+            ...record,
+            [field]: !record[field],
+          }).success,
+        ).toBe(false);
+      }
+      expect(
+        MastodonReconciliationRecordSchema.safeParse({
+          ...record,
+          candidateCount: 20,
+        }).success,
+      ).toBe(false);
+      expect(
+        MastodonReconciliationRecordSchema.safeParse({
+          ...record,
+          readCompletedAt: "2026-09-09T12:04:00.000Z",
+        }).success,
+      ).toBe(false);
+    });
+    it.each([
+      ["duplicate", "multiple_matches", 2],
+      ["full_page", "incomplete_response", 1],
+      ["wrong_account", "no_match", 0],
+      ["before_window", "no_match", 0],
+      ["after_window", "no_match", 0],
+      ["invalid_date", "invalid_response", 0],
+      ["invalid_entity", "invalid_response", 0],
+      ["empty", "no_match", 0],
+    ])(
+      "refuses %s without claiming absence",
+      async (kind, outcome, matches) => {
+        const t = fixture();
+        const candidates =
+          kind === "duplicate"
+            ? [t.candidate, { ...t.candidate, id: "second" }]
+            : kind === "full_page"
+              ? [
+                  t.candidate,
+                  ...Array.from({ length: 19 }, (_, i) => ({
+                    ...t.candidate,
+                    id: `unrelated-${String(i)}`,
+                    content: "<p>Different</p>",
+                  })),
+                ]
+              : kind === "wrong_account"
+                ? [
+                    {
+                      ...t.candidate,
+                      account: { ...t.candidate.account, id: "other" },
+                    },
+                  ]
+                : kind === "before_window"
+                  ? [{ ...t.candidate, created_at: "2026-09-09T12:04:29.000Z" }]
+                  : kind === "after_window"
+                    ? [
+                        {
+                          ...t.candidate,
+                          created_at: "2026-09-09T12:05:33.000Z",
+                        },
+                      ]
+                    : kind === "invalid_date"
+                      ? [{ ...t.candidate, created_at: "not-a-date" }]
+                      : kind === "invalid_entity"
+                        ? [{ ...t.candidate, content: "<p>&#999999999;</p>" }]
+                        : [];
+        expect(await t.invoke(async () => candidates)).toBeNull();
+        expect(t.store.recordReconciliation.mock.calls[0]![0]).toMatchObject({
+          outcome,
+          matchingCandidateCount: matches,
+          observedStatusId: null,
+          observedStatusSha256: null,
+        });
+        expect(t.warn).toHaveBeenCalled();
+      },
+    );
+    it("records a failed provider read without leaking its body or inventing zero candidates", async () => {
+      const t = fixture();
+      expect(
+        await t.invoke(async () => {
+          throw new MastodonError(
+            "secret-body-do-not-log",
+            "rate_limit",
+            true,
+            429,
+          );
+        }),
+      ).toBeNull();
+      expect(t.store.recordReconciliation.mock.calls[0]![0]).toMatchObject({
+        outcome: "read_failed",
+        failureKind: "rate_limit",
+        candidateCount: null,
+        matchingCandidateCount: null,
+        responseSha256: null,
+      });
+      expect(JSON.stringify(t.warn.mock.calls)).not.toContain(
+        "secret-body-do-not-log",
+      );
+    });
+    it("refuses a mismatched dispatch root before any recovery GET", async () => {
+      const t = fixture();
+      t.store.getUncertainDispatch.mockResolvedValue({
+        started: { ...t.started, leaseId: randomUUID() },
+        result: t.result,
+      });
+      const read = vi.fn(async () => [t.candidate]);
+      await expect(t.invoke(read)).rejects.toMatchObject({
+        code: "social_publication_reconciliation_unrecorded",
+        outcomeUnknown: true,
+        retryable: false,
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(t.store.recordReconciliation).not.toHaveBeenCalled();
+      expect(t.error).toHaveBeenCalled();
+    });
+    it.each(["unavailable", "identity_drift"])(
+      "never accepts a positive candidate when storage is %s",
+      async (kind) => {
+        const t = fixture();
+        if (kind === "unavailable")
+          t.store.recordReconciliation.mockRejectedValue(
+            new Error("fixture storage failed"),
+          );
+        else {
+          const original =
+            t.store.recordReconciliation.getMockImplementation()!;
+          t.store.recordReconciliation.mockImplementation(async (input) => ({
+            ...(await original(input)),
+            providerResultId: randomUUID(),
+          }));
+        }
+        await expect(t.invoke(async () => [t.candidate])).rejects.toMatchObject(
+          {
+            code: "social_publication_reconciliation_unrecorded",
+            outcomeUnknown: true,
+            retryable: false,
+          },
+        );
+        expect(t.store.recordReconciliation).toHaveBeenCalledOnce();
+        expect(t.error).toHaveBeenCalled();
+      },
+    );
+    it("does not materialize publication evidence or issue a second POST after observation storage fails", async () => {
+      const t = harness({
+        postStatus: vi.fn(async () => {
+          throw new MastodonError("ambiguous write", "network", true);
+        }),
+        reconcilePublication: async () => {
+          throw new ExternalActionExecutionError(
+            "Storage failed",
+            "social_publication_reconciliation_unrecorded",
+            false,
+            true,
+          );
+        },
+      });
+      await expect(run(t)).rejects.toMatchObject({
+        code: "social_publication_reconciliation_unrecorded",
+        outcomeUnknown: true,
+      });
+      expect(t.postStatus).toHaveBeenCalledOnce();
+      expect(t.dependencies.evidence.record).not.toHaveBeenCalled();
+    });
+  });
   it("refuses admission before a provider write and rechecks it after a definite 429", async () => {
     const refused = harness({
       admitPublication: async () => {

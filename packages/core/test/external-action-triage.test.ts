@@ -19,6 +19,9 @@ function input(): ExternalActionTriageInput {
     hasOlderCurrentAttemptAdmissions: f.hasOlderCurrentAttemptAdmissions,
     currentAttemptDispatches: f.currentAttemptDispatches,
     hasOlderCurrentAttemptDispatches: f.hasOlderCurrentAttemptDispatches,
+    currentAttemptReconciliations: f.currentAttemptReconciliations,
+    hasOlderCurrentAttemptReconciliations:
+      f.hasOlderCurrentAttemptReconciliations,
   };
 }
 function receipt(i: ExternalActionTriageInput, admitted = true) {

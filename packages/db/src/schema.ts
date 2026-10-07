@@ -4667,6 +4667,89 @@ export const mastodonDispatchCheckpoints = pgTable(
   ],
 );
 
+export const mastodonReconciliationObservations = pgTable(
+  "mastodon_reconciliation_observations",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    actionId: uuid("action_id").notNull(),
+    dispatchStartedId: uuid("dispatch_started_id").notNull(),
+    providerResultId: uuid("provider_result_id").notNull(),
+    record: jsonb("record").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.applicationId, t.id] }),
+    foreignKey({
+      name: "mastodon_reconciliation_action_fk",
+      columns: [t.applicationId, t.actionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "mastodon_reconciliation_start_fk",
+      columns: [t.applicationId, t.dispatchStartedId],
+      foreignColumns: [
+        mastodonDispatchCheckpoints.applicationId,
+        mastodonDispatchCheckpoints.id,
+      ],
+    }),
+    foreignKey({
+      name: "mastodon_reconciliation_result_fk",
+      columns: [t.applicationId, t.providerResultId],
+      foreignColumns: [
+        mastodonDispatchCheckpoints.applicationId,
+        mastodonDispatchCheckpoints.id,
+      ],
+    }),
+    index("mastodon_reconciliation_history").on(
+      t.applicationId,
+      t.actionId,
+      t.recordedAt.desc(),
+      t.id.desc(),
+    ),
+    check(
+      "mastodon_reconciliation_identity",
+      sql`${t.record}->>'id' IS NOT DISTINCT FROM ${t.id}::text
+    AND ${t.record}->>'applicationId' IS NOT DISTINCT FROM ${t.applicationId}::text
+    AND ${t.record}->>'actionId' IS NOT DISTINCT FROM ${t.actionId}::text
+    AND ${t.record}->>'dispatchStartedId' IS NOT DISTINCT FROM ${t.dispatchStartedId}::text
+    AND ${t.record}->>'providerResultId' IS NOT DISTINCT FROM ${t.providerResultId}::text
+    AND (${t.record}->>'recordedAt')::timestamptz IS NOT DISTINCT FROM ${t.recordedAt}`,
+    ),
+    check(
+      "mastodon_reconciliation_claim",
+      sql`(${t.record}->>'phase'='reconciliation_observed'
+    AND ${t.record}->>'version'='mastodon_reconciliation_observation_v1'
+    AND ${t.record}->'sourceClaim'='true'::jsonb AND ${t.record}->'dispatchPermissionGranted'='false'::jsonb
+    AND ${t.record}->'replayPermissionGranted'='false'::jsonb) IS TRUE`,
+    ),
+    check(
+      "mastodon_reconciliation_outcome",
+      sql`(${t.record}->>'outcome' IN ('unique_candidate','no_match','multiple_matches','incomplete_response','invalid_response','read_failed')
+    AND ${t.record}->>'targetTextSha256' ~ '^[a-f0-9]{64}$'
+    AND (${t.record}->>'readStartedAt')::timestamptz <= (${t.record}->>'readCompletedAt')::timestamptz
+    AND (${t.record}->>'windowStartedAt')::timestamptz <= (${t.record}->>'windowEndedAt')::timestamptz
+    AND CASE WHEN ${t.record}->>'outcome'='read_failed' THEN
+      ${t.record}->>'failureKind' IN ('authentication','authorization_scope','rate_limit','outage','integrity','network','dns','unreachable','timeout','unknown')
+      AND ${t.record}->>'candidateCount' IS NULL AND ${t.record}->>'matchingCandidateCount' IS NULL AND ${t.record}->>'responseSha256' IS NULL
+      AND ${t.record}->>'observedStatusId' IS NULL AND ${t.record}->>'observedStatusSha256' IS NULL
+    ELSE ${t.record}->>'failureKind' IS NULL AND (${t.record}->>'candidateCount')::integer BETWEEN 0 AND 200
+      AND (${t.record}->>'matchingCandidateCount')::integer BETWEEN 0 AND (${t.record}->>'candidateCount')::integer
+      AND CASE WHEN ${t.record}->>'outcome'='unique_candidate' THEN
+        (${t.record}->>'candidateCount')::integer<20 AND (${t.record}->>'matchingCandidateCount')::integer=1
+        AND ${t.record}->>'observedStatusId' ~ '^[A-Za-z0-9_-]{1,200}$' AND ${t.record}->>'observedStatusSha256' ~ '^[a-f0-9]{64}$'
+        AND ${t.record}->>'responseSha256' ~ '^[a-f0-9]{64}$'
+      ELSE ${t.record}->>'observedStatusId' IS NULL AND ${t.record}->>'observedStatusSha256' IS NULL
+        AND (${t.record}->>'outcome'='invalid_response' OR (${t.record}->>'responseSha256' ~ '^[a-f0-9]{64}$'
+          AND CASE ${t.record}->>'outcome' WHEN 'incomplete_response' THEN (${t.record}->>'candidateCount')::integer>=20
+            WHEN 'no_match' THEN (${t.record}->>'matchingCandidateCount')::integer=0
+            ELSE (${t.record}->>'matchingCandidateCount')::integer>1 END)) END END) IS TRUE`,
+    ),
+  ],
+);
+
 export const socialManualPublications = pgTable(
   "social_manual_publications",
   {
