@@ -11,6 +11,9 @@ import {
   mastodonReconciliationClockSkewMs,
   mastodonReconciliationWindowMs,
   mastodonReconciliationReadLimit,
+  mastodonReconciliationReadTimeoutMs,
+  maxMastodonReconciliationCandidates,
+  MastodonReconciliationStatusIdSchema,
   type MastodonReconciliationObservation,
   type MastodonDispatchStarted,
   type MastodonDispatchResult,
@@ -35,13 +38,13 @@ export type MastodonReconciliationTarget = {
 const providerMetadata = z
   .array(
     z.looseObject({
-      id: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/),
+      id: MastodonReconciliationStatusIdSchema,
       content: z.string(),
       created_at: z.iso.datetime({ offset: true }),
       account: z.looseObject({ id: z.string().min(1) }),
     }),
   )
-  .max(200);
+  .max(maxMastodonReconciliationCandidates);
 
 export function createMastodonReconciler(
   store: Pick<
@@ -104,14 +107,14 @@ export function createMastodonReconciler(
     let failureKind: MastodonReconciliationObservation["failureKind"] = null;
     try {
       // Read-only recovery deliberately survives an aborted original write signal.
-      recent = await read(AbortSignal.timeout(15_000));
+      recent = await read(
+        AbortSignal.timeout(mastodonReconciliationReadTimeoutMs),
+      );
     } catch (error) {
-      failureKind =
-        error instanceof DOMException && error.name === "TimeoutError"
-          ? "timeout"
-          : error instanceof MastodonError
-            ? error.kind
-            : "unknown";
+      if (error instanceof DOMException && error.name === "TimeoutError")
+        failureKind = "timeout";
+      else if (error instanceof MastodonError) failureKind = error.kind;
+      else failureKind = "unknown";
       logger.warn(
         {
           ...identity,
@@ -161,7 +164,10 @@ export function createMastodonReconciler(
         observation = {
           ...base,
           outcome: "invalid_response",
-          candidateCount: Math.min(recent.length, 200),
+          candidateCount: Math.min(
+            recent.length,
+            maxMastodonReconciliationCandidates,
+          ),
           matchingCandidateCount: 0,
           responseSha256: null,
           observedStatusId: null,
@@ -178,14 +184,12 @@ export function createMastodonReconciler(
               normalizeStatusText(s.content) ===
                 normalizePlainStatusText(target.statusText),
           );
-          const outcome =
-            recent.length >= mastodonReconciliationReadLimit
-              ? "incomplete_response"
-              : matches.length === 1
-                ? "unique_candidate"
-                : matches.length === 0
-                  ? "no_match"
-                  : "multiple_matches";
+          let outcome: MastodonReconciliationObservation["outcome"];
+          if (recent.length >= mastodonReconciliationReadLimit)
+            outcome = "incomplete_response";
+          else if (matches.length === 1) outcome = "unique_candidate";
+          else if (matches.length === 0) outcome = "no_match";
+          else outcome = "multiple_matches";
           selected =
             outcome === "unique_candidate" ? (matches[0] ?? null) : null;
           observation = {
