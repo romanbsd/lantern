@@ -1936,6 +1936,42 @@ if (!admissionDatabaseUrl) {
           await store.getReconciliation(applicationId, cancelRun.id),
         ).toBeNull();
         expect(client.recentStatuses).toHaveBeenCalledOnce();
+        const failedCancelledRun = await service.queue(
+          applicationId,
+          { ...input, requestId: randomUUID() },
+          "operator",
+        );
+        client.verifyCredentials.mockImplementationOnce(async () => {
+          await runs.requestCancellation(failedCancelledRun.id, "operator");
+          throw new MastodonError(
+            "secret credential response",
+            "outage",
+            true,
+            503,
+          );
+        });
+        await expect(
+          work({
+            jobId: randomUUID(),
+            runId: failedCancelledRun.id,
+            retryCount: 0,
+            retryLimit: 0,
+          }),
+        ).resolves.toBeUndefined();
+        const failedCancelled = (await runs.get(
+          applicationId,
+          failedCancelledRun.id,
+        ))!;
+        expect(failedCancelled.status).toBe("cancelled");
+        expect(failedCancelled.output).toMatchObject({
+          disposition: "cancelled",
+          failureObservedAfterCancellation: true,
+        });
+        expect(JSON.stringify(failedCancelled.output)).not.toContain(
+          "secret credential response",
+        );
+        expect(failedCancelled.error).toBeNull();
+        expect(client.recentStatuses).toHaveBeenCalledOnce();
       } finally {
         await runtime.stop();
       }

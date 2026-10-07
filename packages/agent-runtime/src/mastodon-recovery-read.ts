@@ -56,6 +56,16 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         },
         "Recovery request invalid; no provider read performed",
       );
+      if (await isCancellationRequested())
+        return {
+          disposition: "cancelled" as const,
+          applicationId: run.applicationId,
+          runId: run.id,
+          observationId: null,
+          invalidRequest: true,
+          dispatchPermissionGranted: false,
+          replayPermissionGranted: false,
+        };
       throw new NonRetryableAgentError("Recovery request invalid");
     }
     const input = parsedInput.data;
@@ -73,7 +83,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
           ...identity,
           eventType: "social_publication.recovery_read.cancelled",
         },
-        "Recovery read cancelled before status query; original publication outcome unchanged",
+        "Recovery read cancellation observed; original publication outcome unchanged",
       );
       return {
         disposition: "cancelled" as const,
@@ -217,6 +227,8 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         },
         "Recovery read failed; no mutation or replay authorized",
       );
+      if (await isCancellationRequested())
+        return { ...cancelled(), failureObservedAfterCancellation: true };
       if (error instanceof NonRetryableAgentError) throw error;
       throw new NonRetryableAgentError(
         "Recovery read unavailable; inspect diagnostics before requesting another read",
