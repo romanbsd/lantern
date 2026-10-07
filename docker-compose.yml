@@ -44,7 +44,7 @@ x-eve-fleet-volumes: &eve-fleet-volumes
 services:
   lantern-db:
     <<: *postgres
-    image: pgvector/pgvector:0.8.6-pg18-trixie
+    image: pgvector/pgvector:0.8.7-pg18-trixie
     environment:
       POSTGRES_DB: lantern
       POSTGRES_USER: lantern_migrator
