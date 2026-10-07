@@ -17,6 +17,7 @@ export type ExternalActionAdapterContext = {
   action: ExternalAction;
   idempotencyKey: string;
   signal: AbortSignal;
+  executionClaim?: { leaseId: string; attempt: number };
 };
 
 export interface ExternalActionAdapter {
@@ -207,6 +208,7 @@ export class ExternalActionRuntime {
             action: claim.action,
             idempotencyKey: claim.action.idempotencyKey,
             signal: AbortSignal.timeout(this.options.executionTimeoutMs),
+            executionClaim: { leaseId: claim.leaseId, attempt: claim.attempt },
           }),
       );
       await this.store.succeed(claim, result);

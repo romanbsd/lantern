@@ -4535,6 +4535,52 @@ export const socialExportPackageRevisions = pgTable(
   ],
 );
 
+export const externalActionAdmissions = pgTable(
+  "external_action_admissions",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    actionId: uuid("action_id").notNull(),
+    leaseId: uuid("lease_id").notNull(),
+    dispatchSequence: integer("dispatch_sequence").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    policyRevisionId: uuid("policy_revision_id"),
+    admitted: boolean("admitted").notNull(),
+    record: jsonb("record").notNull(),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.applicationId, t.id] }),
+    unique("external_action_admissions_attempt_unique").on(
+      t.applicationId,
+      t.actionId,
+      t.leaseId,
+      t.dispatchSequence,
+    ),
+    foreignKey({
+      columns: [t.applicationId, t.actionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("cascade"),
+    // Policy tables are migration-owned; 0076 installs their scoped FK.
+    index("external_action_admissions_history").on(
+      t.applicationId,
+      t.actionId,
+      t.evaluatedAt,
+      t.id,
+    ),
+    check(
+      "external_action_admissions_sequence",
+      sql`${t.dispatchSequence} BETWEEN 1 AND 2`,
+    ),
+    check(
+      "external_action_admissions_sha",
+      sql`${t.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+  ],
+);
+
 export const socialManualPublications = pgTable(
   "social_manual_publications",
   {

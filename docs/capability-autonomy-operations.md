@@ -5,8 +5,15 @@ and pause controls** on a Reliability card. Select an exact capability and
 action type. The workspace shows application external-action controls, the
 capability pause, the active policy, and the latest 50 policy revisions.
 
-Policy evaluation supports current-policy previews and saved-draft simulation. Full policy enforcement at
-external-action dispatch remains a follow-on. M13-S01k now enforces atomic
+Policy evaluation supports current-policy previews and saved-draft simulation.
+Full policy enforcement across every external-action kind remains a follow-on.
+M13-S01u now requires an active policy and bound approval for Mastodon publisher
+writes, with current canonical evidence and lease checks. Missing policy or hard
+denial prevents even previously approved work from publishing. Use the exact
+tuple `social.publication.publish.mastodon` / `publish_status`; a rolling-spend
+ceiling is currently unsupported for this profile and fails closed. See
+[deployment boundary and refusal handling](slice-m13-s01u-mastodon-dispatch-admission.md).
+M13-S01k enforces atomic
 admission for `market.research.public_data` / `billed_tool_call`: an active
 operator-reviewed policy is mandatory before UnifAPI dispatch. See
 [setup, refusal and recovery](slice-m13-s01k-billed-tool-dispatch-admission.md).

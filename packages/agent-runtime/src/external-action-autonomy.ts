@@ -1,18 +1,22 @@
 import {
   ApplicationIdSchema,
   CapabilityAutonomyActorSchema,
-  CapabilityActionPreviewSchema,
   ExternalActionAutonomyPreviewInputSchema,
   ExternalActionAutonomyPreviewResultSchema,
-  SocialPublicationActionRequestSchema,
-  SocialExportPackageRevisionSchema,
-  mastodonPublicationCapability,
   mastodonAutonomyProfile,
-  mastodonAutonomyActionType,
   type ExternalActionAutonomyPreviewInput,
   type CapabilityAutonomyActor,
 } from "@lantern/contracts";
-import { canonicalSha256, socialExportPackageSha256 } from "@lantern/core";
+import {
+  deriveMastodonAutonomyProfile,
+  mastodonAutonomyRequest,
+  ExternalActionAutonomyIntegrityError,
+} from "@lantern/core";
+export {
+  ExternalActionAutonomyIntegrityError,
+  ExternalActionAutonomyConflictError,
+  ExternalActionAutonomyUnsupportedError,
+} from "@lantern/core";
 import {
   CapabilityAutonomyNotFoundError,
   SocialExportNotFoundError,
@@ -22,16 +26,6 @@ import {
 import { createLogger, type LanternLogger } from "@lantern/observability";
 import { z } from "zod";
 import { type CapabilityAutonomyService } from "./capability-autonomy-service.js";
-
-export class ExternalActionAutonomyIntegrityError extends Error {
-  override readonly name = "ExternalActionAutonomyIntegrityError";
-}
-export class ExternalActionAutonomyUnsupportedError extends Error {
-  override readonly name = "ExternalActionAutonomyUnsupportedError";
-}
-export class ExternalActionAutonomyConflictError extends Error {
-  override readonly name = "ExternalActionAutonomyConflictError";
-}
 
 /** A diagnostic profile, deliberately not an execution/approval service. */
 export class ExternalActionAutonomyService {
@@ -60,35 +54,13 @@ export class ExternalActionAutonomyService {
       throw new CapabilityAutonomyNotFoundError(
         "External action was not found",
       );
-    if (action.capability !== mastodonPublicationCapability)
-      throw new ExternalActionAutonomyUnsupportedError(
-        "external_action_profile_unsupported",
-      );
-    if (action.requestSha256 !== input.expectedRequestSha256)
-      throw new ExternalActionAutonomyConflictError(
-        "external_action_request_changed",
-      );
-    if (canonicalSha256(action.request) !== action.requestSha256)
-      throw new ExternalActionAutonomyIntegrityError(
-        "Canonical external-action request digest mismatch",
-      );
-    const request = SocialPublicationActionRequestSchema.safeParse(
-      action.request,
+    const request = mastodonAutonomyRequest(
+      applicationId,
+      action,
+      input.expectedRequestSha256,
     );
-    if (!request.success)
-      throw new ExternalActionAutonomyIntegrityError(
-        "Invalid canonical publication request",
-      );
-    if (request.data.revision.applicationId !== applicationId)
-      throw new ExternalActionAutonomyIntegrityError(
-        "Canonical publication revision scope mismatch",
-      );
     const saved = await this.packages
-      .getRevision(
-        applicationId,
-        request.data.packageId,
-        request.data.revision.revision,
-      )
+      .getRevision(applicationId, request.packageId, request.revision.revision)
       .catch((error: unknown) => {
         if (
           error instanceof SocialExportNotFoundError ||
@@ -100,32 +72,12 @@ export class ExternalActionAutonomyService {
           );
         throw error;
       });
-    const revision = SocialExportPackageRevisionSchema.safeParse(saved);
-    if (
-      !revision.success ||
-      revision.data.applicationId !== applicationId ||
-      revision.data.packageId !== request.data.packageId ||
-      revision.data.revision !== request.data.revision.revision ||
-      socialExportPackageSha256(revision.data) !== revision.data.sha256 ||
-      canonicalSha256(revision.data) !== canonicalSha256(request.data.revision)
-    )
-      throw new ExternalActionAutonomyIntegrityError(
-        "Canonical export revision identity or digest mismatch",
-      );
-    const derived = CapabilityActionPreviewSchema.safeParse({
-      capability: mastodonPublicationCapability,
-      actionType: mastodonAutonomyActionType,
-      impactClass: "external_mutation",
-      riskClass: 4,
-      reversible: false,
-      proposedSpendMicros: "0",
-      audienceClass: "public",
-      evidence: revision.data.sourceEvidenceIds.map((id) => ({ id })),
-    });
-    if (!derived.success)
-      throw new ExternalActionAutonomyIntegrityError(
-        "Invalid canonical export evidence references",
-      );
+    const { revision, proposal } = deriveMastodonAutonomyProfile(
+      applicationId,
+      action,
+      input.expectedRequestSha256,
+      saved,
+    );
     const result = ExternalActionAutonomyPreviewResultSchema.parse({
       applicationId,
       advisoryOnly: true,
@@ -133,12 +85,12 @@ export class ExternalActionAutonomyService {
       profile: mastodonAutonomyProfile,
       action: { id: action.id, requestSha256: action.requestSha256 },
       package: {
-        id: revision.data.packageId,
-        revision: revision.data.revision,
-        sha256: revision.data.sha256,
+        id: revision.packageId,
+        revision: revision.revision,
+        sha256: revision.sha256,
       },
-      proposal: derived.data,
-      evaluation: await this.autonomy.preview(applicationId, derived.data),
+      proposal,
+      evaluation: await this.autonomy.preview(applicationId, proposal),
     });
     this.logger[result.evaluation.disposition === "deny" ? "warn" : "info"](
       {
