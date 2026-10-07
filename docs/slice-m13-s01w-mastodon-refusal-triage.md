@@ -82,9 +82,45 @@ redaction, strict scope, unsupported profiles, truncated checkpoints and corrupt
 current digest refusal. Each integration test isolates leftover approved fixture
 work to avoid claiming another test's action; immutable history is retained.
 
-Full quality, production build and configured committed-range OCR results will be
-recorded before handoff. Fixture-backed tests are not live Mastodon, browser
-end-to-end, VPS or production proof.
+Validation record (2026-10-07):
+
+- Initial `./scripts/quality.sh` passed: 3,656 tests (90 skipped), 23 strict
+  recorded-provider replay tests, formatting/lint/types/unused-code/shell/diff
+  checks. Coverage: 87.87% lines, 80.71% branches, 85.19% functions.
+- Initial production build passed for workspace packages, server, all eight Eve
+  roles and Payload. Existing bundler debug-name notices remain.
+- Configured OCR on `0ea8747..22b0c3e` (session
+  `aeedff0a-be52-4130-8708-f8178fe2ec3e`) completed all 10 selected files, with
+  five low findings, one invalid-regex lookup failure and review-round timeout
+  warnings. This is a qualified review, not a clean review.
+- `d01271e` addresses those findings: one shared receipt bound, flat safe-code
+  derivation, exhaustive typed error taxonomy, one operator route helper and
+  concurrent independent history/triage reads. Changed package builds passed;
+  42 focused tests and 96 serialized PostgreSQL tests passed again, including a
+  test proving concurrent read initiation.
+- Post-fix `./scripts/quality.sh` passed: 3,657 tests (90 skipped), all 23
+  recorded-provider replay tests and the full static/shell/diff gates. Coverage:
+  87.87% lines, 80.71% branches and 85.20% functions.
+- Follow-up OCR on `d01271e` (session
+  `6bcb50e2-5992-47c9-a5f5-1179996fe4c9`) completed all eight selected files with
+  no lookup-tool failures, and one remaining import-layout finding. `ed80a5a`
+  moves the constant below imports without changing runtime behavior; contract
+  compilation, formatting and all 42 focused tests passed afterward. Full quality
+  above precedes only this layout-only cleanup.
+- Final configured OCR on `ed80a5a` (session
+  `ddf0c090-22ea-4954-9e50-d42b355e548f`) completed its one selected file with no
+  findings and no lookup-tool failures. All findings from the review chain are
+  addressed; the original full-range review remains qualified by its recorded
+  lookup failure and timeout warnings. Provider/model settings were unchanged;
+  tests/docs were inspected locally.
+- Final production `./scripts/build.sh` passed again after all fixes for workspace
+  packages, server, all eight Eve roles and Payload. Existing bundler debug-name
+  notices remain. No dependency versions or runtime services were changed.
+- The owned disposable PostgreSQL fixture and temporary volumes were removed
+  after validation. Other containers and application data were untouched.
+
+Fixture-backed tests are not live Mastodon, browser end-to-end, VPS or production
+proof. No live publishing was performed.
 
 Next: explicit durable provider-attempt checkpoints before/after dispatch and
 outcome reconciliation, so future diagnostics can cite a recorded send boundary
