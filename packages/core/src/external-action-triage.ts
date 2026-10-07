@@ -78,9 +78,9 @@ export function classifyExternalActionTriage(
     )
   )
     return "reconciliation_required";
-  if (input.hasOlderCurrentAttemptDispatches) return "unclassified_failure";
   if (code !== null && failureCategories[code] === "uncertainty")
     return "reconciliation_required";
+  if (input.hasOlderCurrentAttemptDispatches) return "unclassified_failure";
   if (code === null)
     return currentAction.status === "failed"
       ? "unclassified_failure"
