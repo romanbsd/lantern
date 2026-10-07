@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { OperatorMastodonRecoveryRead } from "./OperatorMastodonRecoveryRead";
 import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 import type {
   ExternalActionTriage,
@@ -145,6 +146,22 @@ export function OperatorExternalActionTriage({
         No dispatch, retry or approval controls are provided. A succeeded local
         action state is not independent measurement of business impact.
       </p>
+      {c.status === "reconciling"
+        ? triage.currentAttemptDispatches
+            .filter(
+              (d) => d.phase === "provider_result" && d.outcome === "uncertain",
+            )
+            .map((d) =>
+              d.phase === "provider_result" ? (
+                <OperatorMastodonRecoveryRead
+                  key={`${c.applicationId}:${c.id}:${d.startedId}`}
+                  applicationId={c.applicationId}
+                  actionId={c.id}
+                  dispatchStartedId={d.startedId}
+                />
+              ) : null,
+            )
+        : null}
     </article>
   );
 }

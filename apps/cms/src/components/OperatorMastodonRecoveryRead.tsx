@@ -1,0 +1,132 @@
+"use client";
+import { useRef, useState, type SyntheticEvent } from "react";
+import { useRouter } from "next/navigation";
+import {
+  MastodonRecoveryReadInputSchema,
+  PayloadOperatorCommandSchema,
+  mastodonRecoveryReadCapability,
+  type PayloadOperatorCommand,
+} from "@lantern/contracts";
+import { sendLanternCommand } from "../operator-ui/command-response";
+import { z } from "zod";
+type Command = Extract<
+  PayloadOperatorCommand,
+  { type: "social_publication.recovery.read" }
+>;
+const Queued = z.object({
+  result: z.object({
+    id: z.uuid(),
+    applicationId: z.uuid(),
+    capability: z.literal(mastodonRecoveryReadCapability),
+    input: MastodonRecoveryReadInputSchema,
+  }),
+});
+export function OperatorMastodonRecoveryRead({
+  applicationId,
+  actionId,
+  dispatchStartedId,
+}: {
+  applicationId: string;
+  actionId: string;
+  dispatchStartedId: string;
+}) {
+  const router = useRouter();
+  const pending = useRef(false);
+  const saved = useRef<Command | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [message, setMessage] = useState("");
+  async function submit(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending.current || confirmed) return;
+    let command: Command;
+    try {
+      const parsed =
+        saved.current ??
+        PayloadOperatorCommandSchema.parse({
+          type: "social_publication.recovery.read",
+          applicationId,
+          input: {
+            requestId: crypto.randomUUID(),
+            actionId,
+            dispatchStartedId,
+            reason: new FormData(event.currentTarget).get("reason"),
+          },
+        });
+      if (parsed.type !== "social_publication.recovery.read") return;
+      command = parsed;
+    } catch {
+      setMessage("Enter a valid audit reason. No read requested.");
+      return;
+    }
+    saved.current = command;
+    setLocked(true);
+    pending.current = true;
+    setBusy(true);
+    try {
+      const response = await sendLanternCommand(command);
+      const parsed = Queued.safeParse(response.body);
+      if (
+        !response.ok ||
+        !parsed.success ||
+        parsed.data.result.applicationId !== command.applicationId ||
+        MastodonRecoveryReadInputSchema.keyof().options.some(
+          (key) => parsed.data.result.input[key] !== command.input[key],
+        )
+      )
+        throw new Error("Recovery queue confirmation unavailable");
+      setConfirmed(true);
+      setMessage(
+        `Read-only recovery queued as run ${parsed.data.result.id}. Refresh after the worker completes. Publishing remains blocked.`,
+      );
+      router.refresh();
+    } catch {
+      setMessage(
+        "Queue outcome unconfirmed. Submit again to reuse the saved request; no new publish is authorized.",
+      );
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={submit} className="space-y-2 border rounded p-3">
+      <p>
+        Request a worker read of recent statuses for this uncertain dispatch.
+        This cannot publish, accept a candidate or clear the account guard.
+      </p>
+      <label>
+        Audit reason
+        <input
+          name="reason"
+          required
+          maxLength={500}
+          disabled={busy || confirmed || locked}
+          className="border rounded block p-2 w-full"
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={busy || confirmed}
+        className="border rounded px-3 py-2"
+      >
+        {busy ? "Queueing read…" : "Queue read-only recovery"}
+      </button>
+      {confirmed ? (
+        <button
+          type="button"
+          onClick={() => {
+            saved.current = null;
+            setLocked(false);
+            setConfirmed(false);
+            setMessage("");
+          }}
+        >
+          Start a separate recovery read
+        </button>
+      ) : null}
+      <p role="status">{message}</p>
+    </form>
+  );
+}

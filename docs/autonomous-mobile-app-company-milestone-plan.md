@@ -1939,9 +1939,14 @@ and only after the observation commits. Current-attempt observations feed the
 existing API/Payload triage without granting retry authority or rewriting
 uncertainty. See [recovery observations](slice-m13-s01y-mastodon-reconciliation-observations.md).
 
+M13-S01z adds operator-requested recovery reads through the existing queue and
+deterministic worker, for current reconciling Mastodon attempts with recorded
+uncertain results. Run-bound observations are replay-safe and never materialize
+success or authorize publishing. See [operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Post-crash read-only reconciliation and
-explicit operator acceptance/materialization remain a follow-on. See
+approval-bound Mastodon profiles. Missing-result crash-gap recovery and explicit
+operator acceptance/materialization remain a follow-on. See
 [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

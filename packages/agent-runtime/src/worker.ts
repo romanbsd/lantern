@@ -4,6 +4,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { registerMastodonRecoveryReadCapability } from "./mastodon-recovery-read.js";
 import {
   createDatabaseClient,
   PostgresAuditStore,
@@ -463,6 +464,12 @@ async function main(): Promise<void> {
       pageSpeedTimeoutMs: config.pageSpeedTimeoutMs,
     },
     logger.child({ component: "evidence-collection" }),
+  );
+  registerMastodonRecoveryReadCapability(
+    runtime,
+    database,
+    environment,
+    logger.child({ component: "mastodon-recovery-read" }),
   );
   registerGa4CollectionCapability(
     runtime,

@@ -1,4 +1,18 @@
 import { z } from "zod";
+
+export const mastodonRecoveryReadCapability =
+  "social.publication.reconcile.mastodon";
+export const MastodonRecoveryReadInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    actionId: z.uuid(),
+    dispatchStartedId: z.uuid(),
+    reason: z.string().trim().min(1).max(500),
+  })
+  .strict();
+export type MastodonRecoveryReadInput = z.infer<
+  typeof MastodonRecoveryReadInputSchema
+>;
 import {
   MastodonDispatchBeginInputSchema,
   MastodonDispatchStartedSchema,

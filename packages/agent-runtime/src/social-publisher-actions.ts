@@ -80,7 +80,7 @@ export type MastodonClientLike = Pick<
 // rejected at the schema level (see SocialPublicationActionRequestSchema) —
 // add reply-chaining when a second network or a real threading requirement
 // shows up.
-function statusTextFor(
+export function mastodonPublicationStatusText(
   revision: Pick<
     ReturnType<typeof SocialPublicationActionRequestSchema.parse>["revision"],
     "copy" | "destination"
@@ -138,7 +138,7 @@ export function mastodonRenderedStatusLength(
     "copy" | "destination"
   >,
 ): number {
-  return mastodonWeightedStatusLength(statusTextFor(revision));
+  return mastodonWeightedStatusLength(mastodonPublicationStatusText(revision));
 }
 
 export function createSocialPublisherActionAdapter(dependencies: {
@@ -408,7 +408,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
       const { host, accountId } = parseMastodonAccountIdentity(
         request.accountIdentity,
       );
-      const statusText = statusTextFor(request.revision);
+      const statusText = mastodonPublicationStatusText(request.revision);
       // revision.copy alone was checked against the constraint pack's
       // maxPostLength at package-approval time, but statusText also appends
       // the destination URL (see statusTextFor) — an appended URL can push

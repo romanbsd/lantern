@@ -3,6 +3,7 @@ import type {
   ExternalAction,
   IntegrationConnection,
   JsonValue,
+  Run,
 } from "@lantern/company-model";
 import {
   CampaignSchema,
@@ -50,6 +51,13 @@ import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js
 import { createMastodonAdmissionGate } from "../src/mastodon-admission.js";
 import { createMastodonDispatchRecorder } from "../src/mastodon-dispatch.js";
 import { createMastodonReconciler } from "../src/mastodon-reconciliation.js";
+import { createMastodonRecoveryReadHandler } from "../src/mastodon-recovery-read.js";
+import { MastodonRecoveryReadService } from "../../server/src/mastodon-recovery-read-service.js";
+import { mastodonRecoveryReadCapability } from "@lantern/contracts";
+import { AgentRunCoordinator } from "../src/coordinator.js";
+import { AgentWorkerRuntime } from "../src/worker-runtime.js";
+import type { AgentJobHandler, AgentTransport } from "../src/transport.js";
+import { PostgresRunStore } from "@lantern/db";
 import { mastodonReconciliationPortFixture } from "../../../test-support/mastodon-reconciliation-port.js";
 import { PostgresMastodonDispatchStore } from "@lantern/db";
 import { MastodonError } from "@lantern/adapters";
@@ -1705,6 +1713,200 @@ if (!admissionDatabaseUrl) {
       expect(later.currentAttemptReconciliations).toEqual([]);
       expect(later.hasOlderCurrentAttemptReconciliations).toBe(false);
     });
+    it("queues an operator recovery run, records a read-only result through the worker and replays without provider I/O", async () => {
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError("fixture uncertain", "network", true, null);
+        }),
+      });
+      await t.runtime.drainOnce();
+      const store = new PostgresMastodonDispatchStore(sql);
+      const checkpoint = (await t.checkpoints()).find(
+        (d) => d.phase === "dispatch_started",
+      )!;
+      const runs = new PostgresRunStore(sql);
+      let work: AgentJobHandler | undefined;
+      const enqueue = vi.fn<AgentTransport["enqueue"]>(async () =>
+        randomUUID(),
+      );
+      const transport: AgentTransport = {
+        enqueue,
+        start: async () => {},
+        stop: async () => {},
+        work: async (handler) => {
+          work = handler;
+        },
+        cancel: async () => {},
+        recover: async () => "unknown",
+        health: async () => ({ ready: true, queueDepth: 0 }),
+      };
+      const coordinator = new AgentRunCoordinator(runs, transport);
+      const audit = vi.fn(async () => {});
+      const service = new MastodonRecoveryReadService(
+        store,
+        coordinator,
+        audit,
+      );
+      const input = {
+        requestId: randomUUID(),
+        actionId: t.action.id,
+        dispatchStartedId: String(checkpoint.id),
+        reason: "Inspect uncertain dispatch after interruption",
+      };
+      const run = await service.queue(applicationId, input, "operator");
+      const dbUrl = new URL(admissionDatabaseUrl);
+      dbUrl.searchParams.set("options", `-c search_path=${schema},public`);
+      const database = createDatabaseClient(dbUrl.toString());
+      const server = createApp({
+        database,
+        trustedOrigins: ["https://operator.example"],
+        logger,
+        runControl: coordinator,
+        sessionResolver: async () => null,
+        payloadCommandSecrets: ["fixture-recovery-secret"],
+      }).listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw new Error("Recovery HTTP fixture missing");
+        const endpoint = `http://127.0.0.1:${String(address.port)}/internal/payload/commands`;
+        const body = {
+          actor: { id: "operator" },
+          command: {
+            type: "social_publication.recovery.read",
+            applicationId,
+            input,
+          },
+        };
+        expect(
+          (
+            await fetch(endpoint, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            })
+          ).status,
+        ).toBe(401);
+        const headers = {
+          "content-type": "application/json",
+          authorization: "Bearer fixture-recovery-secret",
+          "x-lantern-service-id": "payload-cms",
+        };
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          result: { id: run.id, capability: mastodonRecoveryReadCapability },
+        });
+        expect(
+          (
+            await fetch(endpoint, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                ...body,
+                command: { ...body.command, applicationId: otherApplicationId },
+              }),
+            })
+          ).status,
+        ).toBe(409);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          server.close((e) => (e ? reject(e) : resolve())),
+        );
+        await database.close();
+      }
+      expect((await service.queue(applicationId, input, "operator")).id).toBe(
+        run.id,
+      );
+      expect(enqueue).toHaveBeenCalledOnce();
+      await expect(
+        service.queue(
+          applicationId,
+          { ...input, reason: "Conflicting request" },
+          "operator",
+        ),
+      ).rejects.toThrow("different request");
+      await expect(
+        service.queue(otherApplicationId, input, "operator"),
+      ).rejects.toThrow("unavailable");
+      const messages =
+        await sql`SELECT id FROM agent_messages WHERE application_id=${applicationId} AND run_id=${run.id} AND kind='command'`;
+      expect(messages).toHaveLength(1);
+      const client = {
+        verifyCredentials: vi.fn(async () => ({
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        })),
+        recentStatuses: vi.fn(async () => []),
+        close: vi.fn(async () => {}),
+      };
+      const handler = createMastodonRecoveryReadHandler({
+        dispatches: store,
+        actions,
+        connections: { get: async () => ({ ...connection, applicationId }) },
+        clientFor: () => client,
+        logger,
+      });
+      const runtime = new AgentWorkerRuntime(runs, transport, logger);
+      runtime.register(mastodonRecoveryReadCapability, handler);
+      await runtime.start();
+      try {
+        if (!work) throw new Error("Worker transport not registered");
+        await work({
+          jobId: randomUUID(),
+          runId: run.id,
+          retryCount: 0,
+          retryLimit: 0,
+        });
+        const completed = (await runs.get(applicationId, run.id))!;
+        expect(completed.status).toBe("completed");
+        expect(completed.output).toMatchObject({
+          id: run.id,
+          outcome: "no_match",
+          sourceClaim: true,
+          replayPermissionGranted: false,
+        });
+        expect(
+          await handler({
+            run,
+            progress: async () => {},
+            isCancellationRequested: async () => false,
+          }),
+        ).toEqual(completed.output);
+        expect(client.recentStatuses).toHaveBeenCalledOnce();
+        expect(client.close).toHaveBeenCalledOnce();
+        expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+          "reconciling",
+        );
+        expect(
+          await store.hasUnresolvedPublication(
+            companyId,
+            accountIdentity,
+            randomUUID(),
+          ),
+        ).toBe("unresolved");
+        expect(
+          (
+            await new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+              applicationId,
+              t.action.id,
+            )
+          ).currentAttemptReconciliations,
+        ).toEqual(
+          expect.arrayContaining([expect.objectContaining({ id: run.id })]),
+        );
+        expect(t.postStatus).toHaveBeenCalledOnce(); // Only the original uncertain publication.
+      } finally {
+        await runtime.stop();
+      }
+    });
     it("serializes duplicate admissions and never upgrades replay to provider authority; receipts are immutable and scoped", async () => {
       const t = await prepared();
       const claim = await actions.claimNextApproved([
@@ -1925,6 +2127,191 @@ describe("Social publisher (Mastodon) external action", () => {
         replayPermissionGranted: false,
       });
       expect(t.result.outcome).toBe("uncertain");
+    });
+    function workerFixture() {
+      const t = fixture();
+      let saved: Awaited<
+        ReturnType<PostgresMastodonDispatchStore["recordReconciliation"]>
+      > | null = null;
+      const original = t.store.recordReconciliation.getMockImplementation()!;
+      t.store.recordReconciliation.mockImplementation(async (input) => {
+        saved = await original(input);
+        return saved;
+      });
+      const dispatches = {
+        ...t.store,
+        recoveryTarget: vi.fn(async () => ({
+          started: t.started,
+          result: t.result,
+        })),
+        getReconciliation: vi.fn(async () => saved),
+      };
+      const action = { ...t.context.action, status: "reconciling" as const };
+      const actions = { get: vi.fn(async () => action) };
+      const connections = { get: vi.fn(async () => connection) };
+      const client = {
+        verifyCredentials: vi.fn(async () => t.candidate.account),
+        recentStatuses: vi.fn(async () => [t.candidate]),
+        close: vi.fn(async () => {}),
+      };
+      const clientFor = vi.fn(() => client);
+      const run: Run = {
+        ...action,
+        id: randomUUID(),
+        type: "run",
+        role: "mastodon-recovery-reader",
+        capability: mastodonRecoveryReadCapability,
+        createdBy: { kind: "human", id: "operator" },
+        status: "queued",
+        input: {
+          requestId: randomUUID(),
+          actionId: action.id,
+          dispatchStartedId: t.started.id,
+          reason: "Inspect interrupted publication",
+        },
+        output: null,
+        error: null,
+        parentRunId: null,
+        roleRevision: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      const context = {
+        run,
+        progress: vi.fn(async () => {}),
+        isCancellationRequested: vi.fn(async () => false),
+      };
+      const handler = createMastodonRecoveryReadHandler({
+        dispatches,
+        actions,
+        connections,
+        clientFor,
+        logger: createLogger({
+          service: "recovery-worker-test",
+          level: "silent",
+        }),
+      });
+      return {
+        ...t,
+        action,
+        actions,
+        dispatches,
+        connections,
+        client,
+        clientFor,
+        run,
+        context,
+        handler,
+      };
+    }
+    it("runs an operator-requested observation job without changing the action and never repeats a persisted read", async () => {
+      const t = workerFixture();
+      const observed = await t.handler(t.context);
+      expect(observed).toMatchObject({
+        id: t.run.id,
+        actionId: t.action.id,
+        dispatchStartedId: t.started.id,
+        sourceClaim: true,
+        replayPermissionGranted: false,
+      });
+      expect(t.action.status).toBe("reconciling");
+      expect(t.client.recentStatuses).toHaveBeenCalledOnce();
+      expect(t.client.close).toHaveBeenCalledOnce();
+      expect(await t.handler(t.context)).toEqual(observed);
+      expect(t.client.recentStatuses).toHaveBeenCalledOnce();
+      expect(t.actions.get).toHaveBeenCalledOnce();
+    });
+    it("queues only a validated scoped target with stable request identity and attributed audit", async () => {
+      const t = workerFixture();
+      const create = vi.fn(async () => t.run);
+      const audit = vi.fn(async () => {});
+      const service = new MastodonRecoveryReadService(
+        t.dispatches,
+        { create, get: async () => null, cancel: async () => t.run },
+        audit,
+      );
+      await service.queue(applicationId, t.run.input, "operator");
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId,
+          applicationId,
+          capability: mastodonRecoveryReadCapability,
+          requestedBy: { kind: "human", id: "operator" },
+          idempotencyKey: `mastodon-recovery:${(t.run.input as { requestId: string }).requestId}`,
+        }),
+      );
+      expect(audit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "social_publication.recovery_read.queued",
+          runId: t.run.id,
+          actor: { kind: "human", id: "operator" },
+        }),
+      );
+      t.dispatches.recoveryTarget.mockRejectedValue(
+        new Error("Target unavailable"),
+      );
+      await expect(
+        service.queue(applicationId, t.run.input, "operator"),
+      ).rejects.toThrow("unavailable");
+      expect(create).toHaveBeenCalledOnce();
+    });
+    it.each([
+      "foreign_company",
+      "disabled_connection",
+      "missing_scope",
+      "account_drift",
+      "cancelled",
+      "non_operator",
+      "malformed_input",
+      "stale_target",
+    ])("refuses worker recovery %s before the status query", async (kind) => {
+      const t = workerFixture();
+      if (kind === "foreign_company")
+        t.context.run = { ...t.run, companyId: randomUUID() };
+      if (kind === "disabled_connection")
+        t.connections.get.mockResolvedValue({ ...connection, enabled: false });
+      if (kind === "missing_scope")
+        t.connections.get.mockResolvedValue({
+          ...connection,
+          grantedScopes: [],
+        });
+      if (kind === "account_drift")
+        t.client.verifyCredentials.mockResolvedValue({
+          ...t.candidate.account,
+          id: "other",
+        });
+      if (kind === "cancelled")
+        t.context.isCancellationRequested.mockResolvedValue(true);
+      if (kind === "non_operator")
+        t.context.run = {
+          ...t.run,
+          createdBy: { kind: "agent", id: "untrusted" },
+        };
+      if (kind === "malformed_input") t.context.run = { ...t.run, input: {} };
+      if (kind === "stale_target")
+        t.dispatches.recoveryTarget.mockRejectedValue(
+          new Error("Target no longer current"),
+        );
+      await expect(t.handler(t.context)).rejects.toMatchObject({
+        retryable: false,
+      });
+      expect(t.client.recentStatuses).not.toHaveBeenCalled();
+      expect(t.store.recordReconciliation).not.toHaveBeenCalled();
+      expect(t.action.status).toBe("reconciling");
+    });
+    it("records provider-read failures as observations and closes the reader", async () => {
+      const t = workerFixture();
+      t.client.recentStatuses.mockRejectedValue(
+        new MastodonError("secret raw provider body", "rate_limit", true, 429),
+      );
+      expect(await t.handler(t.context)).toMatchObject({
+        id: t.run.id,
+        outcome: "read_failed",
+        failureKind: "rate_limit",
+        candidateCount: null,
+      });
+      expect(t.client.close).toHaveBeenCalledOnce();
+      expect(t.action.status).toBe("reconciling");
     });
     it("rejects fabricated permission flags and full-page positive claims at the shared contract boundary", async () => {
       const t = fixture();

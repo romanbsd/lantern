@@ -38,6 +38,7 @@ import {
   IntegrationConnectionConflictError,
   IntegrationConnectionNotFoundError,
   IntegrationConnectionStateError,
+  MastodonDispatchStateError,
   OpenSoulApplicationNotActiveError,
   OpenSoulBindingConflictError,
   OpenSoulTaskNotFoundError,
@@ -424,6 +425,7 @@ export function classifyHttpError(
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||
     error instanceof IntegrationConnectionStateError ||
+    error instanceof MastodonDispatchStateError ||
     error instanceof PaidMediaCollectionRejectedError ||
     error instanceof SupportEventEndpointStateError ||
     error instanceof SupportInvestigationEndpointStateError ||
