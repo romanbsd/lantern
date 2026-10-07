@@ -1,9 +1,10 @@
 import { z } from "zod";
-export const maxExternalActionTriageAdmissions = 25;
 import {
   ExternalActionAdmissionDiagnosticSchema,
   ExternalActionAdmissionSchema,
 } from "./external-action-autonomy.js";
+
+export const maxExternalActionTriageAdmissions = 25;
 
 /** Reviewed producer codes only; never return an arbitrary persisted error string. */
 export const MastodonTriageFailureCodeSchema = z.enum([
