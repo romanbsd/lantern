@@ -169,6 +169,31 @@ if (!databaseUrl) {
   });
 
   describe("capability autonomy service PostgreSQL integration", () => {
+    it("resolves uppercase UUIDs through the real store and preview boundary", async () => {
+      const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      await new PostgresEvidenceStore(sql).record(evidence(id));
+      const context = await new PostgresCapabilityAutonomyStore(
+        sql,
+      ).evaluationContext(applicationId, "social.publish", "case_post", {
+        asOf: "2026-06-01T12:00:00.000Z",
+        evidenceIds: [id.toUpperCase()],
+      });
+      expect(context?.evidenceSnapshot).toMatchObject({
+        references: [{ id }],
+        unavailableIds: [],
+      });
+      expect(
+        (
+          await service.preview(
+            applicationId,
+            proposal({
+              actionType: "case_post",
+              evidence: [{ id: id.toUpperCase() }],
+            }),
+          )
+        ).constraints.evidenceHydration,
+      ).toMatchObject({ resolvedCount: 1, unavailableIds: [] });
+    });
     it("fails closed on corrupt canonical evidence rather than granting a preview", async () => {
       const id = randomUUID();
       await sql`INSERT INTO evidence_records

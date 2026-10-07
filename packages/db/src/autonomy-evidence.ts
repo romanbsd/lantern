@@ -1,4 +1,7 @@
-import { AutonomyEvidenceSnapshotSchema } from "@lantern/contracts";
+import {
+  AutonomyEvidenceSnapshotSchema,
+  type AutonomyEvidenceSnapshot,
+} from "@lantern/contracts";
 import type { TransactionSql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import { EvidenceDigestMismatchError } from "./evidence-store.js";
@@ -11,7 +14,7 @@ export async function readAutonomyEvidenceSnapshot(
   actionType: string,
   asOf: string,
   evidenceIds: readonly string[],
-) {
+): Promise<AutonomyEvidenceSnapshot> {
   // Validate before UUID array casts and reject duplicate/overbroad requests.
   const base = AutonomyEvidenceSnapshotSchema.parse({
     source: "canonical_public_evidence",
@@ -24,7 +27,8 @@ export async function readAutonomyEvidenceSnapshot(
     unavailableIds: evidenceIds,
     dispatchPermissionGranted: false,
   });
-  const rows = evidenceIds.length
+  const ids = base.unavailableIds;
+  const rows = ids.length
     ? await sql<
         {
           id: string;
@@ -36,13 +40,13 @@ export async function readAutonomyEvidenceSnapshot(
       >`
     SELECT e.id::text, e.observed_at, e.expires_at, e.content, e.content_sha256
     FROM evidence_records e JOIN applications a ON a.id = e.application_id AND a.company_id = e.company_id
-    WHERE e.application_id = ${applicationId} AND e.id = ANY(${sql.array([...evidenceIds])}::uuid[])
+    WHERE e.application_id = ${applicationId} AND e.id = ANY(${sql.array(ids)}::uuid[])
       AND e.sensitivity = 'public' AND e.observed_at <= ${asOf}::timestamptz
       AND e.created_at <= ${asOf}::timestamptz
       AND (e.expires_at IS NULL OR e.expires_at > ${asOf}::timestamptz)`
     : [];
   const found = new Map(rows.map((row) => [row.id, row]));
-  const references = evidenceIds.flatMap((id) => {
+  const references = ids.flatMap((id) => {
     const row = found.get(id);
     if (!row) return [];
     if (canonicalSha256(row.content) !== row.content_sha256)
@@ -61,6 +65,6 @@ export async function readAutonomyEvidenceSnapshot(
   return AutonomyEvidenceSnapshotSchema.parse({
     ...base,
     references,
-    unavailableIds: evidenceIds.filter((id) => !found.has(id)),
+    unavailableIds: ids.filter((id) => !found.has(id)),
   });
 }

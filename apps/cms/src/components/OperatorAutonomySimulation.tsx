@@ -235,10 +235,10 @@ export function OperatorAutonomySimulation({
       <h3 className="font-semibold">Simulate a saved draft</h3>
       <p>
         Read-only, hypothetical comparison. This does not activate a draft,
-        create approvals, reserve money or dispatch anything. Evidence is
-        caller-supplied. Billed-tool rolling spend is checked only when
-        canonical accounting is complete; unsupported or unclassified exposure
-        refuses.
+        create approvals, reserve money or dispatch anything. Callers supply
+        canonical evidence IDs; the server resolves public records and
+        timestamps. Billed-tool rolling spend is checked only when canonical
+        accounting is complete; unsupported or unclassified exposure refuses.
       </p>
       <form
         onSubmit={(event) => void simulate(event)}

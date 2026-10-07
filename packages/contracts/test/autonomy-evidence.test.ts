@@ -74,4 +74,19 @@ describe("canonical autonomy evidence contracts", () => {
           .success,
       ).toBe(false);
   });
+  it("normalizes snapshot UUIDs before checking uniqueness across resolved and unavailable references", () => {
+    expect(
+      AutonomyEvidenceSnapshotSchema.parse({
+        ...snapshot,
+        references: [{ ...snapshot.references[0], id: id.toUpperCase() }],
+        unavailableIds: [other.toUpperCase()],
+      }),
+    ).toMatchObject({ references: [{ id }], unavailableIds: [other] });
+    expect(
+      AutonomyEvidenceSnapshotSchema.safeParse({
+        ...snapshot,
+        unavailableIds: [id.toUpperCase()],
+      }).success,
+    ).toBe(false);
+  });
 });

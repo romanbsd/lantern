@@ -45,15 +45,15 @@ descriptors as verified records or weakening existing approval/dispatch guards.
 
 ## Validation record — 2026-10-07
 
-- Focused contract, reader, service and dashboard tests: 82 passed before the
-  final two dashboard refusal cases; the complete gate below includes both.
+- Focused contract, reader, service and dashboard tests: 87 passed after review
+  remediation, including UUID case normalization and equivalent ISO instants.
 - Real PostgreSQL 18/pgvector plus mounted API/signed-Payload integration:
-  36 passed across autonomy service, billed-cost attribution and HTTP suites.
+  37 passed across autonomy service, billed-cost attribution and HTTP suites.
   A disposable localhost fixture uses `LANTERN_INTEGRATION_TESTS=1` with a
   guarded `DATABASE_URL`; no production database or provider calls are used.
 - `./scripts/quality.sh`: formatting, lint, types, unused-code checks,
-  3,554 passed / 89 skipped, 23 additional recorded-provider replay tests,
-  shell checks and diff checks passed. Coverage: 87.95% lines, 80.69% branches.
+  3,557 passed / 89 skipped, 23 additional recorded-provider replay tests,
+  shell checks and diff checks passed. Coverage: 87.95% lines, 80.68% branches.
 - Public eligible records are tested through the real store/service seam.
   Missing/foreign/wrong-company/private/expired/future/not-yet-recorded records
   refuse consistently; corrupt digests raise an invariant error. Preview and
@@ -64,7 +64,18 @@ descriptors as verified records or weakening existing approval/dispatch guards.
   Payload/Next production build passed. Existing Eve bundler trace/debug-name
   warnings remain; this is a Darwin build, not Linux runtime proof.
 
-Committed-range configured OCR results are recorded after review completes.
+Initial configured OCR (`6302926..d964ce2`, session
+`14f017e9-71e6-453a-88f4-8f6f78aa6530`) completed all six production files with
+seven low/medium findings. One invalid `file_read` range was reported; it is
+not hidden as a clean tool run. All findings were verified and addressed:
+consistent dashboard copy, explicit helper return type, normalized UUIDs at
+both contract/store boundaries, order-independent unique reference-set checks,
+equivalent-instant clock comparison, and a shared read-options type. Strict
+field validation and actual scope/time-change refusals remain intact. Regression
+tests cover normalization collisions, direct-store uppercase IDs, reordering,
+equivalent timestamps, duplicates and genuine mismatches.
+
+Configured committed fix-range OCR results are recorded after review completes.
 These checks are local/fixture-backed, not live provider, browser E2E, Linux-VPS
 or production proof.
 
