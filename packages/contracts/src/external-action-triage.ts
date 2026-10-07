@@ -1,4 +1,5 @@
 import { z } from "zod";
+export const maxExternalActionTriageAdmissions = 25;
 import {
   ExternalActionAdmissionDiagnosticSchema,
   ExternalActionAdmissionSchema,
@@ -70,7 +71,7 @@ export const ExternalActionTriageInputSchema = z
     lastFailureCode: MastodonTriageFailureCodeSchema.nullable(),
     currentAttemptAdmissions: z
       .array(ExternalActionTriageReceiptSchema)
-      .max(25),
+      .max(maxExternalActionTriageAdmissions),
     hasOlderCurrentAttemptAdmissions: z.boolean(),
   })
   .strict()
@@ -89,7 +90,8 @@ export const ExternalActionTriageInputSchema = z
           r.attempt === c.attemptCount,
       ) &&
       new Set(refs.map((r) => r.id)).size === refs.length &&
-      (!hasOlderCurrentAttemptAdmissions || refs.length === 25),
+      (!hasOlderCurrentAttemptAdmissions ||
+        refs.length === maxExternalActionTriageAdmissions),
     "Triage receipts must bind the canonical current attempt and snapshot bound",
   );
 export type ExternalActionTriageInput = z.infer<

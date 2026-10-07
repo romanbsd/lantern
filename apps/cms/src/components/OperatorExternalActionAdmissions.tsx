@@ -8,6 +8,7 @@ import {
   type ExternalActionTriage,
 } from "@lantern/contracts";
 import { OperatorExternalActionTriage } from "./OperatorExternalActionTriage";
+import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 
 const guardLabels = {
   applicationActive: "Application active",
@@ -33,7 +34,7 @@ export function OperatorExternalActionAdmissions({
   queryError: string | null;
   triage?: ExternalActionTriage | null;
 }) {
-  const path = `/applications/${applicationId}/autonomy/external-admissions`;
+  const path = externalActionAdmissionsPath(applicationId);
   const policyPath = `/applications/${applicationId}/autonomy?${new URLSearchParams({ capability: mastodonPublicationCapability, actionType: mastodonAutonomyActionType })}`;
   const next = new URLSearchParams({ limit: String(query.limit) });
   if (query.decision) next.set("decision", query.decision);

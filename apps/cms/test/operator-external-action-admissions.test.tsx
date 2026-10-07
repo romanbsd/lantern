@@ -30,6 +30,30 @@ const page = (
     searchParams: Promise.resolve(search),
   });
 describe("operator Mastodon admission history", () => {
+  it("starts independent scoped reads concurrently without waiting for history", async () => {
+    const h = externalActionAdmissionHistoryFixture();
+    const id = h.items[0]!.currentAction.id;
+    let completeHistory: ((value: typeof h) => void) | undefined;
+    list.mockReturnValueOnce(
+      new Promise<typeof h>((resolve) => {
+        completeHistory = resolve;
+      }),
+    );
+    diagnose.mockResolvedValueOnce(
+      externalActionTriageFixture(applicationId, id),
+    );
+    const pending = page({ actionId: id });
+    try {
+      await vi.waitFor(() =>
+        expect(diagnose).toHaveBeenLastCalledWith(applicationId, id),
+      );
+    } finally {
+      if (completeHistory) completeHistory(h);
+    }
+    expect(renderToStaticMarkup(await pending)).toContain(
+      "Selected action triage",
+    );
+  });
   it("renders selected triage despite an empty decision filter and validates the independent port", async () => {
     const h = externalActionAdmissionHistoryFixture();
     const id = h.items[0]!.currentAction.id;

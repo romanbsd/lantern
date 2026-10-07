@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 import type {
   ExternalActionTriage,
   ExternalActionTriageClassification,
@@ -21,7 +22,7 @@ export function OperatorExternalActionTriage({
   triage: ExternalActionTriage;
 }) {
   const c = triage.currentAction;
-  const historyPath = `/applications/${c.applicationId}/autonomy/external-admissions?${new URLSearchParams({ actionId: c.id })}`;
+  const historyPath = `${externalActionAdmissionsPath(c.applicationId)}?${new URLSearchParams({ actionId: c.id })}`;
   return (
     <article className="border rounded-xl bg-white p-4 space-y-3 text-sm">
       <h3 className="font-semibold">
