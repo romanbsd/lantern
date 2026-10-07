@@ -16,7 +16,10 @@ snapshot after the worker finishes.
 If queue confirmation is ambiguous, submit again: the component retains the
 same scoped request and UUID, even if the reason field changes. Concurrent
 submission is blocked. A confirmed request can be followed by **Start a separate
-recovery read**, which explicitly creates a new logical operation. Navigating
+recovery read**, which explicitly creates a new logical operation. A classified
+HTTP refusal is shown with its status while retaining the saved request: it
+cannot prove that an earlier ambiguous attempt did not enqueue work.
+Navigating
 away before confirmation loses the component's saved identity; inspect Runs
 before starting another request. Queue replay never authorizes a POST.
 
@@ -39,7 +42,9 @@ by the publisher, from authoritative records—not operator-supplied copy.
 Before reading, it requires an enabled application/company-scoped Mastodon
 connection with the exact account binding and accounts/statuses read scopes.
 It verifies the credential's account identity and honors cancellation before
-provider calls. Publishing may remain killed or blocked; this path never needs
+provider calls by returning a benign cancelled result, not attempting to fail a
+run already marked cancelled. The worker retains that output without a status
+query, observation or transport retry. Publishing may remain killed or blocked; this path never needs
 write permission and its client seam exposes no publish operation.
 
 The existing bounded observation recorder applies the original dispatch-clock
@@ -72,8 +77,9 @@ acceptance/materialization needs a subsequent slice.
   rejection means an earlier enqueue did not commit.
 - No new database, pool, worker service, provider dependency or mutation retry
   mechanism is introduced. Docker/native deployment use the existing worker.
-- Next: model missing-result crash gaps additively, then a separate reviewed
-  acceptance command with canonical evidence and approval constraints. Neither
+- Next: a separate reviewed acceptance command for recorded unique candidates,
+  with canonical evidence and approval constraints; model missing-result crash
+  gaps additively as a distinct extension. Neither
   should infer permission to repeat the original write.
 
 ## Verification

@@ -411,7 +411,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
       const statusText = mastodonPublicationStatusText(request.revision);
       // revision.copy alone was checked against the constraint pack's
       // maxPostLength at package-approval time, but statusText also appends
-      // the destination URL (see statusTextFor) — an appended URL can push
+      // the destination URL (see mastodonPublicationStatusText) — an appended URL can push
       // the text actually sent to Mastodon past the limit even though the
       // copy in isolation was within it. Re-check the exact rendered text.
       const constraintPack = socialConstraintPack(

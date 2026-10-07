@@ -4,6 +4,7 @@ import { externalActionAdmissionsPath } from "../operator-ui/external-action-rou
 import type {
   ExternalActionTriage,
   ExternalActionTriageClassification,
+  MastodonDispatchResult,
 } from "@lantern/contracts";
 
 const labels = {
@@ -149,18 +150,17 @@ export function OperatorExternalActionTriage({
       {c.status === "reconciling"
         ? triage.currentAttemptDispatches
             .filter(
-              (d) => d.phase === "provider_result" && d.outcome === "uncertain",
+              (d): d is MastodonDispatchResult =>
+                d.phase === "provider_result" && d.outcome === "uncertain",
             )
-            .map((d) =>
-              d.phase === "provider_result" ? (
-                <OperatorMastodonRecoveryRead
-                  key={`${c.applicationId}:${c.id}:${d.startedId}`}
-                  applicationId={c.applicationId}
-                  actionId={c.id}
-                  dispatchStartedId={d.startedId}
-                />
-              ) : null,
-            )
+            .map((d) => (
+              <OperatorMastodonRecoveryRead
+                key={`${c.applicationId}:${c.id}:${d.startedId}`}
+                applicationId={c.applicationId}
+                actionId={c.id}
+                dispatchStartedId={d.startedId}
+              />
+            ))
         : null}
     </article>
   );

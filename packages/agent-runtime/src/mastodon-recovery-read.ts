@@ -67,6 +67,25 @@ export function createMastodonRecoveryReadHandler(dependencies: {
       actionId: input.actionId,
       actor: run.createdBy,
     };
+    const cancelled = () => {
+      dependencies.logger.info(
+        {
+          ...identity,
+          eventType: "social_publication.recovery_read.cancelled",
+        },
+        "Recovery read cancelled before status query; original publication outcome unchanged",
+      );
+      return {
+        disposition: "cancelled" as const,
+        applicationId: run.applicationId,
+        actionId: input.actionId,
+        runId: run.id,
+        dispatchStartedId: input.dispatchStartedId,
+        observationId: null,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      };
+    };
     try {
       if (run.createdBy.kind !== "human")
         throw new NonRetryableAgentError(
@@ -130,10 +149,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         throw new NonRetryableAgentError(
           "Recovery read connection unauthorized",
         );
-      if (await isCancellationRequested())
-        throw new NonRetryableAgentError(
-          "Recovery read cancelled before dispatch",
-        );
+      if (await isCancellationRequested()) return cancelled();
       const { host, accountId } = parseMastodonAccountIdentity(
         request.accountIdentity,
       );
@@ -146,10 +162,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
           throw new NonRetryableAgentError(
             "Recovery account identity mismatch",
           );
-        if (await isCancellationRequested())
-          throw new NonRetryableAgentError(
-            "Recovery read cancelled before query",
-          );
+        if (await isCancellationRequested()) return cancelled();
         const text = mastodonPublicationStatusText(request.revision);
         await createMastodonReconciler(
           dependencies.dispatches,

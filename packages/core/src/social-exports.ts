@@ -812,7 +812,7 @@ export function validateSocialExportPackage(
     // linkPlacement only changes how a publisher renders a present
     // destination — "field" hands the platform a structured link
     // attachment, "copy" (e.g. Mastodon, which has no such field) embeds
-    // the canonical UTM URL into the post body itself (see statusTextFor
+    // the canonical UTM URL into the post body itself (see mastodonPublicationStatusText
     // in social-publisher-actions.ts). Neither placement makes a
     // destination invalid; rejecting it here would make canonical/UTM
     // attribution unreachable for every "copy"-placement platform.
