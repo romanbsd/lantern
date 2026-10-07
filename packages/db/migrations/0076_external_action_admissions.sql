@@ -10,10 +10,10 @@ CREATE TABLE external_action_admissions (
   record jsonb NOT NULL,
   evaluated_at timestamptz NOT NULL,
   PRIMARY KEY (application_id, id),
-  UNIQUE (application_id, action_id, lease_id, dispatch_sequence),
+  CONSTRAINT external_action_admissions_dispatch_unique UNIQUE (application_id, action_id, lease_id, dispatch_sequence),
   FOREIGN KEY (application_id, action_id) REFERENCES external_actions(application_id, id) ON DELETE CASCADE,
   FOREIGN KEY (application_id, policy_revision_id) REFERENCES capability_autonomy_policy_revisions(application_id, id),
-  CHECK (record->>'applicationId' IS NOT DISTINCT FROM application_id::text
+  CONSTRAINT external_action_admissions_record_identity CHECK (record->>'applicationId' IS NOT DISTINCT FROM application_id::text
     AND record->>'id' IS NOT DISTINCT FROM id::text
     AND record->>'actionId' IS NOT DISTINCT FROM action_id::text
     AND record->>'leaseId' IS NOT DISTINCT FROM lease_id::text
@@ -22,7 +22,7 @@ CREATE TABLE external_action_admissions (
     AND (record->>'admitted')::boolean IS NOT DISTINCT FROM admitted
     AND (record->>'evaluatedAt')::timestamptz IS NOT DISTINCT FROM evaluated_at
     AND record->'evaluation'->>'policyRevisionId' IS NOT DISTINCT FROM policy_revision_id::text),
-  CHECK (NOT admitted OR (policy_revision_id IS NOT NULL AND record->'evaluation'->>'disposition' IN ('require_approval','authorize_without_approval')
+  CONSTRAINT external_action_admissions_admitted_guards CHECK (NOT admitted OR (policy_revision_id IS NOT NULL AND record->'evaluation'->>'disposition' IN ('require_approval','authorize_without_approval')
     AND record->'guards' = '{"applicationActive":true,"actionExecuting":true,"leaseCurrent":true,"leaseFresh":true,"approvalBound":true,"dispatchSequenceValid":true,"publishingEnabled":true,"connectionAuthorized":true}'::jsonb))
 );
 CREATE INDEX external_action_admissions_history ON external_action_admissions(application_id, action_id, evaluated_at DESC, id DESC);

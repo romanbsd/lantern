@@ -4553,7 +4553,7 @@ export const externalActionAdmissions = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.applicationId, t.id] }),
-    unique("external_action_admissions_attempt_unique").on(
+    unique("external_action_admissions_dispatch_unique").on(
       t.applicationId,
       t.actionId,
       t.leaseId,
@@ -4567,16 +4567,34 @@ export const externalActionAdmissions = pgTable(
     index("external_action_admissions_history").on(
       t.applicationId,
       t.actionId,
-      t.evaluatedAt,
-      t.id,
+      t.evaluatedAt.desc(),
+      t.id.desc(),
     ),
     check(
-      "external_action_admissions_sequence",
+      "external_action_admissions_dispatch_sequence_check",
       sql`${t.dispatchSequence} BETWEEN 1 AND 2`,
     ),
     check(
-      "external_action_admissions_sha",
+      "external_action_admissions_request_sha256_check",
       sql`${t.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "external_action_admissions_record_identity",
+      sql`${t.record}->>'applicationId' IS NOT DISTINCT FROM ${t.applicationId}::text
+        AND ${t.record}->>'id' IS NOT DISTINCT FROM ${t.id}::text
+        AND ${t.record}->>'actionId' IS NOT DISTINCT FROM ${t.actionId}::text
+        AND ${t.record}->>'leaseId' IS NOT DISTINCT FROM ${t.leaseId}::text
+        AND ${t.record}->>'requestSha256' IS NOT DISTINCT FROM ${t.requestSha256}
+        AND (${t.record}->>'dispatchSequence')::integer IS NOT DISTINCT FROM ${t.dispatchSequence}
+        AND (${t.record}->>'admitted')::boolean IS NOT DISTINCT FROM ${t.admitted}
+        AND (${t.record}->>'evaluatedAt')::timestamptz IS NOT DISTINCT FROM ${t.evaluatedAt}
+        AND ${t.record}->'evaluation'->>'policyRevisionId' IS NOT DISTINCT FROM ${t.policyRevisionId}::text`,
+    ),
+    check(
+      "external_action_admissions_admitted_guards",
+      sql`NOT ${t.admitted} OR (${t.policyRevisionId} IS NOT NULL
+        AND ${t.record}->'evaluation'->>'disposition' IN ('require_approval','authorize_without_approval')
+        AND ${t.record}->'guards' = '{"applicationActive":true,"actionExecuting":true,"leaseCurrent":true,"leaseFresh":true,"approvalBound":true,"dispatchSequenceValid":true,"publishingEnabled":true,"connectionAuthorized":true}'::jsonb)`,
     ),
   ],
 );
