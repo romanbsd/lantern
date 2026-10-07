@@ -6,6 +6,7 @@ import {
   AudienceClassSchema,
   CapabilityAutonomyImpactClassSchema,
   DraftPolicySimulationResultSchema,
+  autonomyPreviewFromSimulation,
   PayloadOperatorCommandSchema,
   type CapabilityAutonomyPolicyRevision,
   type AutonomyEvaluation,
@@ -212,10 +213,7 @@ export function OperatorAutonomySimulation({
       ) {
         throw new Error("Unverified simulation result");
       }
-      const proposal: Record<string, unknown> = {
-        ...parsed.data.result.proposal,
-      };
-      delete proposal.requestedAt;
+      const proposal = autonomyPreviewFromSimulation(parsed.data.result);
       if (JSON.stringify(proposal) !== JSON.stringify(command.input.proposal))
         throw new Error("Mismatched simulated proposal");
       setResult(parsed.data.result);
@@ -307,12 +305,14 @@ export function OperatorAutonomySimulation({
             />
           </label>
           <label className="block">
-            Hypothetical evidence references (JSON)
+            Canonical public evidence IDs (JSON)
             <textarea name="simulationEvidence" defaultValue="[]" required />
           </label>
           <p>
-            Each reference uses id and observedAt (UTC ISO timestamp). Future
-            references do not count. These are not verified evidence records.
+            Each reference contains only id (an evidence UUID). The server
+            resolves public records and timestamps for this application.
+            Missing, private, expired or foreign references refuse the
+            comparison; source claims are not proof of truth or relevance.
           </p>
           <button type="submit" className="border rounded px-3 py-2">
             Compare draft with current policy
@@ -360,6 +360,20 @@ export function OperatorAutonomySimulation({
             .
           </p>
           {ledgerDetails}
+          <p>
+            Canonical public evidence at this snapshot:{" "}
+            {result.evidenceSnapshot.references.length} resolved;{" "}
+            {result.evidenceSnapshot.unavailableIds.length} unavailable.
+            {!result.evidenceSnapshot.available
+              ? " Evidence hydration unavailable."
+              : ""}{" "}
+            This is historical eligibility, not proof of truth, relevance or
+            current permission.
+          </p>
+          <details>
+            <summary>Canonical evidence identities and freshness</summary>
+            <pre>{JSON.stringify(result.evidenceSnapshot, null, 2)}</pre>
+          </details>
           <details>
             <summary>Compared policy constraints and identities</summary>
             <pre>

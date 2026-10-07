@@ -9,11 +9,14 @@ import {
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyRequestConflictError,
   PostgresCapabilityAutonomyStore,
+  PostgresEvidenceStore,
 } from "@lantern/db";
 import type { AuditRecorderEvent } from "@lantern/observability";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { canonicalSha256 } from "@lantern/core";
+import type { Evidence } from "@lantern/company-model";
 import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -27,10 +30,13 @@ if (!databaseUrl) {
   const schema = `lantern_autonomy_service_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "10000000-0000-4000-8000-000000000015";
+  const otherCompanyId = "10000000-0000-4000-8000-000000000016";
   const applicationId = "20000000-0000-4000-8000-000000000015";
   const otherApplicationId = "20000000-0000-4000-8000-000000000016";
   const human = { kind: "human", id: "operator-1" } as const;
   const agent = { kind: "agent", id: "growth-analyst" } as const;
+  const evidenceId = "66666666-6666-4666-8666-666666666666";
+  const oldEvidenceId = "77777777-7777-4777-8777-777777777777";
   let setup: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
   let service: CapabilityAutonomyService;
@@ -66,9 +72,35 @@ if (!databaseUrl) {
     reversible: true,
     proposedSpendMicros: "0",
     audienceClass: "existing_users",
-    evidence: [{ id: "evidence-1", observedAt: "2026-06-01T11:30:00.000Z" }],
+    evidence: [{ id: evidenceId }],
     ...overrides,
   });
+
+  function evidence(id: string, overrides: Partial<Evidence> = {}): Evidence {
+    const content = { kind: "source_claim", text: "Untrusted source claim" };
+    return {
+      id,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      source: "fixture",
+      createdAt: "2026-06-01T11:00:00.000Z",
+      createdBy: { kind: "service", id: "fixture" },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      observedAt: "2026-06-01T11:30:00.000Z",
+      content,
+      contentSha256: canonicalSha256(content),
+      confidence: 1,
+      sensitivity: "public",
+      artifactId: null,
+      expiresAt: null,
+      ...overrides,
+    };
+  }
 
   beforeAll(async () => {
     setup = postgres(databaseUrl, { max: 1, prepare: false });
@@ -94,7 +126,8 @@ if (!databaseUrl) {
     }
     await setup`
       INSERT INTO companies (id, slug, name, status)
-      VALUES (${companyId}, 'autonomy-service', 'Autonomy Service', 'active')
+      VALUES (${companyId}, 'autonomy-service', 'Autonomy Service', 'active'),
+        (${otherCompanyId}, 'autonomy-service-other', 'Other company', 'active')
     `;
     await setup`
       INSERT INTO applications (
@@ -112,6 +145,13 @@ if (!databaseUrl) {
       prepare: false,
       connection: { search_path: `${schema},public` },
     });
+    for (const [id, observedAt] of [
+      [evidenceId, "2026-06-01T11:30:00.000Z"],
+      [oldEvidenceId, "2026-02-28T23:30:00.000Z"],
+    ])
+      await new PostgresEvidenceStore(sql).record(
+        evidence(id!, { observedAt }),
+      );
     service = new CapabilityAutonomyService(
       new PostgresCapabilityAutonomyStore(sql),
       async (event) => {
@@ -129,7 +169,115 @@ if (!databaseUrl) {
   });
 
   describe("capability autonomy service PostgreSQL integration", () => {
+    it("fails closed on corrupt canonical evidence rather than granting a preview", async () => {
+      const id = randomUUID();
+      await sql`INSERT INTO evidence_records
+        (application_id, id, company_id, source, observed_at, content, content_sha256,
+          confidence, sensitivity, trace_id, created_by_kind, created_by_id, created_at)
+        VALUES (${applicationId}, ${id}, ${companyId}, 'corrupt-fixture', '2026-06-01T11:30:00Z', '{}',
+          ${"a".repeat(64)}, 1, 'public', ${randomUUID()}, 'service', 'fixture', '2026-06-01T11:00:00Z')`;
+      await expect(
+        service.preview(applicationId, proposal({ evidence: [{ id }] })),
+      ).rejects.toThrow("Canonical autonomy evidence digest mismatch");
+    });
+    it("hydrates the same canonical evidence for preview and draft simulation without writes", async () => {
+      const store = new PostgresCapabilityAutonomyStore(sql);
+      const created = await service.createDraft(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          policy: body({ actionType: "evidence_post" }),
+          reason: "Evidence seam",
+        },
+        human,
+      );
+      const requested = proposal({ actionType: "evidence_post" });
+      const [{ count: before }] = await sql<
+        { count: string }[]
+      >`SELECT count(*)::text AS count FROM company_events`;
+      const preview = await service.preview(applicationId, requested);
+      const result = await service.simulateDraft(
+        applicationId,
+        created.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedPolicySha256: created.revision.policySha256,
+          proposal: requested,
+        },
+        human,
+      );
+      expect(result.draftEvaluation.disposition).toBe(
+        "authorize_without_approval",
+      );
+      expect(result.proposal.evidence).toEqual([
+        { id: evidenceId, observedAt: "2026-06-01T11:30:00.000Z" },
+      ]);
+      expect(result.evidenceSnapshot).toMatchObject({
+        available: true,
+        references: [
+          { id: evidenceId, contentSha256: evidence(evidenceId).contentSha256 },
+        ],
+        unavailableIds: [],
+      });
+      expect(result.currentEvaluation.constraints.evidenceHydration).toEqual(
+        preview.constraints.evidenceHydration,
+      );
+      expect(JSON.stringify(result)).not.toContain("Untrusted source claim");
+      expect(
+        await store.getRevision(applicationId, created.revision.id),
+      ).toMatchObject({ status: "draft" });
+      const [{ count: after }] = await sql<
+        { count: string }[]
+      >`SELECT count(*)::text AS count FROM company_events`;
+      expect(after).toBe(before);
+      expect(result.limitations.dispatchPermissionGranted).toBe(false);
+    });
+
+    it.each([
+      { name: "missing", overrides: null },
+      { name: "foreign", overrides: { applicationId: otherApplicationId } },
+      { name: "wrong company", overrides: { companyId: otherCompanyId } },
+      { name: "internal", overrides: { sensitivity: "internal" } },
+      { name: "confidential", overrides: { sensitivity: "confidential" } },
+      { name: "restricted", overrides: { sensitivity: "restricted" } },
+      { name: "expired", overrides: { expiresAt: "2026-06-01T12:00:00.000Z" } },
+      { name: "future", overrides: { observedAt: "2026-06-01T12:00:00.001Z" } },
+      {
+        name: "not yet recorded",
+        overrides: { createdAt: "2026-06-01T12:00:00.001Z" },
+      },
+    ] as { name: string; overrides: Partial<Evidence> | null }[])(
+      "refuses $name references with identical safe diagnostics",
+      async ({ overrides }) => {
+        const id = randomUUID();
+        if (overrides)
+          await new PostgresEvidenceStore(sql).record(evidence(id, overrides));
+        const context = await new PostgresCapabilityAutonomyStore(
+          sql,
+        ).evaluationContext(applicationId, "social.publish", "evidence_post", {
+          asOf: "2026-06-01T12:00:00.000Z",
+          evidenceIds: [evidenceId, id],
+        });
+        expect(context?.evidenceSnapshot).toMatchObject({
+          references: [{ id: evidenceId }],
+          unavailableIds: [id],
+        });
+        const result = await service.preview(
+          applicationId,
+          proposal({ actionType: "evidence_post", evidence: [{ id }] }),
+        );
+        expect(result.disposition).toBe("deny");
+        expect(result.reasons).toContain("evidence_reference_unavailable");
+        expect(result.constraints.evidenceHydration).toMatchObject({
+          resolvedCount: 0,
+          unavailableIds: [id],
+          dispatchPermissionGranted: false,
+        });
+        expect(JSON.stringify(result)).not.toContain("Untrusted source claim");
+      },
+    );
     it("drafts, activates and previews through the one application service", async () => {
+      const auditStart = audits.length;
       expect(await service.preview(applicationId, proposal())).toMatchObject({
         disposition: "deny",
         reasons: ["policy_missing"],
@@ -199,7 +347,7 @@ if (!databaseUrl) {
       // The other application has no policy of its own.
       expect(
         (await service.preview(otherApplicationId, proposal())).reasons,
-      ).toEqual(["policy_missing"]);
+      ).toEqual(["policy_missing", "evidence_reference_unavailable"]);
 
       expect(
         await service.current(applicationId, "social.publish", "mastodon_post"),
@@ -216,14 +364,16 @@ if (!databaseUrl) {
       ).toEqual([drafted.revision.id]);
 
       expect(
-        audits.map((event) => [event.eventType, event.actor?.kind]),
+        audits
+          .slice(auditStart)
+          .map((event) => [event.eventType, event.actor?.kind]),
       ).toEqual([
         ["capability_autonomy.draft_created", "agent"],
         ["capability_autonomy.draft_created", "agent"],
         ["capability_autonomy.revision_activated", "human"],
         ["capability_autonomy.revision_activated", "human"],
       ]);
-      expect(audits[2]?.metadata).toMatchObject({
+      expect(audits[auditStart + 2]?.metadata).toMatchObject({
         revisionId: drafted.revision.id,
         authorityIncreases: ["no_active_revision"],
         replayed: false,
@@ -319,7 +469,7 @@ if (!databaseUrl) {
       // A caller cannot pick a moment when stale evidence looked fresh.
       const stale = proposal({
         actionType: "clock_post",
-        evidence: [{ id: "old", observedAt: "2026-02-28T23:30:00.000Z" }],
+        evidence: [{ id: oldEvidenceId }],
       });
       await expect(
         service.preview(applicationId, {

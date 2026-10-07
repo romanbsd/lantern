@@ -10,6 +10,9 @@ import {
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
   AutonomyLedgerDiagnosticSchema,
+  AutonomyEvidenceSnapshotSchema,
+  type AutonomyEvidenceSnapshot,
+  type CapabilityActionProposal,
   type CapabilityAutonomyPolicyRevision,
   type ActivatePolicyRevisionInput,
   type AutonomyEvaluation,
@@ -30,6 +33,7 @@ import {
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyTransitionError,
   type PostgresCapabilityAutonomyStore,
+  type CapabilityAutonomyEvaluationContext,
 } from "@lantern/db";
 import {
   createLogger,
@@ -37,6 +41,86 @@ import {
   type LanternLogger,
 } from "@lantern/observability";
 import { z } from "zod";
+
+function hydrateEvidence(
+  applicationId: string,
+  input: CapabilityActionPreview,
+  context: CapabilityAutonomyEvaluationContext,
+  asOf: string,
+): { proposal: CapabilityActionProposal; snapshot: AutonomyEvidenceSnapshot } {
+  const ids = input.evidence.map((reference) => reference.id);
+  const parsed = AutonomyEvidenceSnapshotSchema.safeParse(
+    context.evidenceSnapshot ?? {
+      source: "canonical_public_evidence",
+      applicationId,
+      capability: input.capability,
+      actionType: input.actionType,
+      asOf,
+      available: ids.length === 0,
+      references: [],
+      unavailableIds: ids,
+      dispatchPermissionGranted: false,
+    },
+  );
+  if (!parsed.success)
+    throw new Error("Invalid canonical autonomy evidence snapshot", {
+      cause: parsed.error,
+    });
+  const snapshot = parsed.data;
+  const returnedIds = [
+    ...snapshot.references.map((reference) => reference.id),
+    ...snapshot.unavailableIds,
+  ];
+  const requestedIds = new Set(ids);
+  if (
+    snapshot.applicationId !== applicationId ||
+    snapshot.capability !== input.capability ||
+    snapshot.actionType !== input.actionType ||
+    snapshot.asOf !== asOf ||
+    returnedIds.length !== ids.length ||
+    returnedIds.some((id) => !requestedIds.has(id))
+  )
+    throw new Error(
+      "Canonical autonomy evidence scope, clock or request mismatch",
+    );
+  return {
+    snapshot,
+    proposal: CapabilityActionProposalSchema.parse({
+      ...input,
+      requestedAt: asOf,
+      evidence: snapshot.references.map((reference) => ({
+        id: reference.id,
+        observedAt: reference.observedAt,
+      })),
+    }),
+  };
+}
+
+function addEvidenceDiagnostic(
+  evaluation: AutonomyEvaluation,
+  snapshot: AutonomyEvidenceSnapshot,
+) {
+  evaluation.constraints.evidenceHydration = z.json().parse({
+    source: snapshot.source,
+    available: snapshot.available,
+    snapshotSha256: canonicalSha256(snapshot),
+    resolvedCount: snapshot.references.length,
+    unavailableIds: snapshot.unavailableIds,
+    dispatchPermissionGranted: false,
+  });
+  const reason = !snapshot.available
+    ? "evidence_snapshot_unavailable"
+    : snapshot.unavailableIds.length
+      ? "evidence_reference_unavailable"
+      : null;
+  if (reason) {
+    evaluation.disposition = "deny";
+    evaluation.reasons = [
+      ...evaluation.reasons.filter((value) => value !== "within_policy"),
+      reason,
+    ];
+  }
+}
 
 export const HistoryLimitSchema = z.number().int().min(1).max(200);
 
@@ -317,21 +401,22 @@ export class CapabilityAutonomyService {
     applicationId: string,
     raw: CapabilityActionPreview,
   ): Promise<AutonomyEvaluation> {
-    // The server clock, not the caller, decides effective range, windows and
-    // evidence freshness. Evidence stays caller-supplied until dispatch
-    // integration derives it from authoritative records.
-    const proposal = CapabilityActionProposalSchema.parse({
-      ...CapabilityActionPreviewSchema.parse(raw),
-      requestedAt: this.now().toISOString(),
-    });
+    const input = CapabilityActionPreviewSchema.parse(raw);
+    const asOf = this.now().toISOString();
     const context = await this.store.evaluationContext(
       applicationId,
-      proposal.capability,
-      proposal.actionType,
-      { asOf: proposal.requestedAt },
+      input.capability,
+      input.actionType,
+      { asOf, evidenceIds: input.evidence.map((reference) => reference.id) },
     );
     if (!context)
       throw new CapabilityAutonomyNotFoundError("Application was not found");
+    const { proposal, snapshot } = hydrateEvidence(
+      applicationId,
+      input,
+      context,
+      asOf,
+    );
     const evaluation = evaluateCapabilityAutonomy({
       applicationId,
       proposal,
@@ -352,6 +437,7 @@ export class CapabilityAutonomyService {
       context.activeRevisions[0],
       proposal.requestedAt,
     );
+    addEvidenceDiagnostic(evaluation, snapshot);
     this.logger[evaluation.disposition === "deny" ? "warn" : "info"](
       {
         eventType: "capability_autonomy.preview_evaluated",
@@ -391,18 +477,25 @@ export class CapabilityAutonomyService {
       throw new CapabilityAutonomySimulationConflictError(
         "draft_digest_mismatch",
       );
-    const proposal = CapabilityActionProposalSchema.parse({
-      ...input.proposal,
-      requestedAt: this.now().toISOString(),
-    });
+    const asOf = this.now().toISOString();
     const context = await this.store.evaluationContext(
       applicationId,
-      proposal.capability,
-      proposal.actionType,
-      { asOf: proposal.requestedAt, draftRevisionId: draft.id },
+      input.proposal.capability,
+      input.proposal.actionType,
+      {
+        asOf,
+        draftRevisionId: draft.id,
+        evidenceIds: input.proposal.evidence.map((reference) => reference.id),
+      },
     );
     if (!context)
       throw new CapabilityAutonomyNotFoundError("Application was not found");
+    const { proposal, snapshot } = hydrateEvidence(
+      applicationId,
+      input.proposal,
+      context,
+      asOf,
+    );
     if (context.activeRevisions.length > 1)
       throw new CapabilityAutonomySimulationConflictError(
         "ambiguous_active_policy",
@@ -441,12 +534,15 @@ export class CapabilityAutonomyService {
       proposal.requestedAt,
     );
     addLedgerDiagnostic(draftEvaluation, context, draft, proposal.requestedAt);
+    addEvidenceDiagnostic(currentEvaluation, snapshot);
+    addEvidenceDiagnostic(draftEvaluation, snapshot);
     const result = DraftPolicySimulationResultSchema.parse({
       mode: "draft_policy_simulation",
       advisoryOnly: true,
       requestId: input.requestId,
       applicationId,
       proposal,
+      evidenceSnapshot: snapshot,
       draftRevision: draft,
       currentEvaluation,
       draftEvaluation,
@@ -461,7 +557,7 @@ export class CapabilityAutonomyService {
         platformEmergencyStop: common.platformEmergencyStop,
       },
       limitations: {
-        evidenceSource: "caller_supplied",
+        evidenceSource: "canonical_public_evidence",
         rollingSpendChecked:
           [currentEvaluation, draftEvaluation].every(
             (evaluation) =>

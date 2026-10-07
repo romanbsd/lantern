@@ -98,7 +98,9 @@ evaluated constraints. It never reserves money or creates approvals.
 
 Preview evaluates at the server clock; its input
 (`CapabilityActionPreviewSchema`) has no `requestedAt`, so a caller-supplied
-time is refused rather than ignored. Evidence references remain caller-supplied until dispatch integration derives
+time is refused rather than ignored. M13-S01s replaces preview/simulation evidence
+with UUID-only inputs and scoped canonical-public hydration. The internal pure
+evaluator still consumes server-hydrated timestamps; dispatch integration derives
 them from authoritative records. Previews are not persisted.
 
 The HTTP route always acts as the authenticated operator (human). Domain

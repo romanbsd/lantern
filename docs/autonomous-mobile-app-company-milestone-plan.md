@@ -1888,8 +1888,15 @@ shared API/Payload diagnostic consumption. Zero usable results retain cost;
 absence is unknown, not permission to replay. Real-path testing also corrects
 non-run evidence causation and concurrent projection writes. See
 [research receipts](slice-m13-s01r-billed-research-evidence-receipts.md).
+M13-S01s replaces preview/simulation evidence descriptors with canonical UUIDs,
+hydrated from public records in the same scoped policy/control/accounting
+transaction. Scope/company, server-clock eligibility, expiry and content digest
+are enforced before evaluation; unavailable references hard-deny and raw content
+never enters the diagnostics. Payload verifies and displays the same snapshot.
+This is read-only policy tooling, not semantic relevance or new dispatch
+authority. See [canonical evidence](slice-m13-s01s-canonical-autonomy-evidence.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
-and external-mutation policy/evidence hydration remain open. See
+and action-specific external-mutation policy/evidence admission remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
 Full per-action policy dispatch remains open outside this billed public-read profile. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).

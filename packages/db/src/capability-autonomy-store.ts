@@ -11,10 +11,12 @@ import {
   type CapabilityKillControl,
   type AutonomyRollingSpendSnapshot,
   type AutonomyLedgerDiagnostic,
+  type AutonomyEvidenceSnapshot,
 } from "@lantern/contracts";
 import { capabilityAutonomyAuthorityIncreases } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { readBilledToolRollingSpend } from "./billed-tool-rolling-spend.js";
+import { readAutonomyEvidenceSnapshot } from "./autonomy-evidence.js";
 
 /**
  * Internal shared read. Callers must use a repeatable-read snapshot for previews,
@@ -30,6 +32,7 @@ export async function readCapabilityAutonomyContext(
     asOf: string;
     draftRevisionId?: string;
     excludeReservationId?: string;
+    evidenceIds?: readonly string[];
   },
 ): Promise<CapabilityAutonomyEvaluationContext | null> {
   // application_controls is keyed by application, so this is one row.
@@ -82,6 +85,18 @@ export async function readCapabilityAutonomyContext(
     killControl: kill ? mapKill(kill) : null,
     activeRevisions,
     ...(accounting ? { rollingSpendSnapshots, ledgerDiagnostics } : {}),
+    ...(accounting?.evidenceIds
+      ? {
+          evidenceSnapshot: await readAutonomyEvidenceSnapshot(
+            transaction,
+            applicationId,
+            capability,
+            actionType,
+            accounting.asOf,
+            accounting.evidenceIds,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -164,6 +179,7 @@ export type ActivationResult = {
 };
 
 export type CapabilityAutonomyEvaluationContext = {
+  evidenceSnapshot?: AutonomyEvidenceSnapshot;
   externalActionsEnabled: boolean;
   capabilityKilled: boolean;
   killControl: CapabilityKillControl | null;
@@ -425,6 +441,7 @@ export class PostgresCapabilityAutonomyStore {
       asOf: string;
       draftRevisionId?: string;
       excludeReservationId?: string;
+      evidenceIds?: readonly string[];
     },
   ): Promise<CapabilityAutonomyEvaluationContext | null> {
     return this.sql.begin(

@@ -3,6 +3,7 @@ import type {
   CapabilityActionPreview,
   CapabilityAutonomyPolicyBody,
   CapabilityAutonomyPolicyRevision,
+  AutonomyEvidenceSnapshot,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { CapabilityAutonomyNotFoundError } from "@lantern/db";
@@ -62,7 +63,7 @@ const proposal: CapabilityActionPreview = {
   reversible: true,
   proposedSpendMicros: "0",
   audienceClass: "existing_users",
-  evidence: [{ id: "evidence-1", observedAt: "2026-06-01T11:30:00.000Z" }],
+  evidence: [{ id: "66666666-6666-4666-8666-666666666666" }],
 };
 
 function harness(emergencyStop: () => Promise<boolean> = async () => false) {
@@ -81,11 +82,30 @@ function harness(emergencyStop: () => Promise<boolean> = async () => false) {
         capabilityKilled: boolean;
         killControl: null;
         activeRevisions: CapabilityAutonomyPolicyRevision[];
+        evidenceSnapshot?: AutonomyEvidenceSnapshot;
       } | null> => ({
         externalActionsEnabled: true,
         capabilityKilled: false,
         killControl: null,
         activeRevisions: [revision],
+        evidenceSnapshot: {
+          source: "canonical_public_evidence",
+          available: true,
+          applicationId,
+          capability: proposal.capability,
+          actionType: proposal.actionType,
+          asOf: now().toISOString(),
+          dispatchPermissionGranted: false,
+          unavailableIds: [],
+          references: [
+            {
+              id: proposal.evidence[0]!.id,
+              observedAt: "2026-06-01T11:30:00.000Z",
+              expiresAt: null,
+              contentSha256: "d".repeat(64),
+            },
+          ],
+        },
       }),
     ),
     listRevisions: vi.fn(async () => []),

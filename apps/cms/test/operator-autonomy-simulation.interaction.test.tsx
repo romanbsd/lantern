@@ -110,6 +110,26 @@ function response(
       proposal: {
         ...command.input.proposal,
         requestedAt: "2026-06-01T12:00:00.000Z",
+        evidence: command.input.proposal.evidence.map(({ id }) => ({
+          id,
+          observedAt: "2026-06-01T11:30:00.000Z",
+        })),
+      },
+      evidenceSnapshot: {
+        source: "canonical_public_evidence",
+        available: true,
+        applicationId,
+        capability: command.input.proposal.capability,
+        actionType: command.input.proposal.actionType,
+        asOf: "2026-06-01T12:00:00.000Z",
+        dispatchPermissionGranted: false,
+        unavailableIds: [],
+        references: command.input.proposal.evidence.map(({ id }) => ({
+          id,
+          observedAt: "2026-06-01T11:30:00.000Z",
+          expiresAt: null,
+          contentSha256: "d".repeat(64),
+        })),
       },
       draftRevision: draft,
       currentEvaluation: {
@@ -134,7 +154,7 @@ function response(
         platformEmergencyStop: false,
       },
       limitations: {
-        evidenceSource: "caller_supplied",
+        evidenceSource: "canonical_public_evidence",
         rollingSpendChecked: false,
         dispatchPermissionGranted: false,
       },
@@ -144,6 +164,28 @@ function response(
 }
 
 describe("saved draft-policy simulation", () => {
+  it("refuses caller timestamps before relaying evidence references", async () => {
+    field("simulationDraft", draft.id);
+    field(
+      "simulationEvidence",
+      '[{"id":"66666666-6666-4666-8666-666666666666","observedAt":"2026-06-01T11:30:00.000Z"}]',
+    );
+    await simulate();
+    expect(submit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Simulation failed");
+  });
+  it("rejects foreign canonical snapshots instead of rendering an apparently successful comparison", async () => {
+    field("simulationDraft", draft.id);
+    submit.mockImplementationOnce(async (command) => {
+      const body = await response(command).json();
+      body.result.evidenceSnapshot.applicationId =
+        "77777777-7777-4777-8777-777777777777";
+      return Response.json(body);
+    });
+    await simulate();
+    expect(container.textContent).toContain("Simulation failed");
+    expect(container.textContent).not.toContain("As if draft v2 were active");
+  });
   it("accepts reordered JSON keys after canonical schema hydration", async () => {
     field("simulationDraft", draft.id);
     submit.mockImplementationOnce(async (command) => {
@@ -185,7 +227,7 @@ describe("saved draft-policy simulation", () => {
     submit.mockImplementationOnce(async (command) =>
       response(command, {
         limitations: {
-          evidenceSource: "caller_supplied",
+          evidenceSource: "canonical_public_evidence",
           rollingSpendChecked: true,
           dispatchPermissionGranted: false,
         },
@@ -199,13 +241,13 @@ describe("saved draft-policy simulation", () => {
     expect(container.textContent).not.toContain("not checked or unavailable");
   });
 
-  it("allows undeclared spend/audience size and accepts bounded hypothetical evidence", async () => {
+  it("allows undeclared spend/audience size and accepts canonical evidence IDs", async () => {
     field("simulationDraft", draft.id);
     field("simulationSpend", "");
     field("simulationSize", "");
     field(
       "simulationEvidence",
-      '[{"id":"reference","observedAt":"2026-06-01T11:30:00.000Z"}]',
+      '[{"id":"66666666-6666-4666-8666-666666666666"}]',
     );
     submit.mockImplementationOnce(async (command) => response(command));
     await simulate();
@@ -215,6 +257,9 @@ describe("saved draft-policy simulation", () => {
     expect(command.input.proposal).not.toHaveProperty("proposedSpendMicros");
     expect(command.input.proposal).not.toHaveProperty("audienceSize");
     expect(command.input.proposal.evidence).toHaveLength(1);
+    expect(container.textContent).toContain("1 resolved; 0 unavailable");
+    expect(container.textContent).toContain("not proof of truth");
+    expect(container.textContent).toContain("2026-06-01T11:30:00.000Z");
   });
   it.each([
     "simulationEvidence",
