@@ -2250,15 +2250,17 @@ describe("Social publisher (Mastodon) external action", () => {
         progress: vi.fn(async () => {}),
         isCancellationRequested: vi.fn(async () => false),
       };
+      const workerLogger = createLogger({
+        service: "recovery-worker-test",
+        level: "silent",
+      });
+      const workerInfo = vi.spyOn(workerLogger, "info");
       const handler = createMastodonRecoveryReadHandler({
         dispatches,
         actions,
         connections,
         clientFor,
-        logger: createLogger({
-          service: "recovery-worker-test",
-          level: "silent",
-        }),
+        logger: workerLogger,
       });
       return {
         ...t,
@@ -2271,6 +2273,7 @@ describe("Social publisher (Mastodon) external action", () => {
         run,
         context,
         handler,
+        workerInfo,
       };
     }
     it("runs an operator-requested observation job without changing the action and never repeats a persisted read", async () => {
@@ -2402,6 +2405,35 @@ describe("Social publisher (Mastodon) external action", () => {
         );
       },
     );
+    it("cancels malformed requests with uniform null target identity and no provider I/O", async () => {
+      const t = workerFixture();
+      t.context.run = { ...t.run, input: {} };
+      t.context.isCancellationRequested.mockResolvedValue(true);
+      const output = await t.handler(t.context);
+      expect(output).toEqual({
+        disposition: "cancelled",
+        applicationId,
+        runId: t.run.id,
+        actionId: null,
+        dispatchStartedId: null,
+        observationId: null,
+        failureObservedAfterCancellation: false,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      expect(t.clientFor).not.toHaveBeenCalled();
+      expect(t.dispatches.recoveryTarget).not.toHaveBeenCalled();
+      expect(t.dispatches.recordReconciliation).not.toHaveBeenCalled();
+      expect(t.workerInfo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "social_publication.recovery_read.cancelled",
+          applicationId,
+          runId: t.run.id,
+          actionId: null,
+        }),
+        expect.any(String),
+      );
+    });
     it("rejects fabricated permission flags and full-page positive claims at the shared contract boundary", async () => {
       const t = fixture();
       await t.invoke(async () => [t.candidate]);
