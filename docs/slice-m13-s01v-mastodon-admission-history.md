@@ -82,12 +82,37 @@ PostgreSQL publisher tests exercise production receipt creation, mounted API,
 exact timestamp keysets, foreign/filtered cursors, immutable history, safe current
 metadata, and privileged disposable-fixture corruption refusal.
 
-Initial validation: 23 focused contract/API/rendered-dashboard tests passed;
-92 serialized PostgreSQL publisher/history and mounted API regressions passed;
-changed contracts/database/server builds, targeted ESLint and workspace type
-checking passed. Full quality, production build and configured committed-range
-OCR results will be recorded before handoff. Fixture-backed tests and production
-builds are not live Mastodon, browser end-to-end, Linux VPS or production proof.
+Validation (2026-10-07):
+
+- 23 focused contract/API/rendered-dashboard tests passed.
+- 92 serialized PostgreSQL publisher/history and mounted API regressions passed.
+  The fixture timestamp inserts explicitly use text-to-timestamptz conversion to
+  preserve microseconds; this independently exercises the exact keyset boundary.
+- Changed contracts/database/server builds, targeted ESLint and workspace type
+  checking passed.
+- `./scripts/quality.sh` passed: 3,638 tests (90 skipped), 23 strict recorded-provider
+  replay tests, formatting, lint, types, unused-code, shell and diff checks.
+  Coverage: 87.85% lines, 80.66% branches and 85.16% functions.
+- Production `./scripts/build.sh` passed for workspace packages, server, all eight
+  Eve roles and Payload. Existing bundler debug-name notices remain.
+- Configured OCR on `4a4e1b8..36feedd` (session
+  `4c8806e7-f9ae-4183-9c2a-f0fde371535d`) completed all 12 selected files with
+  zero lookup-tool failures and one low finding. The guard-label map now uses
+  `satisfies Record<keyof ExternalActionAdmission["guards"], string>` so contract
+  drift fails compilation. CMS type checking and 16 focused contract/UI tests
+  passed after this type-only fix. Full quality and build results above precede
+  the fix; no runtime behavior changed.
+- Follow-up configured OCR on `cd94ae4` (session
+  `988b4df4-bfdf-4686-adeb-fae284fecd61`) completed its one selected file with
+  no findings and no lookup-tool failures. The first attempt did not start due
+  to an automatic approval-review timeout; the permitted single retry completed.
+  Provider/model settings were unchanged throughout. Test/docs inspection was
+  local because OCR excludes them by default.
+- The owned disposable PostgreSQL fixture and temporary volumes were removed
+  after validation; other containers and application data were untouched.
+
+Fixture-backed tests and production builds are not live Mastodon, browser
+end-to-end, Linux VPS or production proof. No live publishing was performed.
 
 Next: bounded refusal triage that can distinguish preflight failures (which may
 have no admission receipt) from admission denials and ambiguous provider outcomes,
