@@ -81,6 +81,36 @@ export function OperatorExternalActionTriage({
       <Link className="underline" href={historyPath}>
         Review all admission decisions for this action
       </Link>
+      <h4 className="font-semibold">Current-attempt recovery observations</h4>
+      <p>
+        Provider source claims, not independent confirmation or causal
+        attribution. No match is not proof of absence. An observation alone
+        cannot unblock publishing.
+      </p>
+      {triage.currentAttemptReconciliations.length === 0 ? (
+        <p>
+          No recovery observation recorded for this attempt; the uncertain
+          history remains unchanged.
+        </p>
+      ) : null}
+      {triage.hasOlderCurrentAttemptReconciliations ? (
+        <p>
+          Older current-attempt observations omitted; this snapshot is
+          incomplete.
+        </p>
+      ) : null}
+      <ul>
+        {triage.currentAttemptReconciliations.map((r) => (
+          <li key={r.id} className="break-all">
+            {r.id} · dispatch intent {r.dispatchStartedId} · uncertain result{" "}
+            {r.providerResultId} · {r.outcome} · candidates{" "}
+            {r.candidateCount ?? "unknown"} · matching{" "}
+            {r.matchingCandidateCount ?? "unknown"} · observed status{" "}
+            {r.observedStatusId ?? "none"} · read completed {r.readCompletedAt}{" "}
+            · {r.failureKind ?? "no read failure"}
+          </li>
+        ))}
+      </ul>
       <h4 className="font-semibold">Current-attempt provider checkpoints</h4>
       <p>
         Dispatch intent is a local boundary, not proof the request reached

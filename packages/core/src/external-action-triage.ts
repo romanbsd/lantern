@@ -30,6 +30,7 @@ const failureCategories = {
   social_publication_evidence_unrecorded: "uncertainty",
   social_publication_commit_unresolved: "uncertainty",
   social_publication_checkpoint_unavailable: "uncertainty",
+  social_publication_reconciliation_unrecorded: "uncertainty",
   execution_lease_expired: "uncertainty",
   execution_timeout: "uncertainty",
   social_publication_admission_claim_missing: "unclassified",
@@ -118,6 +119,9 @@ export function parseExternalActionTriage(
       hasOlderCurrentAttemptAdmissions: value.hasOlderCurrentAttemptAdmissions,
       currentAttemptDispatches: value.currentAttemptDispatches,
       hasOlderCurrentAttemptDispatches: value.hasOlderCurrentAttemptDispatches,
+      currentAttemptReconciliations: value.currentAttemptReconciliations,
+      hasOlderCurrentAttemptReconciliations:
+        value.hasOlderCurrentAttemptReconciliations,
     })
   )
     throw new Error("Triage classification mismatch");

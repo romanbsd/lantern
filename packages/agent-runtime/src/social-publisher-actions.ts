@@ -33,6 +33,8 @@ import {
   type SocialPublishFrequencyPolicy,
 } from "@lantern/core";
 import { createMastodonAdmissionGate } from "./mastodon-admission.js";
+import { createMastodonReconciler } from "./mastodon-reconciliation.js";
+import { mastodonReconciliationReadLimit } from "@lantern/contracts";
 import {
   createMastodonDispatchRecorder,
   isMastodonWriteOutcomeUnknown,
@@ -139,75 +141,9 @@ export function mastodonRenderedStatusLength(
   return mastodonWeightedStatusLength(statusTextFor(revision));
 }
 
-// Mastodon HTML-escapes status content on the way back (e.g. `&` -> `&amp;`),
-// so an ambiguous-outcome comparison against the original plaintext must
-// decode entities or every status containing `&`, `<`, `>`, `"`, or `'` is
-// wrongly treated as unreconciled and sent to manual review.
-function decodeHtmlEntities(text: string): string {
-  return text.replace(
-    /&(amp|lt|gt|quot|apos|#39|#(\d+)|#x([0-9a-fA-F]+));/g,
-    (match, name: string, dec: string | undefined, hex: string | undefined) => {
-      if (dec !== undefined) return String.fromCodePoint(Number(dec));
-      if (hex !== undefined) return String.fromCodePoint(parseInt(hex, 16));
-      switch (name) {
-        case "amp":
-          return "&";
-        case "lt":
-          return "<";
-        case "gt":
-          return ">";
-        case "quot":
-          return '"';
-        case "apos":
-        case "#39":
-          return "'";
-        default:
-          return match;
-      }
-    },
-  );
-}
-
-// Mastodon renders URLs, mentions, hashtags, and custom emoji as adjacent
-// inline elements (e.g. separate <span> nodes for "https://" and
-// "example.com"), so stripping every tag to a space would insert whitespace
-// that never appears in the submitted plaintext. Only line-break-producing
-// tags (<br>, </p>) become whitespace; every other tag is dropped in place.
-// Custom emoji (e.g. `:party:`) come back as `<img class="custom-emoji"
-// alt=":party:">` with no text node, so the alt text is restored before
-// stripping tags — otherwise a successful post never matches the submitted
-// plaintext and is left outcome-unknown.
-function normalizeStatusText(html: string): string {
-  return decodeHtmlEntities(
-    html
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/p>/gi, "\n")
-      .replace(/<img\b[^>]*\balt=["']([^"']*)["'][^>]*>/gi, "$1")
-      .replace(/<[^>]+>/g, ""),
-  )
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// The text submitted to Mastodon is plain, not HTML: running it through
-// normalizeStatusText's tag-stripping regex would treat literal
-// angle-bracket content (e.g. a status containing "<launch>") as a tag and
-// drop it, while Mastodon's returned content has already HTML-escaped that
-// same text to "&lt;launch&gt;" (preserved correctly by normalizeStatusText
-// via decodeHtmlEntities). Only whitespace needs normalizing here.
-function normalizePlainStatusText(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
-// Tolerance for clock skew between this process and the Mastodon server
-// clock stamping created_at on the candidate status, not a general lookback
-// window: candidates are bounded to the current publish attempt's own start
-// time (publishAt) so an unrelated status posted before this attempt began
-// can never be mistaken for the outcome of this attempt.
-const RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS = 30 * 1_000;
-const RECONCILIATION_TIMEOUT_MS = 15_000;
-
 export function createSocialPublisherActionAdapter(dependencies: {
+  /** Existing read-only recovery must persist its source claim before materialization. */
+  reconcilePublication: ReturnType<typeof createMastodonReconciler>;
   /** Durable intent/result wrapping is mandatory on each actual write invocation. */
   dispatchPublication(
     context: Parameters<ExternalActionAdapter["execute"]>[0],
@@ -780,12 +716,17 @@ export function createSocialPublisherActionAdapter(dependencies: {
               // Before deciding retry vs. fail, check whether the status
               // actually landed — never fire a second publish without ruling
               // that out first.
-              const recovered = await recoverViaReconciliation(
-                client,
-                accountId,
-                statusText,
-                publishAt,
-              ).catch(() => null);
+              const recovered = await dependencies.reconcilePublication(
+                executionContext,
+                dispatchSequence,
+                { accountId, statusText },
+                (reconciliationSignal) =>
+                  client.recentStatuses(
+                    accountId,
+                    { limit: mastodonReconciliationReadLimit },
+                    reconciliationSignal,
+                  ),
+              );
               if (!recovered) {
                 throw new ExternalActionExecutionError(
                   "Mastodon publish outcome is ambiguous and could not be reconciled",
@@ -1003,33 +944,6 @@ async function postStatusHonoringRateLimit(
   }
 }
 
-async function recoverViaReconciliation(
-  client: MastodonClientLike,
-  accountId: string,
-  statusText: string,
-  publishAt: Date,
-) {
-  const target = normalizePlainStatusText(statusText);
-  // Deliberately does not reuse the caller's execution signal: if postStatus
-  // failed ambiguously because the overall execution timeout was already
-  // firing, that signal may already be aborted, and reconciliation would
-  // fail before it could even ask the provider whether the post landed. Give
-  // reconciliation its own fresh, bounded timeout instead.
-  const recent = await client.recentStatuses(
-    accountId,
-    { limit: 20 },
-    AbortSignal.timeout(RECONCILIATION_TIMEOUT_MS),
-  );
-  const cutoff = publishAt.getTime() - RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS;
-  return (
-    recent.find(
-      (candidate) =>
-        normalizeStatusText(candidate.content) === target &&
-        Date.parse(candidate.created_at) >= cutoff,
-    ) ?? null
-  );
-}
-
 export function registerSocialPublisherActionAdapter(
   registry: ExternalActionAdapterRegistry,
   database: DatabaseClient,
@@ -1046,6 +960,7 @@ export function registerSocialPublisherActionAdapter(
   registry.register(
     mastodonPublicationCapability,
     createSocialPublisherActionAdapter({
+      reconcilePublication: createMastodonReconciler(dispatches, logger),
       admitPublication: createMastodonAdmissionGate(
         new PostgresExternalActionAdmissionStore(database.sql),
         logger,

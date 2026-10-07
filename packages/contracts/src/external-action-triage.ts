@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  MastodonReconciliationRecordSchema,
+  maxMastodonReconciliationObservations,
+} from "./mastodon-reconciliation.js";
+import {
   MastodonDispatchCheckpointSchema,
   maxMastodonDispatchCheckpoints,
 } from "./mastodon-dispatch.js";
@@ -39,6 +43,7 @@ export const MastodonTriageFailureCodeSchema = z.enum([
   "social_publication_evidence_unrecorded",
   "social_publication_commit_unresolved",
   "social_publication_checkpoint_unavailable",
+  "social_publication_reconciliation_unrecorded",
   "mastodon_authentication",
   "mastodon_authorization_scope",
   "mastodon_rate_limit",
@@ -83,6 +88,10 @@ export const ExternalActionTriageInputSchema = z
       .array(MastodonDispatchCheckpointSchema)
       .max(maxMastodonDispatchCheckpoints),
     hasOlderCurrentAttemptDispatches: z.boolean(),
+    currentAttemptReconciliations: z
+      .array(MastodonReconciliationRecordSchema)
+      .max(maxMastodonReconciliationObservations),
+    hasOlderCurrentAttemptReconciliations: z.boolean(),
   })
   .strict()
   .refine(
@@ -92,6 +101,8 @@ export const ExternalActionTriageInputSchema = z
       hasOlderCurrentAttemptAdmissions,
       currentAttemptDispatches: dispatches,
       hasOlderCurrentAttemptDispatches,
+      currentAttemptReconciliations: observations,
+      hasOlderCurrentAttemptReconciliations,
     }) =>
       refs.every(
         (r) =>
@@ -132,7 +143,37 @@ export const ExternalActionTriageInputSchema = z
       ) &&
       new Set(dispatches.map((d) => d.id)).size === dispatches.length &&
       (!hasOlderCurrentAttemptDispatches ||
-        dispatches.length === maxMastodonDispatchCheckpoints),
+        dispatches.length === maxMastodonDispatchCheckpoints) &&
+      observations.every(
+        (o) =>
+          o.applicationId === c.applicationId &&
+          o.companyId === c.companyId &&
+          o.actionId === c.id &&
+          o.requestSha256 === c.requestSha256 &&
+          o.attempt === c.attemptCount &&
+          (hasOlderCurrentAttemptDispatches ||
+            (dispatches.some(
+              (s) =>
+                s.phase === "dispatch_started" &&
+                s.id === o.dispatchStartedId &&
+                s.admissionId === o.admissionId &&
+                s.leaseId === o.leaseId &&
+                s.dispatchSequence === o.dispatchSequence,
+            ) &&
+              dispatches.some(
+                (r) =>
+                  r.phase === "provider_result" &&
+                  r.id === o.providerResultId &&
+                  r.startedId === o.dispatchStartedId &&
+                  r.outcome === "uncertain" &&
+                  r.admissionId === o.admissionId &&
+                  r.leaseId === o.leaseId &&
+                  r.dispatchSequence === o.dispatchSequence,
+              ))),
+      ) &&
+      new Set(observations.map((o) => o.id)).size === observations.length &&
+      (!hasOlderCurrentAttemptReconciliations ||
+        observations.length === maxMastodonReconciliationObservations),
     "Triage receipts must bind the canonical current attempt and snapshot bound",
   );
 export type ExternalActionTriageInput = z.infer<
@@ -172,6 +213,9 @@ export const ExternalActionTriageSchema = z
         currentAttemptDispatches: value.currentAttemptDispatches,
         hasOlderCurrentAttemptDispatches:
           value.hasOlderCurrentAttemptDispatches,
+        currentAttemptReconciliations: value.currentAttemptReconciliations,
+        hasOlderCurrentAttemptReconciliations:
+          value.hasOlderCurrentAttemptReconciliations,
       }).success,
     "Triage input identity must be valid",
   );

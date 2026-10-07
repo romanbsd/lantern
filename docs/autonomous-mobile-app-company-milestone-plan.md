@@ -1932,9 +1932,17 @@ dispatch authority; the sole bounded retry requires a durable definite 429 and
 fresh admission. Current-attempt checkpoints feed triage and incomplete/uncertain
 dispatches block account reuse. See [dispatch checkpoints](slice-m13-s01x-mastodon-dispatch-checkpoints.md).
 
+M13-S01y records immutable read-only recovery observations linked to the exact
+uncertain Mastodon dispatch. Only a unique, account/text/time-bound candidate
+from a non-full valid response can reach canonical publication materialization,
+and only after the observation commits. Current-attempt observations feed the
+existing API/Payload triage without granting retry authority or rewriting
+uncertainty. See [recovery observations](slice-m13-s01y-mastodon-reconciliation-observations.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Explicit additive reconciliation proof remains
-a follow-on. See [autonomy operations](capability-autonomy-operations.md) and
+approval-bound Mastodon profiles. Post-crash read-only reconciliation and
+explicit operator acceptance/materialization remain a follow-on. See
+[autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

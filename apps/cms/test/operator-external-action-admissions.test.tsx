@@ -61,6 +61,61 @@ describe("operator Mastodon admission history", () => {
     expect(html).toContain("not a measured business outcome");
     expect(html).not.toMatch(/type="button"|Retry saved request/);
   });
+  it("renders scoped recovery source claims and keeps absent observations distinct from a measured zero", () => {
+    const f = externalActionTriageFixture();
+    const c = f.currentAction;
+    f.currentAttemptReconciliations = [
+      {
+        id: "88888888-8888-4888-8888-888888888888",
+        applicationId: c.applicationId,
+        companyId: c.companyId,
+        actionId: c.id,
+        admissionId: "77777777-7777-4777-8777-777777777777",
+        leaseId: "66666666-6666-4666-8666-666666666666",
+        attempt: c.attemptCount,
+        dispatchSequence: 1,
+        requestSha256: c.requestSha256,
+        recordedAt: f.readCompletedAt,
+        phase: "reconciliation_observed",
+        version: "mastodon_reconciliation_observation_v1",
+        dispatchStartedId: "55555555-5555-4555-8555-555555555555",
+        providerResultId: "44444444-4444-4444-8444-444444444444",
+        outcome: "read_failed",
+        targetTextSha256: "a".repeat(64),
+        windowStartedAt: f.readCompletedAt,
+        windowEndedAt: f.readCompletedAt,
+        readStartedAt: f.readCompletedAt,
+        readCompletedAt: f.readCompletedAt,
+        candidateCount: null,
+        matchingCandidateCount: null,
+        observedStatusId: null,
+        observedStatusSha256: null,
+        responseSha256: null,
+        failureKind: "rate_limit",
+        sourceClaim: true,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      },
+    ];
+    f.hasOlderCurrentAttemptReconciliations = true;
+    const html = renderToStaticMarkup(
+      <OperatorExternalActionTriage triage={f} />,
+    );
+    expect(html).toContain("Current-attempt recovery observations");
+    expect(html).toContain("candidates unknown");
+    expect(html).toContain("read_failed");
+    expect(html).toContain("not independent confirmation");
+    expect(html).toContain("cannot unblock publishing");
+    expect(html).toContain("No match is not proof of absence");
+    expect(html).toContain("Older current-attempt observations omitted");
+    expect(html).not.toContain("No recovery observation recorded");
+    expect(html).not.toMatch(/type="button"|Retry saved request/);
+    f.currentAttemptReconciliations = [];
+    f.hasOlderCurrentAttemptReconciliations = false;
+    expect(
+      renderToStaticMarkup(<OperatorExternalActionTriage triage={f} />),
+    ).toContain("No recovery observation recorded for this attempt");
+  });
   it("starts independent scoped reads concurrently without waiting for history", async () => {
     const h = externalActionAdmissionHistoryFixture();
     const id = h.items[0]!.currentAction.id;
