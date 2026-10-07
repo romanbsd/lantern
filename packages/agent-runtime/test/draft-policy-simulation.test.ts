@@ -4,6 +4,7 @@ import {
   DraftPolicySimulationResultSchema,
   type DraftPolicySimulationInput,
   type CapabilityKillControl,
+  type AutonomyEvidenceSnapshot,
 } from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
 import { evaluateCapabilityAutonomy } from "@lantern/core";
@@ -73,7 +74,7 @@ const input: DraftPolicySimulationInput = {
     proposedSpendMicros: "0",
     audienceClass: "existing_users",
     audienceSize: 10,
-    evidence: [{ id: "evidence-1", observedAt: "2026-06-01T11:30:00.000Z" }],
+    evidence: [{ id: "66666666-6666-4666-8666-666666666666" }],
   },
 };
 const actor = { kind: "human", id: "operator" } as const;
@@ -84,6 +85,7 @@ describe("saved draft counterfactual simulation", () => {
     capabilityKilled: boolean;
     externalActionsEnabled: boolean;
     killControl: CapabilityKillControl | null;
+    evidenceSnapshot?: AutonomyEvidenceSnapshot;
   };
   let store: CapabilityAutonomyStore;
   const audit = vi.fn();
@@ -98,6 +100,24 @@ describe("saved draft counterfactual simulation", () => {
       capabilityKilled: false,
       externalActionsEnabled: true,
       killControl: null,
+      evidenceSnapshot: {
+        source: "canonical_public_evidence",
+        available: true,
+        applicationId,
+        capability: input.proposal.capability,
+        actionType: input.proposal.actionType,
+        asOf: now,
+        dispatchPermissionGranted: false,
+        unavailableIds: [],
+        references: [
+          {
+            id: input.proposal.evidence[0]!.id,
+            observedAt: "2026-06-01T11:30:00.000Z",
+            expiresAt: null,
+            contentSha256: "d".repeat(64),
+          },
+        ],
+      },
     };
     store = {
       createDraft: vi.fn<CapabilityAutonomyStore["createDraft"]>(),
@@ -135,7 +155,7 @@ describe("saved draft counterfactual simulation", () => {
       limitations: {
         dispatchPermissionGranted: false,
         rollingSpendChecked: false,
-        evidenceSource: "caller_supplied",
+        evidenceSource: "canonical_public_evidence",
       },
     });
     expect(result.currentEvaluation.constraints.effective).toMatchObject({
@@ -200,6 +220,77 @@ describe("saved draft counterfactual simulation", () => {
     await expect(
       service.simulateDraft(applicationId, draft.id, input, actor),
     ).rejects.toThrow("Stop unavailable");
+  });
+  it("refuses a missing hydration port rather than trusting request evidence", async () => {
+    delete context.evidenceSnapshot;
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      input,
+      actor,
+    );
+    expect(result.currentEvaluation.disposition).toBe("deny");
+    expect(result.draftEvaluation.disposition).toBe("deny");
+    expect(result.draftEvaluation.reasons).toContain(
+      "evidence_snapshot_unavailable",
+    );
+    expect(result.proposal.evidence).toEqual([]);
+    expect(result.evidenceSnapshot.unavailableIds).toEqual(
+      input.proposal.evidence.map(({ id }) => id),
+    );
+    expect(audit).not.toHaveBeenCalled();
+  });
+  it.each([
+    "application",
+    "capability",
+    "action",
+    "clock",
+    "extra",
+    "missing",
+    "future",
+    "expired",
+    "digest",
+  ])("fails closed on a corrupted %s hydration context", async (field) => {
+    const snapshot = context.evidenceSnapshot!;
+    if (field === "application")
+      snapshot.applicationId = "77777777-7777-4777-8777-777777777777";
+    if (field === "capability") snapshot.capability = "other.read";
+    if (field === "action") snapshot.actionType = "other";
+    if (field === "clock") snapshot.asOf = "2026-06-01T12:00:01.000Z";
+    if (field === "extra")
+      snapshot.unavailableIds = ["77777777-7777-4777-8777-777777777777"];
+    if (field === "missing") snapshot.references = [];
+    if (field === "future")
+      snapshot.references[0]!.observedAt = "2026-06-01T12:00:01.000Z";
+    if (field === "expired") snapshot.references[0]!.expiresAt = now;
+    if (field === "digest") snapshot.references[0]!.contentSha256 = "invalid";
+    await expect(
+      service.simulateDraft(applicationId, draft.id, input, actor),
+    ).rejects.toThrow(
+      /canonical autonomy evidence|Canonical autonomy evidence/,
+    );
+    expect(audit).not.toHaveBeenCalled();
+    expect(store.activate).not.toHaveBeenCalled();
+  });
+  it("uses canonical age and refuses caller timestamps before reading state", async () => {
+    context.evidenceSnapshot!.references[0]!.observedAt =
+      "2026-05-31T00:00:00.000Z";
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      input,
+      actor,
+    );
+    expect(result.draftEvaluation.reasons).toContain("evidence_stale");
+    expect(result.draftEvaluation.disposition).toBe("require_approval");
+    vi.mocked(store.evaluationContext).mockClear();
+    await expect(
+      service.preview(applicationId, {
+        ...input.proposal,
+        evidence: [{ id: input.proposal.evidence[0]!.id, observedAt: now }],
+      } as never),
+    ).rejects.toThrow();
+    expect(store.evaluationContext).not.toHaveBeenCalled();
   });
   it("does not authorize a spending draft when rolling accounting is unavailable", async () => {
     vi.mocked(store.getRevision).mockResolvedValueOnce({
@@ -303,26 +394,26 @@ describe("saved draft counterfactual simulation", () => {
       expect(store.activate).not.toHaveBeenCalled();
     },
   );
-  it("reports expired/future evidence conservatively using server time", async () => {
+  it("preserves expired-policy denial when canonical references are unavailable", async () => {
     vi.mocked(store.getRevision).mockResolvedValueOnce({
       ...draft,
       policy: { ...draft.policy, expiresAt: now },
     });
+    context.evidenceSnapshot = {
+      ...context.evidenceSnapshot!,
+      references: [],
+      unavailableIds: input.proposal.evidence.map(({ id }) => id),
+    };
     const result = await service.simulateDraft(
       applicationId,
       draft.id,
-      {
-        ...input,
-        proposal: {
-          ...input.proposal,
-          evidence: [{ id: "future", observedAt: "2026-06-01T12:01:00.000Z" }],
-        },
-      },
+      input,
       actor,
     );
     expect(result.draftEvaluation.reasons).toEqual([
       "policy_expired",
       "evidence_insufficient",
+      "evidence_reference_unavailable",
     ]);
   });
   it("rejects caller clocks and policy bodies instead of accepting arbitrary counterfactual authority", async () => {
@@ -377,6 +468,24 @@ describe("saved draft counterfactual simulation", () => {
         limitations: { ...result.limitations, dispatchPermissionGranted: true },
       },
       { ...result, unexpected: true },
+      {
+        ...result,
+        evidenceSnapshot: {
+          ...result.evidenceSnapshot,
+          applicationId: "77777777-7777-4777-8777-777777777777",
+        },
+      },
+      {
+        ...result,
+        evidenceSnapshot: {
+          ...result.evidenceSnapshot,
+          asOf: "2026-06-01T12:00:01.000Z",
+        },
+      },
+      {
+        ...result,
+        evidenceSnapshot: { ...result.evidenceSnapshot, references: [] },
+      },
     ])
       expect(
         DraftPolicySimulationResultSchema.safeParse(corrupted).success,

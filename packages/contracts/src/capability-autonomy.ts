@@ -435,10 +435,88 @@ export type CapabilityActionProposal = z.infer<
 
 /** Preview input: the server clock, not the caller, supplies requestedAt. */
 export const CapabilityActionPreviewSchema =
-  CapabilityActionProposalSchema.omit({ requestedAt: true });
+  CapabilityActionProposalSchema.omit({ requestedAt: true }).extend({
+    evidence: z
+      .array(
+        z.object({ id: z.uuid().transform((id) => id.toLowerCase()) }).strict(),
+      )
+      .max(200)
+      .refine(
+        (references) =>
+          new Set(references.map((reference) => reference.id)).size ===
+          references.length,
+        "Evidence reference IDs must be unique",
+      )
+      .transform((references) =>
+        references.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+      ),
+  });
 export type CapabilityActionPreview = z.infer<
   typeof CapabilityActionPreviewSchema
 >;
+
+export const AutonomyEvidenceSnapshotSchema = z
+  .object({
+    source: z.literal("canonical_public_evidence"),
+    applicationId: ApplicationIdSchema,
+    capability: CapabilityNameSchema,
+    actionType: CapabilityActionTypeSchema,
+    asOf: IsoDateTimeSchema,
+    available: z.boolean(),
+    references: z
+      .array(
+        z
+          .object({
+            id: z.uuid(),
+            observedAt: IsoDateTimeSchema,
+            expiresAt: IsoDateTimeSchema.nullable(),
+            contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+          })
+          .strict(),
+      )
+      .max(200),
+    unavailableIds: z.array(z.uuid()).max(200),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine((value) => {
+    const ids = [
+      ...value.references.map((reference) => reference.id),
+      ...value.unavailableIds,
+    ];
+    return (
+      ids.length <= 200 &&
+      new Set(ids).size === ids.length &&
+      (value.available || value.references.length === 0) &&
+      value.references.every(
+        (reference) =>
+          Date.parse(reference.observedAt) <= Date.parse(value.asOf) &&
+          (reference.expiresAt === null ||
+            Date.parse(reference.expiresAt) > Date.parse(value.asOf)),
+      )
+    );
+  }, "Evidence snapshot must contain unique eligible references within its server clock");
+export type AutonomyEvidenceSnapshot = z.infer<
+  typeof AutonomyEvidenceSnapshotSchema
+>;
+
+/** Restore the input-only shape using the complete requested ID set, including refusals. */
+export function autonomyPreviewFromSimulation(
+  result: DraftPolicySimulationResult,
+): CapabilityActionPreview {
+  const proposal: Record<string, unknown> = { ...result.proposal };
+  delete proposal.requestedAt;
+  delete proposal.evidence;
+  return CapabilityActionPreviewSchema.parse({
+    ...proposal,
+    evidence: [
+      ...result.evidenceSnapshot.references.map((reference) => ({
+        id: reference.id,
+      })),
+      ...result.evidenceSnapshot.unavailableIds.map((id) => ({ id })),
+    ],
+  });
+}
 
 export const AutonomyDispositionSchema = z.enum([
   "authorize_without_approval",
@@ -483,6 +561,8 @@ export const AutonomyReasonCodes = [
   "outside_time_window",
   "evidence_insufficient",
   "evidence_stale",
+  "evidence_snapshot_unavailable",
+  "evidence_reference_unavailable",
   "within_policy",
   "billed_tool_guard_failed",
 ] as const;
@@ -537,6 +617,7 @@ export const DraftPolicySimulationResultSchema = z
     requestId: z.uuid(),
     applicationId: ApplicationIdSchema,
     proposal: CapabilityActionProposalSchema,
+    evidenceSnapshot: AutonomyEvidenceSnapshotSchema,
     draftRevision: CapabilityAutonomyPolicyRevisionSchema,
     currentEvaluation: AutonomyEvaluationSchema,
     draftEvaluation: AutonomyEvaluationSchema,
@@ -551,7 +632,7 @@ export const DraftPolicySimulationResultSchema = z
       .strict(),
     limitations: z
       .object({
-        evidenceSource: z.literal("caller_supplied"),
+        evidenceSource: z.literal("canonical_public_evidence"),
         rollingSpendChecked: z.boolean(),
         dispatchPermissionGranted: z.literal(false),
       })
@@ -559,6 +640,25 @@ export const DraftPolicySimulationResultSchema = z
   })
   .strict()
   .superRefine((result, context) => {
+    const snapshot = result.evidenceSnapshot;
+    if (
+      snapshot.applicationId !== result.applicationId ||
+      snapshot.capability !== result.proposal.capability ||
+      snapshot.actionType !== result.proposal.actionType ||
+      snapshot.asOf !== result.proposal.requestedAt ||
+      JSON.stringify(result.proposal.evidence) !==
+        JSON.stringify(
+          snapshot.references.map((reference) => ({
+            id: reference.id,
+            observedAt: reference.observedAt,
+          })),
+        )
+    )
+      context.addIssue({
+        code: "custom",
+        message:
+          "Simulation canonical evidence scope, clock or proposal mismatch",
+      });
     if (
       result.controls.capabilityKilled &&
       result.controls.capabilityKillRequestId === null
@@ -585,6 +685,20 @@ export const DraftPolicySimulationResultSchema = z
       result.currentEvaluation,
       result.draftEvaluation,
     ]) {
+      const hydrationReason = !snapshot.available
+        ? "evidence_snapshot_unavailable"
+        : snapshot.unavailableIds.length
+          ? "evidence_reference_unavailable"
+          : null;
+      if (
+        hydrationReason &&
+        (evaluation.disposition !== "deny" ||
+          !evaluation.reasons.includes(hydrationReason))
+      )
+        context.addIssue({
+          code: "custom",
+          message: "Unavailable evidence must refuse the simulation",
+        });
       const clock = SimulationClockSchema.safeParse(
         evaluation.constraints.effective ?? evaluation.constraints,
       );

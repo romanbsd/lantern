@@ -504,7 +504,8 @@ if (!databaseUrl) {
         reversible: true,
         proposedSpendMicros: "50",
         audienceClass: "existing_users" as const,
-        evidence: [{ id: "fixture", observedAt: asOf }],
+        // This accounting policy requires no evidence; references must now be canonical UUIDs.
+        evidence: [],
       };
       const result = await autonomy.preview(rollingApplicationId, proposal);
       expect(result.disposition).toBe("authorize_without_approval");

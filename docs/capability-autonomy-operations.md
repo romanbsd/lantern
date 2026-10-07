@@ -152,8 +152,25 @@ explicit `null` when no record exists. A resume request body looks like:
 Pause requests may omit `expectedKillRequestId`; safety downgrades remain
 immediate. Policy activation uses its existing active-revision compare-and-set.
 Authority increases require a human, and previews never grant authority.
-Preview evidence is still caller-supplied and must not be treated as validated
-dispatch evidence.
+Preview and draft-simulation evidence is now UUID-only: supply, for example,
+`[{"id":"66666666-6666-4666-8666-666666666666"}]`, never `observedAt`.
+Lantern resolves canonical public records in the scoped policy/accounting read
+transaction. Records must match the application's company, already exist at
+the server clock, not be future-dated or expired, and have a verified content
+digest. Missing, foreign, private and ineligible references share an unavailable
+diagnostic; any unavailable reference denies the preview even if the policy's
+minimum count is met. A missing hydration snapshot also denies nonempty requests.
+Malformed/corrupt canonical metadata fails closed as an unexpected invariant
+error, not an authorization. Canonical records older than the policy's age
+limit retain the existing evidence-stale approval requirement.
+
+The simulation displays canonical IDs, timestamps, expiry and content digests,
+never evidence bodies. Its readback is bound to the exact submitted ID set and
+server clock. Internal/confidential/restricted records are deliberately excluded
+until a sensitivity-aware authorization contract exists. Public source claims
+are not proof of truth or action relevance; these snapshots remain advisory,
+historical eligibility diagnostics and do not grant dispatch permission. See
+[M13-S01s](slice-m13-s01s-canonical-autonomy-evidence.md).
 
 Canonical Payload commands are `capability_autonomy.draft.create`,
 `capability_autonomy.revision.activate`, `capability_autonomy.revision.retire`,

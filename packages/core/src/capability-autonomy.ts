@@ -63,6 +63,8 @@ const DISPOSITION_OF: Record<
   outside_time_window: "require_approval",
   evidence_insufficient: "require_approval",
   evidence_stale: "require_approval",
+  evidence_snapshot_unavailable: "deny",
+  evidence_reference_unavailable: "deny",
   within_policy: "authorize_without_approval",
 };
 
