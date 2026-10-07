@@ -4,6 +4,7 @@ import {
   mastodonAutonomyActionType,
   type ExternalActionAdmissionHistory,
   type ExternalActionAdmissionHistoryQuery,
+  type ExternalActionAdmission,
 } from "@lantern/contracts";
 
 const guardLabels = {
@@ -15,7 +16,7 @@ const guardLabels = {
   dispatchSequenceValid: "Dispatch sequence valid",
   publishingEnabled: "Publishing enabled",
   connectionAuthorized: "Connection enabled and scoped",
-};
+} satisfies Record<keyof ExternalActionAdmission["guards"], string>;
 
 export function OperatorExternalActionAdmissions({
   applicationId,
