@@ -5,6 +5,7 @@ import {
   parseExternalActionAdmissionHistory,
 } from "@lantern/contracts";
 import { ExternalActionAdmissionNotFoundError } from "@lantern/db";
+import { parseExternalActionTriage } from "@lantern/core";
 import { createLogger, normalizeError } from "@lantern/observability";
 import { requireOperatorUser } from "../../../../../../operator-auth";
 import { getLanternExternalActionAdmissionReadStore } from "../../../../../../lantern-dashboard-store";
@@ -30,16 +31,21 @@ export default async function ExternalAdmissionHistoryPage({
     ...(raw.actionId === "" ? { actionId: undefined } : {}),
   });
   let history = null;
+  let triage = null;
   if (parsed.success) {
     try {
+      const store = getLanternExternalActionAdmissionReadStore();
       history = parseExternalActionAdmissionHistory(
         applicationId,
         parsed.data,
-        await getLanternExternalActionAdmissionReadStore().list(
-          applicationId,
-          parsed.data,
-        ),
+        await store.list(applicationId, parsed.data),
       );
+      if (parsed.data.actionId)
+        triage = parseExternalActionTriage(
+          applicationId,
+          parsed.data.actionId,
+          await store.diagnose(applicationId, parsed.data.actionId),
+        );
     } catch (error) {
       if (error instanceof ExternalActionAdmissionNotFoundError) {
         logger.warn(
@@ -60,6 +66,7 @@ export default async function ExternalAdmissionHistoryPage({
     <OperatorExternalActionAdmissions
       applicationId={applicationId}
       history={history}
+      triage={triage}
       query={parsed.success ? parsed.data : { limit: 25 }}
       queryError={
         parsed.success

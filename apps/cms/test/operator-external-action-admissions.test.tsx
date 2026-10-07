@@ -2,19 +2,22 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it, expect, vi } from "vitest";
 import { ExternalActionAdmissionNotFoundError } from "@lantern/db";
 import { externalActionAdmissionHistoryFixture } from "../../../test-support/external-action-admission-fixture.js";
+import { externalActionTriageFixture } from "../../../test-support/external-action-triage-fixture.js";
+import { OperatorExternalActionTriage } from "../src/components/OperatorExternalActionTriage.js";
 import { OperatorExternalActionAdmissions } from "../src/components/OperatorExternalActionAdmissions.js";
 import HistoryPage from "../src/app/(operator)/applications/[applicationId]/autonomy/external-admissions/page.js";
 
-const { auth, list, notFound } = vi.hoisted(() => ({
+const { auth, list, diagnose, notFound } = vi.hoisted(() => ({
   auth: vi.fn(async () => ({ id: "operator" })),
   list: vi.fn(),
+  diagnose: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error("not_found");
   }),
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser: auth }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
-  getLanternExternalActionAdmissionReadStore: () => ({ list }),
+  getLanternExternalActionAdmissionReadStore: () => ({ list, diagnose }),
 }));
 vi.mock("next/navigation", () => ({ notFound }));
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -27,16 +30,108 @@ const page = (
     searchParams: Promise.resolve(search),
   });
 describe("operator Mastodon admission history", () => {
+  it("renders selected triage despite an empty decision filter and validates the independent port", async () => {
+    const h = externalActionAdmissionHistoryFixture();
+    const id = h.items[0]!.currentAction.id;
+    list.mockResolvedValueOnce({ ...h, items: [], nextCursor: null });
+    diagnose.mockResolvedValueOnce(
+      externalActionTriageFixture(applicationId, id),
+    );
+    const html = renderToStaticMarkup(
+      await page({ actionId: id, decision: "allowed" }),
+    );
+    expect(html).toContain("Preflight-class failure");
+    expect(html).toContain("does not prove no write happened");
+    expect(html).toContain("different snapshots");
+    expect(diagnose).toHaveBeenLastCalledWith(applicationId, id);
+    list.mockResolvedValueOnce(h);
+    diagnose.mockResolvedValueOnce(externalActionTriageFixture());
+    await expect(page({ actionId: id })).rejects.toThrow(
+      "Triage scope mismatch",
+    );
+    list.mockResolvedValueOnce(h);
+    diagnose.mockRejectedValueOnce(new Error("triage offline"));
+    await expect(page({ actionId: id })).rejects.toThrow("triage offline");
+  });
+  it("keeps reconciliation warnings prominent without replay controls", () => {
+    const f = externalActionTriageFixture();
+    f.currentAction.status = "reconciling";
+    f.classification = "reconciliation_required";
+    const html = renderToStaticMarkup(
+      <OperatorExternalActionTriage triage={f} />,
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Do not blindly retry");
+    expect(html).toContain("older attempt receipts are excluded");
+    expect(html).not.toMatch(/type="button"|Dispatch now|Retry saved request/);
+  });
+  it("displays refusal and bounded provenance without granting permission", () => {
+    const h = externalActionAdmissionHistoryFixture();
+    const a = h.items[0]!.admission;
+    const {
+      id,
+      applicationId,
+      companyId,
+      actionId,
+      requestSha256,
+      leaseId,
+      attempt,
+      dispatchSequence,
+      admitted,
+      evaluatedAt,
+    } = a;
+    const f = externalActionTriageFixture(applicationId, actionId, {
+      currentAction: { ...h.items[0]!.currentAction, status: "failed" },
+      lastFailureCode: "social_publication_admission_refused",
+      currentAttemptAdmissions: [
+        {
+          id,
+          applicationId,
+          companyId,
+          actionId,
+          requestSha256,
+          leaseId,
+          attempt,
+          dispatchSequence,
+          admitted,
+          evaluatedAt,
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <OperatorExternalActionTriage triage={f} />,
+    );
+    expect(html).toContain("Recorded admission refusal");
+    expect(html).toContain(id);
+    expect(html).toContain("earlier allowed receipt does not authorize");
+    f.hasOlderCurrentAttemptAdmissions = true;
+    f.currentAttemptAdmissions = Array.from({ length: 25 }, () => ({
+      ...f.currentAttemptAdmissions[0]!,
+      id: crypto.randomUUID(),
+    }));
+    f.currentAttemptAdmissions[0]!.admitted = true;
+    expect(
+      renderToStaticMarkup(<OperatorExternalActionTriage triage={f} />),
+    ).toContain("older receipts omitted");
+  });
   it("authenticates before reading and rejects invalid scope", async () => {
     list.mockClear();
+    diagnose.mockClear();
     auth.mockRejectedValueOnce(new Error("login_required"));
     await expect(page()).rejects.toThrow("login_required");
     await expect(page({}, "bad")).rejects.toThrow("not_found");
     expect(list).not.toHaveBeenCalled();
+    expect(diagnose).not.toHaveBeenCalled();
   });
   it("renders refusal provenance and separate current reconciling state with no replay controls", async () => {
     const h = externalActionAdmissionHistoryFixture();
     list.mockResolvedValueOnce(h);
+    diagnose.mockResolvedValueOnce(
+      externalActionTriageFixture(
+        applicationId,
+        h.items[0]!.admission.actionId,
+      ),
+    );
     const html = renderToStaticMarkup(
       await page({
         decision: "refused",

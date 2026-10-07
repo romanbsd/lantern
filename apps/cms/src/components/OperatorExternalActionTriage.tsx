@@ -1,0 +1,89 @@
+import Link from "next/link";
+import type {
+  ExternalActionTriage,
+  ExternalActionTriageClassification,
+} from "@lantern/contracts";
+
+const labels = {
+  no_recorded_failure: "No current failure recorded",
+  in_progress: "Current attempt in progress",
+  preflight_class_failure:
+    "Preflight-class failure without a current-attempt admission",
+  admission_refused: "Recorded admission refusal",
+  post_admission_failure: "Failure after a recorded admission",
+  reconciliation_required: "Reconciliation required",
+  unclassified_failure: "Insufficient checkpoints to classify failure",
+} satisfies Record<ExternalActionTriageClassification, string>;
+
+export function OperatorExternalActionTriage({
+  triage,
+}: {
+  triage: ExternalActionTriage;
+}) {
+  const c = triage.currentAction;
+  const historyPath = `/applications/${c.applicationId}/autonomy/external-admissions?${new URLSearchParams({ actionId: c.id })}`;
+  return (
+    <article className="border rounded-xl bg-white p-4 space-y-3 text-sm">
+      <h3 className="font-semibold">
+        Selected action triage: {labels[triage.classification]}
+      </h3>
+      <p>
+        Advisory checkpoint inference, not provider execution proof or replay
+        permission. A preflight-class code without a receipt does not prove no
+        write happened, particularly for legacy attempts.
+      </p>
+      <p>
+        Current state: <strong>{c.status}</strong> · attempt {c.attemptCount}.
+        Snapshot read completed: {triage.readCompletedAt}.
+      </p>
+      <p>
+        Safe recorded failure code: {triage.lastFailureCode ?? "none"}. Unknown
+        codes are redacted.
+      </p>
+      {triage.classification === "reconciliation_required" ? (
+        <p role="alert">
+          Do not blindly retry. Resolve the uncertain provider outcome through
+          the existing reconciliation process before considering any new
+          approved action.
+        </p>
+      ) : null}
+      {triage.classification === "admission_refused" ? (
+        <p>
+          Inspect the matching refusal receipt and current policy, public
+          evidence, approval and guards. An earlier allowed receipt does not
+          authorize another write.
+        </p>
+      ) : null}
+      <p>
+        Current-attempt receipts only: {triage.currentAttemptAdmissions.length}
+        {triage.hasOlderCurrentAttemptAdmissions
+          ? " (older receipts omitted; classification incomplete)"
+          : ""}
+        . History filters and pagination do not alter this independent triage
+        snapshot. The history and triage reads can observe different snapshots.
+      </p>
+      {triage.currentAttemptAdmissions.length === 0 ? (
+        <p>
+          No admission recorded for this attempt. This is not proof of provider
+          inactivity; older attempt receipts are excluded.
+        </p>
+      ) : null}
+      <ul>
+        {triage.currentAttemptAdmissions.map((r) => (
+          <li key={r.id} className="break-all">
+            {r.id} · lease {r.leaseId} · attempt {r.attempt} · dispatch{" "}
+            {r.dispatchSequence} · {r.admitted ? "allowed" : "refused"} ·{" "}
+            {r.evaluatedAt}
+          </li>
+        ))}
+      </ul>
+      <Link className="underline" href={historyPath}>
+        Review all admission decisions for this action
+      </Link>
+      <p>
+        No dispatch, retry or approval controls are provided. A succeeded local
+        action state is not independent measurement of business impact.
+      </p>
+    </article>
+  );
+}

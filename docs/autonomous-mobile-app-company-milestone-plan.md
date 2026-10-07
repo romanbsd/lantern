@@ -1920,9 +1920,15 @@ provenance and safe current action metadata distinguish historical decisions fro
 provider outcomes; no publishing or replay controls are added. See
 [Mastodon history](slice-m13-s01v-mastodon-admission-history.md).
 
+M13-S01w adds bounded per-action Mastodon refusal triage in the existing operator
+API and Payload history page. Safe current metadata and current-attempt receipts
+support an explicitly advisory classification; old attempts, unknown error text
+and missing admissions cannot manufacture provider activity or replay authority.
+See [refusal triage](slice-m13-s01w-mastodon-refusal-triage.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Preflight/admission/provider-outcome refusal
-triage remains a follow-on. See [autonomy operations](capability-autonomy-operations.md) and
+approval-bound Mastodon profiles. Explicit provider-attempt checkpoints and
+reconciliation proof remain follow-ons. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

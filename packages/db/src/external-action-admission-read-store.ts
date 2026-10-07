@@ -4,14 +4,22 @@ import {
   ExternalActionAdmissionHistoryQuerySchema,
   parseExternalActionAdmissionHistory,
   mastodonPublicationCapability,
+  ExternalActionTriageInputSchema,
+  ExternalActionTriageReceiptSchema,
+  MastodonTriageFailureCodeSchema,
 } from "@lantern/contracts";
+import {
+  classifyExternalActionTriage,
+  parseExternalActionTriage,
+} from "@lantern/core";
+import { z } from "zod";
 import type { Sql } from "postgres";
 
 export class ExternalActionAdmissionNotFoundError extends Error {
   override readonly name = "ExternalActionAdmissionNotFoundError";
 }
 
-type Row = {
+type AdmissionRow = {
   id: string;
   application_id: string;
   action_id: string;
@@ -22,6 +30,10 @@ type Row = {
   admitted: boolean;
   record: unknown;
   evaluated_at: Date;
+};
+type ActionRow = {
+  application_id: string;
+  action_id: string;
   company_id: string;
   status: string;
   action_sha256: string;
@@ -30,6 +42,7 @@ type Row = {
   response_recorded: boolean;
   provider_reference_recorded: boolean;
 };
+type Row = AdmissionRow & ActionRow;
 
 /** Immutable history and separately labelled current metadata; never invokes dispatch. */
 export class PostgresExternalActionAdmissionReadStore {
@@ -84,39 +97,9 @@ export class PostgresExternalActionAdmissionReadStore {
         }
         ORDER BY a.evaluated_at DESC,a.id DESC LIMIT ${query.limit + 1}`;
         const items = rows.slice(0, query.limit).map((row) => {
-          // Corrupt stored data is a server failure, not caller-invalid input.
-          const parsed = ExternalActionAdmissionSchema.safeParse(row.record);
-          if (!parsed.success)
-            throw new Error("Stored admission is invalid", {
-              cause: parsed.error,
-            });
-          const a = parsed.data;
-          if (
-            a.id !== row.id ||
-            a.applicationId !== row.application_id ||
-            a.actionId !== row.action_id ||
-            a.leaseId !== row.lease_id ||
-            a.dispatchSequence !== row.dispatch_sequence ||
-            a.requestSha256 !== row.request_sha256 ||
-            a.admitted !== row.admitted ||
-            a.evaluation.policyRevisionId !== row.policy_revision_id ||
-            new Date(a.evaluatedAt).getTime() !== row.evaluated_at.getTime()
-          )
-            throw new Error("Stored admission header mismatch");
           return {
-            admission: a,
-            currentAction: {
-              id: row.action_id,
-              applicationId: row.application_id,
-              companyId: row.company_id,
-              capability: mastodonPublicationCapability,
-              requestSha256: row.action_sha256,
-              status: row.status,
-              attemptCount: row.execution_attempt_count,
-              completedAt: row.completed_at?.toISOString() ?? null,
-              responseRecorded: row.response_recorded,
-              providerReferenceRecorded: row.provider_reference_recorded,
-            },
+            admission: readAdmissionRecord(row),
+            currentAction: actionMetadata(row),
           };
         });
         const [clock] = await tx<
@@ -138,4 +121,105 @@ export class PostgresExternalActionAdmissionReadStore {
       },
     );
   }
+
+  async diagnose(rawApplicationId: string, rawActionId: string) {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const actionId = z.uuid().parse(rawActionId);
+    return this.sql.begin(
+      "isolation level repeatable read read only",
+      async (tx) => {
+        const [row] = await tx<
+          (ActionRow & { last_error_code: string | null })[]
+        >`
+        SELECT c.application_id,c.id AS action_id,c.company_id,c.status,c.request_sha256 AS action_sha256,
+          c.execution_attempt_count,c.completed_at,c.last_error_code,
+          c.response IS NOT NULL AS response_recorded,c.provider_reference IS NOT NULL AS provider_reference_recorded
+        FROM external_actions c JOIN applications app ON app.id=c.application_id AND app.company_id=c.company_id
+        WHERE c.application_id=${applicationId} AND c.id=${actionId} AND c.action_type=${mastodonPublicationCapability}`;
+        if (!row)
+          throw new ExternalActionAdmissionNotFoundError(
+            "Application, action or cursor not found",
+          );
+        // Filter before LIMIT: old attempt receipts cannot become current-attempt proof.
+        const receipts = await tx<
+          AdmissionRow[]
+        >`SELECT a.* FROM external_action_admissions a
+        WHERE a.application_id=${applicationId} AND a.action_id=${actionId}
+          AND (a.record->>'attempt')::integer=${row.execution_attempt_count}
+        ORDER BY a.evaluated_at DESC,a.id DESC LIMIT 26`;
+        const failure = MastodonTriageFailureCodeSchema.safeParse(
+          row.last_error_code,
+        );
+        const [clock] = await tx<
+          { now: Date }[]
+        >`SELECT clock_timestamp() AS now`;
+        if (!clock) throw new Error("Triage clock unavailable");
+        try {
+          const input = ExternalActionTriageInputSchema.parse({
+            currentAction: actionMetadata(row),
+            lastFailureCode:
+              row.last_error_code === null
+                ? null
+                : failure.success
+                  ? failure.data
+                  : "unrecognized",
+            currentAttemptAdmissions: receipts
+              .slice(0, 25)
+              .map((r) =>
+                ExternalActionTriageReceiptSchema.strip().parse(
+                  readAdmissionRecord(r),
+                ),
+              ),
+            hasOlderCurrentAttemptAdmissions: receipts.length > 25,
+          });
+          return parseExternalActionTriage(applicationId, actionId, {
+            ...input,
+            version: "mastodon_refusal_triage_v1",
+            readCompletedAt: clock.now.toISOString(),
+            classification: classifyExternalActionTriage(input),
+            advisoryOnly: true,
+            dispatchPermissionGranted: false,
+            replayPermissionGranted: false,
+          });
+        } catch (cause) {
+          throw new Error("Stored action triage is invalid", { cause });
+        }
+      },
+    );
+  }
+}
+
+function actionMetadata(row: ActionRow) {
+  return {
+    id: row.action_id,
+    applicationId: row.application_id,
+    companyId: row.company_id,
+    capability: mastodonPublicationCapability,
+    requestSha256: row.action_sha256,
+    status: row.status,
+    attemptCount: row.execution_attempt_count,
+    completedAt: row.completed_at?.toISOString() ?? null,
+    responseRecorded: row.response_recorded,
+    providerReferenceRecorded: row.provider_reference_recorded,
+  };
+}
+
+function readAdmissionRecord(row: AdmissionRow) {
+  const parsed = ExternalActionAdmissionSchema.safeParse(row.record);
+  if (!parsed.success)
+    throw new Error("Stored admission is invalid", { cause: parsed.error });
+  const a = parsed.data;
+  if (
+    a.id !== row.id ||
+    a.applicationId !== row.application_id ||
+    a.actionId !== row.action_id ||
+    a.leaseId !== row.lease_id ||
+    a.dispatchSequence !== row.dispatch_sequence ||
+    a.requestSha256 !== row.request_sha256 ||
+    a.admitted !== row.admitted ||
+    a.evaluation.policyRevisionId !== row.policy_revision_id ||
+    new Date(a.evaluatedAt).getTime() !== row.evaluated_at.getTime()
+  )
+    throw new Error("Stored admission header mismatch");
+  return a;
 }

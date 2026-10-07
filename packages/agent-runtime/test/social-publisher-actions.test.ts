@@ -7,6 +7,8 @@ import type {
 import {
   CampaignSchema,
   ExternalActionAdmissionHistorySchema,
+  ExternalActionAdmissionSchema,
+  ExternalActionTriageSchema,
   SocialExportPackageRevisionSchema,
   SocialExportPackageSchema,
   SocialPublicationActionRequestSchema,
@@ -518,6 +520,10 @@ if (!admissionDatabaseUrl) {
       );
     });
     beforeEach(async () => {
+      // Each test owns its queue work; read-only cases can leave approved fixtures.
+      // Retain their history but keep an older fixture from being claimed by the next test.
+      await sql`UPDATE external_actions SET status='cancelled'
+        WHERE application_id=${applicationId} AND status='approved'`;
       await sql`UPDATE application_controls SET external_actions_enabled=true WHERE application_id=${applicationId}`;
       await sql`UPDATE application_controls SET publishing_enabled=true WHERE application_id=${applicationId}`;
       await sql`UPDATE integration_connections SET enabled=true,secret_ref=${connection.secretRef},granted_scopes=${sql.json(connection.grantedScopes)},health_status='healthy',manifest_revision=${connection.manifestRevision} WHERE application_id=${applicationId} AND id=${connectionId}`;
@@ -765,13 +771,38 @@ if (!admissionDatabaseUrl) {
             await r.json(),
           );
           expect(body.items).toEqual(history.items);
+          const triagePath = `${path}/actions/${t.action.id}/triage`;
+          expect((await fetch(triagePath)).status).toBe(401);
+          const triageResponse = await fetch(triagePath, { headers });
+          expect(triageResponse.status).toBe(200);
+          expect(triageResponse.headers.get("cache-control")).toBe("no-store");
+          const triage = ExternalActionTriageSchema.parse(
+            await triageResponse.json(),
+          );
+          expect(triage).toMatchObject({
+            classification: "no_recorded_failure",
+            dispatchPermissionGranted: false,
+            replayPermissionGranted: false,
+            currentAction: { status: "succeeded", attemptCount: 1 },
+          });
+          expect(triage.currentAttemptAdmissions).toHaveLength(1);
+          expect(
+            (
+              await fetch(
+                triagePath.replace(applicationId, otherApplicationId),
+                { headers },
+              )
+            ).status,
+          ).toBe(404);
           for (const privateValue of [
             revision.copy,
             secretToken,
             accountIdentity,
             "mastodon.social:status-1",
           ])
-            expect(JSON.stringify(body)).not.toContain(privateValue);
+            expect(JSON.stringify({ body, triage })).not.toContain(
+              privateValue,
+            );
           const foreign = await fetch(
             `${path.replace(applicationId, otherApplicationId)}?cursor=${history.items[0]!.admission.id}`,
             { headers },
@@ -786,6 +817,155 @@ if (!admissionDatabaseUrl) {
       } finally {
         await database.close();
       }
+    });
+    it("triages recorded preflight failures without creating an admission or dispatching", async () => {
+      const t = await prepared("public", {
+        application: {
+          companyId,
+          status: "active",
+          controls: { externalActionsEnabled: true, publishingEnabled: false },
+        },
+      });
+      await t.runtime.drainOnce();
+      expect(t.postStatus).not.toHaveBeenCalled();
+      expect(await t.receipts()).toEqual([]);
+      const read = new PostgresExternalActionAdmissionReadStore(sql);
+      expect(await read.diagnose(applicationId, t.action.id)).toMatchObject({
+        classification: "preflight_class_failure",
+        lastFailureCode: "publication_disabled",
+        currentAttemptAdmissions: [],
+        currentAction: { status: "failed" },
+      });
+      await expect(
+        read.diagnose(otherApplicationId, t.action.id),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
+      await expect(
+        read.diagnose(applicationId, randomUUID()),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
+      await expect(read.diagnose(applicationId, "bad")).rejects.toThrow();
+    });
+    it("triages admitted provider failures and uncertain outcomes without replay authority", async () => {
+      const failed = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError(
+            "fixture-private-auth-body",
+            "authentication",
+            false,
+            401,
+          );
+        }),
+      });
+      await failed.runtime.drainOnce();
+      const read = new PostgresExternalActionAdmissionReadStore(sql);
+      expect(
+        await read.diagnose(applicationId, failed.action.id),
+      ).toMatchObject({
+        classification: "post_admission_failure",
+        lastFailureCode: "mastodon_authentication",
+        currentAction: { status: "failed" },
+      });
+      const unknown = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError(
+            "fixture-private-network-body",
+            "network",
+            true,
+            null,
+          );
+        }),
+      });
+      await unknown.runtime.drainOnce();
+      const d = await read.diagnose(applicationId, unknown.action.id);
+      expect(d).toMatchObject({
+        classification: "reconciliation_required",
+        lastFailureCode: "social_publication_outcome_unknown",
+        currentAction: { status: "reconciling" },
+        replayPermissionGranted: false,
+      });
+      expect(d.currentAttemptAdmissions).toHaveLength(1);
+      expect(JSON.stringify(d)).not.toContain("fixture-private-network-body");
+    });
+    it("ignores old-attempt receipts, redacts unknown codes and fails closed on corrupt current metadata", async () => {
+      const t = await prepared("private");
+      await t.runtime.drainOnce();
+      const read = new PostgresExternalActionAdmissionReadStore(sql);
+      expect(await read.diagnose(applicationId, t.action.id)).toMatchObject({
+        classification: "admission_refused",
+        lastFailureCode: "social_publication_admission_refused",
+      });
+      await sql`UPDATE external_actions SET execution_attempt_count=2,last_error_code='publication_disabled' WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      expect(await read.diagnose(applicationId, t.action.id)).toMatchObject({
+        classification: "preflight_class_failure",
+        currentAttemptAdmissions: [],
+        currentAction: { attemptCount: 2 },
+      });
+      expect(
+        (await read.list(applicationId, { actionId: t.action.id })).items,
+      ).toHaveLength(1);
+      await sql`UPDATE external_actions SET last_error_code='private-code-with-token',response=${sql.json({ private: "private-provider-body" })},provider_reference='private-account-reference' WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      const d = await read.diagnose(applicationId, t.action.id);
+      expect(d).toMatchObject({
+        classification: "unclassified_failure",
+        lastFailureCode: "unrecognized",
+        currentAction: {
+          responseRecorded: true,
+          providerReferenceRecorded: true,
+        },
+      });
+      for (const privateValue of [
+        "private-code-with-token",
+        "private-provider-body",
+        "private-account-reference",
+      ])
+        expect(JSON.stringify(d)).not.toContain(privateValue);
+      await sql`UPDATE external_actions SET request_sha256=${"d".repeat(64)},approved_request_sha256=NULL WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      // No current receipt remains, so the digest itself is valid current metadata.
+      expect(
+        (await read.diagnose(applicationId, t.action.id))
+          .currentAttemptAdmissions,
+      ).toEqual([]);
+      await sql`UPDATE external_actions SET execution_attempt_count=1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      await expect(read.diagnose(applicationId, t.action.id)).rejects.toThrow(
+        "Stored action triage is invalid",
+      );
+    });
+    it("bounds current-attempt references and declines classification when checkpoints are truncated", async () => {
+      const t = await prepared("private");
+      await t.runtime.drainOnce();
+      const original = ExternalActionAdmissionSchema.parse(
+        (await t.receipts())[0],
+      );
+      for (let n = 0; n < 25; n++) {
+        const r = { ...original, id: randomUUID(), leaseId: randomUUID() };
+        await sql`INSERT INTO external_action_admissions(application_id,id,action_id,lease_id,dispatch_sequence,request_sha256,policy_revision_id,admitted,record,evaluated_at)
+          VALUES (${applicationId},${r.id},${t.action.id},${r.leaseId},1,${r.requestSha256},${r.evaluation.policyRevisionId},false,${sql.json(r)},${r.evaluatedAt})`;
+      }
+      const d = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      expect(d).toMatchObject({
+        classification: "unclassified_failure",
+        hasOlderCurrentAttemptAdmissions: true,
+      });
+      expect(d.currentAttemptAdmissions).toHaveLength(25);
+      expect(new Set(d.currentAttemptAdmissions.map((r) => r.id)).size).toBe(
+        25,
+      );
+      expect(t.postStatus).not.toHaveBeenCalled();
+      const unsupported = {
+        ...t.action,
+        id: randomUUID(),
+        approvalId: randomUUID(),
+        idempotencyKey: randomUUID(),
+        capability: "other.write",
+      };
+      await actions.propose(unsupported);
+      await expect(
+        new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+          applicationId,
+          unsupported.id,
+        ),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
     });
     it("preserves exact timestamp pagination, filtered cursor scope and immutable historical decisions", async () => {
       const t = await prepared("private");
@@ -1047,6 +1227,17 @@ if (!admissionDatabaseUrl) {
       expect(await actions.get(applicationId, t.action.id)).toMatchObject({
         status: "failed",
       });
+      const diagnostic = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      expect(diagnostic).toMatchObject({
+        classification: "admission_refused",
+        lastFailureCode: "social_publication_admission_refused",
+        replayPermissionGranted: false,
+      });
+      expect(
+        diagnostic.currentAttemptAdmissions.map((r) => r.admitted),
+      ).toEqual([false, true]);
     });
     it("serializes duplicate admissions and never upgrades replay to provider authority; receipts are immutable and scoped", async () => {
       const t = await prepared();

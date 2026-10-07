@@ -1,0 +1,132 @@
+import { z } from "zod";
+import {
+  ExternalActionAdmissionDiagnosticSchema,
+  ExternalActionAdmissionSchema,
+} from "./external-action-autonomy.js";
+
+/** Reviewed producer codes only; never return an arbitrary persisted error string. */
+export const MastodonTriageFailureCodeSchema = z.enum([
+  "publication_disabled",
+  "publication_connection_unauthorized",
+  "social_publication_package_unavailable",
+  "social_publication_campaign_unavailable",
+  "social_publication_stale_campaign",
+  "social_publication_stale_deliverable",
+  "social_publication_digest_mismatch",
+  "social_publication_stale_revision",
+  "social_publication_schedule_drift",
+  "social_publication_outside_campaign_schedule",
+  "social_publication_constraint_pack_unknown",
+  "social_publication_status_too_long",
+  "social_publication_unresolved_prior_outcome",
+  "social_publication_rate_limited_min_gap",
+  "social_publication_rate_limited_window_limit",
+  "social_publication_account_mismatch",
+  "social_publication_authority_unstable",
+  "mastodon_verify_timeout",
+  "social_publication_admission_claim_missing",
+  "social_publication_admission_identity_mismatch",
+  "social_publication_admission_replay",
+  "social_publication_admission_refused",
+  "social_publication_admission_aborted",
+  "social_publication_outcome_unknown",
+  "social_publication_evidence_unrecorded",
+  "social_publication_commit_unresolved",
+  "mastodon_authentication",
+  "mastodon_authorization_scope",
+  "mastodon_rate_limit",
+  "mastodon_outage",
+  "mastodon_integrity",
+  "mastodon_network",
+  "mastodon_dns",
+  "mastodon_unreachable",
+  "execution_lease_expired",
+  "execution_timeout",
+  "unrecognized",
+]);
+export type MastodonTriageFailureCode = z.infer<
+  typeof MastodonTriageFailureCodeSchema
+>;
+
+const a = ExternalActionAdmissionSchema.shape;
+export const ExternalActionTriageReceiptSchema = z
+  .object({
+    id: a.id,
+    applicationId: a.applicationId,
+    companyId: a.companyId,
+    actionId: a.actionId,
+    requestSha256: a.requestSha256,
+    leaseId: a.leaseId,
+    attempt: a.attempt,
+    dispatchSequence: a.dispatchSequence,
+    admitted: a.admitted,
+    evaluatedAt: a.evaluatedAt,
+  })
+  .strict();
+
+export const ExternalActionTriageInputSchema = z
+  .object({
+    currentAction: ExternalActionAdmissionDiagnosticSchema.shape.currentAction,
+    lastFailureCode: MastodonTriageFailureCodeSchema.nullable(),
+    currentAttemptAdmissions: z
+      .array(ExternalActionTriageReceiptSchema)
+      .max(25),
+    hasOlderCurrentAttemptAdmissions: z.boolean(),
+  })
+  .strict()
+  .refine(
+    ({
+      currentAction: c,
+      currentAttemptAdmissions: refs,
+      hasOlderCurrentAttemptAdmissions,
+    }) =>
+      refs.every(
+        (r) =>
+          r.applicationId === c.applicationId &&
+          r.actionId === c.id &&
+          r.companyId === c.companyId &&
+          r.requestSha256 === c.requestSha256 &&
+          r.attempt === c.attemptCount,
+      ) &&
+      new Set(refs.map((r) => r.id)).size === refs.length &&
+      (!hasOlderCurrentAttemptAdmissions || refs.length === 25),
+    "Triage receipts must bind the canonical current attempt and snapshot bound",
+  );
+export type ExternalActionTriageInput = z.infer<
+  typeof ExternalActionTriageInputSchema
+>;
+export const ExternalActionTriageClassificationSchema = z.enum([
+  "no_recorded_failure",
+  "in_progress",
+  "preflight_class_failure",
+  "admission_refused",
+  "post_admission_failure",
+  "reconciliation_required",
+  "unclassified_failure",
+]);
+export type ExternalActionTriageClassification = z.infer<
+  typeof ExternalActionTriageClassificationSchema
+>;
+export const ExternalActionTriageSchema = z
+  .object({
+    ...ExternalActionTriageInputSchema.shape,
+    version: z.literal("mastodon_refusal_triage_v1"),
+    readCompletedAt: z.iso.datetime(),
+    classification: ExternalActionTriageClassificationSchema,
+    advisoryOnly: z.literal(true),
+    dispatchPermissionGranted: z.literal(false),
+    replayPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      ExternalActionTriageInputSchema.safeParse({
+        currentAction: value.currentAction,
+        lastFailureCode: value.lastFailureCode,
+        currentAttemptAdmissions: value.currentAttemptAdmissions,
+        hasOlderCurrentAttemptAdmissions:
+          value.hasOlderCurrentAttemptAdmissions,
+      }).success,
+    "Triage input identity must be valid",
+  );
+export type ExternalActionTriage = z.infer<typeof ExternalActionTriageSchema>;

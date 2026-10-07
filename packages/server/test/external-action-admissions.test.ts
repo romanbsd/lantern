@@ -3,6 +3,7 @@ import request from "supertest";
 import { describe, it, expect, vi } from "vitest";
 import { ExternalActionAdmissionNotFoundError } from "@lantern/db";
 import { externalActionAdmissionHistoryFixture } from "../../../test-support/external-action-admission-fixture.js";
+import { externalActionTriageFixture } from "../../../test-support/external-action-triage-fixture.js";
 import { createExternalActionAdmissionsRouter } from "../src/routes/external-action-admissions.js";
 import { requireOperator } from "../src/http.js";
 import { classifyHttpError } from "../src/http-errors.js";
@@ -10,6 +11,11 @@ import { classifyHttpError } from "../src/http-errors.js";
 function fixture(authenticated = true) {
   const history = externalActionAdmissionHistoryFixture();
   const list = vi.fn(async () => history);
+  const triage = externalActionTriageFixture(
+    history.applicationId,
+    history.items[0]!.currentAction.id,
+  );
+  const diagnose = vi.fn(async () => triage);
   const app = express();
   app.use(
     "/api",
@@ -27,7 +33,7 @@ function fixture(authenticated = true) {
   );
   app.use(
     "/api/applications/:applicationId/external-action-admissions",
-    createExternalActionAdmissionsRouter({ list }),
+    createExternalActionAdmissionsRouter({ list, diagnose }),
   );
   app.use(
     (
@@ -47,10 +53,68 @@ function fixture(authenticated = true) {
     app,
     list,
     history,
+    triage,
+    diagnose,
     path: `/api/applications/${history.applicationId}/external-action-admissions`,
   };
 }
 describe("Mastodon admission history API", () => {
+  it("authenticates and scopes action triage with no mutation methods", async () => {
+    const denied = fixture(false);
+    expect(
+      (
+        await request(denied.app).get(
+          `${denied.path}/actions/${denied.triage.currentAction.id}/triage`,
+        )
+      ).status,
+    ).toBe(401);
+    expect(denied.diagnose).not.toHaveBeenCalled();
+    const f = fixture();
+    const path = `${f.path}/actions/${f.triage.currentAction.id}/triage`;
+    const r = await request(f.app).get(path);
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual(f.triage);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    expect(f.diagnose).toHaveBeenCalledExactlyOnceWith(
+      f.history.applicationId,
+      f.triage.currentAction.id,
+    );
+    expect((await request(f.app).get(path).query({ retry: true })).status).toBe(
+      400,
+    );
+    expect(
+      (await request(f.app).get(path.replace(f.triage.currentAction.id, "bad")))
+        .status,
+    ).toBe(400);
+    expect((await request(f.app).post(path)).status).toBe(404);
+    expect(f.diagnose).toHaveBeenCalledOnce();
+  });
+  it("rejects absent, failed, hidden and inconsistent triage responses", async () => {
+    const f = fixture();
+    const path = `${f.path}/actions/${f.triage.currentAction.id}/triage`;
+    f.diagnose.mockRejectedValueOnce(
+      new ExternalActionAdmissionNotFoundError("missing"),
+    );
+    expect((await request(f.app).get(path)).status).toBe(404);
+    f.diagnose.mockRejectedValueOnce(new Error("offline"));
+    expect((await request(f.app).get(path)).status).toBe(500);
+    for (const raw of [
+      externalActionTriageFixture(),
+      { ...f.triage, classification: "no_recorded_failure" },
+      {
+        ...f.triage,
+        currentAction: {
+          ...f.triage.currentAction,
+          response: "private-provider-body",
+        },
+      },
+    ]) {
+      f.diagnose.mockResolvedValueOnce(raw as typeof f.triage);
+      const r = await request(f.app).get(path);
+      expect(r.status).toBe(500);
+      expect(JSON.stringify(r.body)).not.toContain("private-provider-body");
+    }
+  });
   it("authenticates before read, forwards scoped bounded filters and has no mutation method", async () => {
     const denied = fixture(false);
     expect((await request(denied.app).get(denied.path)).status).toBe(401);
