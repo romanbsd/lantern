@@ -81,6 +81,36 @@ export function OperatorExternalActionTriage({
       <Link className="underline" href={historyPath}>
         Review all admission decisions for this action
       </Link>
+      <h4 className="font-semibold">Current-attempt provider checkpoints</h4>
+      <p>
+        Dispatch intent is a local boundary, not proof the request reached
+        Mastodon. A response digest is not a measured business outcome.
+      </p>
+      {triage.currentAttemptDispatches.length === 0 ? (
+        <p>
+          No provider checkpoints recorded. Legacy absence is unknown, not proof
+          of inactivity.
+        </p>
+      ) : null}
+      {triage.hasOlderCurrentAttemptDispatches ? (
+        <p>
+          Older current-attempt checkpoints omitted; this snapshot is
+          incomplete.
+        </p>
+      ) : null}
+      <ul>
+        {triage.currentAttemptDispatches.map((d) => (
+          <li key={d.id} className="break-all">
+            {d.id} · dispatch {d.dispatchSequence} · {d.recordedAt} ·{" "}
+            {d.phase === "dispatch_started"
+              ? "Local dispatch intent"
+              : `Provider outcome: ${d.outcome}`}{" "}
+            {d.phase === "provider_result"
+              ? `· ${d.failureKind ?? "no failure"} · HTTP ${d.statusCode ?? "not recorded"} · response digest ${d.responseSha256 ?? "none"}`
+              : null}
+          </li>
+        ))}
+      </ul>
       <p>
         No dispatch, retry or approval controls are provided. A succeeded local
         action state is not independent measurement of business impact.

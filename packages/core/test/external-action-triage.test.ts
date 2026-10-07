@@ -17,6 +17,8 @@ function input(): ExternalActionTriageInput {
     lastFailureCode: f.lastFailureCode,
     currentAttemptAdmissions: f.currentAttemptAdmissions,
     hasOlderCurrentAttemptAdmissions: f.hasOlderCurrentAttemptAdmissions,
+    currentAttemptDispatches: f.currentAttemptDispatches,
+    hasOlderCurrentAttemptDispatches: f.hasOlderCurrentAttemptDispatches,
   };
 }
 function receipt(i: ExternalActionTriageInput, admitted = true) {
@@ -34,6 +36,97 @@ function receipt(i: ExternalActionTriageInput, admitted = true) {
   };
 }
 describe("bounded Mastodon checkpoint triage", () => {
+  it("treats an unfinished dispatch as unknown even after a generic failure", () => {
+    const i = input();
+    const r = receipt(i);
+    i.currentAttemptAdmissions = [r];
+    i.currentAttemptDispatches = [
+      {
+        applicationId: r.applicationId,
+        companyId: r.companyId,
+        actionId: r.actionId,
+        requestSha256: r.requestSha256,
+        leaseId: r.leaseId,
+        attempt: r.attempt,
+        dispatchSequence: r.dispatchSequence,
+        phase: "dispatch_started",
+        admissionId: r.id,
+        id: randomUUID(),
+        recordedAt: r.evaluatedAt,
+      },
+    ];
+    i.lastFailureCode = null;
+    expect(classifyExternalActionTriage(i)).toBe("reconciliation_required");
+    const s = i.currentAttemptDispatches[0]!;
+    i.currentAttemptDispatches.push({
+      ...s,
+      phase: "provider_result",
+      id: randomUUID(),
+      startedId: s.id,
+      outcome: "uncertain",
+      failureKind: "network",
+      statusCode: null,
+      responseSha256: null,
+    });
+    expect(classifyExternalActionTriage(i)).toBe("reconciliation_required");
+    i.currentAction.status = "succeeded";
+    expect(classifyExternalActionTriage(i)).toBe("no_recorded_failure");
+  });
+  it("rejects checkpoint scope drift, orphan result and invented admission", () => {
+    const i = input();
+    const r = receipt(i);
+    i.currentAttemptAdmissions = [r];
+    const s = {
+      id: randomUUID(),
+      applicationId: r.applicationId,
+      companyId: r.companyId,
+      actionId: r.actionId,
+      requestSha256: r.requestSha256,
+      attempt: r.attempt,
+      leaseId: r.leaseId,
+      dispatchSequence: r.dispatchSequence,
+      admissionId: r.id,
+      recordedAt: r.evaluatedAt,
+      phase: "dispatch_started" as const,
+    };
+    for (const patch of [
+      { applicationId: randomUUID() },
+      { companyId: randomUUID() },
+      { actionId: randomUUID() },
+      { attempt: 2 },
+      { admissionId: randomUUID() },
+      { leaseId: randomUUID() },
+      { dispatchSequence: 2 },
+    ])
+      expect(
+        ExternalActionTriageInputSchema.safeParse({
+          ...i,
+          currentAttemptDispatches: [{ ...s, ...patch }],
+        }).success,
+      ).toBe(false);
+    expect(
+      ExternalActionTriageInputSchema.safeParse({
+        ...i,
+        currentAttemptDispatches: [
+          {
+            ...s,
+            phase: "provider_result",
+            startedId: randomUUID(),
+            outcome: "response_recorded",
+            failureKind: null,
+            statusCode: null,
+            responseSha256: "a".repeat(64),
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      ExternalActionTriageInputSchema.safeParse({
+        ...i,
+        currentAttemptDispatches: [s, s],
+      }).success,
+    ).toBe(false);
+  });
   it("distinguishes preflight-class failure, refusal and failure after a recorded admission", () => {
     const i = input();
     expect(classifyExternalActionTriage(i)).toBe("preflight_class_failure");

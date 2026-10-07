@@ -16,6 +16,7 @@ import {
 } from "@lantern/core";
 import { z } from "zod";
 import type { Sql } from "postgres";
+import { readMastodonDispatchSnapshot } from "./mastodon-dispatch-store.js";
 
 export class ExternalActionAdmissionNotFoundError extends Error {
   override readonly name = "ExternalActionAdmissionNotFoundError";
@@ -161,6 +162,12 @@ export class PostgresExternalActionAdmissionReadStore {
         if (!clock) throw new Error("Triage clock unavailable");
         try {
           const input = ExternalActionTriageInputSchema.parse({
+            ...(await readMastodonDispatchSnapshot(
+              tx,
+              applicationId,
+              actionId,
+              row.execution_attempt_count,
+            )),
             currentAction: actionMetadata(row),
             lastFailureCode,
             currentAttemptAdmissions: receipts

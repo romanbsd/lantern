@@ -15,6 +15,7 @@ export * from "./billed-tool-call-service.js";
 export * from "./external-action-runtime.js";
 export * from "./external-action-autonomy.js";
 export * from "./mastodon-admission.js";
+export * from "./mastodon-dispatch.js";
 export * from "./chatwoot-support-actions.js";
 export * from "./growthbook-experiment-actions.js";
 export * from "./google-play-publication-actions.js";

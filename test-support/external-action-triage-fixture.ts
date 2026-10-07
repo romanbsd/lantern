@@ -22,6 +22,8 @@ export function externalActionTriageFixture(
     lastFailureCode: "publication_disabled",
     currentAttemptAdmissions: [],
     hasOlderCurrentAttemptAdmissions: false,
+    currentAttemptDispatches: [],
+    hasOlderCurrentAttemptDispatches: false,
     ...overrides,
   };
   return ExternalActionTriageSchema.parse({

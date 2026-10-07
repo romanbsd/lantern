@@ -30,6 +30,37 @@ const page = (
     searchParams: Promise.resolve(search),
   });
 describe("operator Mastodon admission history", () => {
+  it("renders safe provider checkpoints without copy, dispatch controls or exaggerated proof", () => {
+    const f = externalActionTriageFixture();
+    const c = f.currentAction;
+    f.currentAttemptDispatches = [
+      {
+        id: "88888888-8888-4888-8888-888888888888",
+        applicationId: c.applicationId,
+        companyId: c.companyId,
+        actionId: c.id,
+        admissionId: "77777777-7777-4777-8777-777777777777",
+        leaseId: "66666666-6666-4666-8666-666666666666",
+        attempt: c.attemptCount,
+        dispatchSequence: 1,
+        requestSha256: c.requestSha256,
+        recordedAt: f.readCompletedAt,
+        phase: "provider_result",
+        startedId: "55555555-5555-4555-8555-555555555555",
+        outcome: "uncertain",
+        failureKind: "network",
+        statusCode: null,
+        responseSha256: null,
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <OperatorExternalActionTriage triage={f} />,
+    );
+    expect(html).toContain("Provider outcome: uncertain");
+    expect(html).toContain("not proof the request reached Mastodon");
+    expect(html).toContain("not a measured business outcome");
+    expect(html).not.toMatch(/type="button"|Retry saved request/);
+  });
   it("starts independent scoped reads concurrently without waiting for history", async () => {
     const h = externalActionAdmissionHistoryFixture();
     const id = h.items[0]!.currentAction.id;

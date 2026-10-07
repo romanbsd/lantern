@@ -29,6 +29,7 @@ const failureCategories = {
   social_publication_outcome_unknown: "uncertainty",
   social_publication_evidence_unrecorded: "uncertainty",
   social_publication_commit_unresolved: "uncertainty",
+  social_publication_checkpoint_unavailable: "uncertainty",
   execution_lease_expired: "uncertainty",
   execution_timeout: "uncertainty",
   social_publication_admission_claim_missing: "unclassified",
@@ -62,6 +63,22 @@ export function classifyExternalActionTriage(
   if (currentAction.status === "reconciling") return "reconciliation_required";
   if (currentAction.status === "executing") return "in_progress";
   if (currentAction.status === "succeeded") return "no_recorded_failure";
+  if (
+    input.currentAttemptDispatches.some(
+      (s) =>
+        s.phase === "dispatch_started" &&
+        !input.currentAttemptDispatches.some(
+          (r) => r.phase === "provider_result" && r.startedId === s.id,
+        ),
+    ) ||
+    input.currentAttemptDispatches.some(
+      (r) =>
+        r.phase === "provider_result" &&
+        (r.outcome === "uncertain" || r.outcome === "response_recorded"),
+    )
+  )
+    return "reconciliation_required";
+  if (input.hasOlderCurrentAttemptDispatches) return "unclassified_failure";
   if (code !== null && failureCategories[code] === "uncertainty")
     return "reconciliation_required";
   if (code === null)
@@ -99,6 +116,8 @@ export function parseExternalActionTriage(
       lastFailureCode: value.lastFailureCode,
       currentAttemptAdmissions: value.currentAttemptAdmissions,
       hasOlderCurrentAttemptAdmissions: value.hasOlderCurrentAttemptAdmissions,
+      currentAttemptDispatches: value.currentAttemptDispatches,
+      hasOlderCurrentAttemptDispatches: value.hasOlderCurrentAttemptDispatches,
     })
   )
     throw new Error("Triage classification mismatch");
