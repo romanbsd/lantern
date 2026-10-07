@@ -1914,9 +1914,15 @@ See [Mastodon admission](slice-m13-s01u-mastodon-dispatch-admission.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and action-specific external-mutation policy/evidence admission remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
+M13-S01v exposes immutable Mastodon admission history through the authenticated
+operator API and Payload. Scoped keyset pagination, policy/evidence/guard
+provenance and safe current action metadata distinguish historical decisions from
+provider outcomes; no publishing or replay controls are added. See
+[Mastodon history](slice-m13-s01v-mastodon-admission-history.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Operator admission history for Mastodon remains
-a follow-on. See [autonomy operations](capability-autonomy-operations.md) and
+approval-bound Mastodon profiles. Preflight/admission/provider-outcome refusal
+triage remains a follow-on. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

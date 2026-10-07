@@ -1,0 +1,71 @@
+import { notFound } from "next/navigation";
+import {
+  ApplicationIdSchema,
+  ExternalActionAdmissionHistoryQuerySchema,
+  parseExternalActionAdmissionHistory,
+} from "@lantern/contracts";
+import { ExternalActionAdmissionNotFoundError } from "@lantern/db";
+import { createLogger, normalizeError } from "@lantern/observability";
+import { requireOperatorUser } from "../../../../../../operator-auth";
+import { getLanternExternalActionAdmissionReadStore } from "../../../../../../lantern-dashboard-store";
+import { OperatorExternalActionAdmissions } from "../../../../../../components/OperatorExternalActionAdmissions";
+
+const logger = createLogger({ service: "lantern-cms" });
+export default async function ExternalAdmissionHistoryPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ applicationId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { applicationId } = await params;
+  const operator = await requireOperatorUser(
+    `/applications/${applicationId}/autonomy/external-admissions`,
+  );
+  if (!ApplicationIdSchema.safeParse(applicationId).success) notFound();
+  const raw = await searchParams;
+  const parsed = ExternalActionAdmissionHistoryQuerySchema.safeParse({
+    ...raw,
+    ...(raw.decision === "" ? { decision: undefined } : {}),
+    ...(raw.actionId === "" ? { actionId: undefined } : {}),
+  });
+  let history = null;
+  if (parsed.success) {
+    try {
+      history = parseExternalActionAdmissionHistory(
+        applicationId,
+        parsed.data,
+        await getLanternExternalActionAdmissionReadStore().list(
+          applicationId,
+          parsed.data,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof ExternalActionAdmissionNotFoundError) {
+        logger.warn(
+          {
+            eventType: "external_action.admission_history_not_found",
+            applicationId,
+            actor: { kind: "human", id: operator.id },
+            err: normalizeError(error),
+          },
+          "Scoped admission history unavailable",
+        );
+        notFound();
+      }
+      throw error;
+    }
+  }
+  return (
+    <OperatorExternalActionAdmissions
+      applicationId={applicationId}
+      history={history}
+      query={parsed.success ? parsed.data : { limit: 25 }}
+      queryError={
+        parsed.success
+          ? null
+          : "Use a valid decision filter, canonical action UUID, cursor UUID and limit (1–100)."
+      }
+    />
+  );
+}

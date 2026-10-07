@@ -31,6 +31,7 @@ import {
   PostgresBilledToolCallStore,
   PostgresBilledToolRecoveryStore,
   PostgresBilledToolAdmissionReadStore,
+  PostgresExternalActionAdmissionReadStore,
   PostgresBilledToolRecoveryQueueStore,
   PostgresBilledToolRecoveryHistoryStore,
   PostgresBilledToolDiagnosticStore,
@@ -230,6 +231,7 @@ import { MemoryRecallQualityService } from "./memory-recall-quality-service.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createBilledToolAdmissionsRouter } from "./routes/billed-tool-admissions.js";
+import { createExternalActionAdmissionsRouter } from "./routes/external-action-admissions.js";
 import { createBilledToolRecoveryQueueRouter } from "./routes/billed-tool-recovery-queue.js";
 import { createBilledToolRecoveryHistoryRouter } from "./routes/billed-tool-recovery-history.js";
 import { createBilledToolDiagnosticsRouter } from "./routes/billed-tool-diagnostics.js";
@@ -1110,6 +1112,12 @@ export function createApp(options: {
       capabilityAutonomy,
       logger,
       externalActionAutonomy,
+    ),
+  );
+  app.use(
+    "/api/applications/:applicationId/external-action-admissions",
+    createExternalActionAdmissionsRouter(
+      new PostgresExternalActionAdmissionReadStore(options.database.sql),
     ),
   );
   app.use(

@@ -125,3 +125,100 @@ export const ExternalActionAdmissionSchema = z
 export type ExternalActionAdmission = z.infer<
   typeof ExternalActionAdmissionSchema
 >;
+
+export const ExternalActionAdmissionHistoryQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.uuid().optional(),
+    decision: z.enum(["allowed", "refused"]).optional(),
+    actionId: z.uuid().optional(),
+  })
+  .strict();
+export type ExternalActionAdmissionHistoryQuery = z.infer<
+  typeof ExternalActionAdmissionHistoryQuerySchema
+>;
+
+/** Metadata only: no action requests, account identities, provider bodies or errors. */
+export const ExternalActionAdmissionDiagnosticSchema = z
+  .object({
+    admission: ExternalActionAdmissionSchema,
+    currentAction: z
+      .object({
+        id: z.uuid(),
+        applicationId: ApplicationIdSchema,
+        companyId: z.uuid(),
+        capability: z.literal(mastodonPublicationCapability),
+        requestSha256: Sha,
+        status: z.enum([
+          "proposed",
+          "pending_approval",
+          "approved",
+          "executing",
+          "succeeded",
+          "failed",
+          "reconciling",
+          "rejected",
+          "cancelled",
+        ]),
+        attemptCount: z.number().int().nonnegative(),
+        completedAt: z.iso.datetime().nullable(),
+        responseRecorded: z.boolean(),
+        providerReferenceRecorded: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict()
+  .refine(
+    ({ admission: a, currentAction: c }) =>
+      a.actionId === c.id &&
+      a.applicationId === c.applicationId &&
+      a.companyId === c.companyId &&
+      a.requestSha256 === c.requestSha256,
+    "Historical admission and current action must resolve to the same canonical identity",
+  );
+export type ExternalActionAdmissionDiagnostic = z.infer<
+  typeof ExternalActionAdmissionDiagnosticSchema
+>;
+
+export const ExternalActionAdmissionHistorySchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    readCompletedAt: z.iso.datetime(),
+    items: z.array(ExternalActionAdmissionDiagnosticSchema).max(100),
+    nextCursor: z.uuid().nullable(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    ({ applicationId, items, nextCursor }) =>
+      items.every((i) => i.admission.applicationId === applicationId) &&
+      new Set(items.map((i) => i.admission.id)).size === items.length &&
+      (nextCursor === null || items.at(-1)?.admission.id === nextCursor),
+    "History must preserve scope, distinct receipts and the last displayed cursor",
+  );
+export type ExternalActionAdmissionHistory = z.infer<
+  typeof ExternalActionAdmissionHistorySchema
+>;
+
+/** Bind an injected read port's response to the requested scope, filters and bound. */
+export function parseExternalActionAdmissionHistory(
+  applicationId: string,
+  query: ExternalActionAdmissionHistoryQuery,
+  raw: unknown,
+): ExternalActionAdmissionHistory {
+  const history = ExternalActionAdmissionHistorySchema.parse(raw);
+  if (
+    history.applicationId !== applicationId ||
+    history.items.length > query.limit ||
+    history.items.some(
+      ({ admission }) =>
+        admission.id === query.cursor ||
+        (query.actionId !== undefined &&
+          admission.actionId !== query.actionId) ||
+        (query.decision !== undefined &&
+          admission.admitted !== (query.decision === "allowed")),
+    )
+  )
+    throw new Error("Admission history scope or filter mismatch");
+  return history;
+}
