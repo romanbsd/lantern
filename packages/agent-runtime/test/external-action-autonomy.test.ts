@@ -5,6 +5,8 @@ import {
   ExternalActionAutonomyPreviewResultSchema,
 } from "@lantern/contracts";
 import { canonicalSha256, socialExportPackageSha256 } from "@lantern/core";
+import { SocialExportNotFoundError } from "@lantern/db";
+import { z } from "zod";
 import { actionAutonomyFixture } from "../../../test-support/external-action-autonomy-fixture.js";
 import {
   ExternalActionAutonomyService,
@@ -207,6 +209,24 @@ describe("action-bound canonical policy profile", () => {
       h.service.preview(h.action.applicationId, h.action.id, h.input, actor),
     ).rejects.toBeInstanceOf(ExternalActionAutonomyIntegrityError);
   });
+  it.each(["missing", "malformed"])(
+    "treats a %s pinned revision as persisted corruption, not a caller error",
+    async (kind) => {
+      const h = harness();
+      const cause =
+        kind === "missing"
+          ? new SocialExportNotFoundError("Pinned revision missing")
+          : z.string().safeParse(null).error!;
+      h.getRevision.mockRejectedValueOnce(cause);
+      await expect(
+        h.service.preview(h.action.applicationId, h.action.id, h.input, actor),
+      ).rejects.toMatchObject({
+        name: "ExternalActionAutonomyIntegrityError",
+        cause,
+      });
+      expect(h.preview).not.toHaveBeenCalled();
+    },
+  );
   it("rejects envelopes that lower conservatism, leak fields or claim authority", async () => {
     const h = harness();
     const result = await h.service.preview(

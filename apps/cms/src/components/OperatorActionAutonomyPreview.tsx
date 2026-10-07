@@ -1,12 +1,12 @@
 "use client";
-import { useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import {
   ExternalActionAutonomyPreviewResultSchema,
   PayloadOperatorCommandSchema,
   type ExternalActionAutonomyPreviewResult,
   type ExternalActionAutonomyCandidate,
 } from "@lantern/contracts";
-import { submitLanternCommand } from "../lantern-command-endpoint";
+import { sendLanternCommand } from "../operator-ui/command-response";
 
 export function OperatorActionAutonomyPreview({
   applicationId,
@@ -22,7 +22,9 @@ export function OperatorActionAutonomyPreview({
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const scope = useRef(applicationId);
-  scope.current = applicationId;
+  useEffect(() => {
+    scope.current = applicationId;
+  }, [applicationId]);
   const candidate = candidates.find((item) => item.id === selected);
   const current =
     result?.applicationId === applicationId &&
@@ -38,7 +40,7 @@ export function OperatorActionAutonomyPreview({
     setMessage("");
     setResult(null);
     try {
-      const response = await submitLanternCommand(
+      const response = await sendLanternCommand(
         PayloadOperatorCommandSchema.parse({
           type: "capability_autonomy.external_action.preview",
           applicationId: boundApplication,
@@ -50,7 +52,7 @@ export function OperatorActionAutonomyPreview({
         throw new Error(
           `Preview rejected (${response.status}). Refresh the action before retrying.`,
         );
-      const body: unknown = await response.json();
+      const body = response.body;
       const parsed = ExternalActionAutonomyPreviewResultSchema.parse(
         body && typeof body === "object" && "result" in body
           ? body.result
@@ -81,7 +83,7 @@ export function OperatorActionAutonomyPreview({
         Advisory policy preview only — not approval, publication readiness or
         permission to execute. The server derives a conservative public,
         irreversible, risk-class-4 profile from an immutable export revision. No
-        ad-spend instruction does not mean zero execution cost.
+        ad-spend instruction is included; execution can still incur costs.
       </p>
       <form onSubmit={(event) => void preview(event)}>
         <fieldset disabled={busy}>
@@ -113,8 +115,8 @@ export function OperatorActionAutonomyPreview({
         <p>No Mastodon actions in this application snapshot.</p>
       ) : (
         <p>
-          Latest {candidates.length} candidates (at most 20). Older actions
-          remain available through the scoped API.
+          Latest {candidates.length} candidates in this bounded snapshot. Older
+          actions remain available through the scoped API.
         </p>
       )}
       {message ? <p role="alert">{message}</p> : null}
