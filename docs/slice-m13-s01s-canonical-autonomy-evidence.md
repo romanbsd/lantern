@@ -20,7 +20,7 @@ confidential and restricted evidence needs a later explicit authorization policy
    observed/expiry timestamps and content digests, never raw content.
 2. Batch scoped PostgreSQL reads within the existing context transaction. Verify
    digests; invalid persisted data is an invariant failure. Missing, foreign,
-   private, expired, future or not-yet-recorded references are unavailable, without
+   private, expired, future-observed or future-created references are unavailable, without
    exposing which category they belonged to.
 3. Replace submitted descriptors with hydrated references before evaluating
    current/draft policies. Unavailable references and absent required snapshots
@@ -34,6 +34,10 @@ future, missing/foreign/private references, duplicates and timestamp injection,
 snapshot corruption/scope drift, stable response matching, and actual PostgreSQL
 preview/simulation consumption. Build workspace packages before testing; keep
 source/artifacts stable through full quality, build and configured OCR gates.
+
+Existence is checked in the current read snapshot; creation/observation cutoff
+uses canonical domain timestamps. This is not a reconstruction of historical
+database commit times or an evidence-relevance judgment.
 
 ## Why this slice
 
@@ -55,7 +59,7 @@ descriptors as verified records or weakening existing approval/dispatch guards.
   3,557 passed / 89 skipped, 23 additional recorded-provider replay tests,
   shell checks and diff checks passed. Coverage: 87.95% lines, 80.68% branches.
 - Public eligible records are tested through the real store/service seam.
-  Missing/foreign/wrong-company/private/expired/future/not-yet-recorded records
+  Missing/foreign/wrong-company/private/expired/future-timestamped records
   refuse consistently; corrupt digests raise an invariant error. Preview and
   simulation share canonical metadata and do not persist company events or
   activate the draft. Raw evidence bodies never appear in the result.
@@ -75,7 +79,12 @@ field validation and actual scope/time-change refusals remain intact. Regression
 tests cover normalization collisions, direct-store uppercase IDs, reordering,
 equivalent timestamps, duplicates and genuine mismatches.
 
-Configured committed fix-range OCR results are recorded after review completes.
+Configured fix-range OCR (`d964ce2..c73f827`, session
+`e3b01bb1-b876-4bd0-be81-533dd6d65ed2`) completed all four selected production
+files with zero findings and zero failed tool calls. Both manifests have no
+failed coverage items. Tests/docs are excluded by OCR defaults and were reviewed
+locally. Final post-remediation full quality, PostgreSQL and production-build
+results are the counts above.
 These checks are local/fixture-backed, not live provider, browser E2E, Linux-VPS
 or production proof.
 

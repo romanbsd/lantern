@@ -155,8 +155,9 @@ Authority increases require a human, and previews never grant authority.
 Preview and draft-simulation evidence is now UUID-only: supply, for example,
 `[{"id":"66666666-6666-4666-8666-666666666666"}]`, never `observedAt`.
 Lantern resolves canonical public records in the scoped policy/accounting read
-transaction. Records must match the application's company, already exist at
-the server clock, not be future-dated or expired, and have a verified content
+transaction. Records must match the application's company, exist in the read
+snapshot, have creation/observation timestamps no later than the server clock,
+not be expired, and have a verified content
 digest. Missing, foreign, private and ineligible references share an unavailable
 diagnostic; any unavailable reference denies the preview even if the policy's
 minimum count is met. A missing hydration snapshot also denies nonempty requests.
