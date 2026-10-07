@@ -49,6 +49,7 @@ export default defineConfig({
               "packages/db/src/external-action-store.ts",
               "packages/db/src/external-action-admission-store.ts",
               "packages/db/src/external-action-admission-read-store.ts",
+              "packages/db/src/mastodon-dispatch-store.ts",
               "packages/db/src/opportunity-planning-store.ts",
               "packages/db/src/campaign-store.ts",
               "packages/db/src/eve-fleet-store.ts",

@@ -39,6 +39,12 @@ This is advisory checkpoint inference; no receipt is not proof of no write, and
 no triage result authorizes retry. Unknown error strings are redacted. See
 [triage limits and operator interpretation](slice-m13-s01w-mastodon-refusal-triage.md).
 
+The selected triage card also shows current-attempt immutable Mastodon dispatch
+intents and safe provider results. Intent is not proof of network delivery;
+missing result and `uncertain` require reconciliation, not replay. A response
+digest is not an attributable business outcome. Legacy absence remains unknown.
+See [dispatch checkpoint semantics](slice-m13-s01x-mastodon-dispatch-checkpoints.md).
+
 For the existing billed public-read tool, **View billed-tool admission history
 and refusal diagnostics** opens a read-only, paginated history. Historical
 decisions and policy/accounting provenance are shown separately from current

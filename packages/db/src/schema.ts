@@ -4599,6 +4599,74 @@ export const externalActionAdmissions = pgTable(
   ],
 );
 
+export const mastodonDispatchCheckpoints = pgTable(
+  "mastodon_dispatch_checkpoints",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    actionId: uuid("action_id").notNull(),
+    admissionId: uuid("admission_id").notNull(),
+    phase: text("phase").notNull(),
+    record: jsonb("record").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.applicationId, t.id] }),
+    unique("mastodon_dispatch_phase_unique").on(
+      t.applicationId,
+      t.admissionId,
+      t.phase,
+    ),
+    foreignKey({
+      name: "mastodon_dispatch_action_fk",
+      columns: [t.applicationId, t.actionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "mastodon_dispatch_admission_fk",
+      columns: [t.applicationId, t.admissionId],
+      foreignColumns: [
+        externalActionAdmissions.applicationId,
+        externalActionAdmissions.id,
+      ],
+    }),
+    index("mastodon_dispatch_action_history").on(
+      t.applicationId,
+      t.actionId,
+      t.recordedAt.desc(),
+      t.id.desc(),
+    ),
+    check(
+      "mastodon_dispatch_phase",
+      sql`${t.phase} IN ('dispatch_started','provider_result')`,
+    ),
+    check(
+      "mastodon_dispatch_identity",
+      sql`${t.record}->>'id' IS NOT DISTINCT FROM ${t.id}::text
+    AND ${t.record}->>'applicationId' IS NOT DISTINCT FROM ${t.applicationId}::text
+    AND ${t.record}->>'actionId' IS NOT DISTINCT FROM ${t.actionId}::text
+    AND ${t.record}->>'admissionId' IS NOT DISTINCT FROM ${t.admissionId}::text
+    AND ${t.record}->>'phase' IS NOT DISTINCT FROM ${t.phase}
+    AND (${t.record}->>'recordedAt')::timestamptz IS NOT DISTINCT FROM ${t.recordedAt}`,
+    ),
+    check(
+      "mastodon_dispatch_outcome",
+      sql`${t.phase}='dispatch_started' OR (
+    ${t.record}->>'outcome' IN ('response_recorded','definite_rejection','uncertain','not_sent')
+    AND CASE WHEN ${t.record}->>'outcome'='response_recorded' THEN
+      ${t.record}->>'responseSha256' ~ '^[a-f0-9]{64}$' AND ${t.record}->>'failureKind' IS NULL AND ${t.record}->>'statusCode' IS NULL
+    ELSE ${t.record}->>'responseSha256' IS NULL AND ${t.record}->>'failureKind' IN
+      ('authentication','authorization_scope','rate_limit','outage','integrity','network','dns','unreachable','aborted','unknown')
+      AND (${t.record}->>'statusCode' IS NULL OR (${t.record}->>'statusCode')::integer BETWEEN 100 AND 599)
+      AND (${t.record}->>'outcome'<>'definite_rejection' OR (${t.record}->>'statusCode')::integer>=400)
+      AND (${t.record}->>'outcome'<>'not_sent' OR ${t.record}->>'statusCode' IS NULL) END
+  ) IS TRUE`,
+    ),
+  ],
+);
+
 export const socialManualPublications = pgTable(
   "social_manual_publications",
   {

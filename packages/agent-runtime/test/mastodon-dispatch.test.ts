@@ -1,0 +1,217 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { MastodonError } from "@lantern/adapters";
+import {
+  MastodonDispatchStartedSchema,
+  MastodonDispatchResultSchema,
+} from "@lantern/contracts";
+import { canonicalSha256 } from "@lantern/core";
+import { createLogger } from "@lantern/observability";
+import { actionAutonomyFixture } from "../../../test-support/external-action-autonomy-fixture.js";
+import { createMastodonDispatchRecorder } from "../src/mastodon-dispatch.js";
+import type { ExternalActionAdapterContext } from "../src/external-action-runtime.js";
+import type { PostgresMastodonDispatchStore } from "@lantern/db";
+
+function fixture() {
+  const { action } = actionAutonomyFixture();
+  const controller = new AbortController();
+  const context: ExternalActionAdapterContext = {
+    action,
+    idempotencyKey: action.idempotencyKey,
+    signal: controller.signal,
+    executionClaim: { leaseId: randomUUID(), attempt: 1 },
+  };
+  const events: string[] = [];
+  const start = MastodonDispatchStartedSchema.parse({
+    id: randomUUID(),
+    applicationId: action.applicationId,
+    companyId: action.companyId,
+    actionId: action.id,
+    admissionId: randomUUID(),
+    leaseId: context.executionClaim!.leaseId,
+    attempt: 1,
+    dispatchSequence: 1,
+    requestSha256: action.requestSha256,
+    recordedAt: "2026-10-07T12:00:00.000Z",
+    phase: "dispatch_started",
+  });
+  const begin = vi.fn<PostgresMastodonDispatchStore["begin"]>(async () => {
+    events.push("start");
+    return start;
+  });
+  const finish = vi.fn<PostgresMastodonDispatchStore["finish"]>(
+    async (input) => {
+      events.push("finish");
+      return MastodonDispatchResultSchema.parse({
+        ...start,
+        ...input,
+        id: randomUUID(),
+        phase: "provider_result",
+      });
+    },
+  );
+  const response = {
+    id: "123",
+    url: "https://social.example/@fixture/123",
+    uri: "https://social.example/users/fixture/statuses/123",
+    content: "private fixture body",
+    created_at: "2026-10-07T12:00:01.000Z",
+  };
+  const invoke = vi.fn(async () => {
+    events.push("invoke");
+    return response;
+  });
+  const logger = createLogger({ service: "dispatch-test", level: "silent" });
+  const errorLog = vi.spyOn(logger, "error");
+  const run = (current = context) =>
+    createMastodonDispatchRecorder({ begin, finish }, logger)(
+      current,
+      1,
+      invoke,
+    );
+  return {
+    context,
+    controller,
+    start,
+    begin,
+    finish,
+    response,
+    invoke,
+    events,
+    run,
+    errorLog,
+  };
+}
+
+describe("durable Mastodon dispatch boundary", () => {
+  it("persists intent before invocation, then only a safe response digest", async () => {
+    const t = fixture();
+    expect(await t.run()).toEqual(t.response);
+    expect(t.events).toEqual(["start", "invoke", "finish"]);
+    expect(t.finish).toHaveBeenCalledWith({
+      applicationId: t.start.applicationId,
+      startedId: t.start.id,
+      outcome: "response_recorded",
+      failureKind: null,
+      statusCode: null,
+      responseSha256: canonicalSha256(t.response),
+    });
+    expect(JSON.stringify(t.finish.mock.calls)).not.toContain(
+      "private fixture body",
+    );
+  });
+  it("never invokes on failed or replayed intent persistence", async () => {
+    const t = fixture();
+    t.begin.mockRejectedValue(new Error("Intent exists"));
+    await expect(t.run()).rejects.toMatchObject({
+      code: "social_publication_checkpoint_unavailable",
+      outcomeUnknown: true,
+    });
+    expect(t.invoke).not.toHaveBeenCalled();
+    expect(t.finish).not.toHaveBeenCalled();
+    expect(t.errorLog).toHaveBeenCalled();
+  });
+  it("refuses returned intent from another scope", async () => {
+    const t = fixture();
+    t.begin.mockResolvedValue({ ...t.start, companyId: randomUUID() });
+    await expect(t.run()).rejects.toMatchObject({
+      code: "social_publication_checkpoint_unavailable",
+    });
+    expect(t.invoke).not.toHaveBeenCalled();
+  });
+  it("records abort before invocation as not sent", async () => {
+    const t = fixture();
+    t.controller.abort();
+    await expect(t.run()).rejects.toMatchObject({
+      code: "social_publication_admission_aborted",
+    });
+    expect(t.invoke).not.toHaveBeenCalled();
+    expect(t.finish.mock.calls[0]![0]).toMatchObject({
+      outcome: "not_sent",
+      failureKind: "aborted",
+    });
+  });
+  it("requires a claim before persistence or invocation", async () => {
+    const t = fixture();
+    await expect(
+      t.run({ ...t.context, executionClaim: undefined }),
+    ).rejects.toMatchObject({
+      code: "social_publication_checkpoint_unavailable",
+    });
+    expect(t.begin).not.toHaveBeenCalled();
+    expect(t.invoke).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["rate_limit", 429, "definite_rejection"],
+    ["authorization_scope", 403, "definite_rejection"],
+    ["dns", null, "not_sent"],
+    ["unreachable", null, "not_sent"],
+    ["network", null, "uncertain"],
+    ["integrity", 200, "uncertain"],
+  ] as const)(
+    "records %s safely and preserves the original typed error",
+    async (kind, status, outcome) => {
+      const t = fixture();
+      const error = new MastodonError(
+        "private provider message",
+        kind,
+        false,
+        status,
+      );
+      t.invoke.mockRejectedValue(error);
+      await expect(t.run()).rejects.toBe(error);
+      expect(t.finish.mock.calls[0]![0]).toMatchObject({
+        outcome,
+        failureKind: kind,
+        statusCode: status,
+        responseSha256: null,
+      });
+      expect(JSON.stringify(t.finish.mock.calls)).not.toContain(
+        "private provider message",
+      );
+      expect(t.invoke).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("sanitizes untyped errors into uncertain outcomes, never retry permission", async () => {
+    const t = fixture();
+    t.invoke.mockRejectedValue(new Error("private provider message"));
+    await expect(t.run()).rejects.toMatchObject({
+      message: "Provider outcome uncertain",
+      code: "social_publication_outcome_unknown",
+    });
+    expect(t.finish.mock.calls[0]![0]).toMatchObject({
+      outcome: "uncertain",
+      failureKind: "unknown",
+    });
+  });
+  it("retains observed response digest in diagnostics when result persistence fails, without replay", async () => {
+    const t = fixture();
+    t.finish.mockRejectedValue(new Error("database unavailable"));
+    await expect(t.run()).rejects.toMatchObject({
+      code: "social_publication_checkpoint_unavailable",
+    });
+    expect(t.invoke).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(t.errorLog.mock.calls)).toContain(
+      canonicalSha256(t.response),
+    );
+    expect(JSON.stringify(t.errorLog.mock.calls)).not.toContain(
+      "private fixture body",
+    );
+  });
+  it("refuses a returned result with conflicting digest", async () => {
+    const t = fixture();
+    t.finish.mockImplementation(async (input) =>
+      MastodonDispatchResultSchema.parse({
+        ...t.start,
+        ...input,
+        id: randomUUID(),
+        phase: "provider_result",
+        responseSha256: "f".repeat(64),
+      }),
+    );
+    await expect(t.run()).rejects.toMatchObject({
+      code: "social_publication_checkpoint_unavailable",
+    });
+    expect(t.invoke).toHaveBeenCalledTimes(1);
+  });
+});

@@ -5,6 +5,7 @@ export * from "./budget-store.js";
 export * from "./billed-tool-call-store.js";
 export * from "./billed-tool-admission-read-store.js";
 export * from "./external-action-admission-read-store.js";
+export * from "./mastodon-dispatch-store.js";
 export * from "./billed-tool-recovery-store.js";
 export * from "./billed-tool-recovery-queue-store.js";
 export * from "./billed-tool-recovery-history-store.js";

@@ -34,11 +34,16 @@ import {
 } from "@lantern/core";
 import { createMastodonAdmissionGate } from "./mastodon-admission.js";
 import {
+  createMastodonDispatchRecorder,
+  isMastodonWriteOutcomeUnknown,
+} from "./mastodon-dispatch.js";
+import {
   PostgresCampaignStore,
   PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresSocialExportStore,
   PostgresExternalActionAdmissionStore,
+  PostgresMastodonDispatchStore,
   SocialExportNotFoundError,
   canonicalSha256,
   type CampaignStore,
@@ -203,6 +208,12 @@ const RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS = 30 * 1_000;
 const RECONCILIATION_TIMEOUT_MS = 15_000;
 
 export function createSocialPublisherActionAdapter(dependencies: {
+  /** Durable intent/result wrapping is mandatory on each actual write invocation. */
+  dispatchPublication(
+    context: Parameters<ExternalActionAdapter["execute"]>[0],
+    dispatchSequence: number,
+    invoke: () => Promise<MastodonStatus>,
+  ): Promise<MastodonStatus>;
   /** Mandatory write-boundary check; previews and old receipts are not authority. */
   admitPublication(
     context: Parameters<ExternalActionAdapter["execute"]>[0],
@@ -705,8 +716,6 @@ export function createSocialPublisherActionAdapter(dependencies: {
             try {
               const status = await postStatusHonoringRateLimit(
                 client,
-                statusText,
-                action.idempotencyKey,
                 signal,
                 async () => {
                   // The bounded rate-limit wait can itself run long enough for
@@ -737,6 +746,19 @@ export function createSocialPublisherActionAdapter(dependencies: {
                   await admit(authorizedConnection.secretRef);
                   return client;
                 },
+                (currentClient) =>
+                  dependencies.dispatchPublication(
+                    executionContext,
+                    dispatchSequence,
+                    () =>
+                      currentClient.postStatus(
+                        {
+                          status: statusText,
+                          idempotencyKey: action.idempotencyKey,
+                        },
+                        signal,
+                      ),
+                  ),
               );
               // status.created_at (Mastodon's own publish timestamp) is kept
               // as the untrusted provenance/observedAt value, distinct from
@@ -747,26 +769,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
               statusUrl = status.url ?? status.uri;
               permalink = status.url ?? null;
             } catch (error) {
-              const ambiguous =
-                (error instanceof DOMException &&
-                  error.name === "TimeoutError") ||
-                // kind "network" is a mid-request failure (reset, generic I/O
-                // error) that leaves whether the request landed unresolved.
-                // kind "dns"/"unreachable" are provably pre-send (resolution
-                // never completed, or the connection was refused/handshake
-                // failed) and deliberately excluded here: they must not force
-                // reconciliation, or a persistently unreachable instance would
-                // permanently strand the action in "reconciling".
-                (error instanceof MastodonError && error.kind === "network") ||
-                // A 2xx response with an unparsable/invalid body: the HTTP
-                // call itself succeeded, so the status may have actually been
-                // created — only the confirmation could not be read. Do not
-                // treat this the same as a definite non-2xx rejection.
-                (error instanceof MastodonError &&
-                  error.kind === "integrity" &&
-                  error.statusCode !== null &&
-                  error.statusCode >= 200 &&
-                  error.statusCode < 300);
+              const ambiguous = isMastodonWriteOutcomeUnknown(error);
               if (!ambiguous) {
                 if (error instanceof MastodonError) {
                   throw sanitizedMastodonFailure(error);
@@ -969,16 +972,12 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 // postStatus's Idempotency-Key header in packages/adapters/src/mastodon.ts).
 async function postStatusHonoringRateLimit(
   client: MastodonClientLike,
-  statusText: string,
-  idempotencyKey: string,
   signal: AbortSignal,
   revalidate: () => Promise<MastodonClientLike>,
+  dispatch: (client: MastodonClientLike) => Promise<MastodonStatus>,
 ): Promise<MastodonStatus> {
   try {
-    return await client.postStatus(
-      { status: statusText, idempotencyKey },
-      signal,
-    );
+    return await dispatch(client);
   } catch (error) {
     if (!(
       error instanceof MastodonError &&
@@ -1000,10 +999,7 @@ async function postStatusHonoringRateLimit(
       throw error;
     }
     const revalidatedClient = await revalidate();
-    return revalidatedClient.postStatus(
-      { status: statusText, idempotencyKey },
-      signal,
-    );
+    return dispatch(revalidatedClient);
   }
 }
 
@@ -1045,6 +1041,7 @@ export function registerSocialPublisherActionAdapter(
   const packages = new PostgresSocialExportStore(database.sql);
   const campaigns = new PostgresCampaignStore(database.sql);
   const evidence = new PostgresEvidenceStore(database.sql);
+  const dispatches = new PostgresMastodonDispatchStore(database.sql);
   logger.debug("social publisher action adapter registered");
   registry.register(
     mastodonPublicationCapability,
@@ -1053,6 +1050,7 @@ export function registerSocialPublisherActionAdapter(
         new PostgresExternalActionAdmissionStore(database.sql),
         logger,
       ),
+      dispatchPublication: createMastodonDispatchRecorder(dispatches, logger),
       connections,
       packages,
       campaigns,
@@ -1128,54 +1126,12 @@ export function registerSocialPublisherActionAdapter(
         `;
         return rows.map((row) => row.created_at.toISOString());
       },
-      hasUnresolvedPublication: async (
-        companyId,
-        accountIdentity,
-        excludeActionId,
-      ) => {
-        // A worker that crashes after the runtime flips a row to 'executing'
-        // but before recording evidence leaves that row 'executing' forever —
-        // lease recovery only runs at runtime startup — so an expired lease
-        // must NOT be treated as "clear": that outcome is unknown, not
-        // resolved, until a startup recovery pass reconciles it. A still-live
-        // lease on a different 'executing' row is not a conflict: this call
-        // only runs after acquiring withPublicationLock, which already
-        // guarantees no other worker can be inside its own critical section
-        // for this account concurrently, so a live-lease sibling is merely
-        // queued behind this lock (or hasn't reached it yet) — ignore it.
-        // Scoped by company, not application_id, for the same
-        // cross-application account-sharing reason as
-        // loadRecentPublishTimestamps above.
-        // ponytail: a narrow residual race remains between this account's
-        // advisory lock releasing (at the end of a sibling's own
-        // withPublicationLock transaction) and the shared external-action
-        // runtime persisting that sibling's row from 'executing' to
-        // 'reconciling' after an ambiguous publish outcome — that write
-        // happens in external-action-runtime.ts, out of scope for this
-        // slice, strictly after this adapter's execute() call already
-        // returned/threw and its own transaction already committed. A
-        // second action queued on the very same lock could in principle
-        // acquire it and read this query in that gap and see the sibling
-        // still 'executing' with a live lease, indistinguishable here from
-        // the legitimate "still queued" case above. Closing it fully needs
-        // that status transition to happen atomically with the lock
-        // release, i.e. inside the shared runtime's own claim/execute loop.
-        const rows = await database.sql<Array<{ status: string }>>`
-          SELECT ea.status
-          FROM external_actions ea
-          JOIN applications app ON app.id = ea.application_id
-          WHERE app.company_id = ${companyId}
-            AND ea.action_type = ${mastodonPublicationCapability}
-            AND ea.request->>'accountIdentity' = ${accountIdentity}
-            AND ea.id <> ${excludeActionId}
-            AND (
-              ea.status = 'reconciling'
-              OR (ea.status = 'executing' AND ea.execution_lease_expires_at <= now())
-            )
-          LIMIT 1
-        `;
-        return rows[0] ? "unresolved" : "clear";
-      },
+      hasUnresolvedPublication: (companyId, accountIdentity, excludeActionId) =>
+        dispatches.hasUnresolvedPublication(
+          companyId,
+          accountIdentity,
+          excludeActionId,
+        ),
       withPublicationLock: async <T>(
         companyId: string,
         accountIdentity: string,

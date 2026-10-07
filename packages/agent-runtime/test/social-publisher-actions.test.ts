@@ -44,6 +44,8 @@ import { once } from "node:events";
 import { createApp } from "../../server/src/app.js";
 import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
 import { createMastodonAdmissionGate } from "../src/mastodon-admission.js";
+import { createMastodonDispatchRecorder } from "../src/mastodon-dispatch.js";
+import { PostgresMastodonDispatchStore } from "@lantern/db";
 import { MastodonError } from "@lantern/adapters";
 import {
   afterAll,
@@ -270,6 +272,9 @@ function harness(
       sequence: number,
       verifiedSecretRef: string,
     ) => Promise<void>;
+    dispatchPublication?: Parameters<
+      typeof createSocialPublisherActionAdapter
+    >[0]["dispatchPublication"];
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
@@ -320,6 +325,10 @@ function harness(
   };
   const dependencies = {
     admitPublication: vi.fn(overrides.admitPublication ?? (async () => {})),
+    dispatchPublication: vi.fn(
+      overrides.dispatchPublication ??
+        (async (_context, _sequence, invoke) => invoke()),
+    ),
     connections: {
       get: vi.fn(async () =>
         overrides.connection === undefined ? connection : overrides.connection,
@@ -667,6 +676,10 @@ if (!admissionDatabaseUrl) {
           },
         ],
         admitPublication: createMastodonAdmissionGate(admissions, logger),
+        dispatchPublication: createMastodonDispatchRecorder(
+          new PostgresMastodonDispatchStore(sql),
+          logger,
+        ),
         recordEvidence: (e) => new PostgresEvidenceStore(sql).record(e),
         ...overrides,
       });
@@ -684,10 +697,39 @@ if (!admissionDatabaseUrl) {
             { record: Record<string, unknown> }[]
           >`SELECT record FROM external_action_admissions WHERE application_id=${applicationId} AND action_id=${action.id} ORDER BY dispatch_sequence`
         ).map((r) => r.record);
-      return { ...test, action, runtime, receipts };
+      const checkpoints = async () =>
+        (
+          await sql<
+            { record: Record<string, unknown> }[]
+          >`SELECT record FROM mastodon_dispatch_checkpoints WHERE application_id=${applicationId} AND action_id=${action.id} ORDER BY recorded_at,id`
+        ).map((r) => r.record);
+      return { ...test, action, runtime, receipts, checkpoints };
     }
     it("publishes through the real runtime, gate and stores with approval-bound receipt, result and evidence", async () => {
-      const t = await prepared();
+      const provider = harness().postStatus;
+      const store = new PostgresMastodonDispatchStore(sql);
+      const t = await prepared("public", {
+        postStatus: vi.fn<MastodonClientLike["postStatus"]>(
+          async (request, signal) => {
+            expect(
+              await store.hasUnresolvedPublication(
+                companyId,
+                accountIdentity,
+                randomUUID(),
+              ),
+            ).toBe("unresolved");
+            expect(
+              await store.hasUnresolvedPublication(
+                companyId,
+                accountIdentity,
+                currentActionId,
+              ),
+            ).toBe("clear");
+            return provider(request, signal);
+          },
+        ),
+      });
+      const currentActionId = t.action.id;
       expect(await t.runtime.drainOnce()).toBe(true);
       expect(t.postStatus).toHaveBeenCalledOnce();
       expect(await actions.get(applicationId, t.action.id)).toMatchObject({
@@ -711,6 +753,26 @@ if (!admissionDatabaseUrl) {
         await sql`SELECT content FROM evidence_records WHERE application_id=${applicationId} AND causation_id=${t.action.id}`;
       expect(evidence).toHaveLength(1);
       expect(evidence[0]!.content).toMatchObject({ statusId: "status-1" });
+      expect(await t.checkpoints()).toMatchObject([
+        { phase: "dispatch_started", dispatchSequence: 1 },
+        {
+          phase: "provider_result",
+          outcome: "response_recorded",
+          responseSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+          failureKind: null,
+        },
+      ]);
+      expect(JSON.stringify(await t.checkpoints())).not.toContain(
+        revision.copy,
+      );
+      expect(JSON.stringify(await t.checkpoints())).not.toContain(secretToken);
+      expect(
+        await new PostgresMastodonDispatchStore(sql).hasUnresolvedPublication(
+          companyId,
+          accountIdentity,
+          randomUUID(),
+        ),
+      ).toBe("clear");
     });
     it("reads real admission history through the mounted operator API without dispatch or content exposure", async () => {
       const t = await prepared();
@@ -1214,6 +1276,14 @@ if (!admissionDatabaseUrl) {
       const t = await prepared("public", { postStatus });
       await t.runtime.drainOnce();
       expect(postStatus).toHaveBeenCalledOnce();
+      expect(await t.checkpoints()).toMatchObject([
+        { phase: "dispatch_started", dispatchSequence: 1 },
+        {
+          phase: "provider_result",
+          outcome: "definite_rejection",
+          statusCode: 429,
+        },
+      ]);
       expect(await t.receipts()).toMatchObject([
         { dispatchSequence: 1, admitted: true },
         {
@@ -1238,6 +1308,159 @@ if (!admissionDatabaseUrl) {
       expect(
         diagnostic.currentAttemptAdmissions.map((r) => r.admitted),
       ).toEqual([false, true]);
+    });
+    it("checkpoints both invocations of the sole definite-429 retry", async () => {
+      const provider = harness().postStatus;
+      const postStatus = vi.fn<MastodonClientLike["postStatus"]>(
+        async (request, signal) => provider(request, signal),
+      );
+      postStatus.mockRejectedValueOnce(
+        new MastodonError("429 fixture", "rate_limit", true, 429, undefined, 1),
+      );
+      const t = await prepared("public", { postStatus });
+      await t.runtime.drainOnce();
+      expect(postStatus).toHaveBeenCalledTimes(2);
+      expect(await t.checkpoints()).toMatchObject([
+        { phase: "dispatch_started", dispatchSequence: 1 },
+        {
+          phase: "provider_result",
+          dispatchSequence: 1,
+          outcome: "definite_rejection",
+          statusCode: 429,
+        },
+        { phase: "dispatch_started", dispatchSequence: 2 },
+        {
+          phase: "provider_result",
+          dispatchSequence: 2,
+          outcome: "response_recorded",
+        },
+      ]);
+      expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+        "succeeded",
+      );
+    });
+    it("serializes checkpoint creation, refuses replay and conflicting results, retains late completion and blocks tampering", async () => {
+      const t = await prepared();
+      const claim = (await actions.claimNextApproved([
+        mastodonPublicationCapability,
+      ]))!;
+      await admissions.admit({
+        applicationId: applicationId as Parameters<
+          typeof admissions.admit
+        >[0]["applicationId"],
+        actionId: t.action.id,
+        expectedRequestSha256: t.action.requestSha256,
+        verifiedSecretRef: connection.secretRef!,
+        leaseId: claim.leaseId,
+        attempt: claim.attempt,
+        dispatchSequence: 1,
+      });
+      const store = new PostgresMastodonDispatchStore(sql);
+      const input = {
+        applicationId: applicationId as Parameters<
+          typeof store.begin
+        >[0]["applicationId"],
+        companyId,
+        actionId: t.action.id,
+        leaseId: claim.leaseId,
+        attempt: claim.attempt,
+        dispatchSequence: 1,
+        requestSha256: t.action.requestSha256,
+      };
+      await admissions.admit({
+        applicationId: input.applicationId,
+        actionId: t.action.id,
+        expectedRequestSha256: t.action.requestSha256,
+        verifiedSecretRef: connection.secretRef!,
+        leaseId: claim.leaseId,
+        attempt: claim.attempt,
+        dispatchSequence: 2,
+      });
+      await expect(
+        store.begin({ ...input, dispatchSequence: 2 }),
+      ).rejects.toThrow("Second dispatch lacks definite 429");
+      const pair = await Promise.allSettled([
+        store.begin(input),
+        store.begin(input),
+      ]);
+      expect(pair.map((p) => p.status).sort()).toEqual([
+        "fulfilled",
+        "rejected",
+      ]);
+      const start = pair.find((p) => p.status === "fulfilled")!;
+      expect(
+        await store.hasUnresolvedPublication(
+          companyId,
+          connection.accountIdentity!,
+          randomUUID(),
+        ),
+      ).toBe("unresolved");
+      expect(
+        await store.hasUnresolvedPublication(
+          randomUUID(),
+          connection.accountIdentity!,
+          randomUUID(),
+        ),
+      ).toBe("clear");
+      await expect(store.begin(input)).rejects.toThrow("replay");
+      await expect(
+        store.begin({
+          ...input,
+          applicationId: otherApplicationId as typeof input.applicationId,
+        }),
+      ).rejects.toThrow("unavailable");
+      const diagnostic = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      expect(diagnostic.currentAttemptDispatches).toMatchObject([
+        { id: start.value.id, phase: "dispatch_started" },
+      ]);
+      await sql`UPDATE external_actions SET execution_lease_expires_at=now()-interval '1 second' WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      await actions.failExecution(claim, "fixture_failed");
+      expect(
+        (
+          await new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+            applicationId,
+            t.action.id,
+          )
+        ).classification,
+      ).toBe("reconciliation_required");
+      const finish = {
+        applicationId: input.applicationId,
+        startedId: start.value.id,
+        outcome: "response_recorded" as const,
+        failureKind: null,
+        statusCode: null,
+        responseSha256: "a".repeat(64),
+      };
+      const result = await store.finish(finish);
+      expect(
+        await store.hasUnresolvedPublication(
+          companyId,
+          connection.accountIdentity!,
+          randomUUID(),
+        ),
+      ).toBe("unresolved");
+      expect(await store.finish(finish)).toEqual(result);
+      await expect(
+        store.finish({ ...finish, responseSha256: "b".repeat(64) }),
+      ).rejects.toThrow("conflicts");
+      await expect(
+        store.finish({
+          ...finish,
+          applicationId: otherApplicationId as typeof input.applicationId,
+        }),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        sql`UPDATE mastodon_dispatch_checkpoints SET record=record WHERE application_id=${applicationId} AND id=${start.value.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`DELETE FROM mastodon_dispatch_checkpoints WHERE application_id=${applicationId} AND id=${start.value.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`TRUNCATE mastodon_dispatch_checkpoints`,
+      ).rejects.toMatchObject({ code: "23514" });
+      expect(t.postStatus).not.toHaveBeenCalled();
     });
     it("serializes duplicate admissions and never upgrades replay to provider authority; receipts are immutable and scoped", async () => {
       const t = await prepared();
@@ -1288,7 +1511,7 @@ if (!admissionDatabaseUrl) {
         sql`DELETE FROM external_action_admissions WHERE application_id=${applicationId} AND action_id=${t.action.id}`,
       ).rejects.toMatchObject({ code: "23514" });
       await expect(
-        sql`TRUNCATE external_action_admissions`,
+        sql`TRUNCATE external_action_admissions CASCADE`,
       ).rejects.toMatchObject({ code: "23514" });
       expect(await t.receipts()).toHaveLength(1);
       expect(t.postStatus).not.toHaveBeenCalled();

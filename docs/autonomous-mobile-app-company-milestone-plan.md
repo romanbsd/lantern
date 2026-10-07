@@ -1926,9 +1926,15 @@ support an explicitly advisory classification; old attempts, unknown error text
 and missing admissions cannot manufacture provider activity or replay authority.
 See [refusal triage](slice-m13-s01w-mastodon-refusal-triage.md).
 
+M13-S01x adds immutable Mastodon dispatch intents and safe provider-result
+checkpoints around the actual publication calls. Replayed intent is never fresh
+dispatch authority; the sole bounded retry requires a durable definite 429 and
+fresh admission. Current-attempt checkpoints feed triage and incomplete/uncertain
+dispatches block account reuse. See [dispatch checkpoints](slice-m13-s01x-mastodon-dispatch-checkpoints.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Explicit provider-attempt checkpoints and
-reconciliation proof remain follow-ons. See [autonomy operations](capability-autonomy-operations.md) and
+approval-bound Mastodon profiles. Explicit additive reconciliation proof remains
+a follow-on. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/
