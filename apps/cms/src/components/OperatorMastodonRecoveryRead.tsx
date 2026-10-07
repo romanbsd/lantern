@@ -66,6 +66,12 @@ export function OperatorMastodonRecoveryRead({
     setBusy(true);
     try {
       const response = await sendLanternCommand(command);
+      if (!response.ok && response.status < 500 && response.status !== 408) {
+        setMessage(
+          `Queue request refused (HTTP ${String(response.status)}). Inspect the current target and Runs. The saved request is retained; this refusal does not resolve any earlier unconfirmed attempt.`,
+        );
+        return;
+      }
       const parsed = Queued.safeParse(response.body);
       if (
         !response.ok ||

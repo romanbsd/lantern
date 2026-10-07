@@ -1903,6 +1903,39 @@ if (!admissionDatabaseUrl) {
           expect.arrayContaining([expect.objectContaining({ id: run.id })]),
         );
         expect(t.postStatus).toHaveBeenCalledOnce(); // Only the original uncertain publication.
+        const cancelRun = await service.queue(
+          applicationId,
+          { ...input, requestId: randomUUID() },
+          "operator",
+        );
+        client.verifyCredentials.mockImplementationOnce(async () => {
+          await runs.requestCancellation(cancelRun.id, "operator");
+          return {
+            id: "42",
+            username: "spore",
+            acct: "spore",
+            url: "https://mastodon.social/@spore",
+          };
+        });
+        await expect(
+          work({
+            jobId: randomUUID(),
+            runId: cancelRun.id,
+            retryCount: 0,
+            retryLimit: 0,
+          }),
+        ).resolves.toBeUndefined();
+        const cancelled = (await runs.get(applicationId, cancelRun.id))!;
+        expect(cancelled.status).toBe("cancelled");
+        expect(cancelled.output).toMatchObject({
+          disposition: "cancelled",
+          observationId: null,
+        });
+        expect(cancelled.error).toBeNull();
+        expect(
+          await store.getReconciliation(applicationId, cancelRun.id),
+        ).toBeNull();
+        expect(client.recentStatuses).toHaveBeenCalledOnce();
       } finally {
         await runtime.stop();
       }
@@ -2260,7 +2293,6 @@ describe("Social publisher (Mastodon) external action", () => {
       "disabled_connection",
       "missing_scope",
       "account_drift",
-      "cancelled",
       "non_operator",
       "malformed_input",
       "stale_target",
@@ -2280,8 +2312,6 @@ describe("Social publisher (Mastodon) external action", () => {
           ...t.candidate.account,
           id: "other",
         });
-      if (kind === "cancelled")
-        t.context.isCancellationRequested.mockResolvedValue(true);
       if (kind === "non_operator")
         t.context.run = {
           ...t.run,
@@ -2313,6 +2343,29 @@ describe("Social publisher (Mastodon) external action", () => {
       expect(t.client.close).toHaveBeenCalledOnce();
       expect(t.action.status).toBe("reconciling");
     });
+    it.each(["before_verify", "after_verify"])(
+      "returns a non-failure cancellation result %s without reading statuses",
+      async (stage) => {
+        const t = workerFixture();
+        if (stage === "before_verify")
+          t.context.isCancellationRequested.mockResolvedValue(true);
+        else
+          t.context.isCancellationRequested
+            .mockResolvedValueOnce(false)
+            .mockResolvedValueOnce(true);
+        expect(await t.handler(t.context)).toMatchObject({
+          disposition: "cancelled",
+          observationId: null,
+          dispatchPermissionGranted: false,
+          replayPermissionGranted: false,
+        });
+        expect(t.client.recentStatuses).not.toHaveBeenCalled();
+        expect(t.store.recordReconciliation).not.toHaveBeenCalled();
+        expect(t.client.close).toHaveBeenCalledTimes(
+          stage === "after_verify" ? 1 : 0,
+        );
+      },
+    );
     it("rejects fabricated permission flags and full-page positive claims at the shared contract boundary", async () => {
       const t = fixture();
       await t.invoke(async () => [t.candidate]);

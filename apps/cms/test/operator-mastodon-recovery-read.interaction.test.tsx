@@ -52,6 +52,23 @@ async function mount() {
   };
 }
 describe("operator Mastodon recovery reader", () => {
+  it("surfaces a current HTTP refusal without claiming that earlier queue attempts did not commit", async () => {
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: "MastodonDispatchStateError" }),
+    });
+    const t = await mount();
+    await t.submit();
+    expect(t.container.textContent).toContain(
+      "Queue request refused (HTTP 409)",
+    );
+    expect(t.container.textContent).toContain(
+      "does not resolve any earlier unconfirmed attempt",
+    );
+    expect(t.container.textContent).not.toContain("Queue outcome unconfirmed");
+    expect(refresh).not.toHaveBeenCalled();
+  });
   it("retains request identity after ambiguity and refuses a mismatched confirmation", async () => {
     submitLanternCommand.mockRejectedValueOnce(
       new Error("Network interrupted"),

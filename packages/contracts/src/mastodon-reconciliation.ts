@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  MastodonDispatchBeginInputSchema,
+  MastodonDispatchStartedSchema,
+} from "./mastodon-dispatch.js";
 
 export const mastodonRecoveryReadCapability =
   "social.publication.reconcile.mastodon";
@@ -13,10 +17,6 @@ export const MastodonRecoveryReadInputSchema = z
 export type MastodonRecoveryReadInput = z.infer<
   typeof MastodonRecoveryReadInputSchema
 >;
-import {
-  MastodonDispatchBeginInputSchema,
-  MastodonDispatchStartedSchema,
-} from "./mastodon-dispatch.js";
 
 export const mastodonReconciliationReadLimit = 20;
 export const mastodonReconciliationReadTimeoutMs = 15_000;
