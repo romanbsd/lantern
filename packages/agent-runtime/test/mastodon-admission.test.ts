@@ -76,6 +76,7 @@ function fixture() {
   const logger = createLogger({ service: "admission-test", level: "silent" });
   const info = vi.spyOn(logger, "info");
   const warn = vi.spyOn(logger, "warn");
+  const errorLog = vi.spyOn(logger, "error");
   const context = {
     action: f.action,
     idempotencyKey: f.action.idempotencyKey,
@@ -88,6 +89,7 @@ function fixture() {
     admit,
     info,
     warn,
+    errorLog,
     context,
     gate: (current: ExternalActionAdapterContext, sequence: number) =>
       createMastodonAdmissionGate({ admit }, logger)(
@@ -124,6 +126,14 @@ describe("Mastodon write-boundary admission", () => {
       dispatchSequence: 1,
     });
     expect(f.info).toHaveBeenCalledOnce();
+    expect(f.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attempt: 1,
+        leaseId: f.context.executionClaim.leaseId,
+        guards: { ...f.record.guards },
+      }),
+      expect.any(String),
+    );
     expect(f.warn).not.toHaveBeenCalled();
     expect(JSON.stringify(f.info.mock.calls)).not.toContain(f.revision.copy);
     expect(JSON.stringify(f.info.mock.calls)).not.toContain("fixture.example");
@@ -178,6 +188,17 @@ describe("Mastodon write-boundary admission", () => {
       code: "social_publication_admission_identity_mismatch",
     });
     expect(f.info).not.toHaveBeenCalled();
+    expect(f.errorLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "external_action.dispatch_admission_identity_mismatch",
+        applicationId: f.action.applicationId,
+        companyId: f.action.companyId,
+        actionId: f.action.id,
+        admissionId: f.record.id,
+        attempt: 1,
+      }),
+      expect.any(String),
+    );
   });
   it("refuses malformed, downgraded or mismatched-clock profiles and propagates backend failure", async () => {
     const f = fixture();

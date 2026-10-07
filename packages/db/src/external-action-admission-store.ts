@@ -12,7 +12,7 @@ import {
 } from "@lantern/contracts";
 import {
   mastodonAutonomyRequest,
-  deriveMastodonAutonomyProfile,
+  deriveMastodonAutonomyProfileFromRequest,
   ExternalActionAutonomyIntegrityError,
   hydrateEvidence,
   addEvidenceDiagnostic,
@@ -129,12 +129,8 @@ export class PostgresExternalActionAdmissionStore {
           );
         throw error;
       });
-      const { revision, proposal: descriptor } = deriveMastodonAutonomyProfile(
-        input.applicationId,
-        action,
-        input.expectedRequestSha256,
-        saved,
-      );
+      const { revision, proposal: descriptor } =
+        deriveMastodonAutonomyProfileFromRequest(request, saved);
       const [approval] = action.approvalId
         ? await tx`SELECT id FROM external_action_approvals
         WHERE application_id = ${input.applicationId} AND id = ${action.approvalId}

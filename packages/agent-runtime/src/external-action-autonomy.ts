@@ -8,7 +8,7 @@ import {
   type CapabilityAutonomyActor,
 } from "@lantern/contracts";
 import {
-  deriveMastodonAutonomyProfile,
+  deriveMastodonAutonomyProfileFromRequest,
   mastodonAutonomyRequest,
   ExternalActionAutonomyIntegrityError,
 } from "@lantern/core";
@@ -72,10 +72,8 @@ export class ExternalActionAutonomyService {
           );
         throw error;
       });
-    const { revision, proposal } = deriveMastodonAutonomyProfile(
-      applicationId,
-      action,
-      input.expectedRequestSha256,
+    const { revision, proposal } = deriveMastodonAutonomyProfileFromRequest(
+      request,
       saved,
     );
     const result = ExternalActionAutonomyPreviewResultSchema.parse({

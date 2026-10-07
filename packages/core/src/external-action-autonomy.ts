@@ -33,6 +33,14 @@ type MastodonAuthority = {
   capabilities: unknown;
   grantedScopes: unknown;
 };
+function isStringArray(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    (value as readonly unknown[]).every(
+      (item: unknown) => typeof item === "string",
+    )
+  );
+}
 /** Same connection rule for publisher preflight and the locked admission read. */
 export function mastodonConnectionAuthorized(
   applicationId: string,
@@ -54,11 +62,9 @@ export function mastodonConnectionAuthorized(
     connection.accountIdentity === accountIdentity &&
     connection.secretRef &&
     connection.secretRef === verifiedSecretRef &&
-    Array.isArray(capabilities) &&
-    capabilities.every((c) => typeof c === "string") &&
+    isStringArray(capabilities) &&
     capabilities.includes(mastodonPublicationCapability) &&
-    Array.isArray(scopes) &&
-    scopes.every((s) => typeof s === "string") &&
+    isStringArray(scopes) &&
     [
       mastodonAccountsReadScope,
       mastodonStatusesReadScope,
@@ -119,11 +125,18 @@ export function deriveMastodonAutonomyProfile(
   expectedSha256: string,
   saved: unknown,
 ) {
-  const request = mastodonAutonomyRequest(
-    applicationId,
-    action,
-    expectedSha256,
+  return deriveMastodonAutonomyProfileFromRequest(
+    mastodonAutonomyRequest(applicationId, action, expectedSha256),
+    saved,
   );
+}
+
+/** For internal callers that already validated the pinned request before lookup. */
+export function deriveMastodonAutonomyProfileFromRequest(
+  request: ReturnType<typeof mastodonAutonomyRequest>,
+  saved: unknown,
+) {
+  const applicationId = request.revision.applicationId;
   const revision = SocialExportPackageRevisionSchema.safeParse(saved);
   if (
     !revision.success ||
