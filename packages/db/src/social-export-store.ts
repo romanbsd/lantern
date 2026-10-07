@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import {
   ApplicationConfigurationSchema,
   ApplicationIdSchema,
@@ -208,20 +208,12 @@ export class PostgresSocialExportStore implements SocialExportStore {
     packageId: string,
     revision: number,
   ): Promise<SocialExportPackageRevision> {
-    const rows = await this.sql<RevisionRow[]>`
-      SELECT * FROM social_export_package_revisions
-       WHERE application_id = ${applicationId}
-         AND package_id = ${packageId}
-         AND revision = ${revision}
-       LIMIT 1
-    `;
-    const row = rows[0];
-    if (!row) {
-      throw new SocialExportNotFoundError(
-        "Social export package revision was not found",
-      );
-    }
-    return mapRevision(row);
+    return readSocialExportRevision(
+      this.sql,
+      applicationId,
+      packageId,
+      revision,
+    );
   }
 
   async getManualPublication(
@@ -799,6 +791,22 @@ function mapPackage(row: PackageListRow): SocialExportPackage {
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   });
+}
+
+export async function readSocialExportRevision(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  packageId: string,
+  revision: number,
+): Promise<SocialExportPackageRevision> {
+  const rows = await sql<RevisionRow[]>`
+    SELECT * FROM social_export_package_revisions
+    WHERE application_id = ${applicationId} AND package_id = ${packageId} AND revision = ${revision} LIMIT 1`;
+  if (!rows[0])
+    throw new SocialExportNotFoundError(
+      "Social export package revision was not found",
+    );
+  return mapRevision(rows[0]);
 }
 
 function mapRevision(row: RevisionRow): SocialExportPackageRevision {

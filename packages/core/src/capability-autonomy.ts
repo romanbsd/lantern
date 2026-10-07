@@ -57,6 +57,7 @@ const DISPOSITION_OF: Record<
   rolling_spend_snapshot_invalid: "deny",
   rolling_spend_ceiling_exceeded: "deny",
   billed_tool_guard_failed: "deny",
+  external_action_guard_failed: "deny",
   audience_class_not_permitted: "require_approval",
   audience_size_undeclared: "require_approval",
   audience_size_exceeds_limit: "require_approval",

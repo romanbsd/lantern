@@ -19,14 +19,42 @@ import {
   type CampaignSnapshot,
 } from "@lantern/contracts";
 import { SecretResolutionError } from "@lantern/config";
-import { SocialExportNotFoundError, canonicalSha256 } from "@lantern/db";
+import {
+  SocialExportNotFoundError,
+  canonicalSha256,
+  PostgresExternalActionStore,
+  PostgresExternalActionAdmissionStore,
+  PostgresCapabilityAutonomyStore,
+  PostgresEvidenceStore,
+  PostgresPlatformEmergencyStopStore,
+} from "@lantern/db";
+import { socialExportPackageSha256 } from "@lantern/core";
+import { createLogger } from "@lantern/observability";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
+import { createMastodonAdmissionGate } from "../src/mastodon-admission.js";
 import { MastodonError } from "@lantern/adapters";
-import { describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   createSocialPublisherActionAdapter,
   type MastodonClientLike,
 } from "../src/social-publisher-actions.js";
-import { ExternalActionExecutionError } from "../src/external-action-runtime.js";
+import {
+  ExternalActionExecutionError,
+  ExternalActionAdapterRegistry,
+  ExternalActionRuntime,
+} from "../src/external-action-runtime.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "22222222-2222-4222-8222-222222222222";
@@ -227,6 +255,13 @@ function harness(
     connection?: IntegrationConnection | null;
     verifyCredentials?: MastodonClientLike["verifyCredentials"];
     postStatus?: MastodonClientLike["postStatus"];
+    admitPublication?: (
+      context: Parameters<
+        ReturnType<typeof createSocialPublisherActionAdapter>["execute"]
+      >[0],
+      sequence: number,
+      verifiedSecretRef: string,
+    ) => Promise<void>;
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
@@ -276,6 +311,7 @@ function harness(
     recentStatuses,
   };
   const dependencies = {
+    admitPublication: vi.fn(overrides.admitPublication ?? (async () => {})),
     connections: {
       get: vi.fn(async () =>
         overrides.connection === undefined ? connection : overrides.connection,
@@ -348,7 +384,626 @@ function run(test: ReturnType<typeof harness>) {
   });
 }
 
+const admissionDatabaseUrl = databaseUrlForTests();
+if (!admissionDatabaseUrl) {
+  describe.skip("Mastodon dispatch admission PostgreSQL", () => {
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(admissionDatabaseUrl).toBeUndefined());
+  });
+} else {
+  describe("Mastodon dispatch admission PostgreSQL", () => {
+    const applicationId = randomUUID();
+    const schema = `lantern_mastodon_admission_${randomBytes(6).toString("hex")}`;
+    const otherApplicationId = randomUUID();
+    const logger = createLogger({
+      service: "mastodon-admission-test",
+      level: "silent",
+    });
+    const human = { kind: "human", id: "operator" } as const;
+    let setup: ReturnType<typeof postgres>;
+    let sql: ReturnType<typeof postgres>;
+    const resources: {
+      setup?: ReturnType<typeof postgres>;
+      sql?: ReturnType<typeof postgres>;
+    } = {};
+    let actions: PostgresExternalActionStore;
+    let admissions: PostgresExternalActionAdmissionStore;
+    let policyStore: PostgresCapabilityAutonomyStore;
+    let service: CapabilityAutonomyService;
+    async function installPolicy(
+      overrides: Partial<
+        Parameters<CapabilityAutonomyService["createDraft"]>[1]["policy"]
+      > = {},
+    ) {
+      const context = await policyStore.evaluationContext(
+        applicationId,
+        mastodonPublicationCapability,
+        "publish_status",
+      );
+      for (const active of context?.activeRevisions ?? [])
+        await service.retire(
+          applicationId,
+          active.id,
+          { requestId: randomUUID(), reason: "Fixture reset" },
+          human,
+        );
+      const draft = await service.createDraft(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          reason: "Reviewed fixture policy",
+          policy: {
+            capability: mastodonPublicationCapability,
+            actionType: "publish_status",
+            autonomyLevel: "low_risk_execute",
+            maxRiskClass: 4,
+            reversibleOnly: true,
+            permittedAudienceClasses: ["public"],
+            maxAudienceSize: null,
+            timeWindows: null,
+            maxSpendPerActionMicros: "0",
+            rollingSpendCeiling: null,
+            evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
+            effectiveFrom: new Date(Date.now() - 86400000).toISOString(),
+            expiresAt: new Date(Date.now() + 86400000).toISOString(),
+            ...overrides,
+          },
+        },
+        human,
+      );
+      await service.activate(
+        applicationId,
+        draft.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedActiveRevisionId: null,
+          reason: "Reviewed irreversible fixture action",
+        },
+        human,
+      );
+    }
+    beforeAll(async () => {
+      setup = postgres(admissionDatabaseUrl, { max: 1, prepare: false });
+      resources.setup = setup;
+      await setup.unsafe(`CREATE SCHEMA "${schema}"`);
+      await setup.unsafe(`SET search_path TO "${schema}", public`);
+      await setup`SELECT pg_advisory_lock(724651989)`;
+      try {
+        await setup.unsafe(
+          readdirSync(new URL("../../db/migrations/", import.meta.url))
+            .filter((n) => /^\d+.*\.sql$/.test(n))
+            .sort()
+            .map((n) =>
+              readFileSync(
+                new URL(`../../db/migrations/${n}`, import.meta.url),
+                "utf8",
+              ),
+            )
+            .join("\n"),
+        );
+      } finally {
+        await setup`SELECT pg_advisory_unlock(724651989)`;
+      }
+      await setup`INSERT INTO companies(id,slug,name,status) VALUES (${companyId},'admission-fixture','Fixture','active')`;
+      await setup`INSERT INTO applications(id,company_id,slug,name,status,default_monthly_budget_micros) VALUES
+        (${applicationId},${companyId},'spore-fixture','Spore','active',1000000),
+        (${otherApplicationId},${companyId},'other-fixture','Other','active',1000000)`;
+      await setup`INSERT INTO application_controls(application_id,external_actions_enabled,publishing_enabled) VALUES (${applicationId},true,true),(${otherApplicationId},true,true)`;
+      await setup`INSERT INTO campaigns(application_id,id,name,brief,created_by) VALUES (${applicationId},${campaignId},'Fixture','{}','operator')`;
+      await setup`INSERT INTO campaign_deliverables(application_id,id,campaign_id,name,channel,format,brief,risk,distribution,target_metric)
+        VALUES (${applicationId},${deliverableId},${campaignId},'Fixture','social','mastodon_post','Fixture','low','{}','{}')`;
+      sql = postgres(admissionDatabaseUrl, {
+        max: 4,
+        prepare: false,
+        connection: { search_path: `${schema},public` },
+      });
+      resources.sql = sql;
+      actions = new PostgresExternalActionStore(sql);
+      await sql`INSERT INTO integration_connections(id,company_id,application_id,scope,provider,display_name,capabilities,secret_ref,granted_scopes,account_identity,manifest_revision,created_by,health_status,enabled)
+        VALUES (${connectionId},${companyId},${applicationId},'application',${mastodonProvider},'Fixture',${sql.json(connection.capabilities)},${connection.secretRef},${sql.json(connection.grantedScopes)},${accountIdentity},${connection.manifestRevision},'operator','healthy',true)`;
+      admissions = new PostgresExternalActionAdmissionStore(sql);
+      policyStore = new PostgresCapabilityAutonomyStore(sql);
+      service = new CapabilityAutonomyService(
+        policyStore,
+        async () => {},
+        async () => false,
+        () => new Date(),
+        logger,
+      );
+    });
+    beforeEach(async () => {
+      await sql`UPDATE application_controls SET external_actions_enabled=true WHERE application_id=${applicationId}`;
+      await sql`UPDATE application_controls SET publishing_enabled=true WHERE application_id=${applicationId}`;
+      await sql`UPDATE integration_connections SET enabled=true,secret_ref=${connection.secretRef},granted_scopes=${sql.json(connection.grantedScopes)},health_status='healthy',manifest_revision=${connection.manifestRevision} WHERE application_id=${applicationId} AND id=${connectionId}`;
+      await new PostgresPlatformEmergencyStopStore(sql).set(
+        { requestId: randomUUID(), stopped: false, reason: "Fixture reset" },
+        human,
+      );
+      await service.setKill(
+        applicationId,
+        mastodonPublicationCapability,
+        { requestId: randomUUID(), killed: true, reason: "Fixture reset" },
+        human,
+      );
+      const current = await policyStore.evaluationContext(
+        applicationId,
+        mastodonPublicationCapability,
+        "publish_status",
+      );
+      await service.setKill(
+        applicationId,
+        mastodonPublicationCapability,
+        {
+          requestId: randomUUID(),
+          killed: false,
+          expectedKillRequestId: current!.killControl!.requestId,
+          reason: "Fixture ready",
+        },
+        human,
+      );
+      await installPolicy();
+    });
+    afterAll(async () => {
+      await resources.sql?.end();
+      await resources.setup?.unsafe(
+        `DROP SCHEMA IF EXISTS "${schema}" CASCADE`,
+      );
+      await resources.setup?.end();
+    });
+    async function prepared(
+      evidenceKind: "public" | "private" | "missing" = "public",
+      overrides: Parameters<typeof harness>[0] = {},
+    ) {
+      const saved = {
+        ...revision,
+        applicationId,
+        deliverableId: randomUUID(),
+        packageId: randomUUID(),
+        sourceEvidenceIds: [randomUUID()],
+      };
+      saved.sha256 = socialExportPackageSha256(saved);
+      await sql`INSERT INTO campaign_deliverables(application_id,id,campaign_id,name,channel,format,brief,risk,distribution,target_metric)
+        VALUES (${applicationId},${saved.deliverableId},${campaignId},${`Fixture ${saved.deliverableId}`},'social','mastodon_post','Fixture','low','{}','{}')`;
+      await sql`INSERT INTO social_export_packages(application_id,id,campaign_id,deliverable_id,request_id,request_sha256,created_by)
+        VALUES (${applicationId},${saved.packageId},${campaignId},${saved.deliverableId},${randomUUID()},${"a".repeat(64)},'operator')`;
+      await sql`INSERT INTO social_export_package_revisions(application_id,package_id,campaign_id,deliverable_id,revision,package_sha256,
+        campaign_revision,deliverable_revision,constraint_pack_key,constraint_pack_revision,constraint_pack_platform,constraint_pack_placement,
+        account_ref,locale,copy,thread,media,checklist,source_evidence_ids,request_id,request_sha256,created_by,created_at)
+        VALUES (${applicationId},${saved.packageId},${campaignId},${saved.deliverableId},1,${saved.sha256},1,1,'mastodon_post',1,'mastodon','status',
+        ${saved.accountRef},${saved.locale},${saved.copy},'[]','[]','[]',${sql.array(saved.sourceEvidenceIds)}::uuid[],${randomUUID()},${"b".repeat(64)},'operator',${saved.createdAt})`;
+      if (evidenceKind !== "missing") {
+        const at = new Date(Date.now() - 500).toISOString();
+        const content = {
+          kind: "source_claim",
+          claim: "Untrusted fixture evidence",
+        };
+        await new PostgresEvidenceStore(sql).record({
+          id: saved.sourceEvidenceIds[0]!,
+          type: "evidence",
+          schemaVersion: "1.0.0",
+          companyId,
+          applicationId,
+          source: "fixture",
+          createdAt: at,
+          observedAt: at,
+          createdBy: { kind: "service", id: "fixture" },
+          traceId: randomUUID(),
+          causationId: null,
+          correlationId: null,
+          provenance: [],
+          content,
+          contentSha256: canonicalSha256(content),
+          confidence: 1,
+          sensitivity: evidenceKind === "private" ? "internal" : "public",
+          artifactId: null,
+          expiresAt: null,
+        });
+      }
+      const request = SocialPublicationActionRequestSchema.parse({
+        connectionId,
+        accountIdentity,
+        packageId: saved.packageId,
+        revision: saved,
+        revisionSha256: saved.sha256,
+        scheduledAt: null,
+      });
+      const action = buildAction({
+        applicationId,
+        id: randomUUID(),
+        approvalId: randomUUID(),
+        idempotencyKey: randomUUID(),
+        status: "pending_approval",
+        request: request as JsonValue,
+        requestSha256: canonicalSha256(request),
+      });
+      await actions.propose(action);
+      await actions.resolve(
+        applicationId,
+        action.id,
+        "approved",
+        "operator",
+        "Reviewed fixture",
+      );
+      const test = harness({
+        action,
+        connection: { ...connection, applicationId },
+        campaignSnapshot: {
+          campaigns: [
+            buildCampaign({
+              applicationId,
+              deliverables: campaign.deliverables.map((d) => ({
+                ...d,
+                applicationId,
+                id: saved.deliverableId,
+              })),
+            }),
+          ],
+        },
+        application: {
+          companyId,
+          status: "active",
+          controls: { externalActionsEnabled: true, publishingEnabled: true },
+        },
+        currentRevision: saved,
+        campaignPackages: [
+          {
+            ...headPackage,
+            applicationId,
+            deliverableId: saved.deliverableId,
+            id: saved.packageId,
+            sha256: saved.sha256,
+          },
+        ],
+        admitPublication: createMastodonAdmissionGate(admissions, logger),
+        recordEvidence: (e) => new PostgresEvidenceStore(sql).record(e),
+        ...overrides,
+      });
+      const registry = new ExternalActionAdapterRegistry();
+      registry.register(mastodonPublicationCapability, test.adapter);
+      const runtime = new ExternalActionRuntime(actions, registry, logger, {
+        pollIntervalMs: 1000,
+        leaseDurationMs: 60000,
+        executionTimeoutMs: 10000,
+        maxAttempts: 2,
+      });
+      const receipts = async () =>
+        (
+          await sql<
+            { record: Record<string, unknown> }[]
+          >`SELECT record FROM external_action_admissions WHERE application_id=${applicationId} AND action_id=${action.id} ORDER BY dispatch_sequence`
+        ).map((r) => r.record);
+      return { ...test, action, runtime, receipts };
+    }
+    it("publishes through the real runtime, gate and stores with approval-bound receipt, result and evidence", async () => {
+      const t = await prepared();
+      expect(await t.runtime.drainOnce()).toBe(true);
+      expect(t.postStatus).toHaveBeenCalledOnce();
+      expect(await actions.get(applicationId, t.action.id)).toMatchObject({
+        status: "succeeded",
+        providerReference: "mastodon.social:status-1",
+      });
+      const [receipt] = await t.receipts();
+      expect(receipt).toMatchObject({
+        admitted: true,
+        profile: "mastodon_public_text_v1",
+        dispatchSequence: 1,
+        evaluation: {
+          disposition: "require_approval",
+          reasons: ["irreversible_action"],
+        },
+        guards: { approvalBound: true, leaseCurrent: true, leaseFresh: true },
+      });
+      expect(JSON.stringify(receipt)).not.toContain(revision.copy);
+      expect(JSON.stringify(receipt)).not.toContain(secretToken);
+      const evidence =
+        await sql`SELECT content FROM evidence_records WHERE application_id=${applicationId} AND causation_id=${t.action.id}`;
+      expect(evidence).toHaveLength(1);
+      expect(evidence[0]!.content).toMatchObject({ statusId: "status-1" });
+    });
+    it.each(["missing", "private"] as const)(
+      "a bound approval cannot bypass %s source evidence",
+      async (kind) => {
+        const t = await prepared(kind);
+        await t.runtime.drainOnce();
+        expect(t.postStatus).not.toHaveBeenCalled();
+        expect((await t.receipts())[0]).toMatchObject({
+          admitted: false,
+          evaluation: {
+            disposition: "deny",
+            reasons: expect.arrayContaining(["evidence_reference_unavailable"]),
+          },
+        });
+        expect(await actions.get(applicationId, t.action.id)).toMatchObject({
+          status: "failed",
+        });
+      },
+    );
+    it.each([
+      "kill",
+      "stop",
+      "controls",
+      "publishing",
+      "connection",
+      "secret",
+      "scopes",
+      "manifest",
+      "lease",
+      "approval",
+    ])(
+      "rechecks %s changes after claim and credential verification",
+      async (kind) => {
+        const t = await prepared("public", {
+          verifyCredentials: async () => {
+            if (kind === "kill")
+              await service.setKill(
+                applicationId,
+                mastodonPublicationCapability,
+                {
+                  requestId: randomUUID(),
+                  killed: true,
+                  reason: "Fixture incident",
+                },
+                human,
+              );
+            if (kind === "stop")
+              await new PostgresPlatformEmergencyStopStore(sql).set(
+                {
+                  requestId: randomUUID(),
+                  stopped: true,
+                  reason: "Fixture incident",
+                },
+                human,
+              );
+            if (kind === "controls")
+              await sql`UPDATE application_controls SET external_actions_enabled=false WHERE application_id=${applicationId}`;
+            if (kind === "publishing")
+              await sql`UPDATE application_controls SET publishing_enabled=false WHERE application_id=${applicationId}`;
+            if (kind === "connection")
+              await sql`UPDATE integration_connections SET enabled=false WHERE application_id=${applicationId} AND id=${connectionId}`;
+            if (kind === "secret")
+              await sql`UPDATE integration_connections SET secret_ref='ROTATED_TOKEN_REF' WHERE application_id=${applicationId} AND id=${connectionId}`;
+            if (kind === "scopes")
+              await sql`UPDATE integration_connections SET granted_scopes='[]' WHERE application_id=${applicationId} AND id=${connectionId}`;
+            if (kind === "manifest")
+              await sql`UPDATE integration_connections SET manifest_revision='mastodon@different' WHERE application_id=${applicationId} AND id=${connectionId}`;
+            if (kind === "lease")
+              await sql`UPDATE external_actions SET execution_lease_expires_at=clock_timestamp()-interval '1 second' WHERE application_id=${applicationId} AND id=${id}`;
+            if (kind === "approval")
+              await sql`UPDATE external_action_approvals SET request_sha256=${"f".repeat(64)} WHERE application_id=${applicationId} AND external_action_id=${id}`;
+            return { id: "42" };
+          },
+        });
+        const id = t.action.id;
+        await t.runtime.drainOnce();
+        expect(t.postStatus).not.toHaveBeenCalled();
+        expect((await t.receipts())[0]).toMatchObject({
+          admitted: false,
+          evaluation: { disposition: "deny" },
+        });
+        expect(await actions.get(applicationId, id)).toMatchObject({
+          status: "failed",
+        });
+      },
+    );
+    it("refuses missing policy and unsupported rolling accounting despite approval", async () => {
+      const current = await policyStore.evaluationContext(
+        applicationId,
+        mastodonPublicationCapability,
+        "publish_status",
+      );
+      await service.retire(
+        applicationId,
+        current!.activeRevisions[0]!.id,
+        { requestId: randomUUID(), reason: "Fixture missing policy" },
+        human,
+      );
+      const missing = await prepared();
+      await missing.runtime.drainOnce();
+      expect(missing.postStatus).not.toHaveBeenCalled();
+      expect((await missing.receipts())[0]).toMatchObject({
+        admitted: false,
+        evaluation: { reasons: ["policy_missing"] },
+      });
+      await installPolicy({
+        autonomyLevel: "bounded_spend",
+        maxSpendPerActionMicros: "1",
+        rollingSpendCeiling: { periodDays: 1, ceilingMicros: "100" },
+      });
+      const rolling = await prepared();
+      await rolling.runtime.drainOnce();
+      expect(rolling.postStatus).not.toHaveBeenCalled();
+      expect((await rolling.receipts())[0]).toMatchObject({
+        admitted: false,
+        evaluation: {
+          reasons: expect.arrayContaining(["rolling_spend_unavailable"]),
+        },
+      });
+    });
+    it("persists a fresh refusal instead of writing again after a definite 429 and pause", async () => {
+      const postStatus = vi.fn(async () => {
+        await service.setKill(
+          applicationId,
+          mastodonPublicationCapability,
+          {
+            requestId: randomUUID(),
+            killed: true,
+            reason: "Fixture between writes",
+          },
+          human,
+        );
+        throw new MastodonError(
+          "definite 429",
+          "rate_limit",
+          true,
+          429,
+          undefined,
+          1,
+        );
+      });
+      const t = await prepared("public", { postStatus });
+      await t.runtime.drainOnce();
+      expect(postStatus).toHaveBeenCalledOnce();
+      expect(await t.receipts()).toMatchObject([
+        { dispatchSequence: 1, admitted: true },
+        {
+          dispatchSequence: 2,
+          admitted: false,
+          evaluation: {
+            reasons: expect.arrayContaining(["capability_killed"]),
+          },
+        },
+      ]);
+      expect(await actions.get(applicationId, t.action.id)).toMatchObject({
+        status: "failed",
+      });
+    });
+    it("serializes duplicate admissions and never upgrades replay to provider authority; receipts are immutable and scoped", async () => {
+      const t = await prepared();
+      const claim = await actions.claimNextApproved([
+        mastodonPublicationCapability,
+      ]);
+      expect(claim!.action.id).toBe(t.action.id);
+      const input = {
+        applicationId: applicationId as Parameters<
+          typeof admissions.admit
+        >[0]["applicationId"],
+        actionId: t.action.id,
+        expectedRequestSha256: t.action.requestSha256,
+        verifiedSecretRef: connection.secretRef!,
+        leaseId: claim!.leaseId,
+        attempt: claim!.attempt,
+        dispatchSequence: 1,
+      };
+      const pair = await Promise.all([
+        admissions.admit(input),
+        admissions.admit(input),
+      ]);
+      expect(pair.map((r) => r.replayed).sort()).toEqual([false, true]);
+      expect(pair[0]!.admission).toEqual(pair[1]!.admission);
+      const context = {
+        action: claim!.action,
+        idempotencyKey: t.action.idempotencyKey,
+        signal: new AbortController().signal,
+        executionClaim: { leaseId: claim!.leaseId, attempt: claim!.attempt },
+      };
+      await expect(
+        createMastodonAdmissionGate(admissions, logger)(
+          context,
+          1,
+          connection.secretRef!,
+        ),
+      ).rejects.toMatchObject({ code: "social_publication_admission_replay" });
+      await expect(
+        admissions.admit({
+          ...input,
+          applicationId: otherApplicationId as typeof input.applicationId,
+        }),
+      ).rejects.toThrow("External action was not found");
+      await expect(
+        sql`UPDATE external_action_admissions SET admitted=false WHERE application_id=${applicationId} AND action_id=${t.action.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`DELETE FROM external_action_admissions WHERE application_id=${applicationId} AND action_id=${t.action.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`TRUNCATE external_action_admissions`,
+      ).rejects.toMatchObject({ code: "23514" });
+      expect(await t.receipts()).toHaveLength(1);
+      expect(t.postStatus).not.toHaveBeenCalled();
+      const forgedId = randomUUID();
+      const forgedLease = randomUUID();
+      const forged = {
+        ...pair[0]!.admission,
+        id: forgedId,
+        leaseId: forgedLease,
+      };
+      await expect(sql`INSERT INTO external_action_admissions(application_id,id,action_id,lease_id,dispatch_sequence,request_sha256,policy_revision_id,admitted,record,evaluated_at)
+        VALUES (${applicationId},${forgedId},${t.action.id},${forgedLease},1,${t.action.requestSha256},${forged.evaluation.policyRevisionId},true,${sql.json(forged)},${forged.evaluatedAt})`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+    });
+    it("refuses a second dispatch without the first receipt", async () => {
+      const t = await prepared();
+      const claim = await actions.claimNextApproved([
+        mastodonPublicationCapability,
+      ]);
+      const result = await admissions.admit({
+        applicationId: applicationId as Parameters<
+          typeof admissions.admit
+        >[0]["applicationId"],
+        actionId: t.action.id,
+        expectedRequestSha256: t.action.requestSha256,
+        verifiedSecretRef: connection.secretRef!,
+        leaseId: claim!.leaseId,
+        attempt: claim!.attempt,
+        dispatchSequence: 2,
+      });
+      expect(result).toMatchObject({
+        replayed: false,
+        admission: {
+          admitted: false,
+          guards: { dispatchSequenceValid: false },
+          evaluation: {
+            disposition: "deny",
+            reasons: expect.arrayContaining(["external_action_guard_failed"]),
+          },
+        },
+      });
+      expect(t.postStatus).not.toHaveBeenCalled();
+    });
+  });
+}
+
 describe("Social publisher (Mastodon) external action", () => {
+  it("refuses admission before a provider write and rechecks it after a definite 429", async () => {
+    const refused = harness({
+      admitPublication: async () => {
+        throw new ExternalActionExecutionError(
+          "Refused",
+          "admission_refused",
+          false,
+        );
+      },
+    });
+    await expect(run(refused)).rejects.toMatchObject({
+      code: "admission_refused",
+      outcomeUnknown: false,
+    });
+    expect(refused.postStatus).not.toHaveBeenCalled();
+    expect(refused.recorded).toHaveLength(0);
+    const retried = harness({
+      postStatus: vi
+        .fn()
+        .mockRejectedValueOnce(
+          new MastodonError(
+            "definite 429",
+            "rate_limit",
+            true,
+            429,
+            undefined,
+            1,
+          ),
+        )
+        .mockResolvedValueOnce({}),
+    });
+    retried.dependencies.admitPublication
+      .mockImplementationOnce(async () => {})
+      .mockImplementationOnce(async () => {
+        throw new ExternalActionExecutionError(
+          "Paused",
+          "admission_refused",
+          false,
+        );
+      });
+    await expect(run(retried)).rejects.toMatchObject({
+      code: "admission_refused",
+    });
+    expect(retried.postStatus).toHaveBeenCalledOnce();
+    expect(
+      retried.dependencies.admitPublication.mock.calls.map((call) => call[1]),
+    ).toEqual([1, 2]);
+    expect(retried.recorded).toHaveLength(0);
+  });
   it("publishes the pinned copy, records evidence, and passes the idempotency key through", async () => {
     const test = harness();
     await expect(run(test)).resolves.toMatchObject({

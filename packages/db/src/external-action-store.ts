@@ -84,11 +84,7 @@ export class PostgresExternalActionStore {
   constructor(private readonly sql: Sql) {}
 
   async get(applicationId: string, id: string): Promise<ExternalAction | null> {
-    const rows = await this.sql<ExternalActionRow[]>`
-      SELECT ea.* FROM external_actions ea
-      JOIN applications app ON app.id = ea.application_id AND app.company_id = ea.company_id
-      WHERE ea.application_id = ${applicationId} AND ea.id = ${id}`;
-    return rows[0] ? mapAction(rows[0]) : null;
+    return readExternalAction(this.sql, applicationId, id);
   }
 
   async autonomyPreviewCandidates(
@@ -621,6 +617,18 @@ export class PostgresExternalActionStore {
       return mapAction(row);
     });
   }
+}
+
+export async function readExternalAction(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  id: string,
+): Promise<ExternalAction | null> {
+  const rows = await sql<ExternalActionRow[]>`
+    SELECT ea.* FROM external_actions ea
+    JOIN applications app ON app.id = ea.application_id AND app.company_id = ea.company_id
+    WHERE ea.application_id = ${applicationId} AND ea.id = ${id}`;
+  return rows[0] ? mapAction(rows[0]) : null;
 }
 
 function mapAction(row: ExternalActionRow): ExternalAction {

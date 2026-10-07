@@ -14,12 +14,9 @@ import {
   SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
   SocialPublicationActionRequestSchema,
   SocialPublicationEvidenceContentSchema,
-  mastodonAccountsReadScope,
   mastodonAdapterRevision,
   mastodonProvider,
   mastodonPublicationCapability,
-  mastodonStatusesReadScope,
-  mastodonStatusesWriteScope,
   parseMastodonAccountIdentity,
   type MastodonPublicationResult,
 } from "@lantern/contracts";
@@ -32,13 +29,16 @@ import {
   socialScheduleBeforeDeliverableDue,
   socialScheduleOutsideCampaignWindow,
   validateSocialPublicationBinding,
+  mastodonConnectionAuthorized,
   type SocialPublishFrequencyPolicy,
 } from "@lantern/core";
+import { createMastodonAdmissionGate } from "./mastodon-admission.js";
 import {
   PostgresCampaignStore,
   PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresSocialExportStore,
+  PostgresExternalActionAdmissionStore,
   SocialExportNotFoundError,
   canonicalSha256,
   type CampaignStore,
@@ -203,6 +203,12 @@ const RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS = 30 * 1_000;
 const RECONCILIATION_TIMEOUT_MS = 15_000;
 
 export function createSocialPublisherActionAdapter(dependencies: {
+  /** Mandatory write-boundary check; previews and old receipts are not authority. */
+  admitPublication(
+    context: Parameters<ExternalActionAdapter["execute"]>[0],
+    dispatchSequence: number,
+    verifiedSecretRef: string,
+  ): Promise<void>;
   connections: Pick<IntegrationConnectionStore, "get">;
   packages: Pick<SocialExportStore, "getRevision" | "listByCampaign">;
   campaigns: Pick<CampaignStore, "snapshot">;
@@ -417,7 +423,21 @@ export function createSocialPublisherActionAdapter(dependencies: {
   }
 
   return {
-    execute: async ({ action, signal }) => {
+    execute: async (executionContext) => {
+      const { action, signal } = executionContext;
+      let dispatchSequence = 0;
+      const admit = async (verifiedSecretRef: string) => {
+        await dependencies.admitPublication(
+          executionContext,
+          ++dispatchSequence,
+          verifiedSecretRef,
+        );
+        if (signal.aborted)
+          throw permanent(
+            "social_publication_admission_aborted",
+            "Publication aborted before provider dispatch",
+          );
+      };
       const parsed = SocialPublicationActionRequestSchema.safeParse(
         action.request,
       );
@@ -681,6 +701,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
             let statusUrl: string;
             let permalink: string | null;
             let recoveredViaReconciliation = false;
+            await admit(authorizedConnection.secretRef);
             try {
               const status = await postStatusHonoringRateLimit(
                 client,
@@ -713,6 +734,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
                     }
                   }
                   authorizedConnection = reloadedConnection;
+                  await admit(authorizedConnection.secretRef);
                   return client;
                 },
               );
@@ -1027,6 +1049,10 @@ export function registerSocialPublisherActionAdapter(
   registry.register(
     mastodonPublicationCapability,
     createSocialPublisherActionAdapter({
+      admitPublication: createMastodonAdmissionGate(
+        new PostgresExternalActionAdmissionStore(database.sql),
+        logger,
+      ),
       connections,
       packages,
       campaigns,
@@ -1197,19 +1223,14 @@ function requireExecutionAuthority(
     );
   }
   if (
-    connection?.companyId !== action.companyId ||
-    connection.applicationId !== action.applicationId ||
-    connection.scope !== "application" ||
-    connection.provider !== mastodonProvider ||
-    !connection.enabled ||
-    connection.health.status !== "healthy" ||
-    connection.manifestRevision !== mastodonAdapterRevision ||
-    connection.accountIdentity !== request.accountIdentity ||
-    !connection.secretRef ||
-    !connection.capabilities.includes(mastodonPublicationCapability) ||
-    !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
-    !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
-    !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+    !connection?.secretRef ||
+    !mastodonConnectionAuthorized(
+      action.applicationId,
+      action.companyId,
+      request.accountIdentity,
+      { ...connection, healthStatus: connection.health.status },
+      connection.secretRef,
+    )
   ) {
     throw permanent(
       "publication_connection_unauthorized",

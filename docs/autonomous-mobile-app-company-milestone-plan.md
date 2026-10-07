@@ -1902,10 +1902,21 @@ the same read-only evaluation through API, signed Payload commands and a bounded
 dashboard picker. No descriptors are caller-authored and no content/account
 identity is returned. This is not publisher readiness or dispatch admission. See
 [action-bound preview](slice-m13-s01t-action-bound-mastodon-policy-preview.md).
+M13-S01u adds approval-bound admission immediately before each existing Mastodon
+publisher write, including its bounded definite-429 retry. Shared canonical
+profile/evidence evaluation, current policy/controls, exact approval and execution
+lease are checked transactionally, with immutable scoped allow/refuse receipts.
+Denials cannot be overridden by an approval, and historical receipts cannot
+authorize replay. Existing provider guards and ambiguity reconciliation remain.
+This is fixture-tested dispatch enforcement, not live-service or production proof.
+See [Mastodon admission](slice-m13-s01u-mastodon-dispatch-admission.md).
+
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and action-specific external-mutation policy/evidence admission remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
-Full per-action policy dispatch remains open outside this billed public-read profile. See [autonomy operations](capability-autonomy-operations.md) and
+Full per-action policy dispatch remains open outside the billed public-read and
+approval-bound Mastodon profiles. Operator admission history for Mastodon remains
+a follow-on. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

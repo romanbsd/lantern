@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   ActivatePolicyRevisionInputSchema,
   CapabilityActionPreviewSchema,
-  CapabilityActionProposalSchema,
   CapabilityAutonomyActorSchema,
   CreatePolicyDraftInputSchema,
   DraftPolicySimulationInputSchema,
@@ -10,9 +9,6 @@ import {
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
   AutonomyLedgerDiagnosticSchema,
-  AutonomyEvidenceSnapshotSchema,
-  type AutonomyEvidenceSnapshot,
-  type CapabilityActionProposal,
   type CapabilityAutonomyPolicyRevision,
   type ActivatePolicyRevisionInput,
   type AutonomyEvaluation,
@@ -28,12 +24,13 @@ import {
   canonicalSha256,
   evaluateCapabilityAutonomy,
   capabilityAutonomyAuthorityIncreases,
+  hydrateEvidence,
+  addEvidenceDiagnostic,
 } from "@lantern/core";
 import {
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyTransitionError,
   type PostgresCapabilityAutonomyStore,
-  type CapabilityAutonomyEvaluationContext,
 } from "@lantern/db";
 import {
   createLogger,
@@ -41,86 +38,6 @@ import {
   type LanternLogger,
 } from "@lantern/observability";
 import { z } from "zod";
-
-function hydrateEvidence(
-  applicationId: string,
-  input: CapabilityActionPreview,
-  context: CapabilityAutonomyEvaluationContext,
-  asOf: string,
-): { proposal: CapabilityActionProposal; snapshot: AutonomyEvidenceSnapshot } {
-  const ids = input.evidence.map((reference) => reference.id);
-  const parsed = AutonomyEvidenceSnapshotSchema.safeParse(
-    context.evidenceSnapshot ?? {
-      source: "canonical_public_evidence",
-      applicationId,
-      capability: input.capability,
-      actionType: input.actionType,
-      asOf,
-      available: ids.length === 0,
-      references: [],
-      unavailableIds: ids,
-      dispatchPermissionGranted: false,
-    },
-  );
-  if (!parsed.success)
-    throw new Error("Invalid canonical autonomy evidence snapshot", {
-      cause: parsed.error,
-    });
-  const snapshot = parsed.data;
-  const returnedIds = [
-    ...snapshot.references.map((reference) => reference.id),
-    ...snapshot.unavailableIds,
-  ];
-  const requestedIds = new Set(ids);
-  if (
-    snapshot.applicationId !== applicationId ||
-    snapshot.capability !== input.capability ||
-    snapshot.actionType !== input.actionType ||
-    snapshot.asOf !== asOf ||
-    returnedIds.length !== ids.length ||
-    returnedIds.some((id) => !requestedIds.has(id))
-  )
-    throw new Error(
-      "Canonical autonomy evidence scope, clock or request mismatch",
-    );
-  return {
-    snapshot,
-    proposal: CapabilityActionProposalSchema.parse({
-      ...input,
-      requestedAt: asOf,
-      evidence: snapshot.references.map((reference) => ({
-        id: reference.id,
-        observedAt: reference.observedAt,
-      })),
-    }),
-  };
-}
-
-function addEvidenceDiagnostic(
-  evaluation: AutonomyEvaluation,
-  snapshot: AutonomyEvidenceSnapshot,
-) {
-  evaluation.constraints.evidenceHydration = z.json().parse({
-    source: snapshot.source,
-    available: snapshot.available,
-    snapshotSha256: canonicalSha256(snapshot),
-    resolvedCount: snapshot.references.length,
-    unavailableIds: snapshot.unavailableIds,
-    dispatchPermissionGranted: false,
-  });
-  const reason = !snapshot.available
-    ? "evidence_snapshot_unavailable"
-    : snapshot.unavailableIds.length
-      ? "evidence_reference_unavailable"
-      : null;
-  if (reason) {
-    evaluation.disposition = "deny";
-    evaluation.reasons = [
-      ...evaluation.reasons.filter((value) => value !== "within_policy"),
-      reason,
-    ];
-  }
-}
 
 export const HistoryLimitSchema = z.number().int().min(1).max(200);
 
@@ -194,7 +111,8 @@ export type CapabilityAutonomyStore = Pick<
 /**
  * The single mutation/evaluation seam for capability-autonomy policy.
  * Policy only: it does not dispatch, approve, reserve, or settle anything,
- * and live external-action dispatch does not consult it yet.
+ * Mastodon dispatch uses the shared profile/evidence/evaluator in its own
+ * transactional admission store, never a replayed preview from this service.
  */
 export class CapabilityAutonomyService {
   constructor(

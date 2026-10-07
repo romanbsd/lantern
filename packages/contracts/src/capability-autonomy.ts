@@ -564,6 +564,7 @@ export const AutonomyReasonCodes = [
   "evidence_reference_unavailable",
   "within_policy",
   "billed_tool_guard_failed",
+  "external_action_guard_failed",
 ] as const;
 export type AutonomyReasonCode = (typeof AutonomyReasonCodes)[number];
 
@@ -587,6 +588,7 @@ export const AutonomyEvaluationSchema = z
         !reasons.some(
           (reason) =>
             reason === "billed_tool_guard_failed" ||
+            reason === "external_action_guard_failed" ||
             AutonomyRollingSpendReasonCodes.some(
               (blocked) => blocked === reason,
             ),
