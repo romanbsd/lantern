@@ -13,6 +13,7 @@ import { evaluateCapabilityAutonomy } from "@lantern/core";
 import type { TransactionSql } from "postgres";
 import {
   lockTuple,
+  lockKill,
   readCapabilityAutonomyContext,
 } from "./capability-autonomy-store.js";
 
@@ -23,7 +24,7 @@ export async function recordBilledToolAdmission(
 ) {
   const capability = unifapiPublicDataCapability;
   await lockTuple(tx, call.applicationId, capability, "billed_tool_call");
-  await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${call.applicationId}:capability-autonomy-kill:${capability}`}, 0))`;
+  await lockKill(tx, call.applicationId, capability);
   const [stop] = await tx<
     { stopped: boolean }[]
   >`SELECT stopped FROM platform_emergency_stop WHERE singleton FOR SHARE`;

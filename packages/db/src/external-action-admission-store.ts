@@ -27,6 +27,7 @@ import {
 import {
   readCapabilityAutonomyContext,
   lockTuple,
+  lockKill,
   CapabilityAutonomyNotFoundError,
 } from "./capability-autonomy-store.js";
 
@@ -45,7 +46,7 @@ export class PostgresExternalActionAdmissionStore {
         mastodonPublicationCapability,
         mastodonAutonomyActionType,
       );
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${input.applicationId}:capability-autonomy-kill:${mastodonPublicationCapability}`}, 0))`;
+      await lockKill(tx, input.applicationId, mastodonPublicationCapability);
       const [stop] = await tx<
         { stopped: boolean }[]
       >`SELECT stopped FROM platform_emergency_stop WHERE singleton FOR SHARE`;

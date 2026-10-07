@@ -24,6 +24,8 @@ export function createMastodonAdmissionGate(
         "social_publication_admission_claim_missing",
         false,
       );
+    // Deliberate boundary validation: the injectable store port is not trusted
+    // to return a valid receipt or accept a valid dispatch sequence.
     const { admission: rawAdmission, replayed } = await store.admit(
       ExternalActionAdmissionInputSchema.parse({
         applicationId: context.action.applicationId,

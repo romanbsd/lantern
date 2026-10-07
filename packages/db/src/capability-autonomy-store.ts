@@ -397,9 +397,7 @@ export class PostgresCapabilityAutonomyStore {
           throw new CapabilityAutonomyAuthorityError(["capability_enabled"]);
         // Serialize every change, including first inserts, before reading the row.
         // Only resumes compare the reviewed pause; safety downgrades stay immediate.
-        await transaction`
-          SELECT pg_advisory_xact_lock(hashtextextended(${`${input.applicationId}:capability-autonomy-kill:${input.capability}`}, 0))
-        `;
+        await lockKill(transaction, input.applicationId, input.capability);
         if (!input.killed) {
           const [current] = await transaction<{ request_id: string }[]>`
             SELECT request_id FROM capability_autonomy_kill_controls
@@ -542,6 +540,14 @@ export class PostgresCapabilityAutonomyStore {
       return { result, replayed: false };
     });
   }
+}
+
+export async function lockKill(
+  transaction: TransactionSql,
+  applicationId: string,
+  capability: string,
+) {
+  await transaction`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:capability-autonomy-kill:${capability}`}, 0))`;
 }
 
 export async function lockTuple(
