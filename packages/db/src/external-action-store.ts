@@ -3,6 +3,10 @@ import type { ExternalAction } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import type { Sql, TransactionSql } from "postgres";
 import { insertCompanyEvent } from "./company-event-store.js";
+import {
+  ExternalActionAutonomyCandidateSchema,
+  type ExternalActionAutonomyCandidate,
+} from "@lantern/contracts";
 
 export type ExternalActionApproval = {
   id: string;
@@ -78,6 +82,34 @@ export class ExternalActionApprovalStateError extends Error {
 
 export class PostgresExternalActionStore {
   constructor(private readonly sql: Sql) {}
+
+  async get(applicationId: string, id: string): Promise<ExternalAction | null> {
+    const rows = await this.sql<ExternalActionRow[]>`
+      SELECT ea.* FROM external_actions ea
+      JOIN applications app ON app.id = ea.application_id AND app.company_id = ea.company_id
+      WHERE ea.application_id = ${applicationId} AND ea.id = ${id}`;
+    return rows[0] ? mapAction(rows[0]) : null;
+  }
+
+  async autonomyPreviewCandidates(
+    applicationId: string,
+    capability: string,
+    limit = 20,
+  ): Promise<ExternalActionAutonomyCandidate[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new RangeError("Invalid action preview candidate limit");
+    const rows = await this.sql<{ id: string; request_sha256: string }[]>`
+      SELECT ea.id, ea.request_sha256 FROM external_actions ea
+      JOIN applications app ON app.id = ea.application_id AND app.company_id = ea.company_id
+      WHERE ea.application_id = ${applicationId} AND ea.action_type = ${capability}
+      ORDER BY ea.created_at DESC, ea.id LIMIT ${limit}`;
+    return rows.map((row) =>
+      ExternalActionAutonomyCandidateSchema.parse({
+        id: row.id,
+        requestSha256: row.request_sha256,
+      }),
+    );
+  }
 
   async propose(
     raw: ExternalAction,

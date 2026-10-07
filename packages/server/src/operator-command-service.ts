@@ -5,6 +5,7 @@ import {
 import type {
   CapabilityAutonomyService,
   CapabilityReliabilityService,
+  ExternalActionAutonomyService,
 } from "@lantern/agent-runtime";
 import type { AuditRecorder } from "@lantern/observability";
 import type { CollectionQueueService } from "./collection-queue-service.js";
@@ -42,6 +43,7 @@ export type { ExternalActionCommandStore } from "./operator-command-types.js";
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  externalActionAutonomy?: Pick<ExternalActionAutonomyService, "preview">;
   billedToolRecovery?: BilledToolRecoveryService;
   capabilityAutonomy?: Pick<
     CapabilityAutonomyService,
@@ -591,6 +593,14 @@ function buildOperatorCommandHandlers(
         services.capabilityAutonomy,
         "Capability autonomy is unavailable",
       ).setKill(command.applicationId, command.capability, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_autonomy.external_action.preview": (command, actorId) =>
+      requireService(
+        services.externalActionAutonomy,
+        "External-action autonomy previews are unavailable",
+      ).preview(command.applicationId, command.actionId, command.input, {
         kind: "human",
         id: actorId,
       }),

@@ -55,6 +55,7 @@ export * from "./google-play-release-lifecycle.js";
 export * from "./repository-ci-evidence.js";
 export * from "./paid-media-reconciliation.js";
 export * from "./capability-autonomy.js";
+export * from "./external-action-autonomy.js";
 export * from "./capability-reliability.js";
 export * from "./platform-emergency-stop.js";
 export * from "./paid-media-drafts.js";

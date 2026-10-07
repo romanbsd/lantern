@@ -6,6 +6,7 @@ import {
   CapabilityNameSchema,
   CreatePolicyDraftInputSchema,
   DraftPolicySimulationInputSchema,
+  ExternalActionAutonomyPreviewInputSchema,
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
 } from "@lantern/contracts";
@@ -18,6 +19,7 @@ import {
 } from "../capability-autonomy-service.js";
 import { operatorFrom } from "../http.js";
 import { classifyHttpError } from "../http-errors.js";
+import type { ExternalActionAutonomyService } from "@lantern/agent-runtime";
 
 const TupleQuerySchema = z
   .object({
@@ -37,6 +39,7 @@ const HistoryQuerySchema = TupleQuerySchema.extend({
 export function createCapabilityAutonomyRouter(
   service: CapabilityAutonomyService,
   logger: LanternLogger,
+  externalActions?: Pick<ExternalActionAutonomyService, "preview">,
 ): Router {
   const router = Router({ mergeParams: true });
   // Policy rejections are warned here because they never reach the app
@@ -68,6 +71,28 @@ export function createCapabilityAutonomyRouter(
     ({ kind: "human", id: operatorFrom(response).id }) as const;
   const applicationOf = (params: { applicationId: string }) =>
     ApplicationIdSchema.parse(params.applicationId);
+
+  if (externalActions)
+    router.post<{ applicationId: string; actionId: string }>(
+      "/actions/:actionId/preview",
+      async (request, response) => {
+        const applicationId = applicationOf(request.params);
+        const actionId = z.uuid().parse(request.params.actionId);
+        const input = ExternalActionAutonomyPreviewInputSchema.parse(
+          request.body,
+        );
+        await respond(response, applicationId, async () => {
+          response.json({
+            result: await externalActions.preview(
+              applicationId,
+              actionId,
+              input,
+              human(response),
+            ),
+          });
+        });
+      },
+    );
 
   router.post<{ applicationId: string }>(
     "/revisions",

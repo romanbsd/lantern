@@ -1,5 +1,9 @@
 import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
-import { CapabilityAutonomySimulationConflictError } from "@lantern/agent-runtime";
+import {
+  CapabilityAutonomySimulationConflictError,
+  ExternalActionAutonomyConflictError,
+  ExternalActionAutonomyUnsupportedError,
+} from "@lantern/agent-runtime";
 import {
   CapabilityAutonomyAuthorityError,
   CapabilityAutonomyNotFoundError,
@@ -226,6 +230,23 @@ export function classifyHttpError(
       body: {
         error: "CapabilityAutonomySimulationConflict",
         reason: error.reason,
+      },
+    };
+  if (error instanceof ExternalActionAutonomyConflictError)
+    return {
+      status: 409,
+      eventType: "http.request.conflict",
+      logMessage: "External-action preview pin conflicted",
+      body: { error: "ExternalActionAutonomyConflict", reason: error.message },
+    };
+  if (error instanceof ExternalActionAutonomyUnsupportedError)
+    return {
+      status: 422,
+      eventType: "http.request.policy_rejected",
+      logMessage: "External-action preview profile unsupported",
+      body: {
+        error: "ExternalActionAutonomyUnsupported",
+        reason: error.message,
       },
     };
   if (error instanceof CapabilityAutonomyStaleRevisionError)
