@@ -81,11 +81,38 @@ fixture-backed validation is not live Mastodon, VPS or production proof.
   secret-reference rotation during credential verification also refuse dispatch.
 - `./scripts/quality.sh`: passed, including formatting, lint, type checking,
   unused-code and shell checks, 3,615 tests (90 skipped), and 23 recorded-provider
-  replay tests. Coverage: 87.77% lines and 80.47% branches. The final locked
-  publishing/connection checks are included in this passing run.
+  replay tests. Post-review coverage: 87.75% lines and 80.47% branches. The final
+  locked publishing/connection checks and review fixes are included in this run.
 - Final `./scripts/build.sh`: passed for workspace packages, server, all eight
   Eve roles and the production Payload dashboard. Existing bundler debug-name
   notices remain; this is not a host-runtime or live-provider drill.
-- Committed-range OCR is pending at this checkpoint.
+- Production packaging also passed again after review fixes.
+- Initial configured OCR (`af60130..83a0b43`) was partial: 14/19 selected files
+  completed, five database files timed out, seven low-priority findings, and zero
+  lookup-tool failures. It is not recorded as a clean review.
+- `72ae35f` addresses the findings: validate the request once before lookup and
+  derive from that validated request, narrow untrusted JSON arrays with a typed
+  string-array validator rather than assuming database contents are valid, log
+  integrity mismatches under expected scope, include attempt/guard metadata, and
+  clarify evidence-helper mutation and style. Focused/PG/full-quality/build gates
+  passed again. OCR cannot resume after its input range changes.
+- Fresh configured OCR (`af60130..72ae35f`, session
+  `1f80bbb1-787d-4822-a21a-ecef2a10a34e`) completed all 19 selected files with
+  five findings. It recorded one invalid-regex lookup failure, so this is a
+  qualified review, not a clean review.
+- `ba96825` aligns Drizzle's constraint names, descending history index and
+  anti-forgery checks with migration 0076; shares the kill-lock helper across both
+  admission paths and the control writer; and documents intentional validation
+  at the injectable gate boundary. Changed package builds and ESLint passed;
+  serialized PostgreSQL publisher, policy store, migration and gate regressions:
+  134 passed. The full quality/build results above precede this final mechanical
+  follow-up; they were not rerun in full afterward.
+- Workspace type checking, unused-code checks, targeted formatting and diff checks
+  also passed after `ba96825`.
+- Configured OCR on `ba96825` (session
+  `d5ee5045-520a-44f1-bf39-4ea2223e7c37`) ended partial: three of six files
+  completed, three timed out, no findings and no lookup-tool failures. This does
+  not constitute a clean review; full automated follow-up coverage remains open.
+  Provider and model settings were unchanged in every review.
 
 No live Mastodon request or Linux VPS/production drill was performed.
