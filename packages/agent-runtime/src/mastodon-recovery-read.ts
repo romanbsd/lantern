@@ -10,6 +10,7 @@ import {
   mastodonReconciliationReadLimit,
   mastodonReconciliationReadTimeoutMs,
   parseMastodonAccountIdentity,
+  type MastodonRecoveryReadInput,
 } from "@lantern/contracts";
 import {
   PostgresExternalActionStore,
@@ -44,6 +45,36 @@ export function createMastodonRecoveryReadHandler(dependencies: {
   logger: LanternLogger;
 }) {
   return async ({ run, isCancellationRequested }: AgentExecutionContext) => {
+    const cancelled = (
+      target: Pick<
+        MastodonRecoveryReadInput,
+        "actionId" | "dispatchStartedId"
+      > | null,
+      failureObservedAfterCancellation = false,
+    ) => {
+      dependencies.logger.info(
+        {
+          eventType: "social_publication.recovery_read.cancelled",
+          applicationId: run.applicationId,
+          companyId: run.companyId,
+          runId: run.id,
+          actor: run.createdBy,
+          actionId: target?.actionId ?? null,
+        },
+        "Recovery read cancellation observed; original publication outcome unchanged",
+      );
+      return {
+        disposition: "cancelled" as const,
+        applicationId: run.applicationId,
+        runId: run.id,
+        actionId: target?.actionId ?? null,
+        dispatchStartedId: target?.dispatchStartedId ?? null,
+        observationId: null,
+        failureObservedAfterCancellation,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      };
+    };
     const parsedInput = MastodonRecoveryReadInputSchema.safeParse(run.input);
     if (!parsedInput.success) {
       dependencies.logger.warn(
@@ -56,16 +87,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         },
         "Recovery request invalid; no provider read performed",
       );
-      if (await isCancellationRequested())
-        return {
-          disposition: "cancelled" as const,
-          applicationId: run.applicationId,
-          runId: run.id,
-          observationId: null,
-          invalidRequest: true,
-          dispatchPermissionGranted: false,
-          replayPermissionGranted: false,
-        };
+      if (await isCancellationRequested()) return cancelled(null);
       throw new NonRetryableAgentError("Recovery request invalid");
     }
     const input = parsedInput.data;
@@ -76,25 +98,6 @@ export function createMastodonRecoveryReadHandler(dependencies: {
       runId: run.id,
       actionId: input.actionId,
       actor: run.createdBy,
-    };
-    const cancelled = () => {
-      dependencies.logger.info(
-        {
-          ...identity,
-          eventType: "social_publication.recovery_read.cancelled",
-        },
-        "Recovery read cancellation observed; original publication outcome unchanged",
-      );
-      return {
-        disposition: "cancelled" as const,
-        applicationId: run.applicationId,
-        actionId: input.actionId,
-        runId: run.id,
-        dispatchStartedId: input.dispatchStartedId,
-        observationId: null,
-        dispatchPermissionGranted: false,
-        replayPermissionGranted: false,
-      };
     };
     try {
       if (run.createdBy.kind !== "human")
@@ -159,7 +162,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         throw new NonRetryableAgentError(
           "Recovery read connection unauthorized",
         );
-      if (await isCancellationRequested()) return cancelled();
+      if (await isCancellationRequested()) return cancelled(input);
       const { host, accountId } = parseMastodonAccountIdentity(
         request.accountIdentity,
       );
@@ -172,7 +175,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
           throw new NonRetryableAgentError(
             "Recovery account identity mismatch",
           );
-        if (await isCancellationRequested()) return cancelled();
+        if (await isCancellationRequested()) return cancelled(input);
         const text = mastodonPublicationStatusText(request.revision);
         await createMastodonReconciler(
           dependencies.dispatches,
@@ -227,8 +230,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         },
         "Recovery read failed; no mutation or replay authorized",
       );
-      if (await isCancellationRequested())
-        return { ...cancelled(), failureObservedAfterCancellation: true };
+      if (await isCancellationRequested()) return cancelled(input, true);
       if (error instanceof NonRetryableAgentError) throw error;
       throw new NonRetryableAgentError(
         "Recovery read unavailable; inspect diagnostics before requesting another read",
