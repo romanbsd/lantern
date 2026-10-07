@@ -15,6 +15,7 @@ import {
 import { canonicalSha256, socialExportPackageSha256 } from "@lantern/core";
 import {
   CapabilityAutonomyNotFoundError,
+  SocialExportNotFoundError,
   type PostgresExternalActionStore,
   type PostgresSocialExportStore,
 } from "@lantern/db";
@@ -44,13 +45,14 @@ export class ExternalActionAutonomyService {
   ) {}
 
   async preview(
-    applicationId: string,
-    actionId: string,
+    rawApplicationId: string,
+    rawActionId: string,
     raw: ExternalActionAutonomyPreviewInput,
     rawActor: CapabilityAutonomyActor,
   ) {
-    applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
-    actionId = z.uuid().parse(actionId).toLowerCase();
+    const applicationId =
+      ApplicationIdSchema.parse(rawApplicationId).toLowerCase();
+    const actionId = z.uuid().parse(rawActionId).toLowerCase();
     const input = ExternalActionAutonomyPreviewInputSchema.parse(raw);
     const actor = CapabilityAutonomyActorSchema.parse(rawActor);
     const action = await this.actions.get(applicationId, actionId);
@@ -81,11 +83,23 @@ export class ExternalActionAutonomyService {
       throw new ExternalActionAutonomyIntegrityError(
         "Canonical publication revision scope mismatch",
       );
-    const saved = await this.packages.getRevision(
-      applicationId,
-      request.data.packageId,
-      request.data.revision.revision,
-    );
+    const saved = await this.packages
+      .getRevision(
+        applicationId,
+        request.data.packageId,
+        request.data.revision.revision,
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof SocialExportNotFoundError ||
+          error instanceof z.ZodError
+        )
+          throw new ExternalActionAutonomyIntegrityError(
+            "Pinned canonical export revision is missing or invalid",
+            { cause: error },
+          );
+        throw error;
+      });
     const revision = SocialExportPackageRevisionSchema.safeParse(saved);
     if (
       !revision.success ||

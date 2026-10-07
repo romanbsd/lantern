@@ -156,6 +156,19 @@ describe("action-bound policy preview dashboard", () => {
     await evaluate();
     expect(container.textContent).toContain("Preview rejected (409)");
   });
+  it("reports non-JSON readbacks without exposing parser errors and permits a clean retry", async () => {
+    await select();
+    submit.mockResolvedValueOnce(
+      new Response("upstream unavailable", { status: 502 }),
+    );
+    await evaluate();
+    expect(container.textContent).toContain("Preview rejected (502)");
+    expect(container.textContent).not.toContain("JSON");
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    submit.mockResolvedValueOnce(Response.json({ result }));
+    await evaluate();
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+  });
   it("does not submit without a candidate and permits retry after a network failure", async () => {
     await evaluate();
     expect(submit).not.toHaveBeenCalled();

@@ -910,6 +910,28 @@ if (!databaseUrl) {
         .send({ expectedRequestSha256: corrupt.requestSha256 });
       expect(invariant.status).toBe(500);
       expect(JSON.stringify(invariant.body)).not.toContain(r.copy);
+      // Raw fixture corruption exercises the actual store mapper's ZodError,
+      // not a nullable fake port. A broken pin is a server invariant failure.
+      await sql`UPDATE social_export_package_revisions SET thread = '{}'::jsonb
+        WHERE application_id = ${applicationId} AND package_id = ${r.packageId} AND revision = 1`;
+      expect((await relay(command)).status).toBe(500);
+      const malformedRevision = await request(app)
+        .post(`${base}/actions/${fixture.action.id}/preview`)
+        .set(headers)
+        .send(fixture.input);
+      expect(malformedRevision.status).toBe(500);
+      expect(JSON.stringify(malformedRevision.body)).not.toContain(r.copy);
+      await sql`DELETE FROM social_export_package_revisions
+        WHERE application_id = ${applicationId} AND package_id = ${r.packageId} AND revision = 1`;
+      expect((await relay(command)).status).toBe(500);
+      const missingRevision = await request(app)
+        .post(`${base}/actions/${fixture.action.id}/preview`)
+        .set(headers)
+        .send(fixture.input);
+      expect(missingRevision.status).toBe(500);
+      expect((await store.get(applicationId, fixture.action.id))?.status).toBe(
+        "pending_approval",
+      );
     });
   });
 }
