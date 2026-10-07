@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MastodonRecoveryReadInputSchema } from "./mastodon-reconciliation.js";
 import { ExternalActionAutonomyPreviewInputSchema } from "./external-action-autonomy.js";
 import {
   BilledToolRecoveryApplicationIdSchema,
@@ -847,6 +848,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("social_publication.propose"),
       applicationId: ApplicationIdSchema,
       input: SocialPublicationProposalInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("social_publication.recovery.read"),
+      applicationId: ApplicationIdSchema,
+      input: MastodonRecoveryReadInputSchema,
     })
     .strict(),
   z

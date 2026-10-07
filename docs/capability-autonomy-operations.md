@@ -49,7 +49,9 @@ The same card shows current-attempt read-only recovery observations linked to an
 uncertain dispatch/result. A unique candidate is a heuristic provider source
 claim, not independent confirmation; no match is not proof of absence, and a
 failed read has unknown counts. These records alone cannot unblock publishing
-or authorize replay. Post-crash operator recovery is not implemented here. See
+or authorize replay. Operator-requested worker reads for recorded uncertain
+results are now available in the triage card; missing-result crash gaps and
+explicit acceptance are not. See [operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md) and
 [reconciliation observations and limits](slice-m13-s01y-mastodon-reconciliation-observations.md).
 
 For the existing billed public-read tool, **View billed-tool admission history

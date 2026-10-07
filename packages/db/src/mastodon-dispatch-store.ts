@@ -33,6 +33,35 @@ type Row = {
 
 export class PostgresMastodonDispatchStore {
   constructor(private readonly sql: Sql) {}
+  async getReconciliation(applicationId: string, id: string) {
+    const [row] = await this.sql<
+      ReconciliationRow[]
+    >`SELECT * FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND id=${id}`;
+    return row ? readReconciliationRecord(row) : null;
+  }
+  async recoveryTarget(
+    applicationId: string,
+    actionId: string,
+    startedId: string,
+  ) {
+    const [row] = await this.sql<
+      Row[]
+    >`SELECT s.* FROM mastodon_dispatch_checkpoints s
+      JOIN external_actions a ON a.application_id=s.application_id AND a.id=s.action_id
+      JOIN applications app ON app.id=a.application_id AND app.company_id=a.company_id
+      WHERE s.application_id=${applicationId} AND s.action_id=${actionId} AND s.id=${startedId}
+        AND s.phase='dispatch_started' AND a.action_type=${mastodonPublicationCapability} AND a.status='reconciling'
+        AND app.status='active' AND (s.record->>'attempt')::integer=a.execution_attempt_count
+        AND s.record->>'requestSha256'=a.request_sha256`;
+    if (!row)
+      throw new MastodonDispatchStateError(
+        "Current reconciling dispatch unavailable",
+      );
+    const started = MastodonDispatchStartedSchema.parse(
+      readMastodonDispatchCheckpoint(row),
+    );
+    return readUncertainDispatch(this.sql, started);
+  }
   getUncertainDispatch(raw: MastodonDispatchBeginInput) {
     return readUncertainDispatch(
       this.sql,

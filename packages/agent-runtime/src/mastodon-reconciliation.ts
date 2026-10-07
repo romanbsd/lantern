@@ -59,6 +59,7 @@ export function createMastodonReconciler(
     dispatchSequence: number,
     target: MastodonReconciliationTarget,
     read: (signal: AbortSignal) => Promise<readonly MastodonStatus[]>,
+    observationId?: string,
   ): Promise<MastodonStatus | null> => {
     const identity = {
       eventType: "social_publication.reconciliation_observed",
@@ -101,7 +102,7 @@ export function createMastodonReconciler(
       );
       throw unavailable();
     }
-    const id = randomUUID();
+    const id = observationId ?? randomUUID();
     const readStartedAt = now().toISOString();
     let recent: readonly MastodonStatus[] | null = null;
     let failureKind: MastodonReconciliationObservation["failureKind"] = null;

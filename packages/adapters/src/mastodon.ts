@@ -647,6 +647,9 @@ export type MastodonClientOptions = {
  * packages/contracts/src/social-publisher.ts).
  */
 export class MastodonClient {
+  async close(): Promise<void> {
+    await this.dispatcher.close();
+  }
   private readonly maxResponseBytes: number;
   // One pool per client (client lifetime == host lifetime): connect.lookup
   // pins every socket this client opens to a freshly re-validated address,

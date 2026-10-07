@@ -3,6 +3,7 @@ import express, {
   type Express,
   type RequestHandler,
 } from "express";
+import { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
 import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import {
   BilledToolCallService,
@@ -41,6 +42,7 @@ import {
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
+  PostgresMastodonDispatchStore,
   PostgresExperimentDecisionStore,
   PostgresGrowthBookExperimentStore,
   PostgresLifecycleStore,
@@ -865,6 +867,15 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    ...(options.runControl
+      ? {
+          mastodonRecoveryReads: new MastodonRecoveryReadService(
+            new PostgresMastodonDispatchStore(options.database.sql),
+            options.runControl,
+            recordAudit,
+          ),
+        }
+      : {}),
     billedToolRecovery: new BilledToolRecoveryService(
       new PostgresBilledToolRecoveryStore(options.database.sql),
       recordAudit,
