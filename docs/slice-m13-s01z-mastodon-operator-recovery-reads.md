@@ -47,6 +47,12 @@ run already marked cancelled. The worker retains that output without a status
 query, observation or transport retry. Publishing may remain killed or blocked; this path never needs
 write permission and its client seam exposes no publish operation.
 
+Cancellation racing a failed credential read retains a safe failure marker in
+the cancelled run output; it never attempts to fail a run already cancelled.
+Malformed requests use the same cancelled-result shape and cancellation log,
+with null target IDs rather than unvalidated identifiers. Raw provider failure
+bodies are not retained or logged.
+
 The existing bounded observation recorder applies the original dispatch-clock
 window, account/text matching, duplicate/full-page refusal and safe metadata
 rules. The observation ID equals the run ID, linking it to the operator request.
@@ -91,3 +97,32 @@ the recovery service, canonical run/message persistence and worker runtime
 against authoritative stores while using a controlled provider/queue delivery
 port. They verify the observation in triage and unchanged reconciling action and
 account guard. These are not live-provider, real pg-boss restart or VPS proofs.
+
+### Validated gates — 2026-10-08
+
+- Final `./scripts/quality.sh`: **3,721 passed / 90 skipped**, plus **23 VCR
+  tests**. Formatting, lint, workspace type checks, unused-code and shell checks
+  passed. Coverage: statements **86.67%**, branches **80.60%**, functions
+  **85.03%**, lines **87.88%**. Function-coverage headroom remains narrow.
+- Focused serialized suites: **213 passed** across six files, including the
+  authenticated Payload command, PostgreSQL coordinator/run/message/worker/store
+  path, immutable triage observations, UI identity retention and real cancelled
+  run persistence. Tests include failed credential verification racing
+  cancellation and malformed-input cancellation with the expected event log.
+- Full production builds passed, including all Eve roles and packaged Payload,
+  using only disposable database credentials. The complete existing production
+  migration chain installed successfully; this slice adds no migration.
+- OCR used its configured provider/model unchanged. The initial review completed
+  **16/16 files**, zero failed files/tool calls. Its findings were addressed:
+  cancellation versus failure accounting, explicit HTTP refusal diagnostics,
+  typed result filtering, import grouping and stale helper references.
+- One intermediate fix review was **partial (5/6 files)** because the handler
+  timed out; it is not counted as clean. A cumulative review completed the three
+  remaining handler/UI files with zero failed files/tool calls. Its remaining
+  cancellation-shape finding, and the narrow race review's missing-test finding,
+  were fixed. The final committed handler review completed **1/1 file**, zero
+  findings and zero failed files/tool calls. Tests/docs were inspected locally.
+
+The disposable PostgreSQL fixture was removed after validation. No live
+Mastodon mutation, real-service recovery, browser drill, pg-boss crash/restart
+drill or production deployment is claimed.
