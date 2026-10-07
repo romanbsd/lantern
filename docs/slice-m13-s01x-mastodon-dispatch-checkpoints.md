@@ -75,3 +75,31 @@ assert uncertainty language and absence of execution controls.
 Next: append explicit reconciliation proof linked to the original dispatch and
 canonical resulting state. Preserve historical uncertainty while distinguishing
 provider observation, independent confirmation and attributable measurement.
+
+### Validated gates — 2026-10-07
+
+- Focused suites: **184 passed** across six files, including the real PostgreSQL
+  worker/admission/checkpoint path and all seven identity fields at both runtime
+  boundaries. The complete production migration chain installed successfully in
+  the disposable database.
+- `./scripts/quality.sh`: **3,689 passed**, 90 explicitly skipped; recorded-session
+  suite **23 passed**. Statements 86.68%, branches 80.61%, functions 85.13%, lines
+  87.88% — all configured thresholds passed. Lint, typecheck, unused-code and
+  shell checks passed.
+- Production build: all packages, eight Eve roles and Payload passed after the
+  final code changes. This is build/test evidence, not live-provider or VPS proof.
+- OCR used its configured provider/model unchanged. The broad review and resume
+  timed out on the large dispatch group; smaller runtime, database, export and
+  migration reviews plus committed-fix reviews closed the source coverage gaps.
+  One database review had a malformed-regex tool failure; it is not counted as a
+  clean review. The migration-only retry and final committed-refinement review
+  completed with zero failed files/tool calls.
+- Actionable findings fixed: required dispatch snapshot fields, uncertainty-code
+  precedence under truncation, shared outcome predicate, explicitly typed intent,
+  shared runtime identity assertion, publisher attribution and checkpoint inserts.
+  A final non-blocking duplication nit was retained deliberately: DB and runtime
+  comparisons derive keys from the same schema but preserve separate boundary
+  checks and domain-specific error contracts.
+
+No live Mastodon write or browser end-to-end drill was performed. Payload checks
+are rendered operator-page tests; PostgreSQL tests use controlled provider ports.
