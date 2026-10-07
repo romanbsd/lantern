@@ -66,6 +66,9 @@ export function OperatorMastodonRecoveryRead({
     setBusy(true);
     try {
       const response = await sendLanternCommand(command);
+      // Enqueue can commit before a timeout or 5xx (including audit/response faults).
+      // Other 4xx surface a current-call refusal, but retaining the ID protects
+      // earlier ambiguous attempts; a refusal does not prove logical non-commit.
       if (!response.ok && response.status < 500 && response.status !== 408) {
         setMessage(
           `Queue request refused (HTTP ${String(response.status)}). Inspect the current target and Runs. The saved request is retained; this refusal does not resolve any earlier unconfirmed attempt.`,
