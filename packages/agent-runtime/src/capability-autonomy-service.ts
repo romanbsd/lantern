@@ -110,7 +110,7 @@ export type CapabilityAutonomyStore = Pick<
 
 /**
  * The single mutation/evaluation seam for capability-autonomy policy.
- * Policy only: it does not dispatch, approve, reserve, or settle anything,
+ * Policy only: it does not dispatch, approve, reserve, or settle anything.
  * Mastodon dispatch uses the shared profile/evidence/evaluator in its own
  * transactional admission store, never a replayed preview from this service.
  */

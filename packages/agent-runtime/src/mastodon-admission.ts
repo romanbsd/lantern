@@ -36,6 +36,16 @@ export function createMastodonAdmissionGate(
       }),
     );
     const admission = ExternalActionAdmissionSchema.parse(rawAdmission);
+    const identity = {
+      actor: { kind: "service", id: "mastodon-publisher" },
+      applicationId: context.action.applicationId,
+      companyId: context.action.companyId,
+      actionId: context.action.id,
+      admissionId: admission.id,
+      leaseId: context.executionClaim.leaseId,
+      attempt: context.executionClaim.attempt,
+      dispatchSequence,
+    };
     if (
       admission.applicationId !== context.action.applicationId ||
       admission.actionId !== context.action.id ||
@@ -44,22 +54,26 @@ export function createMastodonAdmissionGate(
       admission.leaseId !== context.executionClaim.leaseId ||
       admission.attempt !== context.executionClaim.attempt ||
       admission.dispatchSequence !== dispatchSequence
-    )
+    ) {
+      logger.error(
+        {
+          ...identity,
+          eventType: "external_action.dispatch_admission_identity_mismatch",
+          reasons: admission.evaluation.reasons,
+        },
+        "Publication admission identity mismatch; no dispatch permission granted",
+      );
       throw new ExternalActionExecutionError(
         "Publication admission identity mismatch",
         "social_publication_admission_identity_mismatch",
         false,
       );
+    }
     logger[admission.admitted && !replayed ? "info" : "warn"](
       {
+        ...identity,
         eventType: "external_action.dispatch_admission",
-        actor: { kind: "service", id: "mastodon-publisher" },
-        applicationId: admission.applicationId,
-        companyId: admission.companyId,
-        actionId: admission.actionId,
-        admissionId: admission.id,
-        leaseId: admission.leaseId,
-        dispatchSequence,
+        guards: admission.guards,
         admitted: admission.admitted,
         replayed,
         reasons: admission.evaluation.reasons,

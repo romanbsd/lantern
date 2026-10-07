@@ -66,7 +66,7 @@ export function hydrateEvidence(
 export function addEvidenceDiagnostic(
   evaluation: AutonomyEvaluation,
   snapshot: AutonomyEvidenceSnapshot,
-) {
+): void {
   evaluation.constraints.evidenceHydration = z.json().parse({
     source: snapshot.source,
     available: snapshot.available,
@@ -75,11 +75,12 @@ export function addEvidenceDiagnostic(
     unavailableIds: snapshot.unavailableIds,
     dispatchPermissionGranted: false,
   });
-  const reason = !snapshot.available
-    ? "evidence_snapshot_unavailable"
-    : snapshot.unavailableIds.length
-      ? "evidence_reference_unavailable"
-      : null;
+  let reason:
+    "evidence_snapshot_unavailable" | "evidence_reference_unavailable" | null =
+    null;
+  if (!snapshot.available) reason = "evidence_snapshot_unavailable";
+  else if (snapshot.unavailableIds.length)
+    reason = "evidence_reference_unavailable";
   if (reason) {
     evaluation.disposition = "deny";
     evaluation.reasons = [
