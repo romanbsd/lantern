@@ -86,5 +86,25 @@ checkpoints, equal/conflicting storage replay, late recording, isolation,
 immutable SQL guards and bounded current-attempt snapshots. Payload rendering
 checks source-claim and unknown-count language without execution controls.
 
-Full quality, production build and configured OCR review results are recorded
-below once validation completes.
+### Validated gates — 2026-10-08
+
+- `./scripts/quality.sh` passed before and after OCR remediation: **3,705 passed,
+  90 skipped**, plus **23 recorded-session tests**. Formatting, lint, all workspace
+  type checks, unused-code checks and shell validation passed. Final coverage:
+  statements **86.67%**, branches **80.54%**, functions **85.10%**, lines **87.87%**.
+- Focused serialized suites: **165 passed**, including real PostgreSQL worker,
+  recovery and migration paths plus operator rendering and the mounted,
+  authenticated HTTP route with a non-empty recovery snapshot. The complete
+  production migration chain was installed in a disposable database.
+- Full production builds passed before and after remediation, including all Eve
+  roles and the packaged Payload dashboard, using disposable database credentials.
+- OCR's configured provider/model remained unchanged. The initial committed-range
+  review completed **15/15 selected files**, with zero failed files or tool calls.
+  Six cleanup findings were addressed: import grouping, readable conditional
+  branches, one observation-field projection and shared validation/timeout
+  constants. The committed-fix review completed **3/3 files**, zero findings and
+  zero failed files/tool calls. Tests and documentation were also inspected locally.
+
+These are implementation and controlled-provider/database test results, not
+live Mastodon, browser end-to-end or production/VPS proof. No provider write was
+replayed and no new execution controls were added.

@@ -2080,7 +2080,7 @@ describe("Social publisher (Mastodon) external action", () => {
     it("does not materialize publication evidence or issue a second POST after observation storage fails", async () => {
       const t = harness({
         postStatus: vi.fn(async () => {
-          throw new MastodonError("ambiguous write", "network", true);
+          throw new MastodonError("ambiguous write", "network", true, null);
         }),
         reconcilePublication: async () => {
           throw new ExternalActionExecutionError(
@@ -2701,10 +2701,9 @@ describe("Social publisher (Mastodon) external action", () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");
     });
-    // recoverViaReconciliation bounds candidates to the current publish
-    // attempt's own start time (the injected `now()` fixture), not an
-    // unrelated lookback window, so the candidate's created_at must fall
-    // at or after that fixture time.
+    // Recovery uses the persisted dispatch clock (the injected unit port's
+    // fixture time), with the bounded clock-skew allowance, not an unrelated
+    // lookback window. This candidate belongs inside that dispatch window.
     const recentStatuses = vi.fn(async () => [
       {
         id: "status-recovered",
@@ -2966,7 +2965,7 @@ describe("Social publisher (Mastodon) external action", () => {
         url: "https://mastodon.social/@spore/status-recovered",
         uri: "https://mastodon.social/@spore/status-recovered",
         // Mastodon HTML-escapes the literal "<launch>" the same way it
-        // would escape an actual tag; recoverViaReconciliation must not
+        // would escape an actual tag; read-only recovery must not
         // strip the submitted plaintext's literal angle brackets as though
         // they were HTML, or this would never match.
         content: "<p>Announcing &lt;launch&gt; day</p>",
