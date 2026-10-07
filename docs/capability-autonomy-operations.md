@@ -24,6 +24,14 @@ controls, capability pauses, or the [platform emergency stop](platform-emergency
 
 ## Pause or resume a capability
 
+**View Mastodon admission history and refusal diagnostics** opens the read-only
+history of approval-bound publisher admission decisions. Filter by canonical
+action ID and allowed/refused decision; inspect historical policy, evidence,
+lease/attempt and guards separately from current action state. A permitted receipt
+does not prove publication or authorize retry. No matching receipt is not proof
+of provider inactivity: preflight refusals can occur before admission. See
+[Mastodon history and API](slice-m13-s01v-mastodon-admission-history.md).
+
 For the existing billed public-read tool, **View billed-tool admission history
 and refusal diagnostics** opens a read-only, paginated history. Historical
 decisions and policy/accounting provenance are shown separately from current

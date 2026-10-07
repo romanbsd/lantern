@@ -167,12 +167,20 @@ export function OperatorAutonomy({
           Policy previews are advisory. The reviewed UnifAPI public-read billed
           tool rechecks policy and accounting atomically at dispatch. Other
           action profiles retain their existing approval and safety gates.
+          Approved Mastodon writes also recheck policy, canonical evidence and
+          execution guards immediately before dispatch.
         </p>
         <Link
           className="underline text-sm"
           href={`/applications/${applicationId}/autonomy/admissions`}
         >
           View billed-tool admission history and refusal diagnostics
+        </Link>
+        <Link
+          className="underline text-sm block"
+          href={`/applications/${applicationId}/autonomy/external-admissions`}
+        >
+          View Mastodon admission history and refusal diagnostics
         </Link>
         <Link
           className="underline text-sm block"

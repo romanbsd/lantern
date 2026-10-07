@@ -6,6 +6,7 @@ import type {
 } from "@lantern/company-model";
 import {
   CampaignSchema,
+  ExternalActionAdmissionHistorySchema,
   SocialExportPackageRevisionSchema,
   SocialExportPackageSchema,
   SocialPublicationActionRequestSchema,
@@ -24,6 +25,9 @@ import {
   canonicalSha256,
   PostgresExternalActionStore,
   PostgresExternalActionAdmissionStore,
+  PostgresExternalActionAdmissionReadStore,
+  ExternalActionAdmissionNotFoundError,
+  createDatabaseClient,
   PostgresCapabilityAutonomyStore,
   PostgresEvidenceStore,
   PostgresPlatformEmergencyStopStore,
@@ -34,6 +38,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { once } from "node:events";
+import { createApp } from "../../server/src/app.js";
 import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
 import { createMastodonAdmissionGate } from "../src/mastodon-admission.js";
 import { MastodonError } from "@lantern/adapters";
@@ -699,6 +705,191 @@ if (!admissionDatabaseUrl) {
         await sql`SELECT content FROM evidence_records WHERE application_id=${applicationId} AND causation_id=${t.action.id}`;
       expect(evidence).toHaveLength(1);
       expect(evidence[0]!.content).toMatchObject({ statusId: "status-1" });
+    });
+    it("reads real admission history through the mounted operator API without dispatch or content exposure", async () => {
+      const t = await prepared();
+      await t.runtime.drainOnce();
+      const read = new PostgresExternalActionAdmissionReadStore(sql);
+      const history = await read.list(applicationId, {
+        actionId: t.action.id,
+        limit: 1,
+        decision: "allowed",
+      });
+      expect(history.items).toHaveLength(1);
+      expect(history.items[0]).toMatchObject({
+        admission: { admitted: true, guards: { approvalBound: true } },
+        currentAction: {
+          status: "succeeded",
+          responseRecorded: true,
+          providerReferenceRecorded: true,
+        },
+      });
+      expect(history.dispatchPermissionGranted).toBe(false);
+      const url = new URL(admissionDatabaseUrl);
+      url.searchParams.set("options", `-c search_path=${schema},public`);
+      const database = createDatabaseClient(url.toString());
+      try {
+        const app = createApp({
+          database,
+          trustedOrigins: ["https://operator.example"],
+          logger,
+          sessionResolver: async (incoming) =>
+            incoming.header("authorization") === "Bearer operator-session"
+              ? {
+                  session: { id: "session", userId: "operator" },
+                  user: {
+                    id: "operator",
+                    email: "operator@example.com",
+                    name: "Operator",
+                  },
+                }
+              : null,
+        });
+        // Bind and request the same explicit address family, never localhost.
+        const server = app.listen(0, "127.0.0.1");
+        try {
+          await once(server, "listening");
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("HTTP fixture address unavailable");
+          const path = `http://127.0.0.1:${String(address.port)}/api/applications/${applicationId}/external-action-admissions`;
+          expect((await fetch(path)).status).toBe(401);
+          const headers = { authorization: "Bearer operator-session" };
+          const r = await fetch(
+            `${path}?${new URLSearchParams({ actionId: t.action.id, limit: "1" })}`,
+            { headers },
+          );
+          expect(r.status).toBe(200);
+          expect(r.headers.get("cache-control")).toBe("no-store");
+          const body = ExternalActionAdmissionHistorySchema.parse(
+            await r.json(),
+          );
+          expect(body.items).toEqual(history.items);
+          for (const privateValue of [
+            revision.copy,
+            secretToken,
+            accountIdentity,
+            "mastodon.social:status-1",
+          ])
+            expect(JSON.stringify(body)).not.toContain(privateValue);
+          const foreign = await fetch(
+            `${path.replace(applicationId, otherApplicationId)}?cursor=${history.items[0]!.admission.id}`,
+            { headers },
+          );
+          expect(foreign.status).toBe(404);
+          expect(t.postStatus).toHaveBeenCalledOnce();
+        } finally {
+          await new Promise<void>((resolve, reject) =>
+            server.close((error) => (error ? reject(error) : resolve())),
+          );
+        }
+      } finally {
+        await database.close();
+      }
+    });
+    it("preserves exact timestamp pagination, filtered cursor scope and immutable historical decisions", async () => {
+      const t = await prepared("private");
+      await t.runtime.drainOnce();
+      const read = new PostgresExternalActionAdmissionReadStore(sql);
+      const initial = await read.list(applicationId, {
+        actionId: t.action.id,
+        decision: "refused",
+      });
+      const original = initial.items[0]!.admission;
+      // Reverse UUID ordering, timestamps differ only below JS Date precision.
+      const ids = [
+        "00000000-0000-4000-8000-000000000001",
+        "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      ];
+      for (const [i, id] of ids.entries()) {
+        const at = `2026-10-07T00:00:00.000${i === 0 ? "456" : "123"}Z`;
+        const a = {
+          ...original,
+          id,
+          leaseId: randomUUID(),
+          evaluatedAt: at,
+          proposal: { ...original.proposal, requestedAt: at },
+          evidenceSnapshot: { ...original.evidenceSnapshot, asOf: at },
+        };
+        await sql`INSERT INTO external_action_admissions(application_id,id,action_id,lease_id,dispatch_sequence,request_sha256,policy_revision_id,admitted,record,evaluated_at)
+          VALUES (${applicationId},${id},${t.action.id},${a.leaseId},1,${a.requestSha256},${a.evaluation.policyRevisionId},false,${sql.json(a)},${at}::text::timestamptz)`;
+      }
+      const q = {
+        actionId: t.action.id,
+        decision: "refused" as const,
+        limit: 1,
+      };
+      const first = await read.list(applicationId, q);
+      expect(first.items[0]!.admission.id).toBe(original.id);
+      const second = await read.list(applicationId, {
+        ...q,
+        cursor: first.nextCursor!,
+      });
+      expect(second.items[0]!.admission.id).toBe(ids[0]);
+      const third = await read.list(applicationId, {
+        ...q,
+        cursor: second.nextCursor!,
+      });
+      expect(third.items[0]!.admission.id).toBe(ids[1]);
+      expect(third.nextCursor).toBeNull();
+      expect(third.items[0]!.admission.evaluatedAt).toBe(
+        "2026-10-07T00:00:00.000123Z",
+      );
+      await expect(
+        read.list(otherApplicationId, { cursor: original.id }),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
+      await expect(
+        read.list(applicationId, { decision: "allowed", cursor: original.id }),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
+      const other = await prepared();
+      await expect(
+        read.list(applicationId, {
+          actionId: other.action.id,
+          cursor: original.id,
+        }),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
+      expect(
+        (await read.list(applicationId, { actionId: other.action.id })).items,
+      ).toEqual([]);
+      await expect(
+        read.list(otherApplicationId, { actionId: t.action.id }),
+      ).rejects.toBeInstanceOf(ExternalActionAdmissionNotFoundError);
+      await expect(read.list(randomUUID())).rejects.toBeInstanceOf(
+        ExternalActionAdmissionNotFoundError,
+      );
+      await expect(read.list(applicationId, { limit: 101 })).rejects.toThrow();
+      // Historical refusal remains intact when current action metadata changes.
+      await sql`UPDATE external_actions SET response=${sql.json({ private: "private-provider-body" })},provider_reference='private-account-reference'
+        WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      const current = await read.list(applicationId, q);
+      expect(current.items[0]!.admission).toEqual(original);
+      expect(current.items[0]!.currentAction).toMatchObject({
+        responseRecorded: true,
+        providerReferenceRecorded: true,
+      });
+      expect(JSON.stringify(current)).not.toContain("private-provider-body");
+      expect(JSON.stringify(current)).not.toContain(
+        "private-account-reference",
+      );
+      // Privileged disposable-fixture corruption bypasses only the immutable trigger.
+      // SQL header checks still apply. A bad stored schema must fail as an invariant.
+      const changeRecord = async (record: unknown) =>
+        sql.begin(async (tx) => {
+          await tx`SET LOCAL session_replication_role=replica`;
+          await tx`UPDATE external_action_admissions SET record=${tx.json(record as Parameters<typeof tx.json>[0])}
+          WHERE application_id=${applicationId} AND id=${original.id}`;
+        });
+      await changeRecord({
+        ...original,
+        profile: "invalid-diagnostic-profile",
+      });
+      try {
+        await expect(read.list(applicationId, q)).rejects.toThrow(
+          "Stored admission is invalid",
+        );
+      } finally {
+        await changeRecord(original);
+      }
     });
     it.each(["missing", "private"] as const)(
       "a bound approval cannot bypass %s source evidence",

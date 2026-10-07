@@ -64,6 +64,7 @@ import {
   BilledToolCallConflictError,
   BilledToolCallNotFoundError,
   BilledToolAdmissionNotFoundError,
+  ExternalActionAdmissionNotFoundError,
   BilledToolRecoveryQueueNotFoundError,
   BilledToolRecoveryHistoryNotFoundError,
   BilledToolDiagnosticNotFoundError,
@@ -378,6 +379,7 @@ export function classifyHttpError(
     error instanceof SupportProductSignalNotFoundError ||
     error instanceof BilledToolCallNotFoundError ||
     error instanceof BilledToolAdmissionNotFoundError ||
+    error instanceof ExternalActionAdmissionNotFoundError ||
     error instanceof BilledToolRecoveryQueueNotFoundError ||
     error instanceof BilledToolRecoveryHistoryNotFoundError ||
     error instanceof BilledToolDiagnosticNotFoundError ||
