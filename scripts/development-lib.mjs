@@ -15,6 +15,25 @@ export const repositoryRoot = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
 );
 export const graphProject = "Users-roman-projects-lantern";
+export const developmentScriptPatterns = [
+  "scripts/development-*.mjs",
+  "scripts/dev-check.mjs",
+  "scripts/review-slice.mjs",
+  "scripts/slice-context.mjs",
+  "scripts/measure-phase.mjs",
+  "scripts/benchmark-vitest.mjs",
+  "scripts/configure-development-tools.mjs",
+];
+export function isDevelopmentScript(path) {
+  return developmentScriptPatterns.some((pattern) => {
+    const [prefix, suffix] = pattern.split("*");
+    return suffix === undefined
+      ? path === prefix
+      : path.startsWith(prefix) &&
+          path.endsWith(suffix) &&
+          !path.slice(prefix.length).includes("/");
+  });
+}
 export const graphReadTools = [
   "index_status",
   "search_graph",
@@ -24,11 +43,9 @@ export const graphReadTools = [
   "check_index_coverage",
 ];
 export function errorMessage(error) {
-  return error instanceof Error
-    ? error.message
-    : typeof error === "string"
-      ? error
-      : "Unknown failure (non-Error rejection)";
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "Unknown failure (non-Error rejection)";
 }
 export const git = (root, args) =>
   execFileSync("git", args, {

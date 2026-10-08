@@ -11,7 +11,7 @@ import {
   changedFiles,
 } from "./development-lib.mjs";
 
-export function assessGraph(status, coverage, committedAt) {
+export function assessGraph(status, coverage, committedAt, omittedPaths = 0) {
   const indexedAt = status.match(/indexed_at[:=]\s*(\S+)/)?.[1];
   const indexedMs = Date.parse(indexedAt ?? ""),
     commitMs = Date.parse(committedAt);
@@ -24,6 +24,7 @@ export function assessGraph(status, coverage, committedAt) {
   if (known && (indexedMs < commitMs || coverageIncomplete)) state = "stale";
   else if (known && /signal:\s*best_effort/.test(coverage))
     state = "best_effort_current";
+  if (omittedPaths > 0 && state === "best_effort_current") state = "partial";
   return {
     status: state,
     indexedAt: indexedAt ?? null,
@@ -65,8 +66,12 @@ export async function developmentDoctor(from = "HEAD", root = repositoryRoot) {
         .filter((item) => item.type === "text")
         .map((item) => item.text)
         .join("\n");
-    const graph = assessGraph(text(status), text(coverage), committedAt);
-    if (allPaths.length > paths.length) graph.status = "partial";
+    const graph = assessGraph(
+      text(status),
+      text(coverage),
+      committedAt,
+      allPaths.length - paths.length,
+    );
     return {
       eventType: "development.freshness.checked",
       range,

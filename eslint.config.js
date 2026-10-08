@@ -1,5 +1,6 @@
 import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
+import { developmentScriptPatterns } from "./scripts/development-lib.mjs";
 
 export default tseslint.config(
   {
@@ -20,13 +21,7 @@ export default tseslint.config(
       "apps/cms/**",
       "packages/company-model/scripts/**",
       "scripts/*.mjs",
-      "!scripts/development-*.mjs",
-      "!scripts/dev-check.mjs",
-      "!scripts/review-slice.mjs",
-      "!scripts/slice-context.mjs",
-      "!scripts/measure-phase.mjs",
-      "!scripts/benchmark-vitest.mjs",
-      "!scripts/configure-development-tools.mjs",
+      ...developmentScriptPatterns.map((pattern) => `!${pattern}`),
       "packages/company-model/src/generated.ts",
       "eslint.config.js",
     ],
@@ -34,26 +29,6 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
-  {
-    files: [
-      "scripts/development-*.mjs",
-      "scripts/dev-check.mjs",
-      "scripts/review-slice.mjs",
-      "scripts/slice-context.mjs",
-      "scripts/measure-phase.mjs",
-      "scripts/benchmark-vitest.mjs",
-      "scripts/configure-development-tools.mjs",
-    ],
-    ...tseslint.configs.disableTypeChecked,
-    languageOptions: {
-      parserOptions: { project: false },
-      globals: { process: "readonly", performance: "readonly" },
-    },
-    rules: {
-      ...tseslint.configs.disableTypeChecked.rules,
-      "no-console": "error",
-    },
-  },
   {
     languageOptions: {
       parserOptions: {
@@ -66,6 +41,22 @@ export default tseslint.config(
       "@typescript-eslint/consistent-type-definitions": "off",
       "@typescript-eslint/array-type": "off",
       "@typescript-eslint/no-confusing-void-expression": "off",
+    },
+  },
+  {
+    files: developmentScriptPatterns,
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      parserOptions: { project: false },
+      globals: {
+        process: "readonly",
+        performance: "readonly",
+        URL: "readonly",
+      },
+    },
+    rules: {
+      ...tseslint.configs.disableTypeChecked.rules,
+      "no-console": "error",
     },
   },
   {
