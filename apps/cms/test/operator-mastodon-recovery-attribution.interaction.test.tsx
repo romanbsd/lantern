@@ -112,7 +112,10 @@ describe("operator recovery attribution judgment", () => {
     submitLanternCommand.mockImplementationOnce(async (c) => success(c));
     await t.submit();
     expect(submitLanternCommand.mock.calls[1]![0]).toEqual(command);
-    expect(t.container.textContent).toContain("Action remains reconciling");
+    expect(t.container.textContent).toContain(
+      "No action state or publishing permissions were changed",
+    );
+    expect(t.container.textContent).not.toContain("Action remains reconciling");
     expect(refresh).toHaveBeenCalledOnce();
     expect(t.container.querySelector("button")!.disabled).toBe(true);
   });

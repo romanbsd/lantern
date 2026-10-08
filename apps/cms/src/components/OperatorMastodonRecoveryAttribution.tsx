@@ -84,7 +84,7 @@ export function OperatorMastodonRecoveryAttribution({
       }
       setConfirmed(true);
       setMessage(
-        `Attribution recorded as evidence ${receipt.data.evidenceId}. Action remains reconciling; publishing stays blocked.`,
+        `Attribution recorded as evidence ${receipt.data.evidenceId}. No action state or publishing permissions were changed. Refresh triage for current state.`,
       );
       router.refresh();
     } catch {
@@ -96,6 +96,9 @@ export function OperatorMastodonRecoveryAttribution({
       setBusy(false);
     }
   }
+  let buttonLabel = "Record attribution judgment";
+  if (busy) buttonLabel = "Recording…";
+  else if (locked && !confirmed) buttonLabel = "Retry saved attribution";
   return (
     <form onSubmit={submit} className="space-y-2 border rounded p-3">
       <p>
@@ -128,11 +131,7 @@ export function OperatorMastodonRecoveryAttribution({
         disabled={busy || confirmed}
         className="border rounded p-2"
       >
-        {busy
-          ? "Recording…"
-          : locked && !confirmed
-            ? "Retry saved attribution"
-            : "Record attribution judgment"}
+        {buttonLabel}
       </button>
       {message ? <p role="status">{message}</p> : null}
     </form>

@@ -2,8 +2,9 @@
 
 Record a human attribution judgment for a unique Mastodon recovery candidate as
 canonical evidence. **This is not publication acceptance:** the action remains
-`reconciling`, the account guard remains held, and no publication or replay is
-authorized. Recorded candidates contain only status IDs and digests, not enough
+unchanged, the account guard is not cleared, and no publication or replay is
+authorized. A replay confirms historical judgment, not current action state;
+refresh triage for that state. Recorded candidates contain only status IDs and digests, not enough
 information to fabricate a canonical publication.
 
 ## Operator workflow
@@ -51,8 +52,11 @@ attribution. This source is not official-publication evidence and must never
 count as a publication or measured outcome.
 
 Evidence and its existing company event/outbox are committed atomically through
-`recordEvidenceInTransaction`. The operational/audit event contains safe scope
-IDs, not the reason. An audit/response failure after commit is ambiguous; the
+`recordEvidenceInTransaction`. The operational/audit `recovery_attribution.confirmed`
+event contains safe scope IDs, a stable application/evidence deduplication key,
+the judgment timestamp and `confirmationOnly: true`, not the reason. It logs
+each successful confirmation (including replays), not a new judgment count;
+count canonical evidence/company events instead. An audit/response failure after commit is ambiguous; the
 same request identity confirms the durable receipt on retry.
 
 ## Seams and limits
