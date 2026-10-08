@@ -186,6 +186,29 @@ describe("Git-push deployment receiver", () => {
       expect(readdirSync(root)).toEqual([]);
     }
   });
+
+  it("removes the temp env file when install fails", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-deploy-env-"));
+    temporary.push(root);
+    const dest = join(root, "role.env");
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        'source "$1"; source "$2"; write_env "$3" nosuchuser123 nosuchuser123 600 OPENAI_API_KEY "$4"',
+        "write-env",
+        resolve("deploy/lib/common.sh"),
+        resolve("deploy/lib/secrets.sh"),
+        dest,
+        "sk-test",
+      ],
+      { encoding: "utf8", env: { ...process.env, TMPDIR: root } },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`Could not install ${dest}`);
+    expect(existsSync(dest)).toBe(false);
+    expect(readdirSync(root)).toEqual([]);
+  });
 });
 
 function layoutPublish(kind: "checkout" | "installed" | "missing") {
