@@ -8,6 +8,7 @@ import {
   repositoryRoot,
   runPhase,
   writeReport,
+  errorMessage,
 } from "./development-lib.mjs";
 
 export async function measurePhase(
@@ -32,14 +33,18 @@ export async function measurePhase(
   };
   try {
     report.phase = await runner(name, command, args, { root, directory });
+    if (!report.phase || !Number.isInteger(report.phase.exitCode))
+      throw new Error("Phase runner returned no valid exit outcome");
     report.status = report.phase.exitCode === 0 ? "passed" : "failed";
     if (
-      fingerprint(root) !== inputSha256 ||
-      git(root, ["rev-parse", "HEAD"]) !== report.head
+      report.status === "passed" &&
+      (fingerprint(root) !== inputSha256 ||
+        git(root, ["rev-parse", "HEAD"]) !== report.head)
     )
       report.status = "stale";
   } catch (error) {
-    report.error = error.message;
+    report.status = "failed";
+    report.error = errorMessage(error);
   }
   const reportPath = join(directory, "report.json");
   writeReport(reportPath, report);
@@ -52,12 +57,9 @@ if (isMain(import.meta.url)) {
       throw new Error(
         "node scripts/measure-phase.mjs LABEL -- COMMAND ARGS...",
       );
-    measurePhase(name, command, args)
-      .then((report) => {
-        process.stdout.write(`${JSON.stringify(report)}\n`);
-        process.exitCode = report.status === "passed" ? 0 : 1;
-      })
-      .catch(fail);
+    const report = await measurePhase(name, command, args);
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+    process.exitCode = report.status === "passed" ? 0 : 1;
   } catch (error) {
     fail(error);
   }

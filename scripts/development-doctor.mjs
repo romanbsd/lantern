@@ -19,13 +19,18 @@ export function assessGraph(status, coverage, committedAt) {
     /metadata_changed|not_tracked|not_indexed|parse_partial|parse_unusable|known_gaps|pending|unknown/.test(
       coverage,
     );
-  const known = Number.isFinite(indexedMs) && Number.isFinite(commitMs);
-  return {
-    status: !known
-      ? "unknown"
-      : indexedMs < commitMs || coverageIncomplete
+  const known =
+    Number.isFinite(indexedMs) &&
+    Number.isFinite(commitMs) &&
+    /signal:\s*best_effort/.test(coverage);
+  let state = "unknown";
+  if (known)
+    state =
+      indexedMs < commitMs || coverageIncomplete
         ? "stale"
-        : "best_effort_current",
+        : "best_effort_current";
+  return {
+    status: state,
     indexedAt: indexedAt ?? null,
     coverageIncomplete,
     exhaustive: false,
@@ -34,9 +39,10 @@ export function assessGraph(status, coverage, committedAt) {
 export async function developmentDoctor(from = "HEAD", root = repositoryRoot) {
   const range = resolveRange(root, from),
     committedAt = git(root, ["show", "-s", "--format=%cI", range.head]);
-  const paths = changedFiles(root, range)
-    .filter((path) => existsSync(join(root, path)))
-    .slice(0, 60);
+  const allPaths = changedFiles(root, range).filter((path) =>
+    existsSync(join(root, path)),
+  );
+  const paths = allPaths.slice(0, 60);
   const client = new Client({
     name: "lantern-development-doctor",
     version: "1",
@@ -64,11 +70,14 @@ export async function developmentDoctor(from = "HEAD", root = repositoryRoot) {
         .filter((item) => item.type === "text")
         .map((item) => item.text)
         .join("\n");
+    const graph = assessGraph(text(status), text(coverage), committedAt);
+    if (allPaths.length > paths.length) graph.status = "partial";
     return {
       eventType: "development.freshness.checked",
       range,
-      graph: assessGraph(text(status), text(coverage), committedAt),
+      graph,
       checkedPaths: paths.length,
+      omittedPaths: allPaths.length - paths.length,
       memory: {
         status: "not_checked",
         command: "hindsight_sync_status",

@@ -5,6 +5,7 @@ import {
   writeFileSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +15,7 @@ import {
   classifyReview,
   parseReviewOptions,
   reviewSlice,
+  reviewExitCode,
 } from "../review-slice.mjs";
 import { affectedPackages, sliceContext } from "../slice-context.mjs";
 import { fingerprint, runPhase } from "../development-lib.mjs";
@@ -90,6 +92,18 @@ function evidence(range = { base: "base", head: "head" }) {
   };
 }
 describe("fail-closed OCR evidence", () => {
+  it("keeps preview and incomplete review out of the successful acceptance exit code", () => {
+    expect(reviewExitCode("clean")).toBe(0);
+    expect(reviewExitCode("preview_only")).toBe(2);
+    for (const status of [
+      "incomplete",
+      "findings",
+      "stale",
+      "failed",
+      "not_reviewed",
+    ])
+      expect(reviewExitCode(status)).toBe(1);
+  });
   it("distinguishes completed findings from a clean review and preserves token accounting", () => {
     expect(
       classifyReview(evidence(), { base: "base", head: "head" }),
@@ -250,6 +264,48 @@ describe("fail-closed OCR evidence", () => {
   });
 });
 describe("measured development checks and context", () => {
+  it("retains failure even when inputs change, and records non-Error or verification failures safely", async () => {
+    const f = fixture();
+    const failed = await devCheck(
+      { from: f.range.base, tests: [] },
+      {
+        root: f.root,
+        runner: async (name: string) => {
+          writeFileSync(join(f.root, "source.txt"), "failed change");
+          return { name, exitCode: 9, elapsedMs: 1, log: "fixture" };
+        },
+      },
+    );
+    expect(failed.status).toBe("failed");
+    const rejected = await measurePhase("failure", "unused", [], {
+      root: f.root,
+      runner: async () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberate hostile rejection regression
+        throw "fixture reason";
+      },
+    });
+    expect(rejected).toMatchObject({
+      status: "failed",
+      error: "fixture reason",
+    });
+    const missing = await measurePhase("missing", "unused", [], {
+      root: f.root,
+      runner: async () => undefined,
+    });
+    expect(missing).toMatchObject({
+      status: "failed",
+      error: "Phase runner returned no valid exit outcome",
+    });
+    const invalidated = await measurePhase("verify", "unused", [], {
+      root: f.root,
+      runner: async (name: string) => {
+        symlinkSync(join(f.root, "source.txt"), join(f.root, "source-link"));
+        return { name, exitCode: 0, elapsedMs: 1, log: "fixture" };
+      },
+    });
+    expect(invalidated.status).toBe("failed");
+    expect(invalidated.error).toMatch(/symbolic/);
+  });
   it("detects changed/deleted/untracked source while ignored artifacts do not invalidate evidence", () => {
     const f = fixture(),
       original = fingerprint(f.root);
@@ -325,6 +381,15 @@ describe("measured development checks and context", () => {
   });
 });
 describe("repository-scoped graph and tooling configuration", () => {
+  it("refuses symbolic paths escaping the repository", () => {
+    const root = temporary(),
+      outside = temporary();
+    writeFileSync(join(outside, "key.txt"), "fixture");
+    symlinkSync(join(outside, "key.txt"), join(root, "link.txt"));
+    expect(() =>
+      scopedGraphArguments("get_file_outline", { file_path: "link.txt" }, root),
+    ).toThrow(/symbolic/);
+  });
   it("never labels missing or stale graph coverage as fresh", () => {
     expect(
       assessGraph(
@@ -339,14 +404,14 @@ describe("repository-scoped graph and tooling configuration", () => {
     expect(
       assessGraph(
         "indexed_at: 2026-10-08T13:00:00Z",
-        "metadata_match",
+        "signal: best_effort metadata_match",
         "2026-10-08T12:00:00Z",
       ),
     ).toMatchObject({ status: "best_effort_current", exhaustive: false });
     expect(
       assessGraph(
         "indexed_at: 2026-10-08T13:00:00Z",
-        "parse_partial",
+        "signal: best_effort parse_partial",
         "2026-10-08T12:00:00Z",
       ).status,
     ).toBe("stale");
@@ -368,6 +433,14 @@ describe("repository-scoped graph and tooling configuration", () => {
         paths: ["../other/source.ts"],
       }),
     ).toThrow(/path/);
+    expect(() =>
+      scopedGraphArguments("check_index_coverage", {
+        paths: "../other/source.ts",
+      }),
+    ).toThrow(/arrays/);
+    expect(() =>
+      scopedGraphArguments("check_index_coverage", { scopes: "../other" }),
+    ).toThrow(/arrays/);
     expect(() =>
       scopedGraphArguments("get_file_outline", { file_path: ".env" }),
     ).toThrow(/Credential/);

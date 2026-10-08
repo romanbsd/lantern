@@ -19,6 +19,7 @@ import {
   type CampaignSnapshot,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/db";
+import type { SocialPublishFrequencyPolicy } from "@lantern/core";
 import type { createMastodonReconciler } from "./../src/mastodon-reconciliation.js";
 import { mastodonReconciliationPortFixture } from "./../../../test-support/mastodon-reconciliation-port.js";
 import { vi } from "vitest";
@@ -228,11 +229,13 @@ export function harness(
     currentRevision?: typeof revision;
     campaignPackages?: readonly (typeof headPackage)[];
     campaignSnapshot?: CampaignSnapshot;
-    application?: null | {
-      companyId: string;
-      status: string;
-      controls: { externalActionsEnabled: boolean; publishingEnabled: boolean };
-    };
+    application?: Awaited<
+      ReturnType<
+        Parameters<
+          typeof createSocialPublisherActionAdapter
+        >[0]["loadApplication"]
+      >
+    >;
     connection?: IntegrationConnection | null;
     verifyCredentials?: MastodonClientLike["verifyCredentials"];
     postStatus?: MastodonClientLike["postStatus"];
@@ -250,11 +253,7 @@ export function harness(
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
-    policy?: {
-      maxPostsPerWindow: number;
-      windowMs: number;
-      minGapMs: number;
-    };
+    policy?: SocialPublishFrequencyPolicy;
     hasUnresolvedPublication?: () => Promise<"clear" | "unresolved">;
     recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
     withPublicationLock?: (

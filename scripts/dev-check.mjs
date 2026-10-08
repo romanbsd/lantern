@@ -11,6 +11,7 @@ import {
   resolveRange,
   runPhase,
   writeReport,
+  errorMessage,
 } from "./development-lib.mjs";
 import { affectedPackages, workspacePackages } from "./slice-context.mjs";
 
@@ -23,7 +24,10 @@ export function planChecks(root, files, packages, tests = []) {
     (file) =>
       /\.(?:[cm]?js|tsx?)$/.test(file) &&
       !file.startsWith("apps/cms/") &&
-      !file.endsWith(".mjs"),
+      (!file.endsWith(".mjs") ||
+        /scripts\/(development-|dev-check|review-slice|slice-context|measure-phase|benchmark-vitest|configure-development-tools)/.test(
+          file,
+        )),
   );
   const affected = affectedPackages(packages, files);
   const filters = affected
@@ -138,13 +142,14 @@ export async function devCheck(
     }
     if (report.status === "running") report.status = "passed";
     if (
-      fingerprint(root) !== inputSha256 ||
-      git(root, ["rev-parse", "HEAD"]) !== range.head
+      report.status === "passed" &&
+      (fingerprint(root) !== inputSha256 ||
+        git(root, ["rev-parse", "HEAD"]) !== range.head)
     )
       report.status = "stale";
   } catch (error) {
     report.status = "failed";
-    report.error = error.message;
+    report.error = errorMessage(error);
   }
   const reportPath = join(directory, "report.json");
   writeReport(reportPath, report);

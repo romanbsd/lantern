@@ -20,6 +20,11 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/test-support/**", "!**/*.md"]
     },
     "@lantern/cms#build": { "cache": false },
+    "@lantern/eve-host-fixture#build": { "cache": false },
+    "@lantern/eve-host-fixture#typecheck": {
+      "cache": false,
+      "dependsOn": ["^build"]
+    },
     "@lantern/eve-marketing-team#build": { "cache": false },
     "@lantern/cms#typecheck": { "cache": false, "dependsOn": ["^build"] },
     "@lantern/eve-marketing-team#typecheck": {
