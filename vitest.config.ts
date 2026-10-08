@@ -8,7 +8,14 @@ export default defineConfig({
       "apps/*/test/**/*.test.tsx",
       "scripts/test/**/*.test.ts",
     ],
-    exclude: ["**/*.vcr.test.ts"],
+    exclude: [
+      "**/*.vcr.test.ts",
+      ...(process.env.LANTERN_INTEGRATION_TESTS === "1"
+        ? []
+        : [
+            "packages/agent-runtime/test/social-publisher-admission.integration.test.ts",
+          ]),
+    ],
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary", "lcov"],

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "patches/**",
+    "packages/*/src/**",
+    "packages/company-model/schemas/**",
+    "packages/company-model/scripts/**"
+  ],
+  "globalEnv": ["LANTERN_TASK_RUNTIME", "NODE_OPTIONS"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.md", "!test/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "outputs": [".turbo/typecheck.tsbuildinfo"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/test-support/**", "!**/*.md"]
+    },
+    "@lantern/cms#build": { "cache": false },
+    "@lantern/eve-marketing-team#build": { "cache": false },
+    "@lantern/cms#typecheck": { "cache": false, "dependsOn": ["^build"] },
+    "@lantern/eve-marketing-team#typecheck": {
+      "cache": false,
+      "dependsOn": ["^build"]
+    }
+  }
+}

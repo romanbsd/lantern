@@ -14,6 +14,8 @@ export default tseslint.config(
       ".codex/**",
       ".worktrees/**",
       "var/**",
+      ".lantern-dev/**",
+      ".turbo/**",
       "vendor/**",
       "apps/cms/**",
       "packages/company-model/scripts/**",

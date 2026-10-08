@@ -1,0 +1,258 @@
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { z } from "zod";
+import {
+  artifactDirectory,
+  fail,
+  fingerprint,
+  git,
+  isMain,
+  repositoryRoot,
+  resolveRange,
+  runPhase,
+  writeReport,
+} from "./development-lib.mjs";
+
+const Item = z.object({
+  item_id: z.string().min(1),
+  path: z.string().min(1),
+  fingerprint: z.string().min(1),
+});
+const Report = z.object({
+  status: z.string(),
+  session_id: z.string().min(1),
+  comments: z.array(z.unknown()),
+  manifest: z.object({
+    terminal_state: z.string(),
+    input: z.object({ resolved_base: z.string(), resolved_head: z.string() }),
+    coverage: z.object({
+      selected: z.array(Item),
+      completed: z.array(Item),
+      reused: z.array(Item),
+      failed: z.array(z.unknown()),
+      waived: z.array(z.unknown()),
+    }),
+  }),
+  tool_calls: z.object({ failure: z.number().int().nonnegative() }),
+  summary: z.object({
+    total_tokens: z.number().nonnegative(),
+    input_tokens: z.number().nonnegative(),
+    output_tokens: z.number().nonnegative(),
+    cache_read_tokens: z.number().nonnegative(),
+  }),
+});
+export function classifyReview(raw, range) {
+  const parsed = Report.safeParse(raw);
+  if (!parsed.success)
+    return { status: "invalid", reason: "Missing or malformed OCR evidence" };
+  const report = parsed.data;
+  const coverage = report.manifest.coverage;
+  if (
+    report.manifest.input.resolved_base !== range.base ||
+    report.manifest.input.resolved_head !== range.head
+  )
+    return {
+      status: "stale",
+      reason: "OCR reviewed a different committed range",
+    };
+  const selected = new Map(
+    coverage.selected.map((item) => [item.item_id, item]),
+  );
+  const finished = [...coverage.completed, ...coverage.reused];
+  const seen = new Set();
+  const identityMatches = finished.every((item) => {
+    const expected = selected.get(item.item_id);
+    if (seen.has(item.item_id)) return false;
+    seen.add(item.item_id);
+    return (
+      expected?.path === item.path && expected?.fingerprint === item.fingerprint
+    );
+  });
+  if (
+    report.status !== "complete" ||
+    report.manifest.terminal_state !== "complete" ||
+    coverage.failed.length ||
+    coverage.waived.length ||
+    report.tool_calls.failure ||
+    !identityMatches ||
+    selected.size !== coverage.selected.length ||
+    seen.size !== selected.size
+  )
+    return {
+      status: "incomplete",
+      reason: "Review coverage or tool execution is incomplete",
+      sessionId: report.session_id,
+      metrics: report.summary,
+    };
+  if (!selected.size)
+    return {
+      status: "not_reviewed",
+      reason: "No source files selected; inspect excluded files locally",
+    };
+  return {
+    status: report.comments.length ? "findings" : "clean",
+    sessionId: report.session_id,
+    selected: selected.size,
+    findings: report.comments.length,
+    metrics: report.summary,
+  };
+}
+export function parseReviewOptions(args) {
+  const result = { to: "HEAD", budget: 1_000_000, preview: false };
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === "--preview") result.preview = true;
+    else if (
+      ["--from", "--to", "--resume", "--background-file", "--budget"].includes(
+        flag,
+      )
+    ) {
+      const value = args[++i];
+      if (!value || value.startsWith("--"))
+        throw new Error(`Missing value for ${flag}`);
+      result[flag.slice(2)] = flag === "--budget" ? Number(value) : value;
+    } else throw new Error(`Unsupported review option: ${flag}`);
+  }
+  if (
+    !result.from ||
+    !Number.isSafeInteger(result.budget) ||
+    result.budget <= 0
+  )
+    throw new Error("--from and a positive integer --budget are required");
+  if (result.preview && result.resume)
+    throw new Error("Preview and resume are separate operations");
+  return result;
+}
+export async function reviewSlice(
+  options,
+  { root = repositoryRoot, runner = runPhase } = {},
+) {
+  const range = resolveRange(root, options.from, options.to);
+  if (git(root, ["rev-parse", "HEAD"]) !== range.head)
+    throw new Error("Check out the target commit before reviewing it");
+  if (git(root, ["status", "--porcelain"]))
+    throw new Error(
+      "Commit or isolate all source changes before OCR; the reviewed checkout must be stable",
+    );
+  const inputSha256 = fingerprint(root);
+  let previous;
+  if (options.resume) {
+    previous = JSON.parse(readFileSync(resolve(options.resume), "utf8"));
+    if (
+      previous.kind !== "ocr-review" ||
+      previous.inputSha256 !== inputSha256 ||
+      previous.range?.base !== range.base ||
+      previous.range?.head !== range.head ||
+      !previous.result?.sessionId
+    )
+      throw new Error(
+        "Cannot resume changed inputs or a report without a session; review the new fix range instead",
+      );
+  }
+  const background = options["background-file"]
+    ? readFileSync(resolve(options["background-file"]), "utf8")
+    : undefined;
+  if (background && background.length > 8000)
+    throw new Error(
+      "OCR background exceeds 8000 characters; provide a compact seam and invariant brief",
+    );
+  const directory = artifactDirectory(root, "review");
+  const report = {
+    schemaVersion: 1,
+    kind: "ocr-review",
+    range,
+    inputSha256,
+    nodeVersion: process.version,
+    phases: [],
+    result: { status: "failed" },
+  };
+  const output = join(directory, "ocr.json");
+  try {
+    const common = [
+      "review",
+      "--from",
+      range.base,
+      "--to",
+      range.head,
+      "--repo",
+      root,
+    ];
+    if (!previous) {
+      const preview = await runner("preview", "ocr", [...common, "--preview"], {
+        root,
+        directory,
+      });
+      report.phases.push(preview);
+      if (preview.exitCode)
+        throw new Error(`OCR preview failed; inspect ${preview.log}`);
+    }
+    if (options.preview) report.result = { status: "preview_only" };
+    else {
+      const phase = await runner(
+        "review",
+        "ocr",
+        [
+          ...common,
+          "--audience",
+          "agent",
+          "--format",
+          "json",
+          "--effort",
+          "medium",
+          "--concurrency",
+          "3",
+          "--timeout",
+          "4",
+          "--max-tokens-budget",
+          String(options.budget),
+          "--output",
+          output,
+          ...(previous ? ["--resume", previous.result.sessionId] : []),
+          ...(background ? ["--background", background] : []),
+        ],
+        { root, directory },
+      );
+      report.phases.push(phase);
+      report.result = classifyReview(
+        JSON.parse(readFileSync(output, "utf8")),
+        range,
+      );
+      if (phase.exitCode)
+        report.result = {
+          ...report.result,
+          status: "failed",
+          reason: "OCR process failed",
+        };
+    }
+    if (
+      fingerprint(root) !== inputSha256 ||
+      git(root, ["rev-parse", "HEAD"]) !== range.head
+    )
+      report.result = {
+        ...report.result,
+        status: "stale",
+        reason: "Checkout changed during review",
+      };
+  } catch (error) {
+    report.result = { status: "failed", reason: error.message };
+  }
+  writeReport(join(directory, "report.json"), report);
+  return { ...report, reportPath: join(directory, "report.json") };
+}
+if (isMain(import.meta.url)) {
+  if (process.argv.includes("--help"))
+    process.stdout.write(
+      "node scripts/review-slice.mjs --from REF [--to REF] [--preview | --resume REPORT] [--budget TOKENS] [--background-file FILE]\nConfigured provider/model are never overridden. Only a complete clean review exits zero.\n",
+    );
+  else
+    reviewSlice(parseReviewOptions(process.argv.slice(2)))
+      .then((report) => {
+        process.stdout.write(`${JSON.stringify(report)}\n`);
+        process.exitCode = ["clean", "preview_only"].includes(
+          report.result.status,
+        )
+          ? 0
+          : 1;
+      })
+      .catch(fail);
+}

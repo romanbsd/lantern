@@ -12,3 +12,5 @@ docs/LANTERN_AUTONOMOUS_GROWTH_LAB_SPEC.md
 .env.example
 .gitignore
 .prettierignore
+.lantern-dev/
+.turbo/

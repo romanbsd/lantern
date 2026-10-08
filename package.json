@@ -7,6 +7,11 @@
     "node": ">=24 <27"
   },
   "scripts": {
+    "dev:check": "node scripts/dev-check.mjs",
+    "dev:context": "node scripts/slice-context.mjs",
+    "dev:review": "node scripts/review-slice.mjs",
+    "dev:benchmark": "node scripts/benchmark-vitest.mjs",
+    "dev:tasks": "LANTERN_TASK_RUNTIME=$(node -p 'process.version + \":\" + process.platform + \":\" + process.arch') turbo run typecheck --cache=local:rw",
     "build": "./scripts/build.sh",
     "typecheck": "./scripts/typecheck.sh",
     "test": "./scripts/test.sh",
@@ -47,6 +52,7 @@
     "knip": "^6.39.0",
     "nock": "14.0.17",
     "prettier": "^3.9.9",
+    "turbo": "^2.11.7",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.71.0",
     "vitest": "^5.0.3"
