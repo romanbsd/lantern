@@ -43,16 +43,20 @@ describe("Mastodon recovery attribution operator seam", () => {
     );
     expect(t.audit).toHaveBeenCalledWith(
       expect.objectContaining({
-        eventType: "social_publication.recovery_attribution.recorded",
+        eventType: "social_publication.recovery_attribution.confirmed",
         applicationId: app,
         actor: { kind: "human", id: "operator" },
         metadata: expect.objectContaining({
           evidenceId: t.receipt.evidenceId,
           actionMaterialized: false,
+          confirmationOnly: true,
+          deduplicationKey: `${app}:${t.receipt.evidenceId}`,
         }),
       }),
     );
     expect(JSON.stringify(t.audit.mock.calls)).not.toContain(input.reason);
+    await t.service.record(app, input, "operator");
+    expect(t.audit.mock.calls[1]).toEqual(t.audit.mock.calls[0]);
   });
   it.each([
     { ...input, attributionAcknowledged: false },
@@ -78,5 +82,7 @@ describe("Mastodon recovery attribution operator seam", () => {
     await expect(t.service.record(app, input, "operator")).rejects.toThrow(
       "audit unavailable",
     );
+    expect(await t.service.record(app, input, "operator")).toEqual(t.receipt);
+    expect(t.audit).toHaveBeenCalledTimes(2);
   });
 });

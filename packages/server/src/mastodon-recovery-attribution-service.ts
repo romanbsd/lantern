@@ -23,10 +23,13 @@ export class MastodonRecoveryAttributionService {
       actorId,
     );
     await this.audit({
-      eventType: "social_publication.recovery_attribution.recorded",
+      // Confirm every successful logical operation, including recovery from an
+      // earlier post-commit audit failure. Canonical evidence/event is written
+      // once; confirmation logs may repeat and carry a stable deduplication key.
+      eventType: "social_publication.recovery_attribution.confirmed",
       level: "info",
       message:
-        "Operator recorded a recovery attribution judgment; publishing remains blocked",
+        "Operator confirmed a recovery attribution receipt without changing action state or execution permissions",
       applicationId,
       actor: { kind: "human", id: actorId },
       metadata: {
@@ -34,6 +37,9 @@ export class MastodonRecoveryAttributionService {
         observationId: input.observationId,
         requestId: input.requestId,
         evidenceId: result.evidenceId,
+        deduplicationKey: `${applicationId}:${result.evidenceId}`,
+        judgmentRecordedAt: result.recordedAt,
+        confirmationOnly: true,
         actionMaterialized: false,
       },
     });
