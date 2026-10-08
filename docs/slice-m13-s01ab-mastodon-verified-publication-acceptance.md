@@ -138,6 +138,18 @@ Coverage: 86.73% statements, 80.67% branches, 85.04% functions, 87.93% lines.
 Malformed numeric entities now remain literal and produce a bounded `no_match`
 when their text differs; they still grant neither acceptance nor proof of absence.
 
+Follow-up OCR completed all eight selected files with no failed items or tool
+failures. Its migration-checksum finding is addressed by restoring `0080` byte
+for byte and moving the trigger/index optimization into additive migration
+`0081`. Repeated mismatch error text is intentionally kept local; it is not an
+authorization or behavioral difference. The additive migration is verified
+against the fixture already carrying the original `0080`, as well as fresh
+schemas, before final review.
+
+The original-`0080` fixture upgraded successfully with `0081`; the focused
+migration and publication suite passed all 182 tests afterward. Runtime code is
+unchanged from the green post-fix build and full quality gate.
+
 Next: missing-result crash-gap recovery with explicit provenance and bounded
 read-only investigation; additional provider adapters and production drills.
 Approximate overall project completion remains **83%** pending live evidence.
