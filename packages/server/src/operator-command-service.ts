@@ -38,12 +38,14 @@ import type { PaidMediaDraftService } from "./paid-media-draft-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 import type { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import type { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
+import type { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  mastodonRecoveryAttributions?: MastodonRecoveryAttributionService;
   mastodonRecoveryReads?: MastodonRecoveryReadService;
   externalActionAutonomy?: Pick<ExternalActionAutonomyService, "preview">;
   billedToolRecovery?: BilledToolRecoveryService;
@@ -550,6 +552,11 @@ function buildOperatorCommandHandlers(
         services.mastodonRecoveryReads,
         "Mastodon recovery reads are unavailable",
       ).queue(command.applicationId, command.input, actorId),
+    "social_publication.recovery.attribute": (command, actorId) =>
+      requireService(
+        services.mastodonRecoveryAttributions,
+        "Mastodon recovery attribution is unavailable",
+      ).record(command.applicationId, command.input, actorId),
     "billed_tool.recovery.release": (command, actorId) =>
       billedToolRecovery().release(
         command.applicationId,

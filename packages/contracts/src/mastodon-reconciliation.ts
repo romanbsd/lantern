@@ -28,6 +28,34 @@ export const mastodonReconciliationClockSkewMs = 30_000;
 export const mastodonReconciliationWindowMs = 120_000;
 export const maxMastodonReconciliationObservations = 25;
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
+export const mastodonRecoveryAttributionSource =
+  "mastodon:recovery_attribution";
+export const MastodonRecoveryAttributionInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    actionId: z.uuid(),
+    observationId: z.uuid(),
+    expectedObservationSha256: sha,
+    reason: z.string().trim().min(1).max(500),
+    attributionAcknowledged: z.literal(true),
+  })
+  .strict();
+export type MastodonRecoveryAttributionInput = z.infer<
+  typeof MastodonRecoveryAttributionInputSchema
+>;
+export const MastodonRecoveryAttributionReceiptSchema = z
+  .object({
+    applicationId: z.uuid(),
+    evidenceId: z.uuid(),
+    actorId: z.string().trim().min(1).max(200),
+    input: MastodonRecoveryAttributionInputSchema,
+    recordedAt: z.iso.datetime(),
+    judgment: z.literal("operator_attributed_candidate"),
+    actionMaterialized: z.literal(false),
+    dispatchPermissionGranted: z.literal(false),
+    replayPermissionGranted: z.literal(false),
+  })
+  .strict();
 export const MastodonReconciliationObservationSchema = z
   .object({
     outcome: z.enum([

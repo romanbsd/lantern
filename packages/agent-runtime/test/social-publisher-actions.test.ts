@@ -1713,6 +1713,206 @@ if (!admissionDatabaseUrl) {
       expect(later.currentAttemptReconciliations).toEqual([]);
       expect(later.hasOlderCurrentAttemptReconciliations).toBe(false);
     });
+    it("records operator attribution as immutable evidence without accepting publication or replaying it", async () => {
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError("fixture uncertain", "network", true, null);
+        }),
+        recentStatuses: vi.fn(async () => [
+          {
+            ...(await harness().postStatus(
+              { status: revision.copy },
+              new AbortController().signal,
+            )),
+            id: "attribution-candidate",
+            created_at: new Date().toISOString(),
+          },
+        ]),
+        recordEvidence: vi.fn(async () => {
+          throw new Error("fixture canonical publication write failed");
+        }),
+      });
+      await t.runtime.drainOnce();
+      const store = new PostgresMastodonDispatchStore(sql);
+      const triage = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      const observation = triage.currentAttemptReconciliations[0]!;
+      expect(observation.outcome).toBe("unique_candidate");
+      const input = {
+        requestId: randomUUID(),
+        actionId: t.action.id,
+        observationId: observation.id,
+        expectedObservationSha256: canonicalSha256(observation),
+        reason: "Operator inspected candidate and attributes it to this intent",
+        attributionAcknowledged: true,
+      };
+      await expect(
+        store.recordAttribution(otherApplicationId, input, "operator"),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        store.recordAttribution(
+          applicationId,
+          { ...input, expectedObservationSha256: "f".repeat(64) },
+          "operator",
+        ),
+      ).rejects.toThrow("does not match");
+      await expect(
+        store.recordAttribution(
+          applicationId,
+          { ...input, attributionAcknowledged: false },
+          "operator",
+        ),
+      ).rejects.toThrow();
+      const dbUrl = new URL(admissionDatabaseUrl);
+      dbUrl.searchParams.set("options", `-c search_path=${schema},public`);
+      const database = createDatabaseClient(dbUrl.toString());
+      const server = createApp({
+        database,
+        trustedOrigins: ["https://operator.example"],
+        logger,
+        sessionResolver: async () => null,
+        payloadCommandSecrets: ["fixture-attribution-secret"],
+      }).listen(0, "127.0.0.1");
+      let receipt: unknown;
+      try {
+        await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw new Error("Attribution HTTP fixture missing");
+        const endpoint = `http://127.0.0.1:${String(address.port)}/internal/payload/commands`;
+        const body = JSON.stringify({
+          actor: { id: "operator" },
+          command: {
+            type: "social_publication.recovery.attribute",
+            applicationId,
+            input,
+          },
+        });
+        expect(
+          (
+            await fetch(endpoint, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body,
+            })
+          ).status,
+        ).toBe(401);
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: "Bearer fixture-attribution-secret",
+            "x-lantern-service-id": "payload-cms",
+          },
+          body,
+        });
+        expect(response.status).toBe(200);
+        receipt = ((await response.json()) as { result: unknown }).result;
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          server.close((e) => (e ? reject(e) : resolve())),
+        );
+        await database.close();
+      }
+      expect(receipt).toMatchObject({
+        applicationId,
+        actorId: "operator",
+        input,
+        judgment: "operator_attributed_candidate",
+        actionMaterialized: false,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      const [a, b] = await Promise.all([
+        store.recordAttribution(applicationId, input, "operator"),
+        store.recordAttribution(applicationId, input, "operator"),
+      ]);
+      expect(a).toEqual(receipt);
+      expect(b).toEqual(receipt);
+      await expect(
+        store.recordAttribution(
+          applicationId,
+          { ...input, reason: "changed" },
+          "operator",
+        ),
+      ).rejects.toThrow("conflicts");
+      await expect(
+        store.recordAttribution(applicationId, input, "different-operator"),
+      ).rejects.toThrow("conflicts");
+      const evidence = await new PostgresEvidenceStore(sql).get(
+        applicationId,
+        a.evidenceId,
+      );
+      expect(evidence).toMatchObject({
+        source: "mastodon:recovery_attribution",
+        createdBy: { kind: "human", id: "operator" },
+        causationId: observation.id,
+        content: a,
+      });
+      expect(evidence!.contentSha256).toBe(canonicalSha256(a));
+      await expect(
+        sql`UPDATE evidence_records SET content=content WHERE application_id=${applicationId} AND id=${a.evidenceId}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`DELETE FROM evidence_records WHERE application_id=${applicationId} AND id=${a.evidenceId}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`TRUNCATE evidence_records CASCADE`,
+      ).rejects.toMatchObject({ code: "23514" });
+      const forgedId = randomUUID();
+      const forgedContent = {
+        ...a,
+        evidenceId: forgedId,
+        replayPermissionGranted: true,
+      };
+      await expect(
+        new PostgresEvidenceStore(sql).record({
+          ...evidence!,
+          id: forgedId,
+          content: forgedContent,
+          contentSha256: canonicalSha256(forgedContent),
+        }),
+      ).rejects.toMatchObject({ code: "23514" });
+      expect(
+        await new PostgresEvidenceStore(sql).get(applicationId, forgedId),
+      ).toBeNull();
+      const events =
+        await sql`SELECT aggregate_id FROM company_events WHERE application_id=${applicationId} AND aggregate_id=${a.evidenceId} AND event_type='evidence.recorded'`;
+      expect(events).toHaveLength(1);
+      expect(
+        await new PostgresEvidenceStore(sql).get(
+          otherApplicationId,
+          a.evidenceId,
+        ),
+      ).toBeNull();
+      expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+        "reconciling",
+      );
+      expect(
+        await store.hasUnresolvedPublication(
+          companyId,
+          accountIdentity,
+          randomUUID(),
+        ),
+      ).toBe("unresolved");
+      expect(
+        await store.getReconciliation(applicationId, observation.id),
+      ).toEqual(observation);
+      expect(t.postStatus).toHaveBeenCalledOnce();
+      expect(t.recentStatuses).toHaveBeenCalledOnce();
+      await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+      expect(
+        await store.recordAttribution(applicationId, input, "operator"),
+      ).toEqual(a);
+      await expect(
+        store.recordAttribution(
+          applicationId,
+          { ...input, requestId: randomUUID() },
+          "operator",
+        ),
+      ).rejects.toThrow("does not match");
+    });
     it("queues an operator recovery run, records a read-only result through the worker and replays without provider I/O", async () => {
       const t = await prepared("public", {
         postStatus: vi.fn(async () => {
@@ -1873,6 +2073,20 @@ if (!admissionDatabaseUrl) {
           sourceClaim: true,
           replayPermissionGranted: false,
         });
+        await expect(
+          store.recordAttribution(
+            applicationId,
+            {
+              requestId: randomUUID(),
+              actionId: t.action.id,
+              observationId: run.id,
+              expectedObservationSha256: canonicalSha256(completed.output),
+              reason: "Cannot attribute a missing candidate",
+              attributionAcknowledged: true,
+            },
+            "operator",
+          ),
+        ).rejects.toThrow("does not match");
         expect(
           await handler({
             run,

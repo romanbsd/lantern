@@ -50,8 +50,12 @@ uncertain dispatch/result. A unique candidate is a heuristic provider source
 claim, not independent confirmation; no match is not proof of absence, and a
 failed read has unknown counts. These records alone cannot unblock publishing
 or authorize replay. Operator-requested worker reads for recorded uncertain
-results are now available in the triage card; missing-result crash gaps and
-explicit acceptance are not. See [operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md) and
+results are now available in the triage card. Operators can also record a
+digest-bound attribution judgment as immutable canonical evidence, without
+accepting publication success or clearing the guard. Missing-result crash gaps
+and publication materialization remain open. See
+[operator recovery attribution](slice-m13-s01aa-mastodon-recovery-attribution.md),
+[operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md) and
 [reconciliation observations and limits](slice-m13-s01y-mastodon-reconciliation-observations.md).
 
 For the existing billed public-read tool, **View billed-tool admission history

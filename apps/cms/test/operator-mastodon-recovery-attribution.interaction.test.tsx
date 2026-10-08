@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+/// <reference lib="dom" />
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OperatorMastodonRecoveryAttribution } from "../src/components/OperatorMastodonRecoveryAttribution.js";
+const { submitLanternCommand, refresh } = vi.hoisted(() => ({
+  submitLanternCommand: vi.fn(),
+  refresh: vi.fn(),
+}));
+vi.mock("../src/lantern-command-endpoint.js", () => ({ submitLanternCommand }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+const app = "11111111-1111-4111-8111-111111111111",
+  action = "22222222-2222-4222-8222-222222222222",
+  observation = "33333333-3333-4333-8333-333333333333";
+let dispose: (() => Promise<void>) | undefined;
+afterEach(async () => {
+  await dispose?.();
+  dispose = undefined;
+  vi.clearAllMocks();
+});
+async function mount() {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <OperatorMastodonRecoveryAttribution
+        applicationId={app}
+        actionId={action}
+        observationId={observation}
+        expectedObservationSha256={"a".repeat(64)}
+      />,
+    ),
+  );
+  dispose = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  (container.querySelector('[name="reason"]') as HTMLInputElement).value =
+    "Inspected candidate";
+  const checkbox = container.querySelector(
+    '[name="acknowledged"]',
+  ) as HTMLInputElement;
+  checkbox.checked = true;
+  return {
+    container,
+    checkbox,
+    submit: async () =>
+      act(async () => {
+        container
+          .querySelector("form")!
+          .dispatchEvent(
+            new Event("submit", { bubbles: true, cancelable: true }),
+          );
+      }),
+  };
+}
+function success(command: { applicationId: string; input: unknown }) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      result: {
+        applicationId: command.applicationId,
+        evidenceId: observation,
+        actorId: "operator",
+        input: command.input,
+        recordedAt: new Date().toISOString(),
+        judgment: "operator_attributed_candidate",
+        actionMaterialized: false,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      },
+    }),
+  };
+}
+describe("operator recovery attribution judgment", () => {
+  it("suppresses duplicate submissions while the first request is in flight", async () => {
+    let settle: ((value: ReturnType<typeof success>) => void) | undefined;
+    submitLanternCommand.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const t = await mount();
+    await t.submit();
+    await t.submit();
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+    expect(t.container.querySelector("button")!.disabled).toBe(true);
+    const command = submitLanternCommand.mock.calls[0]![0];
+    await act(async () => {
+      settle!(success(command));
+    });
+    expect(t.container.textContent).toContain("Attribution recorded");
+  });
+  it("requires explicit acknowledgment before dispatch", async () => {
+    const t = await mount();
+    t.checkbox.checked = false;
+    await t.submit();
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(t.container.textContent).toContain("acknowledge");
+  });
+  it("reuses the exact command after ambiguity, then confirms evidence without execution authority", async () => {
+    submitLanternCommand.mockRejectedValueOnce(new Error("interrupted"));
+    const t = await mount();
+    await t.submit();
+    const command = submitLanternCommand.mock.calls[0]![0];
+    expect(t.container.textContent).toContain("unconfirmed");
+    expect(t.checkbox.disabled).toBe(true);
+    submitLanternCommand.mockImplementationOnce(async (c) => success(c));
+    await t.submit();
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(command);
+    expect(t.container.textContent).toContain("Action remains reconciling");
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(t.container.querySelector("button")!.disabled).toBe(true);
+  });
+  it.each(["refused", "wrong-scope", "wrong-input", "permission", "malformed"])(
+    "does not confirm %s responses",
+    async (kind) => {
+      submitLanternCommand.mockImplementationOnce(async (c) => {
+        if (kind === "refused")
+          return {
+            ok: false,
+            status: 409,
+            json: async () => ({ error: "stale" }),
+          };
+        const response = success(c);
+        const body = await response.json();
+        if (kind === "wrong-scope") body.result.applicationId = action;
+        if (kind === "wrong-input")
+          body.result.input = { ...c.input, observationId: action };
+        if (kind === "permission") body.result.replayPermissionGranted = true;
+        if (kind === "malformed")
+          return { ok: true, status: 200, json: async () => null };
+        return { ...response, json: async () => body };
+      });
+      const t = await mount();
+      await t.submit();
+      expect(t.container.textContent).toContain("not confirmed");
+      expect(refresh).not.toHaveBeenCalled();
+      expect(t.container.querySelector("button")!.textContent).toContain(
+        "Retry saved",
+      );
+    },
+  );
+});
