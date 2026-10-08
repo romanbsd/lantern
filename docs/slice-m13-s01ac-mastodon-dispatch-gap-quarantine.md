@@ -137,6 +137,10 @@ The actual quarantine method also returns the typed refusal at that boundary,
 leaving the action executing and adding no gap evidence. Final validation passed:
 165 real-PostgreSQL publisher tests, the production build, and the full quality
 gate (3,810 tests plus 23 recorded-session tests; function coverage 85.18%).
+OCR reviewed the committed precision fix (`e94f924..43ee4e2`) with configured
+provider/model settings: complete, one selected source file completed, zero
+findings, failures or tool failures. Tests and documentation are excluded by
+OCR's defaults and were inspected locally.
 
 Controlled seams do not prove live Mastodon, production deployment or genuine OS
 process death. Approximate completion remains **83%**. Next: queued GET-only
