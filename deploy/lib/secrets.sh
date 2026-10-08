@@ -7,21 +7,29 @@ write_env() {
 	local owner="$2"
 	local group="$3"
 	local mode="$4"
-	local tmp
+	local tmp i
+	local -a pairs
 	shift 4
 	[[ $(($# % 2)) -eq 0 ]] || die "Environment assignments must be key/value pairs."
 	if [[ -e "$file" ]]; then
 		return 0
 	fi
-	tmp="$(mktemp)"
-	while [[ $# -ge 2 ]]; do
-		put_env "$1" "$2" >>"$tmp" || {
-			rm -f "$tmp"
-			exit 1
-		}
-		shift 2
+	pairs=("$@")
+	i=0
+	while [[ "$i" -lt "${#pairs[@]}" ]]; do
+		require_env_literal "${pairs[i]}" "${pairs[i + 1]}"
+		i=$((i + 2))
 	done
-	install -o "$owner" -g "$group" -m "$mode" "$tmp" "$file"
+	tmp="$(mktemp)"
+	i=0
+	while [[ "$i" -lt "${#pairs[@]}" ]]; do
+		put_env "${pairs[i]}" "${pairs[i + 1]}" >>"$tmp"
+		i=$((i + 2))
+	done
+	install -o "$owner" -g "$group" -m "$mode" "$tmp" "$file" || {
+		rm -f "$tmp"
+		exit 1
+	}
 	rm -f "$tmp"
 	log "Wrote ${file}."
 }
