@@ -1,0 +1,5 @@
+# Pinned runtime for /usr/bin/node. systemd units call that path.
+NODE_VERSION=26.11.1
+PNPM_VERSION=12.6.0
+NODE_SHA256_LINUX_X64=3883bfc73f9a680ca4eab04b196068aaaab1373ffa77d8fc1a4408222495b651
+NODE_SHA256_LINUX_ARM64=0945e2cde6aa0f54d980f03874dfe5cf3a549ce714c7fb9019e591ce0accf282

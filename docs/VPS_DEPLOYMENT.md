@@ -46,7 +46,7 @@ never been migrated. Do not mix push and migrations on one persistent database.
 
 ## Host prerequisites
 
-- Ubuntu with Node.js 26 at `/usr/bin/node`, pnpm 12.6.0, Python 3 with `venv`, PostgreSQL client tools, `age`, AWS CLI when using off-host backups, and Nginx.
+- Ubuntu with Node.js 26 at `/usr/bin/node`, pnpm 12.6.0, Python 3 with `venv`, PostgreSQL client tools, `age`, AWS CLI when using off-host backups, and Nginx. `deploy/install.sh` installs PostgreSQL 18 and pgvector from the Ubuntu archive.
 - PostgreSQL with pgvector installed and available to the migrator. The
   extracted Mnemon core initializes the `mnemon_lantern` schema (or the
   configured `LANTERN_MNEMON_SCHEMA`) during Lantern migration; runtime API
@@ -567,4 +567,4 @@ refuses non-dead-letter runs or missing failed queue jobs.
 
 ## Service hardening
 
-The supplied units use a dedicated user, loopback binding, read-only system paths, protected home directories, private temporary storage, explicit writable paths, restart limits, and environment files outside the release. Review Nginx TLS certificate directives and replace `lantern.example.com` before enabling the site.
+The supplied units use a dedicated user, loopback binding, read-only system paths, protected home directories, private temporary storage, explicit writable paths, restart limits, and environment files outside the release. The host site is `lantern.example.com`. Product hostnames are not part of this Nginx site.
