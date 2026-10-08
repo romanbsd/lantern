@@ -164,7 +164,12 @@ export class PostgresMastodonDispatchGapStore {
         if (
           action.execution_lease_id !== started.leaseId ||
           !action.execution_lease_expires_at ||
-          action.execution_lease_expires_at.getTime() > Date.parse(recordedAt)
+          !(await isMastodonDispatchGapLeaseExpiredAt(
+            tx,
+            applicationId,
+            input.actionId,
+            recordedAt,
+          ))
         )
           throw new MastodonDispatchStateError(
             "Dispatch execution lease is not expired",
@@ -260,6 +265,19 @@ export class PostgresMastodonDispatchGapStore {
       return receipt;
     });
   }
+}
+
+/** Match the trigger's raw timestamptz comparison, not a JS Date's ms floor. */
+export async function isMastodonDispatchGapLeaseExpiredAt(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  actionId: string,
+  recordedAt: string,
+) {
+  const [row] = await sql<{ expired: boolean | null }[]>`
+    SELECT execution_lease_expires_at <= ${recordedAt}::timestamptz AS expired
+    FROM external_actions WHERE application_id=${applicationId} AND id=${actionId}`;
+  return row?.expired === true;
 }
 
 export async function readMastodonDispatchGapSnapshot(
