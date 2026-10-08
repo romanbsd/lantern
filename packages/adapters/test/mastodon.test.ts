@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   MastodonClient,
   MastodonError,
+  normalizeMastodonRecoveryCandidate,
   pinnedLookup,
 } from "../src/mastodon.js";
 
@@ -32,6 +33,69 @@ const safeDnsLookup = vi.fn(async () => [
 ]);
 
 describe("MastodonClient", () => {
+  it.each([
+    ["<p>&amp; &lt; &gt; &quot; &apos; &#39;</p>", "& < > \" ' '"],
+    ["<p>&#65; &#x1f344;</p>", "A 🍄"],
+    [
+      '<span>Grow</span><span>ing</span><br><img alt=":mushroom:" src="untrusted">',
+      "Growing :mushroom:",
+    ],
+    ["<p>one</p><p>two</p>", "one two"],
+  ])(
+    "normalizes provider HTML to canonical plaintext: %s",
+    (html, expected) => {
+      const raw = {
+        id: "123",
+        url: null,
+        uri: "https://mastodon.social/statuses/123",
+        content: html,
+        created_at: "2026-10-08T12:00:00.000Z",
+        account,
+      };
+      const result = normalizeMastodonRecoveryCandidate(raw);
+      expect(result).toMatchObject({
+        provider: "mastodon",
+        statusId: "123",
+        accountId: "1",
+        plainText: expected,
+        statusUrl: raw.uri,
+        permalink: null,
+        publishedAt: raw.created_at,
+      });
+      expect(result).not.toHaveProperty("content");
+      expect(result).not.toHaveProperty("created_at");
+      expect(
+        normalizeMastodonRecoveryCandidate({ ...raw, favourites_count: 1 })
+          .sourceSha256,
+      ).not.toBe(result.sourceSha256);
+    },
+  );
+  it("reads one exact status using GET and refuses malformed IDs before I/O", async () => {
+    const status = {
+      id: "123",
+      account,
+      created_at: "2026-10-08T12:00:00.000Z",
+      content: "<p>fixture</p>",
+      uri: "https://mastodon.social/users/spore/statuses/123",
+      url: "https://mastodon.social/@spore/123",
+    };
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe("https://mastodon.social/api/v1/statuses/123");
+      expect(init.method).toBe("GET");
+      return jsonResponse(status);
+    });
+    const client = new MastodonClient("mastodon.social", "fixture-secret", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    try {
+      expect(await client.getStatus("123")).toEqual(status);
+      await expect(client.getStatus("../foreign")).rejects.toThrow("Invalid");
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    } finally {
+      await client.close();
+    }
+  });
   it("rejects an unsafe host at construction", () => {
     expect(() => new MastodonClient("bad host!", "token")).toThrow(
       MastodonError,

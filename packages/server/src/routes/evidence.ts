@@ -58,6 +58,14 @@ export function createEvidenceRouter(
     // attributed write must not be able to mint one. Each reserved source has a
     // dedicated producer that establishes its own provenance.
     if (isReservedEvidenceSource(input.source)) {
+      await audit({
+        eventType: "evidence.reserved_source_rejected",
+        level: "warn",
+        message: "Generic evidence write refused for dedicated producer source",
+        applicationId,
+        actor: { kind: "human", id: operatorFrom(response).id },
+        metadata: { source: input.source },
+      });
       response.status(403).json({ error: "reserved_evidence_source" });
       return;
     }

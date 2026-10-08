@@ -39,12 +39,14 @@ import type { MemoryProjectionCommands } from "./operator-command-types.js";
 import type { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import type { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
 import type { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
+import type { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  mastodonRecoveryAcceptances?: MastodonRecoveryAcceptanceService;
   mastodonRecoveryAttributions?: MastodonRecoveryAttributionService;
   mastodonRecoveryReads?: MastodonRecoveryReadService;
   externalActionAutonomy?: Pick<ExternalActionAutonomyService, "preview">;
@@ -552,6 +554,11 @@ function buildOperatorCommandHandlers(
         services.mastodonRecoveryReads,
         "Mastodon recovery reads are unavailable",
       ).queue(command.applicationId, command.input, actorId),
+    "social_publication.recovery.accept": (command, actorId) =>
+      requireService(
+        services.mastodonRecoveryAcceptances,
+        "Mastodon recovery acceptance is unavailable",
+      ).accept(command.applicationId, command.input, actorId),
     "social_publication.recovery.attribute": (command, actorId) =>
       requireService(
         services.mastodonRecoveryAttributions,

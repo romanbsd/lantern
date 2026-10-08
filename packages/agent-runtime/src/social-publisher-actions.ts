@@ -5,15 +5,12 @@ import {
 } from "@lantern/adapters";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import {
-  parseCompanyDefinition,
   type Evidence,
   type IntegrationConnection,
-  type JsonValue,
 } from "@lantern/company-model";
 import {
   SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
   SocialPublicationActionRequestSchema,
-  SocialPublicationEvidenceContentSchema,
   mastodonAdapterRevision,
   mastodonProvider,
   mastodonPublicationCapability,
@@ -31,6 +28,7 @@ import {
   socialScheduleOutsideCampaignWindow,
   validateSocialPublicationBinding,
   mastodonConnectionAuthorized,
+  mastodonPublicationStatusText,
   type SocialPublishFrequencyPolicy,
 } from "@lantern/core";
 import { createMastodonAdmissionGate } from "./mastodon-admission.js";
@@ -46,6 +44,7 @@ import {
   PostgresSocialExportStore,
   PostgresExternalActionAdmissionStore,
   PostgresMastodonDispatchStore,
+  buildMastodonPublicationEvidence,
   SocialExportNotFoundError,
   canonicalSha256,
   type CampaignStore,
@@ -54,7 +53,6 @@ import {
   type SocialExportStore,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
-import { deterministicUuid } from "./deterministic-id.js";
 import {
   ExternalActionExecutionError,
   type ExternalActionAdapter,
@@ -80,18 +78,7 @@ export type MastodonClientLike = Pick<
 // rejected at the schema level (see SocialPublicationActionRequestSchema) —
 // add reply-chaining when a second network or a real threading requirement
 // shows up.
-export function mastodonPublicationStatusText(
-  revision: Pick<
-    ReturnType<typeof SocialPublicationActionRequestSchema.parse>["revision"],
-    "copy" | "destination"
-  >,
-): string {
-  // canonicalUrl (not the plain destination url) carries the UTM tags the
-  // campaign is measured by — publishing the untracked url would silently
-  // drop attribution for every click this status generates.
-  const url = revision.destination?.canonicalUrl;
-  return url ? `${revision.copy}\n\n${url}` : revision.copy;
-}
+export { mastodonPublicationStatusText } from "@lantern/core";
 
 // Mirrors Mastodon's own status-length counting (StatusLengthValidator in
 // Mastodon's source): every URL counts as this fixed length toward the
@@ -768,46 +755,11 @@ export function createSocialPublisherActionAdapter(dependencies: {
             // so both are forced into reconciliation the same way.
             let evidence: Evidence;
             try {
-              const content = SocialPublicationEvidenceContentSchema.parse({
-                ...publication,
-                schemaVersion: "1.0.0",
-                epistemicStatus: "source_claim",
-                captureMethod: "mastodon_rest_api",
-                untrusted: true,
-              });
-              const contentSha256 = canonicalSha256(content);
-              const evidenceId = deterministicUuid(
-                `social-publisher:${action.id}:${contentSha256}`,
+              evidence = buildMastodonPublicationEvidence(
+                action,
+                publication,
+                publishedAt.toISOString(),
               );
-              evidence = parseCompanyDefinition<Evidence>("Evidence", {
-                id: evidenceId,
-                type: "evidence",
-                schemaVersion: "1.0.0",
-                companyId: action.companyId,
-                applicationId: action.applicationId,
-                createdAt: publishedAt.toISOString(),
-                createdBy: { kind: "service", id: "social-publisher" },
-                traceId: action.traceId,
-                causationId: action.id,
-                correlationId: action.correlationId ?? action.id,
-                provenance: [
-                  {
-                    kind: "tool",
-                    source: mastodonProvider,
-                    observedAt,
-                    contentSha256: canonicalSha256(publication),
-                    revision: mastodonAdapterRevision,
-                  },
-                ],
-                source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
-                observedAt,
-                content: content as JsonValue,
-                contentSha256,
-                confidence: 1,
-                sensitivity: "internal",
-                artifactId: null,
-                expiresAt: null,
-              });
               await dependencies.evidence.record(evidence);
             } catch (error) {
               throw new ExternalActionExecutionError(

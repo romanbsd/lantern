@@ -53,7 +53,10 @@ or authorize replay. Operator-requested worker reads for recorded uncertain
 results are now available in the triage card. Operators can also record a
 digest-bound attribution judgment as immutable canonical evidence, without
 accepting publication success or clearing the guard. Missing-result crash gaps
-and publication materialization remain open. See
+remain open. Explicit human acceptance can now verify the attributed status and
+atomically materialize historical publication success, never a new POST or
+permission change. See
+[verified publication acceptance](slice-m13-s01ab-mastodon-verified-publication-acceptance.md),
 [operator recovery attribution](slice-m13-s01aa-mastodon-recovery-attribution.md),
 [operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md) and
 [reconciliation observations and limits](slice-m13-s01y-mastodon-reconciliation-observations.md).

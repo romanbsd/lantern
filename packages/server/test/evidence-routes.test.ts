@@ -67,6 +67,9 @@ describe("evidence routes", () => {
 
   it("refuses a source reserved for a deterministic producer", async () => {
     for (const source of [
+      "social:official_publication",
+      "mastodon:recovery_attribution",
+      "mastodon:recovery_acceptance",
       "engineering:delivery_gate",
       "google-play-mcp:release-lifecycle",
       "release-train:guardrail_sample",
@@ -92,7 +95,14 @@ describe("evidence routes", () => {
       expect(response.status).toBe(403);
       expect(response.body).toEqual({ error: "reserved_evidence_source" });
       expect(inserted).toHaveLength(0);
-      expect(audit).not.toHaveBeenCalled();
+      expect(audit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "evidence.reserved_source_rejected",
+          level: "warn",
+          applicationId,
+          metadata: { source },
+        }),
+      );
     }
   });
 

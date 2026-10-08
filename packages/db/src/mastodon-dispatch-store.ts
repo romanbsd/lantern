@@ -170,10 +170,7 @@ export class PostgresMastodonDispatchStore {
     });
   }
   async getReconciliation(applicationId: string, id: string) {
-    const [row] = await this.sql<
-      ReconciliationRow[]
-    >`SELECT * FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND id=${id}`;
-    return row ? readReconciliationRecord(row) : null;
+    return readMastodonReconciliation(this.sql, applicationId, id);
   }
   async recoveryTarget(
     applicationId: string,
@@ -349,7 +346,7 @@ export class PostgresMastodonDispatchStore {
     });
   }
 }
-async function readUncertainDispatch(
+export async function readUncertainDispatch(
   sql: Sql | TransactionSql,
   input: MastodonDispatchBeginInput,
 ) {
@@ -377,6 +374,16 @@ async function readUncertainDispatch(
         "Reconciliation dispatch scope mismatch",
       );
   return { started, result };
+}
+export async function readMastodonReconciliation(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  id: string,
+) {
+  const [row] = await sql<
+    ReconciliationRow[]
+  >`SELECT * FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND id=${id}`;
+  return row ? readReconciliationRecord(row) : null;
 }
 type ReconciliationRow = {
   id: string;

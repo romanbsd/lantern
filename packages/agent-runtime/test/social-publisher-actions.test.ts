@@ -14,6 +14,7 @@ import {
   MastodonDispatchResultSchema,
   MastodonReconciliationRecordSchema,
   MastodonReconciliationInputSchema,
+  MastodonRecoveryAcceptanceReceiptSchema,
   SocialExportPackageRevisionSchema,
   SocialExportPackageSchema,
   SocialPublicationActionRequestSchema,
@@ -60,6 +61,15 @@ import type { AgentJobHandler, AgentTransport } from "../src/transport.js";
 import { PostgresRunStore } from "@lantern/db";
 import { mastodonReconciliationPortFixture } from "../../../test-support/mastodon-reconciliation-port.js";
 import { PostgresMastodonDispatchStore } from "@lantern/db";
+import {
+  PostgresMastodonRecoveryAcceptanceStore,
+  PostgresIntegrationConnectionStore,
+} from "@lantern/db";
+import { MastodonRecoveryAcceptanceService } from "../../server/src/mastodon-recovery-acceptance-service.js";
+import { MastodonClient } from "@lantern/adapters";
+import { verifyMastodonRecoveryCandidate } from "../../core/src/mastodon-recovery.js";
+import { normalizeMastodonRecoveryCandidate } from "../../adapters/src/mastodon.js";
+import { buildMastodonPublicationEvidence } from "../../db/src/social-publication-evidence.js";
 import { MastodonError } from "@lantern/adapters";
 import {
   afterAll,
@@ -1713,6 +1723,299 @@ if (!admissionDatabaseUrl) {
       expect(later.currentAttemptReconciliations).toEqual([]);
       expect(later.hasOlderCurrentAttemptReconciliations).toBe(false);
     });
+    it.each([
+      "accept",
+      "drift",
+      "account",
+      "stale",
+      "connection",
+      "rollback",
+    ] as const)("verified publication acceptance: %s", async (mode) => {
+      let candidate: Awaited<ReturnType<MastodonClient["getStatus"]>>;
+      const t = await prepared("public", {
+        postStatus: vi.fn(async () => {
+          throw new MastodonError("fixture uncertain", "network", true, null);
+        }),
+        recentStatuses: vi.fn(async () => {
+          candidate = {
+            ...(await harness().postStatus(
+              { status: revision.copy },
+              new AbortController().signal,
+            )),
+            id: "accepted-candidate",
+            created_at: new Date().toISOString(),
+          };
+          return [candidate];
+        }),
+        recordEvidence: vi.fn(async () => {
+          throw new Error("fixture evidence materialization interrupted");
+        }),
+      });
+      await t.runtime.drainOnce();
+      const dispatches = new PostgresMastodonDispatchStore(sql),
+        store = new PostgresMastodonRecoveryAcceptanceStore(sql),
+        connections = new PostgresIntegrationConnectionStore(sql);
+      const observation = (
+        await new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+          applicationId,
+          t.action.id,
+        )
+      ).currentAttemptReconciliations[0]!;
+      const attribution = await dispatches.recordAttribution(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          actionId: t.action.id,
+          observationId: observation.id,
+          expectedObservationSha256: canonicalSha256(observation),
+          reason: "Operator attributes candidate",
+          attributionAcknowledged: true,
+        },
+        "operator",
+      );
+      const input = {
+        requestId: randomUUID(),
+        actionId: t.action.id,
+        attributionEvidenceId: attribution.evidenceId,
+        expectedAttributionSha256: canonicalSha256(attribution),
+        reason: "Explicit historical publication acceptance",
+        publicationAcceptanceAcknowledged: true,
+      };
+      const client = {
+        verifyCredentials: vi.fn(async () => ({
+          id: mode === "account" ? "foreign" : "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        })),
+        getStatus: vi.fn(async () => {
+          if (mode === "stale")
+            await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+          if (mode === "connection")
+            await sql`UPDATE integration_connections SET enabled=false WHERE id=${connectionId}`;
+          return mode === "drift"
+            ? { ...candidate!, favourites_count: 123 }
+            : candidate!;
+        }),
+        close: vi.fn(async () => {}),
+      };
+      const factory = vi.fn(() => client),
+        audit = vi.fn(async () => {});
+      const service = new MastodonRecoveryAcceptanceService(
+        store,
+        connections,
+        audit,
+        logger,
+        factory,
+      );
+      await expect(
+        service.accept(otherApplicationId, input, "operator"),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        service.accept(
+          applicationId,
+          { ...input, expectedAttributionSha256: "f".repeat(64) },
+          "operator",
+        ),
+      ).rejects.toThrow("unavailable");
+      expect(factory).not.toHaveBeenCalled();
+      if (mode === "rollback") {
+        await sql.unsafe(
+          `CREATE FUNCTION reject_acceptance_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.event_type='external_action.succeeded' AND NEW.aggregate_id='${t.action.id}'::uuid THEN RAISE EXCEPTION 'fixture event persistence failed'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_acceptance_event BEFORE INSERT ON company_events FOR EACH ROW EXECUTE FUNCTION reject_acceptance_event()`,
+        );
+      }
+      if (mode !== "accept") {
+        await expect(
+          service.accept(applicationId, input, "operator"),
+        ).rejects.toThrow();
+        expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+          "reconciling",
+        );
+        const evidence =
+          await sql`SELECT id FROM evidence_records WHERE application_id=${applicationId} AND (source='social:official_publication' AND causation_id=${t.action.id} OR source='mastodon:recovery_acceptance' AND content->'input'->>'actionId'=${t.action.id})`;
+        expect(evidence).toHaveLength(0);
+        expect(audit).not.toHaveBeenCalled();
+        expect(client.close).toHaveBeenCalledOnce();
+        if (mode === "account") expect(client.getStatus).not.toHaveBeenCalled();
+        if (mode === "rollback")
+          await sql.unsafe(
+            "DROP TRIGGER reject_acceptance_event ON company_events; DROP FUNCTION reject_acceptance_event()",
+          );
+      } else {
+        // Stop/hold controls are not consulted or released to record an effect
+        // that has already occurred; this command can perform GET only.
+        await sql`UPDATE application_controls SET external_actions_enabled=false,publishing_enabled=false WHERE application_id=${applicationId}`;
+        const before =
+          await sql`SELECT * FROM application_controls WHERE application_id=${applicationId}`;
+        await expect(
+          store.materialize(applicationId, input, "operator", {
+            status: normalizeMastodonRecoveryCandidate(candidate!),
+            verifiedAt: new Date(Date.now() - 60_000).toISOString(),
+            connectionSha256: canonicalSha256(
+              (await connections.get(applicationId, connectionId))!,
+            ),
+          }),
+        ).rejects.toThrow("expired");
+        const oldToken = process.env.MASTODON_ACCESS_TOKEN;
+        process.env.MASTODON_ACCESS_TOKEN = secretToken;
+        const verifySpy = vi
+          .spyOn(MastodonClient.prototype, "verifyCredentials")
+          .mockImplementation(client.verifyCredentials);
+        const statusSpy = vi
+          .spyOn(MastodonClient.prototype, "getStatus")
+          .mockImplementation(client.getStatus);
+        const dbUrl = new URL(admissionDatabaseUrl);
+        dbUrl.searchParams.set("options", `-c search_path=${schema},public`);
+        const database = createDatabaseClient(dbUrl.toString());
+        const server = createApp({
+          database,
+          trustedOrigins: ["https://operator.example"],
+          logger,
+          sessionResolver: async () => null,
+          payloadCommandSecrets: ["fixture-acceptance-secret"],
+        }).listen(0, "127.0.0.1");
+        let result: ReturnType<
+          typeof MastodonRecoveryAcceptanceReceiptSchema.parse
+        >;
+        try {
+          await once(server, "listening");
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("HTTP acceptance fixture unavailable");
+          const endpoint = `http://127.0.0.1:${String(address.port)}/internal/payload/commands`;
+          const body = JSON.stringify({
+            actor: { id: "operator" },
+            command: {
+              type: "social_publication.recovery.accept",
+              applicationId,
+              input,
+            },
+          });
+          expect(
+            (
+              await fetch(endpoint, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body,
+              })
+            ).status,
+          ).toBe(401);
+          const responses = await Promise.all(
+            [0, 1].map(async () =>
+              fetch(endpoint, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: "Bearer fixture-acceptance-secret",
+                  "x-lantern-service-id": "payload-cms",
+                },
+                body,
+              }),
+            ),
+          );
+          expect(responses.map((r) => r.status)).toEqual([200, 200]);
+          const receipts = await Promise.all(
+            responses.map(async (response) =>
+              MastodonRecoveryAcceptanceReceiptSchema.parse(
+                ((await response.json()) as { result: unknown }).result,
+              ),
+            ),
+          );
+          expect(receipts[1]).toEqual(receipts[0]);
+          result = receipts[0]!;
+        } finally {
+          await new Promise<void>((resolve, reject) =>
+            server.close((e) => (e ? reject(e) : resolve())),
+          );
+          await database.close();
+          verifySpy.mockRestore();
+          statusSpy.mockRestore();
+          if (oldToken === undefined) delete process.env.MASTODON_ACCESS_TOKEN;
+          else process.env.MASTODON_ACCESS_TOKEN = oldToken;
+        }
+        expect(result).toMatchObject({
+          applicationId,
+          input,
+          actionMaterialized: true,
+          dispatchPermissionGranted: false,
+          replayPermissionGranted: false,
+          verifiedStatusSha256: canonicalSha256(candidate!),
+        });
+        const action = await actions.get(applicationId, t.action.id);
+        expect(action).toMatchObject({
+          status: "succeeded",
+          providerReference: "mastodon.social:accepted-candidate",
+        });
+        const [persisted] = await sql<
+          { response: unknown }[]
+        >`SELECT response FROM external_actions WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        expect(persisted!.response).toMatchObject({
+          evidenceId: result.publicationEvidenceId,
+          recoveryAcceptanceEvidenceId: result.evidenceId,
+          publication: {
+            statusId: "accepted-candidate",
+            recoveredViaReconciliation: true,
+          },
+        });
+        const official = (await new PostgresEvidenceStore(sql).get(
+          applicationId,
+          result.publicationEvidenceId,
+        ))!;
+        expect(official).toMatchObject({
+          source: "social:official_publication",
+          causationId: t.action.id,
+          content: {
+            statusId: "accepted-candidate",
+            epistemicStatus: "source_claim",
+            untrusted: true,
+          },
+        });
+        expect(
+          (await new PostgresEvidenceStore(sql).get(
+            applicationId,
+            result.evidenceId,
+          ))!.content,
+        ).toEqual(result);
+        expect(
+          await dispatches.getReconciliation(applicationId, observation.id),
+        ).toEqual(observation);
+        expect(
+          await sql`SELECT * FROM application_controls WHERE application_id=${applicationId}`,
+        ).toEqual(before);
+        await expect(
+          sql`UPDATE evidence_records SET content=content WHERE application_id=${applicationId} AND id=${result.evidenceId}`,
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(
+          sql`UPDATE evidence_records SET content=${sql.json({ forged: true })} WHERE application_id=${applicationId} AND id=${result.publicationEvidenceId}`,
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(
+          sql`DELETE FROM evidence_records WHERE application_id=${applicationId} AND id=${result.publicationEvidenceId}`,
+        ).rejects.toMatchObject({ code: "23514" });
+        const getCount = client.getStatus.mock.calls.length;
+        await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        const replay = await Promise.all([
+          service.accept(applicationId, input, "operator"),
+          service.accept(applicationId, input, "operator"),
+        ]);
+        expect(replay).toEqual([result, result]);
+        expect(client.getStatus).toHaveBeenCalledTimes(getCount);
+        await expect(
+          service.accept(
+            applicationId,
+            { ...input, reason: "changed" },
+            "operator",
+          ),
+        ).rejects.toThrow("conflicts");
+        await expect(
+          service.accept(applicationId, input, "another-operator"),
+        ).rejects.toThrow("conflicts");
+        const events =
+          await sql`SELECT id FROM company_events WHERE application_id=${applicationId} AND event_type='external_action.succeeded' AND aggregate_id=${t.action.id}`;
+        expect(events).toHaveLength(1);
+      }
+      expect(t.postStatus).toHaveBeenCalledOnce();
+      expect(t.recentStatuses).toHaveBeenCalledOnce();
+    });
     it("records operator attribution as immutable evidence without accepting publication or replaying it", async () => {
       const t = await prepared("public", {
         postStatus: vi.fn(async () => {
@@ -2288,6 +2591,353 @@ if (!admissionDatabaseUrl) {
 }
 
 describe("Social publisher (Mastodon) external action", () => {
+  describe("verified operator recovery acceptance", () => {
+    async function fixture() {
+      const action = buildAction(),
+        request = SocialPublicationActionRequestSchema.parse(action.request);
+      const status = {
+        ...(await harness().postStatus(
+          { status: revision.copy },
+          new AbortController().signal,
+        )),
+        created_at: "2026-10-08T12:00:00.000Z",
+      };
+      const observation = MastodonReconciliationRecordSchema.parse({
+        id: randomUUID(),
+        applicationId,
+        companyId,
+        actionId: action.id,
+        admissionId: randomUUID(),
+        leaseId: randomUUID(),
+        attempt: 1,
+        dispatchSequence: 1,
+        requestSha256: action.requestSha256,
+        recordedAt: "2026-10-08T12:00:01.000Z",
+        phase: "reconciliation_observed",
+        version: "mastodon_reconciliation_observation_v1",
+        dispatchStartedId: randomUUID(),
+        providerResultId: randomUUID(),
+        outcome: "unique_candidate",
+        targetTextSha256: canonicalSha256(
+          revision.copy.replace(/\s+/g, " ").trim(),
+        ),
+        windowStartedAt: "2026-10-08T11:59:30.000Z",
+        windowEndedAt: "2026-10-08T12:02:00.000Z",
+        readStartedAt: "2026-10-08T12:00:00.000Z",
+        readCompletedAt: "2026-10-08T12:00:01.000Z",
+        candidateCount: 1,
+        matchingCandidateCount: 1,
+        responseSha256: canonicalSha256([status]),
+        observedStatusId: status.id,
+        observedStatusSha256: canonicalSha256(status),
+        failureKind: null,
+        sourceClaim: true,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      const input = {
+        requestId: randomUUID(),
+        actionId: action.id,
+        attributionEvidenceId: randomUUID(),
+        expectedAttributionSha256: "a".repeat(64),
+        reason: "Accept historical publication",
+        publicationAcceptanceAcknowledged: true,
+      };
+      const receipt = MastodonRecoveryAcceptanceReceiptSchema.parse({
+        applicationId,
+        evidenceId: randomUUID(),
+        publicationEvidenceId: randomUUID(),
+        actorId: "operator",
+        input,
+        observationId: observation.id,
+        verifiedStatusSha256: canonicalSha256(status),
+        verifiedAt: new Date().toISOString(),
+        recordedAt: new Date().toISOString(),
+        actionMaterialized: true,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      const store = {
+        prepare: vi.fn<PostgresMastodonRecoveryAcceptanceStore["prepare"]>(
+          async () => ({ kind: "target", action, request, observation }),
+        ),
+        materialize: vi.fn<
+          PostgresMastodonRecoveryAcceptanceStore["materialize"]
+        >(async () => receipt),
+      };
+      const connections = { get: vi.fn(async () => connection) },
+        audit = vi.fn(async () => {}),
+        logger = createLogger({ service: "acceptance-test", level: "silent" }),
+        warn = vi.spyOn(logger, "warn");
+      const client = {
+        verifyCredentials: vi.fn(async () => ({
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        })),
+        getStatus: vi.fn(async () => status),
+        close: vi.fn(async () => {}),
+      };
+      const factory = vi.fn(() => client),
+        service = new MastodonRecoveryAcceptanceService(
+          store,
+          connections,
+          audit,
+          logger,
+          factory,
+        );
+      return {
+        action,
+        request,
+        status,
+        observation,
+        input,
+        receipt,
+        store,
+        connections,
+        audit,
+        warn,
+        client,
+        factory,
+        service,
+      };
+    }
+    it("verifies account/status once, forwards only validated proof and logs a deduplicable confirmation", async () => {
+      const t = await fixture();
+      expect(
+        await t.service.accept(applicationId, t.input, "operator"),
+      ).toEqual(t.receipt);
+      expect(t.client.getStatus).toHaveBeenCalledWith(
+        t.status.id,
+        expect.any(AbortSignal),
+      );
+      expect(t.client.close).toHaveBeenCalledOnce();
+      expect(t.store.materialize).toHaveBeenCalledWith(
+        applicationId,
+        t.input,
+        "operator",
+        expect.objectContaining({
+          status: normalizeMastodonRecoveryCandidate(t.status),
+          connectionSha256: canonicalSha256(connection),
+        }),
+      );
+      expect(t.audit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "social_publication.recovery_acceptance.confirmed",
+          metadata: expect.objectContaining({
+            confirmationOnly: true,
+            deduplicationKey: `${applicationId}:${t.receipt.evidenceId}`,
+          }),
+        }),
+      );
+      expect(JSON.stringify(t.audit.mock.calls)).not.toContain(t.input.reason);
+    });
+    it("uses the same canonical publication envelope and identity for normal and recovered publication", async () => {
+      const t = await fixture();
+      const publication = verifyMastodonRecoveryCandidate(
+        t.request,
+        t.observation,
+        normalizeMastodonRecoveryCandidate(t.status),
+      );
+      const at = "2026-10-08T12:00:01.000Z",
+        e = buildMastodonPublicationEvidence(t.action, publication, at);
+      expect(e).toMatchObject({
+        applicationId,
+        companyId,
+        source: "social:official_publication",
+        createdAt: at,
+        causationId: t.action.id,
+        content: {
+          statusId: t.status.id,
+          epistemicStatus: "source_claim",
+          captureMethod: "mastodon_rest_api",
+          untrusted: true,
+        },
+      });
+      expect(e.contentSha256).toBe(canonicalSha256(e.content));
+      expect(
+        buildMastodonPublicationEvidence(
+          t.action,
+          publication,
+          "2026-10-08T12:00:02.000Z",
+        ).id,
+      ).toBe(e.id);
+      expect(
+        buildMastodonPublicationEvidence(
+          t.action,
+          { ...publication, statusId: "different" },
+          at,
+        ).id,
+      ).not.toBe(e.id);
+    });
+    it("timestamps proof before slow cleanup rather than freshening it afterward", async () => {
+      const t = await fixture();
+      vi.useFakeTimers();
+      const at = Date.parse("2026-10-08T12:00:00.000Z");
+      vi.setSystemTime(at);
+      t.client.close.mockImplementation(async () => {
+        vi.setSystemTime(at + 90_000);
+      });
+      try {
+        await t.service.accept(applicationId, t.input, "operator");
+        expect(t.store.materialize).toHaveBeenCalledWith(
+          applicationId,
+          t.input,
+          "operator",
+          expect.objectContaining({ verifiedAt: new Date(at).toISOString() }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it("uses the production environment-backed client factory without leaking its credential", async () => {
+      const t = await fixture(),
+        oldToken = process.env.MASTODON_ACCESS_TOKEN;
+      process.env.MASTODON_ACCESS_TOKEN = secretToken;
+      const verify = vi
+        .spyOn(MastodonClient.prototype, "verifyCredentials")
+        .mockImplementation(t.client.verifyCredentials);
+      const read = vi
+        .spyOn(MastodonClient.prototype, "getStatus")
+        .mockImplementation(t.client.getStatus);
+      try {
+        const logger = createLogger({
+          service: "default-acceptance-test",
+          level: "silent",
+        });
+        const service = new MastodonRecoveryAcceptanceService(
+          t.store,
+          t.connections,
+          t.audit,
+          logger,
+        );
+        expect(
+          await service.accept(applicationId, t.input, "operator"),
+        ).toEqual(t.receipt);
+        expect(read).toHaveBeenCalledOnce();
+        expect(JSON.stringify(t.audit.mock.calls)).not.toContain(secretToken);
+      } finally {
+        verify.mockRestore();
+        read.mockRestore();
+        if (oldToken === undefined) delete process.env.MASTODON_ACCESS_TOKEN;
+        else process.env.MASTODON_ACCESS_TOKEN = oldToken;
+      }
+    });
+    it("confirms committed receipt without reads even if current connection is unavailable, including audit failure repair", async () => {
+      const t = await fixture();
+      t.store.prepare.mockResolvedValue({
+        kind: "receipt",
+        receipt: t.receipt,
+      });
+      t.audit.mockRejectedValueOnce(new Error("audit unavailable"));
+      await expect(
+        t.service.accept(applicationId, t.input, "operator"),
+      ).rejects.toThrow("audit unavailable");
+      expect(
+        await t.service.accept(applicationId, t.input, "operator"),
+      ).toEqual(t.receipt);
+      expect(t.factory).not.toHaveBeenCalled();
+      expect(t.connections.get).not.toHaveBeenCalled();
+      expect(t.store.materialize).not.toHaveBeenCalled();
+    });
+    it.each([
+      "disabled",
+      "scope",
+      "company",
+      "account",
+      "scopes",
+      "secret",
+    ] as const)(
+      "rejects unauthorized %s connection before constructing provider",
+      async (kind) => {
+        const t = await fixture();
+        const changed = { ...connection };
+        if (kind === "disabled") changed.enabled = false;
+        if (kind === "scope") changed.scope = "portfolio";
+        if (kind === "company") changed.companyId = randomUUID();
+        if (kind === "account")
+          changed.accountIdentity = "mastodon.social:foreign";
+        if (kind === "scopes") changed.grantedScopes = [];
+        if (kind === "secret") changed.secretRef = null;
+        t.connections.get.mockResolvedValue(changed);
+        await expect(
+          t.service.accept(applicationId, t.input, "operator"),
+        ).rejects.toThrow("unauthorized");
+        expect(t.factory).not.toHaveBeenCalled();
+        expect(t.store.materialize).not.toHaveBeenCalled();
+      },
+    );
+    it.each(["account", "status", "network", "close"] as const)(
+      "refuses %s provider failure, closes client and preserves safe logs",
+      async (kind) => {
+        const t = await fixture();
+        if (kind === "account")
+          t.client.verifyCredentials.mockResolvedValue({
+            ...(await t.client.verifyCredentials()),
+            id: "foreign",
+          });
+        if (kind === "status")
+          t.client.getStatus.mockResolvedValue({ ...t.status, id: "foreign" });
+        if (kind === "network")
+          t.client.getStatus.mockRejectedValue(
+            new MastodonError(`raw body ${secretToken}`, "network", true, null),
+          );
+        if (kind === "close")
+          t.client.close.mockRejectedValue(
+            new Error(`raw close ${secretToken}`),
+          );
+        await expect(
+          t.service.accept(applicationId, t.input, "operator"),
+        ).rejects.toThrow("unavailable or mismatched");
+        expect(t.store.materialize).not.toHaveBeenCalled();
+        expect(t.client.close).toHaveBeenCalledOnce();
+        expect(t.warn).toHaveBeenCalled();
+        expect(JSON.stringify(t.warn.mock.calls)).not.toContain(secretToken);
+      },
+    );
+    it("refuses unacknowledged acceptance before storage or I/O", async () => {
+      const t = await fixture();
+      await expect(
+        t.service.accept(
+          applicationId,
+          { ...t.input, publicationAcceptanceAcknowledged: false },
+          "operator",
+        ),
+      ).rejects.toThrow();
+      expect(t.store.prepare).not.toHaveBeenCalled();
+    });
+    it.each([
+      "account",
+      "text",
+      "time",
+      "url",
+      "id",
+      "digest",
+      "malformed",
+    ] as const)("independently verifies candidate %s binding", async (kind) => {
+      const t = await fixture();
+      const status = { ...t.status, account: { ...t.status.account } };
+      if (kind === "account") status.account.id = "foreign";
+      if (kind === "text") status.content = "<p>unapproved</p>";
+      if (kind === "time") status.created_at = "2026-10-01T12:00:00.000Z";
+      if (kind === "url") status.url = "https://evil.example/status";
+      if (kind === "id") status.id = "foreign";
+      if (kind === "malformed") status.content = "&#999999999;";
+      const observation = {
+        ...t.observation,
+        observedStatusSha256:
+          kind === "digest" ? "f".repeat(64) : canonicalSha256(status),
+      };
+      expect(() =>
+        verifyMastodonRecoveryCandidate(
+          t.request,
+          observation,
+          normalizeMastodonRecoveryCandidate(status),
+        ),
+      ).toThrow();
+    });
+  });
   describe("durable read-only reconciliation", () => {
     function fixture() {
       const action = harness().action;
