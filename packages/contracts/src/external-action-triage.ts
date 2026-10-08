@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  MastodonDispatchGapReceiptSchema,
+  maxMastodonDispatchGaps,
+  mastodonDispatchGapFailureCode,
+} from "./mastodon-dispatch-gap.js";
+import {
   MastodonReconciliationRecordSchema,
   maxMastodonReconciliationObservations,
 } from "./mastodon-reconciliation.js";
@@ -53,6 +58,7 @@ export const MastodonTriageFailureCodeSchema = z.enum([
   "mastodon_dns",
   "mastodon_unreachable",
   "execution_lease_expired",
+  mastodonDispatchGapFailureCode,
   "execution_timeout",
   "unrecognized",
 ]);
@@ -92,6 +98,11 @@ export const ExternalActionTriageInputSchema = z
       .array(MastodonReconciliationRecordSchema)
       .max(maxMastodonReconciliationObservations),
     hasOlderCurrentAttemptReconciliations: z.boolean(),
+    currentAttemptDispatchGaps: z
+      .array(MastodonDispatchGapReceiptSchema)
+      .max(maxMastodonDispatchGaps)
+      .default([]),
+    hasOlderCurrentAttemptDispatchGaps: z.boolean().default(false),
   })
   .strict()
   .refine(
@@ -103,7 +114,20 @@ export const ExternalActionTriageInputSchema = z
       hasOlderCurrentAttemptDispatches,
       currentAttemptReconciliations: observations,
       hasOlderCurrentAttemptReconciliations,
+      currentAttemptDispatchGaps: gaps,
+      hasOlderCurrentAttemptDispatchGaps,
     }) =>
+      gaps.every(
+        (g) =>
+          g.applicationId === c.applicationId &&
+          g.companyId === c.companyId &&
+          g.input.actionId === c.id &&
+          g.started.attempt === c.attemptCount &&
+          g.started.requestSha256 === c.requestSha256,
+      ) &&
+      new Set(gaps.map((g) => g.evidenceId)).size === gaps.length &&
+      (!hasOlderCurrentAttemptDispatchGaps ||
+        gaps.length === maxMastodonDispatchGaps) &&
       refs.every(
         (r) =>
           r.applicationId === c.applicationId &&
@@ -214,6 +238,9 @@ export const ExternalActionTriageSchema = z
         hasOlderCurrentAttemptDispatches:
           value.hasOlderCurrentAttemptDispatches,
         currentAttemptReconciliations: value.currentAttemptReconciliations,
+        currentAttemptDispatchGaps: value.currentAttemptDispatchGaps,
+        hasOlderCurrentAttemptDispatchGaps:
+          value.hasOlderCurrentAttemptDispatchGaps,
         hasOlderCurrentAttemptReconciliations:
           value.hasOlderCurrentAttemptReconciliations,
       }).success,

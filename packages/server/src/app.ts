@@ -7,6 +7,8 @@ import { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js
 import { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 import { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
 import { PostgresMastodonRecoveryAcceptanceStore } from "@lantern/db";
+import { PostgresMastodonDispatchGapStore } from "@lantern/db";
+import { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
 import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import {
   BilledToolCallService,
@@ -870,6 +872,10 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    mastodonDispatchGaps: new MastodonDispatchGapService(
+      new PostgresMastodonDispatchGapStore(options.database.sql),
+      recordAudit,
+    ),
     mastodonRecoveryAcceptances: new MastodonRecoveryAcceptanceService(
       new PostgresMastodonRecoveryAcceptanceStore(options.database.sql),
       integrationConnectionStore,

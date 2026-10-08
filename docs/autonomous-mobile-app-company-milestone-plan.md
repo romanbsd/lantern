@@ -1956,9 +1956,14 @@ receipt, action success and events. Replays confirm receipts without provider I/
 no POST or new dispatch authority is granted. See
 [verified publication acceptance](slice-m13-s01ab-mastodon-verified-publication-acceptance.md).
 
+M13-S01ac adds explicit expired unanswered-intent quarantine with immutable local
+gap provenance, transactional action/event persistence, replay-safe operator
+command and bounded triage history. It does not fabricate a provider result or
+grant replay authority. See [dispatch-gap quarantine](slice-m13-s01ac-mastodon-dispatch-gap-quarantine.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Missing-result crash-gap recovery remains a
-follow-on; verified acceptance now handles only recorded uncertain results. See
+approval-bound Mastodon profiles. Queued investigation of missing-result gap
+provenance remains next; verified acceptance still handles only recorded uncertain results. See
 [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

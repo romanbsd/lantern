@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MastodonDispatchGapInputSchema } from "./mastodon-dispatch-gap.js";
 import {
   MastodonRecoveryReadInputSchema,
   MastodonRecoveryAttributionInputSchema,
@@ -873,6 +874,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("social_publication.recovery.accept"),
       applicationId: ApplicationIdSchema,
       input: MastodonRecoveryAcceptanceInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("social_publication.recovery.quarantine_gap"),
+      applicationId: ApplicationIdSchema,
+      input: MastodonDispatchGapInputSchema,
     })
     .strict(),
   z

@@ -6,6 +6,7 @@ export * from "./billed-tool-call-store.js";
 export * from "./billed-tool-admission-read-store.js";
 export * from "./external-action-admission-read-store.js";
 export * from "./mastodon-dispatch-store.js";
+export * from "./mastodon-dispatch-gap-store.js";
 export * from "./social-publication-evidence.js";
 export * from "./mastodon-recovery-acceptance-store.js";
 export * from "./billed-tool-recovery-store.js";

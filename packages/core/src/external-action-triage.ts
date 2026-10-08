@@ -1,6 +1,7 @@
 import {
   ExternalActionTriageInputSchema,
   ExternalActionTriageSchema,
+  mastodonDispatchGapFailureCode,
   type ExternalActionTriageInput,
   type ExternalActionTriageClassification,
   type MastodonTriageFailureCode,
@@ -32,6 +33,7 @@ const failureCategories = {
   social_publication_checkpoint_unavailable: "uncertainty",
   social_publication_reconciliation_unrecorded: "uncertainty",
   execution_lease_expired: "uncertainty",
+  [mastodonDispatchGapFailureCode]: "uncertainty",
   execution_timeout: "uncertainty",
   social_publication_admission_claim_missing: "unclassified",
   social_publication_admission_identity_mismatch: "unclassified",
@@ -120,6 +122,9 @@ export function parseExternalActionTriage(
       currentAttemptDispatches: value.currentAttemptDispatches,
       hasOlderCurrentAttemptDispatches: value.hasOlderCurrentAttemptDispatches,
       currentAttemptReconciliations: value.currentAttemptReconciliations,
+      currentAttemptDispatchGaps: value.currentAttemptDispatchGaps,
+      hasOlderCurrentAttemptDispatchGaps:
+        value.hasOlderCurrentAttemptDispatchGaps,
       hasOlderCurrentAttemptReconciliations:
         value.hasOlderCurrentAttemptReconciliations,
     })

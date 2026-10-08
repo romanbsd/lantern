@@ -70,6 +70,7 @@ describe("evidence routes", () => {
       "social:official_publication",
       "mastodon:recovery_attribution",
       "mastodon:recovery_acceptance",
+      "mastodon:dispatch_gap",
       "engineering:delivery_gate",
       "google-play-mcp:release-lifecycle",
       "release-train:guardrail_sample",

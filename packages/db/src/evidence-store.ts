@@ -380,6 +380,7 @@ export async function recordEvidenceInTransaction(
   return mapEvidence(stored);
 }
 
+export { mapEvidence as readEvidenceRecord };
 function mapEvidence(row: EvidenceRow): Evidence {
   return parseCompanyDefinition<Evidence>("Evidence", {
     id: row.id,
