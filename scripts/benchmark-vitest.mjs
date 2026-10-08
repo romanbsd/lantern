@@ -86,12 +86,11 @@ export async function runBenchmark(
   const groups = [...new Set(trials.map((trial) => trial.isolate))].map(
     (isolate) => {
       const group = trials.filter((trial) => trial.isolate === isolate);
+      const passed = group.every((trial) => trial.exitCode === 0);
       return {
         isolate,
-        passed: group.every((trial) => trial.exitCode === 0),
-        medianMs: group.every((trial) => trial.exitCode === 0)
-          ? median(group.map((trial) => trial.elapsedMs))
-          : null,
+        passed,
+        medianMs: passed ? median(group.map((trial) => trial.elapsedMs)) : null,
       };
     },
   );

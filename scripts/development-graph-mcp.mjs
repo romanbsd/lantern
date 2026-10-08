@@ -6,7 +6,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { resolve, relative, isAbsolute } from "node:path";
+import { resolve, relative, isAbsolute, sep } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 import {
   isMain,
@@ -50,7 +50,7 @@ export function scopedGraphArguments(name, args = {}, root = repositoryRoot) {
     const normalized = relative(root, resolve(root, path));
     if (
       normalized === ".." ||
-      normalized.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
+      normalized.startsWith(`..${sep}`) ||
       isAbsolute(normalized)
     )
       throw new Error("Cross-repository graph path refused");
@@ -59,7 +59,7 @@ export function scopedGraphArguments(name, args = {}, root = repositoryRoot) {
       const canonical = relative(realpathSync(root), realpathSync(absolute));
       if (
         canonical === ".." ||
-        canonical.startsWith("../") ||
+        canonical.startsWith(`..${sep}`) ||
         isAbsolute(canonical)
       )
         throw new Error("Cross-repository symbolic graph path refused");

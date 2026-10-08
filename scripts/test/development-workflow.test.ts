@@ -18,7 +18,11 @@ import {
   reviewExitCode,
 } from "../review-slice.mjs";
 import { affectedPackages, sliceContext } from "../slice-context.mjs";
-import { fingerprint, runPhase } from "../development-lib.mjs";
+import {
+  fingerprint,
+  runPhase,
+  isDevelopmentScript,
+} from "../development-lib.mjs";
 import { devCheck, planChecks } from "../dev-check.mjs";
 import { measurePhase } from "../measure-phase.mjs";
 import { assessGraph } from "../development-doctor.mjs";
@@ -264,6 +268,15 @@ describe("fail-closed OCR evidence", () => {
   });
 });
 describe("measured development checks and context", () => {
+  it("shares an anchored development-script allowlist", () => {
+    expect(isDevelopmentScript("scripts/development-new.mjs")).toBe(true);
+    expect(isDevelopmentScript("scripts/dev-check.mjs")).toBe(true);
+    expect(isDevelopmentScript("apps/x/scripts/development-new.mjs")).toBe(
+      false,
+    );
+    expect(isDevelopmentScript("scripts/development-sub/new.mjs")).toBe(false);
+    expect(isDevelopmentScript("scripts/dev-check-other.mjs")).toBe(false);
+  });
   it("retains failure even when inputs change, and records non-Error or verification failures safely", async () => {
     const f = fixture();
     const failed = await devCheck(
@@ -391,6 +404,26 @@ describe("repository-scoped graph and tooling configuration", () => {
     ).toThrow(/symbolic/);
   });
   it("never labels missing or stale graph coverage as fresh", () => {
+    expect(
+      assessGraph(
+        "indexed_at: 2026-10-03T11:06:51Z",
+        "signal: best_effort",
+        "2026-10-08T12:00:00Z",
+        2,
+      ).status,
+    ).toBe("stale");
+    expect(
+      assessGraph("ready", "signal: best_effort", "2026-10-08T12:00:00Z", 2)
+        .status,
+    ).toBe("unknown");
+    expect(
+      assessGraph(
+        "indexed_at: 2026-10-08T13:00:00Z",
+        "signal: best_effort",
+        "2026-10-08T12:00:00Z",
+        2,
+      ).status,
+    ).toBe("partial");
     expect(
       assessGraph(
         "indexed_at: 2026-10-03T11:06:51Z",

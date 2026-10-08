@@ -80,7 +80,14 @@ export function sliceContext(root, from, to = "HEAD") {
     ),
     graph: {
       status: "not_checked",
-      command: `codebase-memory-mcp cli index_status '${JSON.stringify({ project: graphProject })}'`,
+      command: {
+        command: "codebase-memory-mcp",
+        args: [
+          "cli",
+          "index_status",
+          JSON.stringify({ project: graphProject }),
+        ],
+      },
       refresh: {
         command: "codebase-memory-mcp",
         args: ["cli", "index_repository", JSON.stringify({ repo_path: root })],

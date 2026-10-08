@@ -12,6 +12,7 @@ import {
   runPhase,
   writeReport,
   errorMessage,
+  isDevelopmentScript,
 } from "./development-lib.mjs";
 import { affectedPackages, workspacePackages } from "./slice-context.mjs";
 
@@ -24,10 +25,7 @@ export function planChecks(root, files, packages, tests = []) {
     (file) =>
       /\.(?:[cm]?js|tsx?)$/.test(file) &&
       !file.startsWith("apps/cms/") &&
-      (!file.endsWith(".mjs") ||
-        /scripts\/(development-|dev-check|review-slice|slice-context|measure-phase|benchmark-vitest|configure-development-tools)/.test(
-          file,
-        )),
+      (!file.endsWith(".mjs") || isDevelopmentScript(file)),
   );
   const affected = affectedPackages(packages, files);
   const filters = affected
