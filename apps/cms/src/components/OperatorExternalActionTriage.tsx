@@ -2,6 +2,7 @@ import Link from "next/link";
 import { OperatorMastodonRecoveryRead } from "./OperatorMastodonRecoveryRead";
 import { OperatorMastodonRecoveryAttribution } from "./OperatorMastodonRecoveryAttribution";
 import { OperatorMastodonRecoveryAcceptance } from "./OperatorMastodonRecoveryAcceptance";
+import { OperatorMastodonDispatchGap } from "./OperatorMastodonDispatchGap";
 import { canonicalSha256 } from "@lantern/core";
 import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 import type {
@@ -124,6 +125,25 @@ export function OperatorExternalActionTriage({
           </li>
         ))}
       </ul>
+      <h4 className="font-semibold">Current-attempt dispatch-gap receipts</h4>
+      <p>
+        Local missing-result inference, not a provider response. Historical
+        quarantine does not confirm current state or permit replay.
+      </p>
+      {triage.currentAttemptDispatchGaps.length === 0 ? (
+        <p>No gap receipt recorded for this attempt.</p>
+      ) : null}
+      {triage.hasOlderCurrentAttemptDispatchGaps ? (
+        <p>Older gap receipts omitted; this snapshot is incomplete.</p>
+      ) : null}
+      <ul>
+        {triage.currentAttemptDispatchGaps.map((g) => (
+          <li key={g.evidenceId} className="break-all">
+            {g.evidenceId} · intent {g.started.id} · {g.expirationBasis} ·
+            recorded {g.recordedAt}
+          </li>
+        ))}
+      </ul>
       <h4 className="font-semibold">Current-attempt provider checkpoints</h4>
       <p>
         Dispatch intent is a local boundary, not proof the request reached
@@ -151,6 +171,21 @@ export function OperatorExternalActionTriage({
             {d.phase === "provider_result"
               ? `· ${d.failureKind ?? "no failure"} · HTTP ${d.statusCode ?? "not recorded"} · response digest ${d.responseSha256 ?? "none"}`
               : null}
+            {d.phase === "dispatch_started" &&
+            (c.status === "executing" || c.status === "reconciling") &&
+            !triage.currentAttemptDispatches.some(
+              (r) => r.phase === "provider_result" && r.startedId === d.id,
+            ) &&
+            !triage.currentAttemptDispatchGaps.some(
+              (g) => g.started.id === d.id,
+            ) ? (
+              <OperatorMastodonDispatchGap
+                applicationId={c.applicationId}
+                actionId={c.id}
+                dispatchStartedId={d.id}
+                expectedStartedSha256={canonicalSha256(d)}
+              />
+            ) : null}
           </li>
         ))}
       </ul>

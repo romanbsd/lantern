@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { ExternalActionAdmissionNotFoundError } from "@lantern/db";
 import { externalActionAdmissionHistoryFixture } from "../../../test-support/external-action-admission-fixture.js";
 import { externalActionTriageFixture } from "../../../test-support/external-action-triage-fixture.js";
+import { dispatchGapFixture } from "../../../test-support/mastodon-dispatch-gap-fixture.js";
 import { OperatorExternalActionTriage } from "../src/components/OperatorExternalActionTriage.js";
 import { OperatorExternalActionAdmissions } from "../src/components/OperatorExternalActionAdmissions.js";
 import HistoryPage from "../src/app/(operator)/applications/[applicationId]/autonomy/external-admissions/page.js";
@@ -19,7 +20,10 @@ vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser: auth }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternExternalActionAdmissionReadStore: () => ({ list, diagnose }),
 }));
-vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("next/navigation", () => ({
+  notFound,
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const page = (
   search: Record<string, string | string[] | undefined> = {},
@@ -30,6 +34,59 @@ const page = (
     searchParams: Promise.resolve(search),
   });
 describe("operator Mastodon admission history", () => {
+  it.each(["unanswered", "recorded-result", "recorded-gap", "succeeded"])(
+    "renders gap history and offers only eligible snapshot controls: %s",
+    (kind) => {
+      const g = dispatchGapFixture();
+      const f = externalActionTriageFixture(g.applicationId, g.input.actionId);
+      f.currentAction = {
+        ...f.currentAction,
+        companyId: g.companyId,
+        requestSha256: g.started.requestSha256,
+        attemptCount: g.started.attempt,
+        status: kind === "succeeded" ? "succeeded" : "reconciling",
+      };
+      f.currentAttemptDispatches = [g.started];
+      if (kind === "recorded-result")
+        f.currentAttemptDispatches.push({
+          ...g.started,
+          id: g.evidenceId,
+          phase: "provider_result",
+          startedId: g.started.id,
+          outcome: "uncertain",
+          failureKind: "network",
+          statusCode: null,
+          responseSha256: null,
+        });
+      if (kind === "recorded-gap") {
+        f.currentAttemptDispatchGaps = [g];
+        // Exercise the view's omission warning independently; the core suite
+        // rejects an inconsistent count/flag pair before a production render.
+        f.hasOlderCurrentAttemptDispatchGaps = true;
+      }
+      const html = renderToStaticMarkup(
+        <OperatorExternalActionTriage triage={f} />,
+      );
+      expect(html).toContain(
+        "Local missing-result inference, not a provider response",
+      );
+      expect(html.includes("Quarantine unanswered dispatch")).toBe(
+        kind === "unanswered",
+      );
+      expect(html).not.toContain("Dispatch now");
+      if (kind === "unanswered") {
+        expect(html).toContain("server refuses live leases");
+        expect(html).toContain("No gap receipt recorded");
+      }
+      if (kind === "recorded-gap") {
+        expect(html).toContain(g.evidenceId);
+        expect(html).toContain(g.started.id);
+        expect(html).toContain("current_expired_lease");
+        expect(html).toContain("Older gap receipts omitted");
+        expect(html).not.toContain("No gap receipt recorded");
+      }
+    },
+  );
   it("renders safe provider checkpoints without copy, dispatch controls or exaggerated proof", () => {
     const f = externalActionTriageFixture();
     const c = f.currentAction;

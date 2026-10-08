@@ -4,7 +4,8 @@ import {
   ExternalActionTriageInputSchema,
   ExternalActionTriageSchema,
   type ExternalActionTriageInput,
-} from "@lantern/contracts";
+} from "../../contracts/src/external-action-triage.js";
+import { dispatchGapFixture } from "../../../test-support/mastodon-dispatch-gap-fixture.js";
 import {
   classifyExternalActionTriage,
   parseExternalActionTriage,
@@ -22,6 +23,8 @@ function input(): ExternalActionTriageInput {
     currentAttemptReconciliations: f.currentAttemptReconciliations,
     hasOlderCurrentAttemptReconciliations:
       f.hasOlderCurrentAttemptReconciliations,
+    currentAttemptDispatchGaps: f.currentAttemptDispatchGaps,
+    hasOlderCurrentAttemptDispatchGaps: f.hasOlderCurrentAttemptDispatchGaps,
   };
 }
 function receipt(i: ExternalActionTriageInput, admitted = true) {
@@ -39,6 +42,85 @@ function receipt(i: ExternalActionTriageInput, admitted = true) {
   };
 }
 describe("bounded Mastodon checkpoint triage", () => {
+  it("keeps a scoped gap as local uncertainty and refuses stale, foreign or duplicate history", () => {
+    const g = dispatchGapFixture();
+    const i = input();
+    i.currentAction = {
+      ...i.currentAction,
+      id: g.input.actionId,
+      companyId: g.companyId,
+      requestSha256: g.started.requestSha256,
+      attemptCount: g.started.attempt,
+      status: "reconciling",
+    };
+    i.lastFailureCode = "mastodon_dispatch_result_missing";
+    i.currentAttemptAdmissions = [
+      { ...receipt(i), id: g.started.admissionId, leaseId: g.started.leaseId },
+    ];
+    i.currentAttemptDispatches = [g.started];
+    i.currentAttemptDispatchGaps = [g];
+    expect(
+      ExternalActionTriageInputSchema.parse(i).currentAttemptDispatchGaps,
+    ).toEqual([g]);
+    expect(classifyExternalActionTriage(i)).toBe("reconciliation_required");
+    const foreign = randomUUID();
+    for (const badGap of [
+      {
+        ...g,
+        companyId: foreign,
+        started: { ...g.started, companyId: foreign },
+      },
+      {
+        ...g,
+        applicationId: foreign,
+        started: { ...g.started, applicationId: foreign },
+      },
+      {
+        ...g,
+        input: { ...g.input, actionId: foreign },
+        started: { ...g.started, actionId: foreign },
+      },
+      { ...g, started: { ...g.started, attempt: g.started.attempt + 1 } },
+      { ...g, started: { ...g.started, requestSha256: "b".repeat(64) } },
+    ])
+      expect(
+        ExternalActionTriageInputSchema.safeParse({
+          ...i,
+          currentAttemptDispatchGaps: [badGap],
+        }).success,
+      ).toBe(false);
+    expect(
+      ExternalActionTriageInputSchema.safeParse({
+        ...i,
+        currentAttemptDispatchGaps: [g, g],
+      }).success,
+    ).toBe(false);
+    expect(
+      ExternalActionTriageInputSchema.safeParse({
+        ...i,
+        hasOlderCurrentAttemptDispatchGaps: true,
+      }).success,
+    ).toBe(false);
+    const view = ExternalActionTriageSchema.parse({
+      ...i,
+      version: "mastodon_refusal_triage_v1",
+      readCompletedAt: g.recordedAt,
+      classification: "reconciliation_required",
+      advisoryOnly: true,
+      dispatchPermissionGranted: false,
+      replayPermissionGranted: false,
+    });
+    expect(
+      parseExternalActionTriage(
+        i.currentAction.applicationId,
+        i.currentAction.id,
+        view,
+      ),
+    ).toEqual(view);
+    expect(view.currentAttemptDispatchGaps[0]!.providerOutcomeKnown).toBe(
+      false,
+    );
+  });
   it("fails closed when either dispatch snapshot field is omitted", () => {
     const i = input();
     expect(

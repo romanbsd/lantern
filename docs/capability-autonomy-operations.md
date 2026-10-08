@@ -52,8 +52,11 @@ failed read has unknown counts. These records alone cannot unblock publishing
 or authorize replay. Operator-requested worker reads for recorded uncertain
 results are now available in the triage card. Operators can also record a
 digest-bound attribution judgment as immutable canonical evidence, without
-accepting publication success or clearing the guard. Missing-result crash gaps
-remain open. Explicit human acceptance can now verify the attributed status and
+accepting publication success or clearing the guard. Expired unanswered intents
+can now be explicitly quarantined with immutable local gap provenance; this
+neither fabricates a provider result nor enables missing-result recovery reads
+yet. See [gap quarantine](slice-m13-s01ac-mastodon-dispatch-gap-quarantine.md).
+Explicit human acceptance can verify a result-bound attributed status and
 atomically materialize historical publication success, never a new POST or
 permission change. See
 [verified publication acceptance](slice-m13-s01ab-mastodon-verified-publication-acceptance.md),

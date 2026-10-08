@@ -15,6 +15,7 @@ import {
   MastodonReconciliationRecordSchema,
   MastodonReconciliationInputSchema,
   MastodonRecoveryAcceptanceReceiptSchema,
+  MastodonDispatchGapReceiptSchema,
   SocialExportPackageRevisionSchema,
   SocialExportPackageSchema,
   SocialPublicationActionRequestSchema,
@@ -45,6 +46,7 @@ import { createLogger } from "@lantern/observability";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
+import type { TransactionSql } from "postgres";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { once } from "node:events";
 import { createApp } from "../../server/src/app.js";
@@ -63,9 +65,11 @@ import { mastodonReconciliationPortFixture } from "../../../test-support/mastodo
 import { PostgresMastodonDispatchStore } from "@lantern/db";
 import {
   PostgresMastodonRecoveryAcceptanceStore,
+  PostgresMastodonDispatchGapStore,
   PostgresIntegrationConnectionStore,
 } from "@lantern/db";
 import { MastodonRecoveryAcceptanceService } from "../../server/src/mastodon-recovery-acceptance-service.js";
+import { MastodonDispatchGapService } from "../../server/src/mastodon-dispatch-gap-service.js";
 import { MastodonClient } from "@lantern/adapters";
 import { verifyMastodonRecoveryCandidate } from "../../core/src/mastodon-recovery.js";
 import { normalizeMastodonRecoveryCandidate } from "../../adapters/src/mastodon.js";
@@ -1402,6 +1406,361 @@ if (!admissionDatabaseUrl) {
         "succeeded",
       );
     });
+    it.each([
+      "expired",
+      "recovered",
+      "live",
+      "result",
+      "stale",
+      "digest",
+      "foreign",
+      "unproven",
+      "rollback",
+      "race",
+    ] as const)(
+      "quarantines only a scoped unanswered expired intent: %s",
+      async (mode) => {
+        const t = await prepared();
+        const claim = (await actions.claimNextApproved([
+          mastodonPublicationCapability,
+        ]))!;
+        expect(claim.action.id).toBe(t.action.id);
+        const dispatches = new PostgresMastodonDispatchStore(sql);
+        await admissions.admit({
+          applicationId: applicationId as Parameters<
+            typeof admissions.admit
+          >[0]["applicationId"],
+          actionId: t.action.id,
+          expectedRequestSha256: t.action.requestSha256,
+          verifiedSecretRef: connection.secretRef!,
+          leaseId: claim.leaseId,
+          attempt: claim.attempt,
+          dispatchSequence: 1,
+        });
+        const started = await dispatches.begin({
+          applicationId: applicationId as Parameters<
+            typeof dispatches.begin
+          >[0]["applicationId"],
+          companyId,
+          actionId: t.action.id,
+          leaseId: claim.leaseId,
+          attempt: claim.attempt,
+          dispatchSequence: 1,
+          requestSha256: t.action.requestSha256,
+        });
+        const input = {
+          requestId: randomUUID(),
+          actionId: t.action.id,
+          dispatchStartedId: started.id,
+          expectedStartedSha256: canonicalSha256(started),
+          reason: "Inspect missing result, never authorize a retry",
+          uncertaintyAcknowledged: true,
+        };
+        if (mode !== "live")
+          await sql`UPDATE external_actions SET execution_lease_expires_at=clock_timestamp()-interval '1 second' WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        if (mode === "recovered") await actions.recoverExpiredLeases();
+        if (mode === "unproven")
+          await sql`UPDATE external_actions SET status='reconciling',last_error_code='execution_lease_expired',execution_lease_id=NULL,execution_lease_expires_at=NULL WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        if (mode === "stale")
+          await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        const finish = () =>
+          dispatches.finish({
+            applicationId: started.applicationId,
+            startedId: started.id,
+            outcome: "uncertain",
+            failureKind: "network",
+            statusCode: null,
+            responseSha256: null,
+          });
+        if (mode === "result") await finish();
+        const store = new PostgresMastodonDispatchGapStore(sql);
+        const audit = vi.fn(async () => {});
+        const service = new MastodonDispatchGapService(store, audit);
+        const before =
+          await sql`SELECT status,last_error_code,execution_lease_id,execution_lease_expires_at FROM external_actions WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        if (mode === "rollback")
+          await sql.unsafe(
+            `CREATE FUNCTION reject_gap_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.aggregate_id='${t.action.id}'::uuid AND NEW.payload->>'errorCode'='mastodon_dispatch_result_missing' THEN RAISE EXCEPTION 'fixture event persistence failed'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_gap_event BEFORE INSERT ON company_events FOR EACH ROW EXECUTE FUNCTION reject_gap_event()`,
+          );
+        if (mode === "race") {
+          // Coordinate real transactions, not simulated SQL: finish owns the
+          // start lock before quarantine owns the action lock. Its FK insert
+          // must still be allowed to retain the actual provider result.
+          let startedHeld!: () => void;
+          let actionHeld!: () => void;
+          const startedReady = new Promise<void>((resolve) => {
+            startedHeld = resolve;
+          });
+          const actionReady = new Promise<void>((resolve) => {
+            actionHeld = resolve;
+          });
+          const gatedSql = (afterQuery: (statement: string) => Promise<void>) =>
+            new Proxy(sql, {
+              get(target, key) {
+                if (key !== "begin") return Reflect.get(target, key) as unknown;
+                return (callback: (tx: TransactionSql) => Promise<unknown>) =>
+                  target.begin(async (tx) =>
+                    callback(
+                      new Proxy(tx, {
+                        apply(query, thisArg, args: unknown[]) {
+                          const pending = Reflect.apply(
+                            query,
+                            thisArg,
+                            args,
+                          ) as PromiseLike<unknown>;
+                          return Promise.resolve(pending).then(async (rows) => {
+                            await afterQuery(
+                              (args[0] as TemplateStringsArray)
+                                .join(" ")
+                                .replace(/\s+/g, " "),
+                            );
+                            return rows;
+                          });
+                        },
+                      }),
+                    ),
+                  );
+              },
+            });
+          const finishStore = new PostgresMastodonDispatchStore(
+            gatedSql(async (statement) => {
+              if (
+                statement.includes(
+                  "SELECT * FROM mastodon_dispatch_checkpoints",
+                ) &&
+                statement.includes("FOR UPDATE")
+              ) {
+                startedHeld();
+                await actionReady;
+              }
+            }),
+          );
+          const gapStore = new PostgresMastodonDispatchGapStore(
+            gatedSql(async (statement) => {
+              if (
+                statement.includes(
+                  "FROM external_actions a JOIN applications app",
+                )
+              )
+                actionHeld();
+            }),
+          );
+          const pendingFinish = finishStore.finish({
+            applicationId: started.applicationId,
+            startedId: started.id,
+            outcome: "uncertain",
+            failureKind: "network",
+            statusCode: null,
+            responseSha256: null,
+          });
+          await startedReady;
+          const outcomes = await Promise.allSettled([
+            gapStore.quarantine(applicationId, input, "operator"),
+            pendingFinish,
+          ]);
+          if (outcomes[1]!.status === "rejected") throw outcomes[1]!.reason;
+          expect(outcomes[1]!.status).toBe("fulfilled");
+          expect(outcomes[0]).toMatchObject({
+            status: "rejected",
+            reason: {
+              name: "MastodonDispatchStateError",
+              message:
+                "Provider result already recorded; use result-bound recovery",
+            },
+          });
+          const [count] = await sql<
+            { n: number }[]
+          >`SELECT count(*)::int AS n FROM evidence_records WHERE application_id=${applicationId} AND source='mastodon:dispatch_gap' AND causation_id=${started.id}`;
+          expect(count!.n).toBe(outcomes[0]!.status === "fulfilled" ? 1 : 0);
+        } else if (mode !== "expired" && mode !== "recovered") {
+          try {
+            await expect(
+              service.quarantine(
+                mode === "foreign" ? otherApplicationId : applicationId,
+                mode === "digest"
+                  ? { ...input, expectedStartedSha256: "f".repeat(64) }
+                  : input,
+                "operator",
+              ),
+            ).rejects.toThrow();
+            expect(
+              await sql`SELECT status,last_error_code,execution_lease_id,execution_lease_expires_at FROM external_actions WHERE application_id=${applicationId} AND id=${t.action.id}`,
+            ).toEqual(before);
+            expect(
+              await sql`SELECT id FROM evidence_records WHERE application_id=${applicationId} AND source='mastodon:dispatch_gap' AND causation_id=${started.id}`,
+            ).toHaveLength(0);
+            expect(audit).not.toHaveBeenCalled();
+          } finally {
+            if (mode === "rollback")
+              await sql.unsafe(
+                "DROP TRIGGER reject_gap_event ON company_events; DROP FUNCTION reject_gap_event()",
+              );
+          }
+        } else {
+          await sql`UPDATE application_controls SET external_actions_enabled=false,publishing_enabled=false WHERE application_id=${applicationId}`;
+          const controlsBefore =
+            await sql`SELECT * FROM application_controls WHERE application_id=${applicationId}`;
+          let receipt: ReturnType<
+            typeof MastodonDispatchGapReceiptSchema.parse
+          >;
+          if (mode === "expired") {
+            const dbUrl = new URL(admissionDatabaseUrl);
+            dbUrl.searchParams.set(
+              "options",
+              `-c search_path=${schema},public`,
+            );
+            const database = createDatabaseClient(dbUrl.toString());
+            const server = createApp({
+              database,
+              trustedOrigins: ["https://operator.example"],
+              logger,
+              sessionResolver: async () => null,
+              payloadCommandSecrets: ["fixture-gap-secret"],
+            }).listen(0, "127.0.0.1");
+            try {
+              await once(server, "listening");
+              const address = server.address();
+              if (!address || typeof address === "string")
+                throw new Error("Gap command HTTP fixture unavailable");
+              const endpoint = `http://127.0.0.1:${String(address.port)}/internal/payload/commands`;
+              const body = JSON.stringify({
+                actor: { id: "operator" },
+                command: {
+                  type: "social_publication.recovery.quarantine_gap",
+                  applicationId,
+                  input,
+                },
+              });
+              expect(
+                (
+                  await fetch(endpoint, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body,
+                  })
+                ).status,
+              ).toBe(401);
+              const responses = await Promise.all(
+                [0, 1].map(async () => {
+                  const response = await fetch(endpoint, {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      authorization: "Bearer fixture-gap-secret",
+                      "x-lantern-service-id": "payload-cms",
+                    },
+                    body,
+                  });
+                  expect(response.status).toBe(200);
+                  const data = (await response.json()) as { result: unknown };
+                  return MastodonDispatchGapReceiptSchema.parse(data.result);
+                }),
+              );
+              expect(responses[1]).toEqual(responses[0]);
+              receipt = responses[0]!;
+            } finally {
+              await new Promise<void>((resolve, reject) =>
+                server.close((error) => (error ? reject(error) : resolve())),
+              );
+              await database.close();
+            }
+          } else {
+            const receipts = await Promise.all(
+              [0, 1].map(() =>
+                service.quarantine(applicationId, input, "operator"),
+              ),
+            );
+            expect(receipts[1]).toEqual(receipts[0]);
+            receipt = receipts[0]!;
+          }
+          expect(receipt).toMatchObject({
+            input,
+            started,
+            actorId: "operator",
+            classification: "local_missing_result_inference",
+            expirationBasis:
+              mode === "expired"
+                ? "current_expired_lease"
+                : "recorded_expired_lease_recovery",
+            actionQuarantined: true,
+            providerOutcomeKnown: false,
+            replayPermissionGranted: false,
+            dispatchPermissionGranted: false,
+          });
+          expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+            "reconciling",
+          );
+          expect(
+            await sql`SELECT * FROM application_controls WHERE application_id=${applicationId}`,
+          ).toEqual(controlsBefore);
+          expect(
+            (await new PostgresEvidenceStore(sql).get(
+              applicationId,
+              receipt.evidenceId,
+            ))!.contentSha256,
+          ).toBe(canonicalSha256(receipt));
+          await expect(
+            sql`UPDATE evidence_records SET confidence=0 WHERE application_id=${applicationId} AND id=${receipt.evidenceId}`,
+          ).rejects.toMatchObject({ code: "23514" });
+          await expect(
+            sql`DELETE FROM evidence_records WHERE application_id=${applicationId} AND id=${receipt.evidenceId}`,
+          ).rejects.toMatchObject({ code: "23514" });
+          const triage = await new PostgresExternalActionAdmissionReadStore(
+            sql,
+          ).diagnose(applicationId, t.action.id);
+          expect(triage.currentAttemptDispatchGaps).toEqual([receipt]);
+          expect(triage.lastFailureCode).toBe(
+            "mastodon_dispatch_result_missing",
+          );
+          expect(triage.classification).toBe("reconciliation_required");
+          expect((await t.checkpoints()).map((r) => r.phase)).toEqual([
+            "dispatch_started",
+          ]);
+          await expect(
+            service.quarantine(
+              applicationId,
+              { ...input, requestId: randomUUID() },
+              "operator",
+            ),
+          ).rejects.toThrow("already recorded");
+          await expect(
+            service.quarantine(applicationId, input, "another-actor"),
+          ).rejects.toThrow("conflicts");
+          await expect(
+            service.quarantine(
+              applicationId,
+              { ...input, reason: "changed" },
+              "operator",
+            ),
+          ).rejects.toThrow("conflicts");
+          const result = await finish(); // An actual late provider result is never replaced by the gap inference.
+          expect(result.outcome).toBe("uncertain");
+          await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+          expect(
+            await service.quarantine(applicationId, input, "operator"),
+          ).toEqual(receipt);
+          expect(
+            (
+              await new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+                applicationId,
+                t.action.id,
+              )
+            ).currentAttemptDispatchGaps,
+          ).toEqual([]);
+          const events =
+            await sql`SELECT id FROM company_events WHERE application_id=${applicationId} AND idempotency_key=${`${t.action.id}:dispatch-gap:${started.id}`}`;
+          expect(events).toHaveLength(1);
+        }
+        expect(t.postStatus).not.toHaveBeenCalled();
+        expect(
+          await dispatches.hasUnresolvedPublication(
+            companyId,
+            accountIdentity,
+            randomUUID(),
+          ),
+        ).toBe("unresolved");
+      },
+    );
     it("serializes checkpoint creation, refuses replay and conflicting results, retains late completion and blocks tampering", async () => {
       const t = await prepared();
       const claim = (await actions.claimNextApproved([

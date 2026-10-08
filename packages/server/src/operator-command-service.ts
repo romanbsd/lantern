@@ -40,12 +40,14 @@ import type { BilledToolRecoveryService } from "./billed-tool-recovery-service.j
 import type { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
 import type { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 import type { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
+import type { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  mastodonDispatchGaps?: MastodonDispatchGapService;
   mastodonRecoveryAcceptances?: MastodonRecoveryAcceptanceService;
   mastodonRecoveryAttributions?: MastodonRecoveryAttributionService;
   mastodonRecoveryReads?: MastodonRecoveryReadService;
@@ -559,6 +561,11 @@ function buildOperatorCommandHandlers(
         services.mastodonRecoveryAcceptances,
         "Mastodon recovery acceptance is unavailable",
       ).accept(command.applicationId, command.input, actorId),
+    "social_publication.recovery.quarantine_gap": (command, actorId) =>
+      requireService(
+        services.mastodonDispatchGaps,
+        "Mastodon dispatch-gap quarantine is unavailable",
+      ).quarantine(command.applicationId, command.input, actorId),
     "social_publication.recovery.attribute": (command, actorId) =>
       requireService(
         services.mastodonRecoveryAttributions,

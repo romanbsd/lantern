@@ -15,6 +15,7 @@ import {
   parseExternalActionTriage,
 } from "@lantern/core";
 import { z } from "zod";
+import { readMastodonDispatchGapSnapshot } from "./mastodon-dispatch-gap-store.js";
 import type { Sql } from "postgres";
 import {
   readMastodonDispatchSnapshot,
@@ -165,6 +166,12 @@ export class PostgresExternalActionAdmissionReadStore {
         if (!clock) throw new Error("Triage clock unavailable");
         try {
           const input = ExternalActionTriageInputSchema.parse({
+            ...(await readMastodonDispatchGapSnapshot(
+              tx,
+              applicationId,
+              actionId,
+              row.execution_attempt_count,
+            )),
             ...(await readMastodonReconciliationSnapshot(
               tx,
               applicationId,
