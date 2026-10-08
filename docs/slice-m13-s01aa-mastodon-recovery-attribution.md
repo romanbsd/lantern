@@ -83,6 +83,21 @@ evidence, digest/scope/attempt refusal, concurrent replay, actor/input conflicts
 and unchanged action/guard/provider invocation count. These are controlled
 provider fixtures, not live Mastodon or production proof.
 
-The production build (all Eve roles and Payload), full quality gate and focused
-PostgreSQL/API/UI suites passed. Configured OCR review results are recorded
-after the committed-range review. No live-provider or VPS drill is claimed.
+Final validation on the reviewed snapshot:
+
+- Full quality: 3,735 passed / 90 skipped, plus 23 offline VCR tests; lint,
+  typechecks, dependency-use checks and shell syntax checks passed.
+- Focused serialized PostgreSQL/API/UI: 139 passed. These exercise the real
+  stores and authenticated HTTP relay with controlled provider ports.
+- Production build: all Eve roles and Payload passed, including a rebuild after
+  review fixes. The disposable fixture database applied migration `0079`.
+- Configured OCR: initial range `05c56a6..e40f887` completed 9/9 source files,
+  zero tool failures. Both actionable findings were fixed; fix commit
+  `32d4a4d` completed 2/2 source files with zero findings or tool failures.
+  Tests and documentation were inspected locally (OCR excludes them by default).
+- Source-specific database immutability and rejected forged authority were
+  tested; the owned disposable PostgreSQL container and volume were removed.
+
+No live-provider, browser/VPS drill or production proof is claimed. Rough overall
+project completion remains approximately **83%**; this closes the attribution
+judgment seam, not publication materialization or missing-result crash recovery.
