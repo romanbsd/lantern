@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   chmodSync,
   writeFileSync,
@@ -162,24 +163,28 @@ describe("Git-push deployment receiver", () => {
   });
 
   it("does not create an env file when a value cannot be stored", () => {
-    const root = mkdtempSync(join(tmpdir(), "lantern-deploy-env-"));
-    temporary.push(root);
-    const dest = join(root, "role.env");
-    const result = spawnSync(
-      "bash",
-      [
-        "-c",
-        'source "$1"; source "$2"; write_env "$3" root root 600 OPENAI_API_KEY "bad\\"secret"',
-        "write-env",
-        resolve("deploy/lib/common.sh"),
-        resolve("deploy/lib/secrets.sh"),
-        dest,
-      ],
-      { encoding: "utf8" },
-    );
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("quote or backslash");
-    expect(existsSync(dest)).toBe(false);
+    for (const secret of ['bad"secret', "bad\\secret"]) {
+      const root = mkdtempSync(join(tmpdir(), "lantern-deploy-env-"));
+      temporary.push(root);
+      const dest = join(root, "role.env");
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          'source "$1"; source "$2"; write_env "$3" root root 600 OPENAI_API_KEY "$4"',
+          "write-env",
+          resolve("deploy/lib/common.sh"),
+          resolve("deploy/lib/secrets.sh"),
+          dest,
+          secret,
+        ],
+        { encoding: "utf8", env: { ...process.env, TMPDIR: root } },
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("quote or backslash");
+      expect(existsSync(dest)).toBe(false);
+      expect(readdirSync(root)).toEqual([]);
+    }
   });
 });
 

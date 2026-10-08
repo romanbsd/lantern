@@ -38,7 +38,7 @@ require_env_literal() {
 	require_single_line "$name" "$value"
 	# systemd EnvironmentFile treats \" and \ as syntax inside double quotes.
 	# Dollar and backtick stay literal because these files are never sourced.
-	[[ "$value" != *'"'* && "$value" != *'\\'* ]] ||
+	[[ "$value" != *'"'* && "$value" != *\\* ]] ||
 		die "${name} contains a quote or backslash."
 }
 
