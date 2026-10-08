@@ -23,7 +23,6 @@ source_deploy_lib() {
   local name="$1" candidate
   for candidate in \
     "$script_dir/../lib/$name" \
-    "/usr/local/lib/lantern-deploy/$name" \
     "$script_dir/$name"
   do
     if [[ -f "$candidate" ]]; then

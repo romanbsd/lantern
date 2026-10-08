@@ -1,18 +1,26 @@
 # shellcheck shell=bash
 
 # Keep an existing file. Service environment files hold generated secrets.
-write_private() {
+# Assignments are written directly so a rejected value stops before install.
+write_env() {
 	local file="$1"
 	local owner="$2"
 	local group="$3"
 	local mode="$4"
 	local tmp
+	shift 4
+	[[ $(($# % 2)) -eq 0 ]] || die "Environment assignments must be key/value pairs."
 	if [[ -e "$file" ]]; then
-		cat >/dev/null
 		return 0
 	fi
 	tmp="$(mktemp)"
-	cat >"$tmp"
+	while [[ $# -ge 2 ]]; do
+		put_env "$1" "$2" >>"$tmp" || {
+			rm -f "$tmp"
+			exit 1
+		}
+		shift 2
+	done
 	install -o "$owner" -g "$group" -m "$mode" "$tmp" "$file"
 	rm -f "$tmp"
 	log "Wrote ${file}."
@@ -52,18 +60,17 @@ write_generated_env() {
 	origin="$(public_origin)"
 	local control_url="postgresql://lantern_migrator:${control_password}@127.0.0.1:5432/lantern"
 	local payload_url="postgresql://lantern_payload:${payload_password}@127.0.0.1:5432/lantern_payload"
-	write_private /etc/lantern/deploy.env root lantern 640 <<EOF
-$(put_env DATABASE_URL "$control_url")
-$(put_env PAYLOAD_DATABASE_URL "$payload_url")
-$(put_env LANTERN_DATABASE_URL "postgresql://lantern_dashboard:${dashboard_password}@127.0.0.1:5432/lantern")
-$(put_env PAYLOAD_SECRET "$payload_secret")
-$(put_env LANTERN_CMS_COMMAND_SECRET "$command_secret")
-$(put_env LANTERN_API_DB_PASSWORD "$api_password")
-$(put_env LANTERN_WORKER_DB_PASSWORD "$worker_password")
-$(put_env LANTERN_DASHBOARD_DB_PASSWORD "$dashboard_password")
-$(put_env LANTERN_BACKUP_AGE_RECIPIENT "$LANTERN_BACKUP_AGE_RECIPIENT")
-$(put_env LANTERN_BACKUP_S3_URI "${LANTERN_BACKUP_S3_URI:-}")
-EOF
+	write_env /etc/lantern/deploy.env root lantern 640 \
+		DATABASE_URL "$control_url" \
+		PAYLOAD_DATABASE_URL "$payload_url" \
+		LANTERN_DATABASE_URL "postgresql://lantern_dashboard:${dashboard_password}@127.0.0.1:5432/lantern" \
+		PAYLOAD_SECRET "$payload_secret" \
+		LANTERN_CMS_COMMAND_SECRET "$command_secret" \
+		LANTERN_API_DB_PASSWORD "$api_password" \
+		LANTERN_WORKER_DB_PASSWORD "$worker_password" \
+		LANTERN_DASHBOARD_DB_PASSWORD "$dashboard_password" \
+		LANTERN_BACKUP_AGE_RECIPIENT "$LANTERN_BACKUP_AGE_RECIPIENT" \
+		LANTERN_BACKUP_S3_URI "${LANTERN_BACKUP_S3_URI:-}"
 }
 
 write_service_files() {
@@ -87,63 +94,58 @@ write_service_files() {
 	local large_input_price="${LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS:-3000000}"
 	local large_output_price="${LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS:-4000000}"
 
-	write_private /etc/lantern/server.env root lantern 640 <<EOF
-$(put_env NODE_ENV production)
-$(put_env DATABASE_URL "$api_url")
-$(put_env LANTERN_HOST 127.0.0.1)
-$(put_env LANTERN_PUBLIC_URL "$origin")
-$(put_env LANTERN_LOG_LEVEL info)
-$(put_env LANTERN_RUNWISP_SOCKET /run/lantern/runwisp.sock)
-$(put_env LANTERN_CMS_COMMAND_SECRET "$command_secret")
-$(put_env LANTERN_CMS_SERVICE_ID payload-cms)
-$(put_env BETTER_AUTH_SECRET "$auth_secret")
-$(put_env LANTERN_OPENSOUL_SIGNING_SECRET "$opensoul_secret")
-$(put_env LANTERN_OPENSOUL_SERVICE_ID opensoul)
-$(put_env PAYLOAD_PUBLIC_URL "$origin")
-EOF
-	write_private /etc/lantern/worker.env root lantern 640 <<EOF
-$(put_env NODE_ENV production)
-$(put_env DATABASE_URL "$worker_url")
-$(put_env LANTERN_LOG_LEVEL info)
-$(put_env OPENAI_LOG warn)
-$(put_env LANTERN_WORKER_HEALTH_HOST 127.0.0.1)
-$(put_env LANTERN_EVE_AGENT_HOSTS_JSON_FILE /opt/lantern/current/var/eve-fleet/agent-hosts.json)
-$(put_env LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS "$input_price")
-$(put_env LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS "$output_price")
-$(put_env LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS "$large_input_price")
-$(put_env LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS "$large_output_price")
-$(put_env PAYLOAD_SERVER_URL http://127.0.0.1:3211)
-$(put_env PAYLOAD_PUBLIC_URL "$origin")
-EOF
-	write_private /etc/lantern/cms.env root lantern 640 <<EOF
-$(put_env NODE_ENV production)
-$(put_env PAYLOAD_DB_PUSH false)
-$(put_env PAYLOAD_DATABASE_URL "$payload_url")
-$(put_env LANTERN_DATABASE_URL "$dashboard_url")
-$(put_env PAYLOAD_SECRET "$payload_secret")
-$(put_env LANTERN_CMS_COMMAND_SECRET "$command_secret")
-$(put_env LANTERN_CMS_SERVICE_ID payload-cms)
-$(put_env LANTERN_COMMAND_URL http://127.0.0.1:3210)
-$(put_env PAYLOAD_SERVER_URL http://127.0.0.1:3211)
-$(put_env PAYLOAD_PUBLIC_URL "$origin")
-EOF
-	write_private /etc/lantern/eve-fleet.env root lantern 640 <<EOF
-$(put_env LANTERN_ROOT /opt/lantern/current)
-$(put_env LANTERN_OPENAI_MODEL gpt-5-mini)
-$(put_env LANTERN_OPENAI_LARGE_MODEL gpt-5.5)
-$(put_env LANTERN_OPENAI_MAX_OUTPUT_TOKENS 4000)
-$(put_env LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS 400000)
-$(put_env LANTERN_EVE_MAX_INPUT_TOKENS 100000)
-$(put_env LANTERN_EVE_SESSION_TIMEOUT_MS 900000)
-$(put_env LANTERN_EVE_MAX_TOKEN_COST_USD 2)
-$(put_env EVE_DEV 1)
-EOF
-	write_private /etc/lantern/backup.env root lantern 640 <<EOF
-$(put_env DATABASE_URL "$control_url")
-$(put_env PAYLOAD_DATABASE_URL "$payload_url")
-$(put_env LANTERN_BACKUP_AGE_RECIPIENT "$LANTERN_BACKUP_AGE_RECIPIENT")
-$(put_env LANTERN_BACKUP_S3_URI "${LANTERN_BACKUP_S3_URI:-}")
-EOF
+	write_env /etc/lantern/server.env root lantern 640 \
+		NODE_ENV production \
+		DATABASE_URL "$api_url" \
+		LANTERN_HOST 127.0.0.1 \
+		LANTERN_PUBLIC_URL "$origin" \
+		LANTERN_LOG_LEVEL info \
+		LANTERN_RUNWISP_SOCKET /run/lantern/runwisp.sock \
+		LANTERN_CMS_COMMAND_SECRET "$command_secret" \
+		LANTERN_CMS_SERVICE_ID payload-cms \
+		BETTER_AUTH_SECRET "$auth_secret" \
+		LANTERN_OPENSOUL_SIGNING_SECRET "$opensoul_secret" \
+		LANTERN_OPENSOUL_SERVICE_ID opensoul \
+		PAYLOAD_PUBLIC_URL "$origin"
+	write_env /etc/lantern/worker.env root lantern 640 \
+		NODE_ENV production \
+		DATABASE_URL "$worker_url" \
+		LANTERN_LOG_LEVEL info \
+		OPENAI_LOG warn \
+		LANTERN_WORKER_HEALTH_HOST 127.0.0.1 \
+		LANTERN_EVE_AGENT_HOSTS_JSON_FILE /opt/lantern/current/var/eve-fleet/agent-hosts.json \
+		LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS "$input_price" \
+		LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS "$output_price" \
+		LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS "$large_input_price" \
+		LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS "$large_output_price" \
+		PAYLOAD_SERVER_URL http://127.0.0.1:3211 \
+		PAYLOAD_PUBLIC_URL "$origin"
+	write_env /etc/lantern/cms.env root lantern 640 \
+		NODE_ENV production \
+		PAYLOAD_DB_PUSH false \
+		PAYLOAD_DATABASE_URL "$payload_url" \
+		LANTERN_DATABASE_URL "$dashboard_url" \
+		PAYLOAD_SECRET "$payload_secret" \
+		LANTERN_CMS_COMMAND_SECRET "$command_secret" \
+		LANTERN_CMS_SERVICE_ID payload-cms \
+		LANTERN_COMMAND_URL http://127.0.0.1:3210 \
+		PAYLOAD_SERVER_URL http://127.0.0.1:3211 \
+		PAYLOAD_PUBLIC_URL "$origin"
+	write_env /etc/lantern/eve-fleet.env root lantern 640 \
+		LANTERN_ROOT /opt/lantern/current \
+		LANTERN_OPENAI_MODEL gpt-5-mini \
+		LANTERN_OPENAI_LARGE_MODEL gpt-5.5 \
+		LANTERN_OPENAI_MAX_OUTPUT_TOKENS 4000 \
+		LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS 400000 \
+		LANTERN_EVE_MAX_INPUT_TOKENS 100000 \
+		LANTERN_EVE_SESSION_TIMEOUT_MS 900000 \
+		LANTERN_EVE_MAX_TOKEN_COST_USD 2 \
+		EVE_DEV 1
+	write_env /etc/lantern/backup.env root lantern 640 \
+		DATABASE_URL "$control_url" \
+		PAYLOAD_DATABASE_URL "$payload_url" \
+		LANTERN_BACKUP_AGE_RECIPIENT "$LANTERN_BACKUP_AGE_RECIPIENT" \
+		LANTERN_BACKUP_S3_URI "${LANTERN_BACKUP_S3_URI:-}"
 }
 
 harden_deploy_env() {
@@ -188,9 +190,8 @@ ensure_eve_secrets() {
 			'' | \#*) continue ;;
 		esac
 		[[ "$role" =~ ^[a-z0-9-]+$ ]] || die "Unexpected Eve role name."
-		write_private "/etc/lantern/eve-workers/${role}.env" root lantern 640 <<EOF
-$(put_env OPENAI_API_KEY "$OPENAI_API_KEY")
-EOF
+		write_env "/etc/lantern/eve-workers/${role}.env" root lantern 640 \
+			OPENAI_API_KEY "$OPENAI_API_KEY"
 	done <"${SOURCE_ROOT}/deploy/runwisp/roles.txt"
 }
 

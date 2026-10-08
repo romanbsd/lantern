@@ -15,6 +15,7 @@ install_units() {
 
 install_git_receiver() {
 	local source_root="$SOURCE_ROOT"
+	local wrapper
 	install -o root -g root -m 0755 \
 		"$source_root/deploy/lib/atomic-release.sh" \
 		/usr/local/lib/lantern-deploy/atomic-release.sh
@@ -25,11 +26,13 @@ install_git_receiver() {
 		"$source_root/deploy/git-push/publish" /usr/local/lib/lantern-deploy/publish
 	# A wrapper keeps BASH_SOURCE inside lantern-deploy, next to the helpers.
 	# Copying publish to /usr/local/bin would hide those helpers.
-	cat >/usr/local/bin/lantern-publish <<'EOF'
+	wrapper="$(mktemp)"
+	cat >"$wrapper" <<'EOF'
 #!/usr/bin/env bash
 exec /usr/local/lib/lantern-deploy/publish "$@"
 EOF
-	chmod 755 /usr/local/bin/lantern-publish
+	install -o root -g root -m 0755 "$wrapper" /usr/local/bin/lantern-publish
+	rm -f "$wrapper"
 	install -o root -g root -m 0755 \
 		"$source_root/deploy/git-push/restart" /usr/local/sbin/lantern-deploy-restart
 	install -o root -g root -m 0755 \
