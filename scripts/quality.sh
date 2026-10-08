@@ -14,7 +14,10 @@ cd "$repository_root"
 for script in scripts/*.sh; do
   sh -n "$script"
 done
-for script in deploy/git-push/*; do
+for script in deploy/lib/*.sh; do
+  bash -n "$script"
+done
+for script in deploy/install.sh deploy/git-push/*; do
   case "$(head -n 1 "$script")" in
     '#!/usr/bin/env bash') bash -n "$script" ;;
     '#!/bin/sh') sh -n "$script" ;;

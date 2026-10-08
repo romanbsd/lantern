@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ -x /opt/lantern/current/packages/runwisp/node_modules/.bin/runwisp ]]; then
+  ln -sfn /opt/lantern/current/packages/runwisp/node_modules/.bin/runwisp /usr/local/bin/runwisp
+fi
+
 case "${1:-}" in
   fleet)
     systemctl enable --now lantern-runwisp.service

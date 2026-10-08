@@ -14,37 +14,33 @@ not copy CompCRM's NVM/Bun vendor checkout or its service topology.
 
 ## Bootstrap once on the VPS
 
-Complete [VPS prerequisites](VPS_DEPLOYMENT.md): create the `lantern` account
-with home `/var/lib/lantern`, a command-capable `/bin/sh` login shell, and a
-locked password. The forced-key Git receiver cannot work with `nologin`.
-Install Node 26 at `/usr/bin/node`, pnpm 12.6.0, Python 3 with
-`venv`, Git, PostgreSQL plus pgvector and client tools, `age`, `sudo`, and
-Nginx. Create the local databases/roles and the service environment files,
-`/etc/lantern/eve-fleet.env`, per-role Eve secret files, and
-`/etc/runwisp/runwisp.toml`. Configure reviewed Nginx/TLS separately; pushes
-never rewrite proxy configuration. The database URLs should address
-`127.0.0.1` on this first single-host deployment.
-
-Copy `deploy/git-push/deploy.env.example` to `/etc/lantern/deploy.env`, replace
-all placeholders, and set owner `root:lantern`, mode `0640`. This file contains
-shell assignments; never commit real credentials or enable shell tracing.
-Configure an `age` recipient and preferably off-host
-`LANTERN_BACKUP_S3_URI`. The deploy refuses to migrate if its encrypted backup
-of both databases fails. Ensure enough local and remote backup capacity.
-
-From a reviewed checkout on the VPS, run as root:
+The public host is `lantern.gugl.org`. Product hostnames are not served by
+this site. Clone the repository outside `/opt/lantern` (for example
+`/var/lib/lantern/src`), export `CERTBOT_EMAIL`, `LANTERN_BACKUP_AGE_RECIPIENT`,
+and `OPENAI_API_KEY`, then run as root:
 
 ```sh
-sudo bash deploy/git-push/install.sh
+sudo bash deploy/install.sh
 ```
 
-This installs root-owned helpers and hooks, `/var/lib/lantern-git/lantern.git`,
-systemd units, and a narrow sudo rule to restart Lantern's units. Rerun after
-reviewing helper or unit changes; a code push cannot replace root-owned
-deployment controls. The installer does not provision the OS, database,
-secrets, DNS, TLS, or start an unconfigured service.
-It registers only this root-owned bare repository in the `lantern` account's
-Git `safe.directory` list; it never sets wildcard trust.
+`deploy/git-push/install.sh` is the same command. The installer is safe to
+run again. A second run keeps the database, generated secrets, and an
+existing Nginx site. It installs packages from the Ubuntu archive, including
+PostgreSQL 18 and pgvector, and does not add another apt repository. DNS for
+`lantern.gugl.org` must point at this host before the certificate step.
+
+The first run writes `/etc/lantern/deploy.env` and the service environment
+files as `root:lantern` mode `0640`. It does not print those secrets. Set
+`LANTERN_BACKUP_S3_URI` when backups should leave the host. The deploy
+refuses to migrate if its encrypted backup of both databases fails.
+
+The installer builds committed `HEAD` in a staging directory and switches
+`/opt/lantern/current` only after that build finishes. A failed build leaves
+the live symlink where it is. Pushes do not rewrite Nginx. Rerun the
+installer after reviewing helper or unit changes; a code push cannot replace
+root-owned deployment controls. It registers only this root-owned bare
+repository in the `lantern` account's Git `safe.directory` list; it never
+sets wildcard trust.
 
 Add a dedicated SSH public key to `/var/lib/lantern/.ssh/authorized_keys`
 (owned by `lantern`, directory `0700`, file `0600`) with this prefix:

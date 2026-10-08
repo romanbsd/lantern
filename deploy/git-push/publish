@@ -18,6 +18,16 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY \
 log() { printf 'Lantern deploy: %s\n' "$*"; }
 fail() { log "FAILED: $*" >&2; exit 1; }
 [[ "$sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail 'pass a full commit SHA'
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$script_dir/../lib/atomic-release.sh" ]]; then
+  # shellcheck source=../lib/atomic-release.sh
+  source "$script_dir/../lib/atomic-release.sh"
+elif [[ -f "$script_dir/atomic-release.sh" ]]; then
+  # shellcheck source=atomic-release.sh
+  source "$script_dir/atomic-release.sh"
+else
+  fail 'missing atomic-release helper'
+fi
 [[ "$(id -un)" == lantern ]] || fail 'run as the lantern user'
 [[ -f "$config" && ! -L "$config" ]] || fail 'missing or symlinked deploy.env'
 [[ "$(stat -c '%U:%G %a' "$config")" == 'root:lantern 640' ]] || fail 'deploy.env must be root:lantern 0640'
@@ -69,9 +79,31 @@ write_status() {
   mv -f "$tmp" "$status_file"
 }
 switch_to() {
-  local target="$1" next="$current.next.$$"
-  ln -s "$target" "$next"
-  mv -Tf "$next" "$current"
+  atomic_switch "$current" "$1"
+}
+link_eve_workflow() {
+  local dest="$1" agents="$dest/apps/eve-marketing-team/agents" roles_file="$dest/deploy/runwisp/roles.txt"
+  local role role_dir target
+  [[ -d "$agents" && -f "$roles_file" ]] || return 1
+  while IFS= read -r role || [[ -n "$role" ]]; do
+    case "$role" in
+      '' | \#*) continue ;;
+    esac
+    [[ "$role" =~ ^[a-z0-9-]+$ ]] || return 1
+    role_dir="$agents/$role"
+    [[ -d "$role_dir" ]] || return 1
+    target="/var/lib/lantern/eve-workflow/$role"
+    mkdir -p "$target"
+    chmod 750 "$target"
+    rm -rf -- "$role_dir/.eve"
+    ln -s "$target" "$role_dir/.eve"
+  done <"$roles_file"
+}
+mark_release_ready() {
+  local destination="$1" ready_sha="$2" tmp
+  tmp="$(mktemp "$destination/.release-ready.XXXXXX")"
+  printf 'sha=%s\n' "$ready_sha" >"$tmp"
+  mv -f "$tmp" "$destination/.release-ready"
 }
 wait_socket() {
   local attempt
@@ -122,8 +154,10 @@ if [[ "$previous" == "$destination" ]]; then
   fail 'activation retry failed; inspect services (database remains migrated)'
 fi
 write_status running prepare
+discard_incomplete_release "$destination" "$previous"
 
-if [[ ! -d "$destination" ]]; then
+if [[ ! -f "$destination/.release-ready" ]]; then
+  [[ ! -d "$destination" ]] || fail 'incomplete release is still present; live release unchanged'
   stage="$(mktemp -d "$releases/.stage.XXXXXXXX")"
   log "checking out $sha"
   if ! git clone --quiet --no-checkout "$bare" "$stage" ||
@@ -149,6 +183,11 @@ if [[ ! -d "$destination" ]]; then
     write_status failed python_dependencies
     fail 'Python dependency install failed; live release unchanged'
   fi
+  mark_release_ready "$destination" "$sha"
+fi
+if ! link_eve_workflow "$destination"; then
+  write_status failed eve_workflow
+  fail 'Eve workflow link failed; live release unchanged'
 fi
 
 log 'backing up both databases before migrations'
@@ -168,7 +207,8 @@ if ! (cd "$destination" &&
 fi
 
 write_status running activate
-switch_to "$destination"
+assert_release_ready "$destination" "$sha" || fail 'refusing to switch to a release that did not finish building'
+switch_to "$destination" || fail 'atomic switch failed; live release unchanged'
 if ! activate; then
   log 'health or activation failed; restoring prior code release' >&2
   if [[ -n "$previous" ]]; then
