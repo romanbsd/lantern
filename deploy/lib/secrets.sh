@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 
+# Keep an existing file. Service environment files hold generated secrets.
 write_private() {
 	local file="$1"
 	local owner="$2"
@@ -194,9 +195,10 @@ EOF
 }
 
 ensure_runwisp_config() {
-	write_private /etc/runwisp/runwisp.toml root root 644 \
-		<"${SOURCE_ROOT}/deploy/runwisp/runwisp.toml"
-	write_private /etc/runwisp/roles.txt root root 644 \
-		<"${SOURCE_ROOT}/deploy/runwisp/roles.txt"
+	# These files contain no secrets. Refresh them from the checkout on every run.
+	install -o root -g root -m 644 \
+		"${SOURCE_ROOT}/deploy/runwisp/runwisp.toml" /etc/runwisp/runwisp.toml
+	install -o root -g root -m 644 \
+		"${SOURCE_ROOT}/deploy/runwisp/roles.txt" /etc/runwisp/roles.txt
 	install -d -o lantern -g lantern -m 0750 /etc/runwisp/conf.d /var/lib/runwisp
 }

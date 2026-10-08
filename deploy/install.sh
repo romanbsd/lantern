@@ -27,6 +27,8 @@ main() {
 	trap 'die "command failed at line ${LINENO}"' ERR
 	load_operator_env
 	require_install_inputs
+	log "Creating the lantern account."
+	ensure_user
 	save_operator_env
 	assert_checkout
 	log "Installing operating system packages."
@@ -37,7 +39,6 @@ main() {
 	configure_ufw
 	assert_dns
 	log "Installing Node.js and pnpm."
-	ensure_user
 	install_node
 	install_pnpm
 	install_journal_limits

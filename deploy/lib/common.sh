@@ -1,5 +1,8 @@
 # shellcheck shell=bash
 
+# shellcheck source=env-file.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env-file.sh"
+
 log() {
 	printf '==> %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
 }
@@ -29,18 +32,15 @@ require_single_line() {
 	[[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die "${name} must be one line."
 }
 
-env_quote() {
-	local value="$1"
-	value="${value//\\/\\\\}"
-	value="${value//\"/\\\"}"
-	printf '"%s"' "$value"
-}
-
 put_env() {
 	local key="$1"
 	local value="$2"
 	require_single_line "$key" "$value"
-	printf '%s=%s\n' "$key" "$(env_quote "$value")"
+	# Values are stored in double quotes and are also read back by stripping
+	# those quotes. Reject characters that would need shell escaping.
+	[[ "$value" != *'$'* && "$value" != *'`'* && "$value" != *'\\'* && "$value" != *'"'* ]] ||
+		die "${key} contains a shell metacharacter."
+	printf '%s="%s"\n' "$key" "$value"
 }
 
 env_get_file() {
@@ -124,6 +124,9 @@ require_install_inputs() {
 	if [[ -n "${LANTERN_BACKUP_S3_URI:-}" ]]; then
 		require_single_line LANTERN_BACKUP_S3_URI "$LANTERN_BACKUP_S3_URI"
 		[[ "$LANTERN_BACKUP_S3_URI" == s3://* ]] || die "LANTERN_BACKUP_S3_URI must start with s3://."
+	fi
+	if [[ -n "${DEPLOY_PUBLIC_KEY:-}" ]]; then
+		require_single_line DEPLOY_PUBLIC_KEY "$DEPLOY_PUBLIC_KEY"
 	fi
 	if [[ -n "${LANTERN_PUBLIC_URL:-}" ]]; then
 		require_single_line LANTERN_PUBLIC_URL "$LANTERN_PUBLIC_URL"

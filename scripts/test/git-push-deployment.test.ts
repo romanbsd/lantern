@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, chmodSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, chmodSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -101,5 +101,29 @@ describe("Git-push deployment receiver", () => {
     );
     expect(almostSha.status).not.toBe(0);
     expect(almostSha.stderr).toContain("full commit SHA");
+  });
+
+  it("reads deployment env assignments without executing them", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-deploy-env-"));
+    temporary.push(root);
+    const envFile = join(root, "deploy.env");
+    writeFileSync(
+      envFile,
+      'DATABASE_URL="postgresql://127.0.0.1/$(touch pwned)"\n',
+    );
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        'source "$1"; load_env_file "$2"; printf %s "$DATABASE_URL"',
+        "load-env",
+        resolve("deploy/lib/env-file.sh"),
+        envFile,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("postgresql://127.0.0.1/$(touch pwned)");
+    expect(existsSync(join(root, "pwned"))).toBe(false);
   });
 });

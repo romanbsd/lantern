@@ -4,7 +4,7 @@ public_ipv4() {
 	local ip=""
 	ip="$(curl -fsS --max-time 3 \
 		http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address || true)"
-	if [[ -z "$ip" ]]; then
+	if [[ ! "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
 		ip="$(curl -4 -fsS --max-time 10 https://api.ipify.org || true)"
 	fi
 	[[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || die "The public IPv4 address is unknown."
@@ -14,10 +14,10 @@ public_ipv4() {
 assert_dns() {
 	local public dns
 	public="$(public_ipv4)"
-	dns="$(getent ahostsv4 "$APP_HOST" | awk '{print $1; exit}')"
+	dns="$(getent ahostsv4 "$APP_HOST" | awk '{print $1}')"
 	[[ -n "$dns" ]] || die "${APP_HOST} has no IPv4 address."
-	[[ "$dns" == "$public" ]] ||
-		die "${APP_HOST} points at ${dns}. This host public address is ${public}."
+	printf '%s\n' "$dns" | grep -Fxq "$public" ||
+		die "${APP_HOST} does not point at ${public}."
 }
 
 configure_ufw() {
