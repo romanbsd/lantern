@@ -8,6 +8,7 @@ import {
   isMain,
   repositoryRoot,
   resolveRange,
+  graphProject,
 } from "./development-lib.mjs";
 
 export function workspacePackages(root) {
@@ -79,10 +80,11 @@ export function sliceContext(root, from, to = "HEAD") {
     ),
     graph: {
       status: "not_checked",
-      command:
-        'codebase-memory-mcp cli index_status \'{"project":"Users-roman-projects-lantern"}\'',
-      refresh:
-        'codebase-memory-mcp cli index_repository \'{"repo_path":"/Users/roman/projects/lantern"}\'',
+      command: `codebase-memory-mcp cli index_status '${JSON.stringify({ project: graphProject })}'`,
+      refresh: {
+        command: "codebase-memory-mcp",
+        args: ["cli", "index_repository", JSON.stringify({ repo_path: root })],
+      },
     },
     memory: {
       status: "not_checked",

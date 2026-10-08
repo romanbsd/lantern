@@ -78,6 +78,8 @@ and preserves medium effort, concurrency 3, timeout 4. It never accepts
 `--provider` or `--model`. The default per-run token budget is 1,000,000; budget
 exhaustion is incomplete review, **not** acceptance. Increase a budget explicitly
 only after inspecting the reported coverage and cost.
+Successful previews return exit code **2**, not the clean-review acceptance code
+0; incomplete review/findings return 1. Do not use preview as a CI approval gate.
 
 Resume with the printed wrapper report path, not the raw OCR JSON:
 
@@ -150,3 +152,36 @@ Baseline from the prior slice: four OCR reports totalled 10,282,296 tokens,
 including 8,982,400 cache-read tokens, over 1,604.638 seconds. Five full-test
 phases totalled 854.6 seconds and reported 81–84% tracked time in imports. These
 are measured tool reports, not billing totals or a promised speedup.
+
+## Initial implementation validation
+
+The isolated production build passed (206.2s), and the complete uncached quality
+gate passed (3,834 tests plus 23 strict replay tests; function coverage 85.18%).
+That evidence refers to implementation commit `1866303`; review fixes are validated
+separately before final acceptance. The moved publisher suite preserved 119 unit
+and 46 real-PostgreSQL cases. New workflow refusals are exercised through actual
+process exits, fixed Git repositories and persisted report state.
+
+Measured iteration workspace time dropped from 22.305s cold to 3.490s warm. An
+isolated real-Turborepo fixture verified cache miss/hit, deleted-output restoration,
+source invalidation and runtime-identity invalidation against independently specified
+`first`/`second` artifact values. Pure-suite medians were 622.5ms isolated versus
+587ms shared; the small gain does not justify changing default isolation. Isolated
+HTTP and replay-profile medians were 853ms and 15,435.5ms.
+
+OCR resumed only unfinished items until all 33 were covered. The completed report
+retained one tool failure caused by a refused guessed project alias, so it was not
+accepted as clean. Verified fixes include array scope validation, preserving hard
+failures, safe non-Error rejection handling, failed-trial medians, preview exit 2,
+incremental state inside cached outputs, all app cache opt-outs, helper type reuse,
+explicit canonical project schema, and linting the new `.mjs` tools.
+
+The suggestion to retain database credentials for HTTP/VCR benchmarks is not
+applied: the explicitly selected profiles use service fakes and strict recordings,
+not PostgreSQL, and must never accidentally exercise a live database. POSIX dev
+shortcuts intentionally support Linux/macOS, like the existing shell scripts.
+The exact PostgreSQL suite exclusion is intentional and bounded; it does not
+silently remove other integration suites. Its opt-in path was actually exercised.
+
+Final fix-range OCR and quality evidence follows after validation; no incomplete
+or failed-tool report is treated as acceptance.

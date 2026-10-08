@@ -89,7 +89,9 @@ export async function runBenchmark(
       return {
         isolate,
         passed: group.every((trial) => trial.exitCode === 0),
-        medianMs: median(group.map((trial) => trial.elapsedMs)),
+        medianMs: group.every((trial) => trial.exitCode === 0)
+          ? median(group.map((trial) => trial.elapsedMs))
+          : null,
       };
     },
   );

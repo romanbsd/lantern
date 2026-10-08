@@ -7,22 +7,23 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { resolve, relative, isAbsolute } from "node:path";
-import { isMain, repositoryRoot } from "./development-lib.mjs";
+import { existsSync, realpathSync } from "node:fs";
+import {
+  isMain,
+  repositoryRoot,
+  graphProject,
+  graphReadTools,
+} from "./development-lib.mjs";
 
-export const graphProject = "Users-roman-projects-lantern";
-export const graphReadTools = [
-  "index_status",
-  "search_graph",
-  "trace_path",
-  "get_code_snippet",
-  "get_file_outline",
-  "check_index_coverage",
-];
+export { graphProject, graphReadTools };
 export function scopedGraphArguments(name, args = {}, root = repositoryRoot) {
   if (!graphReadTools.includes(name))
     throw new Error("Only allowlisted read-only graph tools are available");
   if (args.project && args.project !== graphProject)
     throw new Error("Cross-repository graph access refused");
+  for (const key of ["paths", "scopes"])
+    if (args[key] !== undefined && !Array.isArray(args[key]))
+      throw new Error("Graph path collections must be arrays");
   for (const key of ["qualified_name", "function_name"]) {
     if (
       typeof args[key] === "string" &&
@@ -53,6 +54,16 @@ export function scopedGraphArguments(name, args = {}, root = repositoryRoot) {
       isAbsolute(normalized)
     )
       throw new Error("Cross-repository graph path refused");
+    const absolute = resolve(root, path);
+    if (existsSync(absolute)) {
+      const canonical = relative(realpathSync(root), realpathSync(absolute));
+      if (
+        canonical === ".." ||
+        canonical.startsWith("../") ||
+        isAbsolute(canonical)
+      )
+        throw new Error("Cross-repository symbolic graph path refused");
+    }
   }
   return { ...args, project: graphProject };
 }
@@ -66,7 +77,22 @@ export function bridgeHandlers(client) {
           .map((tool) => ({
             ...tool,
             name: `lantern_${tool.name}`,
-            description: `Lantern-only, read-only. Freshness and coverage are best-effort; verify stale source. ${tool.description ?? ""}`,
+            inputSchema: {
+              ...tool.inputSchema,
+              properties: {
+                ...tool.inputSchema.properties,
+                project: {
+                  type: "string",
+                  const: graphProject,
+                  description:
+                    "Automatically bound to this project; omit or use the exact canonical value",
+                },
+              },
+              required: (tool.inputSchema.required ?? []).filter(
+                (key) => key !== "project",
+              ),
+            },
+            description: `Bound to project ${graphProject}; do not guess project aliases. Discover qualified symbols through lantern_search_graph. Read-only; verify stale source. ${tool.description ?? ""}`,
           })),
       };
     },

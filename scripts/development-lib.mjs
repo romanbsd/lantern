@@ -14,6 +14,22 @@ import { fileURLToPath } from "node:url";
 export const repositoryRoot = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
 );
+export const graphProject = "Users-roman-projects-lantern";
+export const graphReadTools = [
+  "index_status",
+  "search_graph",
+  "trace_path",
+  "get_code_snippet",
+  "get_file_outline",
+  "check_index_coverage",
+];
+export function errorMessage(error) {
+  return error instanceof Error
+    ? error.message
+    : typeof error === "string"
+      ? error
+      : "Unknown failure (non-Error rejection)";
+}
 export const git = (root, args) =>
   execFileSync("git", args, {
     cwd: root,
@@ -82,6 +98,8 @@ export async function runPhase(
   args,
   { root, directory, env = process.env } = {},
 ) {
+  if (!root || !directory)
+    throw new Error("Phase root and artifact directory are required");
   const started = performance.now();
   const log = join(directory, `${name}.log`);
   const descriptor = openSync(log, "wx", 0o600);
@@ -109,6 +127,6 @@ export function isMain(url) {
   return process.argv[1] && fileURLToPath(url) === resolve(process.argv[1]);
 }
 export function fail(error) {
-  process.stderr.write(`${error.message}\n`);
+  process.stderr.write(`${errorMessage(error)}\n`);
   process.exitCode = 1;
 }

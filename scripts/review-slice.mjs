@@ -11,6 +11,7 @@ import {
   resolveRange,
   runPhase,
   writeReport,
+  errorMessage,
 } from "./development-lib.mjs";
 
 const Item = z.object({
@@ -123,6 +124,11 @@ export function parseReviewOptions(args) {
     throw new Error("Preview and resume are separate operations");
   return result;
 }
+export function reviewExitCode(status) {
+  if (status === "clean") return 0;
+  if (status === "preview_only") return 2;
+  return 1;
+}
 export async function reviewSlice(
   options,
   { root = repositoryRoot, runner = runPhase } = {},
@@ -234,7 +240,7 @@ export async function reviewSlice(
         reason: "Checkout changed during review",
       };
   } catch (error) {
-    report.result = { status: "failed", reason: error.message };
+    report.result = { status: "failed", reason: errorMessage(error) };
   }
   writeReport(join(directory, "report.json"), report);
   return { ...report, reportPath: join(directory, "report.json") };
@@ -244,15 +250,15 @@ if (isMain(import.meta.url)) {
     process.stdout.write(
       "node scripts/review-slice.mjs --from REF [--to REF] [--preview | --resume REPORT] [--budget TOKENS] [--background-file FILE]\nConfigured provider/model are never overridden. Only a complete clean review exits zero.\n",
     );
-  else
-    reviewSlice(parseReviewOptions(process.argv.slice(2)))
-      .then((report) => {
-        process.stdout.write(`${JSON.stringify(report)}\n`);
-        process.exitCode = ["clean", "preview_only"].includes(
-          report.result.status,
-        )
-          ? 0
-          : 1;
-      })
-      .catch(fail);
+  else {
+    try {
+      const report = await reviewSlice(
+        parseReviewOptions(process.argv.slice(2)),
+      );
+      process.stdout.write(`${JSON.stringify(report)}\n`);
+      process.exitCode = reviewExitCode(report.result.status);
+    } catch (error) {
+      fail(error);
+    }
+  }
 }

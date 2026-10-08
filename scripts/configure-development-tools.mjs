@@ -4,7 +4,9 @@ import {
   existsSync,
   mkdirSync,
   renameSync,
+  rmSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fail, isMain, repositoryRoot } from "./development-lib.mjs";
@@ -77,16 +79,20 @@ export function configureTools(home, apply = false) {
       if (!existsSync(backup))
         writeFileSync(backup, original, { flag: "wx", mode: 0o600 });
       mkdirSync(dirname(paths[key]), { recursive: true, mode: 0o700 });
-      const temporary = `${paths[key]}.lantern-development-${process.pid}.tmp`;
-      writeFileSync(temporary, `${JSON.stringify(after[key], null, 2)}\n`, {
-        flag: "wx",
-        mode: 0o600,
-      });
-      if (!readFileSync(paths[key]).equals(original))
-        throw new Error(
-          `${key} configuration changed; refusing to overwrite it`,
-        );
-      renameSync(temporary, paths[key]);
+      const temporary = `${paths[key]}.lantern-development-${randomUUID()}.tmp`;
+      try {
+        writeFileSync(temporary, `${JSON.stringify(after[key], null, 2)}\n`, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        if (!readFileSync(paths[key]).equals(original))
+          throw new Error(
+            `${key} configuration changed; refusing to overwrite it`,
+          );
+        renameSync(temporary, paths[key]);
+      } finally {
+        rmSync(temporary, { force: true });
+      }
     }
   return {
     eventType: "development.tools.configured",

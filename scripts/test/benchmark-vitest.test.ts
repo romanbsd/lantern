@@ -42,7 +42,7 @@ describe("measured Vitest benchmark", () => {
     );
     expect(report.groups).toEqual([
       { isolate: true, passed: true, medianMs: 150 },
-      { isolate: false, passed: false, medianMs: 50 },
+      { isolate: false, passed: false, medianMs: null },
     ]);
     expect(report.status).toBe("failed");
     expect(report.enabledOptimization).toBe(false);
