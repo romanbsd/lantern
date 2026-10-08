@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mastodonProvider } from "./social-publisher.js";
 import {
   MastodonDispatchBeginInputSchema,
   MastodonDispatchStartedSchema,
@@ -25,13 +26,14 @@ export const MastodonReconciliationStatusIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{1,200}$/);
 export const mastodonReconciliationClockSkewMs = 30_000;
+export const mastodonRecoveryVerificationMaxAgeMs = 30_000;
 export const mastodonReconciliationWindowMs = 120_000;
 export const maxMastodonReconciliationObservations = 25;
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 export const MastodonRecoveryCandidateSchema = z
   .object({
-    provider: z.literal("mastodon"),
-    statusId: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/),
+    provider: z.literal(mastodonProvider),
+    statusId: MastodonReconciliationStatusIdSchema,
     accountId: z.string().min(1),
     statusUrl: z.string().min(1).max(2048),
     permalink: z.string().min(1).max(2048).nullable(),

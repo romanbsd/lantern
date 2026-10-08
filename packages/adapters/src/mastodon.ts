@@ -3,7 +3,10 @@ import { lookup as nodeDnsLookup } from "node:dns/promises";
 import { lookup as nodeDnsLookupCallback, type LookupAddress } from "node:dns";
 import { Agent, fetch as undiciFetch } from "undici";
 import { z } from "zod";
-import { MastodonRecoveryCandidateSchema } from "@lantern/contracts";
+import {
+  MastodonRecoveryCandidateSchema,
+  MastodonReconciliationStatusIdSchema,
+} from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { normalizeStatusText } from "./mastodon-status-text.js";
 
@@ -868,7 +871,7 @@ export class MastodonClient {
     statusId: string,
     signal?: AbortSignal,
   ): Promise<MastodonStatus> {
-    if (!/^[A-Za-z0-9_-]{1,200}$/.test(statusId))
+    if (!MastodonReconciliationStatusIdSchema.safeParse(statusId).success)
       throw new Error("Invalid Mastodon status ID");
     const response = await this.request(
       `/api/v1/statuses/${encodeURIComponent(statusId)}`,

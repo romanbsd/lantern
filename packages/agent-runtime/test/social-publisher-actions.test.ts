@@ -2912,6 +2912,7 @@ describe("Social publisher (Mastodon) external action", () => {
       "text",
       "time",
       "url",
+      "malformed_url",
       "id",
       "digest",
       "malformed",
@@ -2922,6 +2923,7 @@ describe("Social publisher (Mastodon) external action", () => {
       if (kind === "text") status.content = "<p>unapproved</p>";
       if (kind === "time") status.created_at = "2026-10-01T12:00:00.000Z";
       if (kind === "url") status.url = "https://evil.example/status";
+      if (kind === "malformed_url") status.url = "not a URL";
       if (kind === "id") status.id = "foreign";
       if (kind === "malformed") status.content = "&#999999999;";
       const observation = {
@@ -2935,7 +2937,7 @@ describe("Social publisher (Mastodon) external action", () => {
           observation,
           normalizeMastodonRecoveryCandidate(status),
         ),
-      ).toThrow();
+      ).toThrow("Recovery candidate verification mismatch");
     });
   });
   describe("durable read-only reconciliation", () => {
@@ -3334,7 +3336,9 @@ describe("Social publisher (Mastodon) external action", () => {
       ["before_window", "no_match", 0],
       ["after_window", "no_match", 0],
       ["invalid_date", "invalid_response", 0],
-      ["invalid_entity", "invalid_response", 0],
+      // Unrecognized numeric entities remain literal text, never a matching
+      // publication or proof that a publication is absent.
+      ["invalid_entity", "no_match", 0],
       ["empty", "no_match", 0],
     ])(
       "refuses %s without claiming absence",

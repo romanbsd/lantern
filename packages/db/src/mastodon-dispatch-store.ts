@@ -447,7 +447,7 @@ function outcomeFields(r: {
     responseSha256: r.responseSha256,
   };
 }
-async function readClock(tx: TransactionSql) {
+export async function readClock(tx: TransactionSql) {
   const [r] = await tx<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
   if (!r) throw new Error("Dispatch checkpoint clock unavailable");
   return r.now.toISOString();

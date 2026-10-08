@@ -36,6 +36,11 @@ describe("MastodonClient", () => {
   it.each([
     ["<p>&amp; &lt; &gt; &quot; &apos; &#39;</p>", "& < > \" ' '"],
     ["<p>&#65; &#x1f344;</p>", "A 🍄"],
+    ["<p>&#1114112; &#x110000;</p>", "&#1114112; &#x110000;"],
+    [
+      "<p>&#999999999999999999999999999999;</p>",
+      "&#999999999999999999999999999999;",
+    ],
     [
       '<span>Grow</span><span>ing</span><br><img alt=":mushroom:" src="untrusted">',
       "Growing :mushroom:",

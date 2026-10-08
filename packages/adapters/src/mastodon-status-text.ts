@@ -2,8 +2,15 @@ function decodeHtmlEntities(text: string): string {
   return text.replace(
     /&(amp|lt|gt|quot|apos|#39|#(\d+)|#x([0-9a-fA-F]+));/g,
     (match, name: string, dec: string | undefined, hex: string | undefined) => {
-      if (dec !== undefined) return String.fromCodePoint(Number(dec));
-      if (hex !== undefined) return String.fromCodePoint(parseInt(hex, 16));
+      if (dec !== undefined || hex !== undefined) {
+        const codePoint =
+          dec !== undefined ? Number(dec) : parseInt(hex ?? "", 16);
+        return Number.isInteger(codePoint) &&
+          codePoint >= 0 &&
+          codePoint <= 0x10ffff
+          ? String.fromCodePoint(codePoint)
+          : match;
+      }
       switch (name) {
         case "amp":
           return "&";

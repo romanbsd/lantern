@@ -1,4 +1,5 @@
 -- Acceptance receipts and their referenced official publication are immutable.
+CREATE INDEX mastodon_recovery_acceptance_publication_idx ON evidence_records (application_id, (content->>'publicationEvidenceId')) WHERE source='mastodon:recovery_acceptance';
 CREATE FUNCTION protect_mastodon_recovery_acceptance() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_OP = 'TRUNCATE' THEN
@@ -9,7 +10,7 @@ BEGIN
  END IF;
  IF TG_OP IN ('UPDATE','DELETE') THEN
   IF OLD.source='mastodon:recovery_acceptance'
-   OR EXISTS (SELECT 1 FROM evidence_records r WHERE r.application_id=OLD.application_id AND r.source='mastodon:recovery_acceptance' AND r.content->>'publicationEvidenceId'=OLD.id::text) THEN
+   OR (OLD.source='social:official_publication' AND EXISTS (SELECT 1 FROM evidence_records r WHERE r.application_id=OLD.application_id AND r.source='mastodon:recovery_acceptance' AND r.content->>'publicationEvidenceId'=OLD.id::text)) THEN
    IF TG_OP='DELETE' AND NOT EXISTS (SELECT 1 FROM applications WHERE id=OLD.application_id) THEN RETURN OLD; END IF;
    IF TG_OP='UPDATE' AND OLD.source<>'mastodon:recovery_acceptance' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN NEW; END IF;
    RAISE EXCEPTION 'Recovery acceptance evidence immutable' USING ERRCODE='23514';
