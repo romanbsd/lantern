@@ -23,12 +23,15 @@ write_env() {
 	tmp="$(mktemp)"
 	i=0
 	while [[ "$i" -lt "${#pairs[@]}" ]]; do
-		put_env "${pairs[i]}" "${pairs[i + 1]}" >>"$tmp"
+		put_env "${pairs[i]}" "${pairs[i + 1]}" >>"$tmp" || {
+			rm -f "$tmp"
+			die "Could not write ${file}."
+		}
 		i=$((i + 2))
 	done
 	install -o "$owner" -g "$group" -m "$mode" "$tmp" "$file" || {
 		rm -f "$tmp"
-		exit 1
+		die "Could not install ${file}."
 	}
 	rm -f "$tmp"
 	log "Wrote ${file}."
