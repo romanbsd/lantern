@@ -1844,6 +1844,19 @@ if (!admissionDatabaseUrl) {
       } else {
         // Stop/hold controls are not consulted or released to record an effect
         // that has already occurred; this command can perform GET only.
+        const [lookupIndex] = await sql<{ indexdef: string }[]>`
+          SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema()
+          AND tablename='evidence_records'
+          AND indexname='mastodon_recovery_acceptance_publication_idx'`;
+        expect(lookupIndex?.indexdef).toContain("application_id");
+        expect(lookupIndex?.indexdef).toContain("publicationEvidenceId");
+        expect(lookupIndex?.indexdef).toContain("WHERE");
+        expect(lookupIndex?.indexdef).toContain("mastodon:recovery_acceptance");
+        const [guard] = await sql<{ definition: string }[]>`
+          SELECT pg_get_functiondef('protect_mastodon_recovery_acceptance()'::regprocedure) AS definition`;
+        expect(guard?.definition).toContain(
+          "OLD.source='social:official_publication' AND EXISTS",
+        );
         await sql`UPDATE application_controls SET external_actions_enabled=false,publishing_enabled=false WHERE application_id=${applicationId}`;
         const before =
           await sql`SELECT * FROM application_controls WHERE application_id=${applicationId}`;
