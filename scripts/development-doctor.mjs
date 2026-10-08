@@ -19,16 +19,11 @@ export function assessGraph(status, coverage, committedAt) {
     /metadata_changed|not_tracked|not_indexed|parse_partial|parse_unusable|known_gaps|pending|unknown/.test(
       coverage,
     );
-  const known =
-    Number.isFinite(indexedMs) &&
-    Number.isFinite(commitMs) &&
-    /signal:\s*best_effort/.test(coverage);
+  const known = Number.isFinite(indexedMs) && Number.isFinite(commitMs);
   let state = "unknown";
-  if (known)
-    state =
-      indexedMs < commitMs || coverageIncomplete
-        ? "stale"
-        : "best_effort_current";
+  if (known && (indexedMs < commitMs || coverageIncomplete)) state = "stale";
+  else if (known && /signal:\s*best_effort/.test(coverage))
+    state = "best_effort_current";
   return {
     status: state,
     indexedAt: indexedAt ?? null,
