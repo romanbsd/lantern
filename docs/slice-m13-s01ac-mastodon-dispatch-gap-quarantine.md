@@ -54,7 +54,11 @@ typed quarantine refusal, not a deadlock disguised as refusal.
 The application must be active; the action must remain executing or reconciling,
 with no response/provider reference. Live lease, stale digest, foreign scope,
 mismatched admission or unproven expiry fails closed. Expiry uses the database
-clock; receipt timestamps and expiry comparisons preserve millisecond precision.
+clock. Expiry eligibility compares the raw PostgreSQL timestamp to the recorded
+clock in SQL, matching the immutable-evidence guard; a JavaScript millisecond
+floor must not turn a sub-millisecond live lease into an eligible one. Receipt
+display timestamps use millisecond precision. A narrow boundary refusal is safe
+to retry with the same uncommitted logical request.
 
 One transaction records immutable `mastodon:dispatch_gap` evidence, quarantines
 the action with `mastodon_dispatch_result_missing`, clears its execution lease,
@@ -122,6 +126,17 @@ operation. Complete review coverage and fix validation follow below.
 Post-fix production build and all 265 focused tests passed. The full quality gate
 also passed, with its original coverage thresholds; final review resumes the
 timed-out work rather than treating the partial report as acceptance.
+
+The resumed final-range review completed all nine previously unfinished items
+(the other twelve were cached), with no failed items/tool failures. Its fractional
+lease-expiry finding is fixed with a scoped SQL comparison against the exact same
+recorded clock used by the guard, without modifying applied migration `0082`.
+The real PostgreSQL regression demonstrates a `.123456` expiry is refused at
+`.123000` and eligible at `.124000`, and verifies foreign-scope refusal.
+The actual quarantine method also returns the typed refusal at that boundary,
+leaving the action executing and adding no gap evidence. Final validation passed:
+165 real-PostgreSQL publisher tests, the production build, and the full quality
+gate (3,810 tests plus 23 recorded-session tests; function coverage 85.18%).
 
 Controlled seams do not prove live Mastodon, production deployment or genuine OS
 process death. Approximate completion remains **83%**. Next: queued GET-only

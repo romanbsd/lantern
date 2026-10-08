@@ -66,6 +66,7 @@ import { PostgresMastodonDispatchStore } from "@lantern/db";
 import {
   PostgresMastodonRecoveryAcceptanceStore,
   PostgresMastodonDispatchGapStore,
+  isMastodonDispatchGapLeaseExpiredAt,
   PostgresIntegrationConnectionStore,
 } from "@lantern/db";
 import { MastodonRecoveryAcceptanceService } from "../../server/src/mastodon-recovery-acceptance-service.js";
@@ -606,6 +607,40 @@ if (!admissionDatabaseUrl) {
       );
       await resources.setup?.end();
     });
+    // Execute real transactions, with narrow observation/clock seams for
+    // deterministic race and precision tests; do not replace SQL semantics.
+    function instrumentTransactionSql(
+      afterQuery: (statement: string, rows: unknown) => void | Promise<void>,
+    ) {
+      return new Proxy(sql, {
+        get(target, key) {
+          if (key !== "begin") return Reflect.get(target, key) as unknown;
+          return (callback: (tx: TransactionSql) => Promise<unknown>) =>
+            target.begin(async (tx) =>
+              callback(
+                new Proxy(tx, {
+                  apply(query, thisArg, args: unknown[]) {
+                    const pending = Reflect.apply(
+                      query,
+                      thisArg,
+                      args,
+                    ) as PromiseLike<unknown>;
+                    return Promise.resolve(pending).then(async (rows) => {
+                      await afterQuery(
+                        (args[0] as TemplateStringsArray)
+                          .join(" ")
+                          .replace(/\s+/g, " "),
+                        rows,
+                      );
+                      return rows;
+                    });
+                  },
+                }),
+              ),
+            );
+        },
+      });
+    }
     async function prepared(
       evidenceKind: "public" | "private" | "missing" = "public",
       overrides: Parameters<typeof harness>[0] = {},
@@ -1473,6 +1508,65 @@ if (!admissionDatabaseUrl) {
             responseSha256: null,
           });
         if (mode === "result") await finish();
+        if (mode === "expired") {
+          const [original] = await sql<
+            { exact: string }[]
+          >`SELECT execution_lease_expires_at::text AS exact FROM external_actions WHERE application_id=${applicationId} AND id=${t.action.id}`;
+          await sql`UPDATE external_actions SET execution_lease_expires_at='2000-01-01T00:00:00.123456Z'::timestamptz WHERE application_id=${applicationId} AND id=${t.action.id}`;
+          // The old JS predicate would wrongly grant expiry at .123000.
+          expect(new Date("2000-01-01T00:00:00.123456Z").getTime()).toBe(
+            Date.parse("2000-01-01T00:00:00.123Z"),
+          );
+          expect(
+            await isMastodonDispatchGapLeaseExpiredAt(
+              sql,
+              applicationId,
+              t.action.id,
+              "2000-01-01T00:00:00.123Z",
+            ),
+          ).toBe(false);
+          expect(
+            await isMastodonDispatchGapLeaseExpiredAt(
+              sql,
+              applicationId,
+              t.action.id,
+              "2000-01-01T00:00:00.124Z",
+            ),
+          ).toBe(true);
+          expect(
+            await isMastodonDispatchGapLeaseExpiredAt(
+              sql,
+              otherApplicationId,
+              t.action.id,
+              "2000-01-01T00:00:00.124Z",
+            ),
+          ).toBe(false);
+          const fixedClockSql = instrumentTransactionSql((statement, rows) => {
+            if (statement.includes("SELECT clock_timestamp() AS now")) {
+              const clockRows = rows as { now: Date }[];
+              if (!clockRows[0])
+                throw new Error("Precision fixture clock unavailable");
+              clockRows[0].now = new Date("2000-01-01T00:00:00.123Z");
+            }
+          });
+          await expect(
+            new PostgresMastodonDispatchGapStore(fixedClockSql).quarantine(
+              applicationId,
+              input,
+              "operator",
+            ),
+          ).rejects.toMatchObject({
+            name: "MastodonDispatchStateError",
+            message: "Dispatch execution lease is not expired",
+          });
+          expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+            "executing",
+          );
+          expect(
+            await sql`SELECT id FROM evidence_records WHERE application_id=${applicationId} AND source='mastodon:dispatch_gap' AND causation_id=${started.id}`,
+          ).toHaveLength(0);
+          await sql`UPDATE external_actions SET execution_lease_expires_at=${original!.exact}::timestamptz WHERE application_id=${applicationId} AND id=${t.action.id}`;
+        }
         const store = new PostgresMastodonDispatchGapStore(sql);
         const audit = vi.fn(async () => {});
         const service = new MastodonDispatchGapService(store, audit);
@@ -1494,36 +1588,8 @@ if (!admissionDatabaseUrl) {
           const actionReady = new Promise<void>((resolve) => {
             actionHeld = resolve;
           });
-          const gatedSql = (afterQuery: (statement: string) => Promise<void>) =>
-            new Proxy(sql, {
-              get(target, key) {
-                if (key !== "begin") return Reflect.get(target, key) as unknown;
-                return (callback: (tx: TransactionSql) => Promise<unknown>) =>
-                  target.begin(async (tx) =>
-                    callback(
-                      new Proxy(tx, {
-                        apply(query, thisArg, args: unknown[]) {
-                          const pending = Reflect.apply(
-                            query,
-                            thisArg,
-                            args,
-                          ) as PromiseLike<unknown>;
-                          return Promise.resolve(pending).then(async (rows) => {
-                            await afterQuery(
-                              (args[0] as TemplateStringsArray)
-                                .join(" ")
-                                .replace(/\s+/g, " "),
-                            );
-                            return rows;
-                          });
-                        },
-                      }),
-                    ),
-                  );
-              },
-            });
           const finishStore = new PostgresMastodonDispatchStore(
-            gatedSql(async (statement) => {
+            instrumentTransactionSql(async (statement) => {
               if (
                 statement.includes(
                   "SELECT * FROM mastodon_dispatch_checkpoints",
@@ -1536,7 +1602,7 @@ if (!admissionDatabaseUrl) {
             }),
           );
           const gapStore = new PostgresMastodonDispatchGapStore(
-            gatedSql(async (statement) => {
+            instrumentTransactionSql(async (statement) => {
               if (
                 statement.includes(
                   "FROM external_actions a JOIN applications app",
