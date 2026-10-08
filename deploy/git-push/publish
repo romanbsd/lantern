@@ -19,15 +19,23 @@ log() { printf 'Lantern deploy: %s\n' "$*"; }
 fail() { log "FAILED: $*" >&2; exit 1; }
 [[ "$sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail 'pass a full commit SHA'
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "$script_dir/../lib/atomic-release.sh" ]]; then
-  # shellcheck source=../lib/atomic-release.sh
-  source "$script_dir/../lib/atomic-release.sh"
-elif [[ -f "$script_dir/atomic-release.sh" ]]; then
-  # shellcheck source=atomic-release.sh
-  source "$script_dir/atomic-release.sh"
-else
-  fail 'missing atomic-release helper'
-fi
+source_deploy_lib() {
+  local name="$1" candidate
+  for candidate in \
+    "$script_dir/../lib/$name" \
+    "/usr/local/lib/lantern-deploy/$name" \
+    "$script_dir/$name"
+  do
+    if [[ -f "$candidate" ]]; then
+      # shellcheck disable=SC1090
+      source "$candidate"
+      return 0
+    fi
+  done
+  fail "missing ${name}"
+}
+source_deploy_lib atomic-release.sh
+source_deploy_lib env-file.sh
 [[ "$(id -un)" == lantern ]] || fail 'run as the lantern user'
 [[ -f "$config" && ! -L "$config" ]] || fail 'missing or symlinked deploy.env'
 [[ "$(stat -c '%U:%G %a' "$config")" == 'root:lantern 640' ]] || fail 'deploy.env must be root:lantern 0640'
@@ -40,11 +48,8 @@ exec 9>"$state_dir/deploy.lock"
 flock -w 120 9 || fail 'another deployment holds the lock; retry later'
 [[ "$(git --git-dir="$bare" rev-parse "$branch")" == "$sha" ]] || fail 'SHA is not the deployment branch tip'
 
-# The operator-owned file is read only after verifying its owner and mode.
-set -a
-# shellcheck disable=SC1090
-source "$config"
-set +a
+# Read assignments as data. Sourcing would evaluate operator-controlled values.
+load_env_file "$config" || fail 'could not read deploy.env'
 for key in DATABASE_URL PAYLOAD_DATABASE_URL LANTERN_DATABASE_URL PAYLOAD_SECRET \
   LANTERN_CMS_COMMAND_SECRET LANTERN_API_DB_PASSWORD LANTERN_WORKER_DB_PASSWORD \
   LANTERN_DASHBOARD_DB_PASSWORD LANTERN_BACKUP_AGE_RECIPIENT; do
@@ -83,7 +88,7 @@ switch_to() {
 }
 link_eve_workflow() {
   local dest="$1" agents="$dest/apps/eve-marketing-team/agents" roles_file="$dest/deploy/runwisp/roles.txt"
-  local role role_dir target
+  local role role_dir target linked=0
   [[ -d "$agents" && -f "$roles_file" ]] || return 1
   while IFS= read -r role || [[ -n "$role" ]]; do
     case "$role" in
@@ -93,11 +98,13 @@ link_eve_workflow() {
     role_dir="$agents/$role"
     [[ -d "$role_dir" ]] || return 1
     target="/var/lib/lantern/eve-workflow/$role"
-    mkdir -p "$target"
-    chmod 750 "$target"
-    rm -rf -- "$role_dir/.eve"
-    ln -s "$target" "$role_dir/.eve"
+    mkdir -p "$target" || return 1
+    chmod 750 "$target" || return 1
+    rm -rf -- "$role_dir/.eve" || return 1
+    ln -s "$target" "$role_dir/.eve" || return 1
+    linked=$((linked + 1))
   done <"$roles_file"
+  [[ "$linked" -ge 1 ]]
 }
 mark_release_ready() {
   local destination="$1" ready_sha="$2" tmp

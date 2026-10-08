@@ -101,10 +101,7 @@ verify_login() {
 }
 
 configure_database() {
-	# shellcheck disable=SC1091
-	set -a
-	source /etc/lantern/deploy.env
-	set +a
+	load_env_file /etc/lantern/deploy.env || die "Could not read deploy.env."
 	local migrator_password payload_password
 	migrator_password="$(url_password "$DATABASE_URL")"
 	payload_password="$(url_password "$PAYLOAD_DATABASE_URL")"
