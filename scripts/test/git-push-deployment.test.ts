@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, chmodSync, writeFileSync, existsSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  chmodSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -109,13 +117,17 @@ describe("Git-push deployment receiver", () => {
     const envFile = join(root, "deploy.env");
     writeFileSync(
       envFile,
-      'DATABASE_URL="postgresql://127.0.0.1/$(touch pwned)"\n',
+      [
+        'DATABASE_URL="postgresql://127.0.0.1/$(touch pwned)"',
+        "PAYLOAD_DATABASE_URL='postgresql://127.0.0.1/$(touch pwned-single)'",
+        "",
+      ].join("\n"),
     );
     const result = spawnSync(
       "bash",
       [
         "-c",
-        'source "$1"; load_env_file "$2"; printf %s "$DATABASE_URL"',
+        'source "$1"; load_env_file "$2"; printf "%s\\n" "$DATABASE_URL" "$PAYLOAD_DATABASE_URL"',
         "load-env",
         resolve("deploy/lib/env-file.sh"),
         envFile,
@@ -123,7 +135,78 @@ describe("Git-push deployment receiver", () => {
       { encoding: "utf8" },
     );
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe("postgresql://127.0.0.1/$(touch pwned)");
+    expect(result.stdout).toBe(
+      [
+        "postgresql://127.0.0.1/$(touch pwned)",
+        "postgresql://127.0.0.1/$(touch pwned-single)",
+        "",
+      ].join("\n"),
+    );
     expect(existsSync(join(root, "pwned"))).toBe(false);
+    expect(existsSync(join(root, "pwned-single"))).toBe(false);
+  });
+
+  it("finds publish helpers from the checkout and from the installed directory", () => {
+    const sha = "a".repeat(40);
+    const checkout = layoutPublish("checkout");
+    const installed = layoutPublish("installed");
+    const missing = layoutPublish("missing");
+    for (const script of [checkout, installed]) {
+      const result = spawnSync("bash", [script, sha], { encoding: "utf8" });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("run as the lantern user");
+    }
+    const absent = spawnSync("bash", [missing, sha], { encoding: "utf8" });
+    expect(absent.status).not.toBe(0);
+    expect(absent.stderr).toContain("missing atomic-release.sh");
+  });
+
+  it("does not create an env file when a value cannot be stored", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-deploy-env-"));
+    temporary.push(root);
+    const dest = join(root, "role.env");
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        'source "$1"; source "$2"; write_env "$3" root root 600 OPENAI_API_KEY "bad\\"secret"',
+        "write-env",
+        resolve("deploy/lib/common.sh"),
+        resolve("deploy/lib/secrets.sh"),
+        dest,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("quote or backslash");
+    expect(existsSync(dest)).toBe(false);
   });
 });
+
+function layoutPublish(kind: "checkout" | "installed" | "missing") {
+  const root = mkdtempSync(join(tmpdir(), "lantern-deploy-layout-"));
+  temporary.push(root);
+  const libDir =
+    kind === "checkout"
+      ? join(root, "deploy/lib")
+      : join(root, "lantern-deploy");
+  const scriptDir =
+    kind === "checkout"
+      ? join(root, "deploy/git-push")
+      : join(root, "lantern-deploy");
+  mkdirSync(scriptDir, { recursive: true });
+  const script = join(scriptDir, "publish");
+  copyFileSync(resolve("deploy/git-push/publish"), script);
+  if (kind !== "missing") {
+    mkdirSync(libDir, { recursive: true });
+    copyFileSync(
+      resolve("deploy/lib/atomic-release.sh"),
+      join(libDir, "atomic-release.sh"),
+    );
+    copyFileSync(
+      resolve("deploy/lib/env-file.sh"),
+      join(libDir, "env-file.sh"),
+    );
+  }
+  return script;
+}

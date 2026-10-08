@@ -32,27 +32,30 @@ require_single_line() {
 	[[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die "${name} must be one line."
 }
 
+require_env_literal() {
+	local name="$1"
+	local value="$2"
+	require_single_line "$name" "$value"
+	# systemd EnvironmentFile treats \" and \ as syntax inside double quotes.
+	# Dollar and backtick stay literal because these files are never sourced.
+	[[ "$value" != *'"'* && "$value" != *'\\'* ]] ||
+		die "${name} contains a quote or backslash."
+}
+
 put_env() {
 	local key="$1"
 	local value="$2"
-	require_single_line "$key" "$value"
-	# Values are stored in double quotes and are also read back by stripping
-	# those quotes. Reject characters that would need shell escaping.
-	[[ "$value" != *'$'* && "$value" != *'`'* && "$value" != *'\\'* && "$value" != *'"'* ]] ||
-		die "${key} contains a shell metacharacter."
+	require_env_literal "$key" "$value"
 	printf '%s="%s"\n' "$key" "$value"
 }
 
 env_get_file() {
 	local file="$1"
 	local key="$2"
-	local line value
+	local line
 	line="$(grep -E "^${key}=" "$file" | head -n 1 || true)"
 	[[ -n "$line" ]] || return 1
-	value="${line#*=}"
-	value="${value%\"}"
-	value="${value#\"}"
-	printf '%s' "$value"
+	printf '%s' "$(strip_env_quotes "${line#*=}")"
 }
 
 load_operator_env() {
@@ -64,9 +67,7 @@ load_operator_env() {
 		[[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
 		key="${line%%=*}"
 		[[ -n "${!key:-}" ]] && continue
-		value="${line#*=}"
-		value="${value%\"}"
-		value="${value#\"}"
+		value="$(strip_env_quotes "${line#*=}")"
 		printf -v "$key" '%s' "$value"
 		export "$key"
 	done <"$file"
@@ -114,22 +115,22 @@ require_install_inputs() {
 		die "Required install values are missing."
 	}
 	require_host APP_HOST
-	require_single_line APP_HOST "$APP_HOST"
-	require_single_line CERTBOT_EMAIL "$CERTBOT_EMAIL"
-	require_single_line LANTERN_BACKUP_AGE_RECIPIENT "$LANTERN_BACKUP_AGE_RECIPIENT"
-	require_single_line OPENAI_API_KEY "$OPENAI_API_KEY"
+	require_env_literal APP_HOST "$APP_HOST"
+	require_env_literal CERTBOT_EMAIL "$CERTBOT_EMAIL"
+	require_env_literal LANTERN_BACKUP_AGE_RECIPIENT "$LANTERN_BACKUP_AGE_RECIPIENT"
+	require_env_literal OPENAI_API_KEY "$OPENAI_API_KEY"
 	[[ "$CERTBOT_EMAIL" == *@* ]] || die "CERTBOT_EMAIL needs an @ sign."
 	[[ "$LANTERN_BACKUP_AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]] ||
 		die "LANTERN_BACKUP_AGE_RECIPIENT must be an age1 recipient."
 	if [[ -n "${LANTERN_BACKUP_S3_URI:-}" ]]; then
-		require_single_line LANTERN_BACKUP_S3_URI "$LANTERN_BACKUP_S3_URI"
+		require_env_literal LANTERN_BACKUP_S3_URI "$LANTERN_BACKUP_S3_URI"
 		[[ "$LANTERN_BACKUP_S3_URI" == s3://* ]] || die "LANTERN_BACKUP_S3_URI must start with s3://."
 	fi
 	if [[ -n "${DEPLOY_PUBLIC_KEY:-}" ]]; then
-		require_single_line DEPLOY_PUBLIC_KEY "$DEPLOY_PUBLIC_KEY"
+		require_env_literal DEPLOY_PUBLIC_KEY "$DEPLOY_PUBLIC_KEY"
 	fi
 	if [[ -n "${LANTERN_PUBLIC_URL:-}" ]]; then
-		require_single_line LANTERN_PUBLIC_URL "$LANTERN_PUBLIC_URL"
+		require_env_literal LANTERN_PUBLIC_URL "$LANTERN_PUBLIC_URL"
 		[[ "$LANTERN_PUBLIC_URL" == "https://${APP_HOST}" ]] ||
 			die "LANTERN_PUBLIC_URL must be https://${APP_HOST}."
 	fi
