@@ -144,9 +144,9 @@ The production test gate retains isolation and original coverage thresholds.
 
 | Item                           | Owner   | Acceptance and test oracle                                                                                                                                          | State                                           |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| D01 review/phase tooling       | Primary | Fake process exits, malformed/incomplete coverage, exact fixed ranges, resume/no provider override; actual OCR on this committed change                             | Implemented; validating                         |
+| D01 review/phase tooling       | Primary | Fake process exits, malformed/incomplete coverage, exact fixed ranges, resume/no provider override; actual OCR on this committed change                             | Implemented and tested; final fix review clean  |
 | D02 context/recipes/MCP        | Primary | Changed/untracked inputs, dependent closure, read-only/cross-project refusals, config preservation/idempotency; graph refresh succeeds only with coordinated daemon | Implemented; refresh blocked by existing daemon |
-| D03 caching/benchmarks/harness | Primary | Real local cache misses/hits and source invalidation, independent trial medians/refusals, unchanged publisher behavior in unit and PostgreSQL paths                 | Implemented; validating                         |
+| D03 caching/benchmarks/harness | Primary | Real local cache misses/hits and source invalidation, independent trial medians/refusals, unchanged publisher behavior in unit and PostgreSQL paths                 | Implemented and tested                          |
 
 Baseline from the prior slice: four OCR reports totalled 10,282,296 tokens,
 including 8,982,400 cache-read tokens, over 1,604.638 seconds. Five full-test
@@ -183,5 +183,55 @@ shortcuts intentionally support Linux/macOS, like the existing shell scripts.
 The exact PostgreSQL suite exclusion is intentional and bounded; it does not
 silently remove other integration suites. Its opt-in path was actually exercised.
 
-Final fix-range OCR and quality evidence follows after validation; no incomplete
-or failed-tool report is treated as acceptance.
+## Final validation and remaining work
+
+On fixed snapshot `40ab746`, the default uncached quality gate passed in 285.8s:
+3,838 tests, 89 explicitly skipped cases, 23 strict VCR tests, and 85.18% function
+coverage. Formatting, lint, typechecks, Knip and shell syntax checks passed.
+The production build passed in 102.2s with explicit disposable database and CMS
+configuration. The publisher PostgreSQL suite independently passed all 46 cases
+in 7.5s. Review changes added anchored shared lint selection, retained stale/unknown
+graph status even when coverage is truncated, explicit JS parser configuration,
+structured graph commands and platform-aware path guards.
+
+OCR covered all 15 first-fix items through unchanged-input resume, with zero tool
+failures; its findings were verified and addressed. Review of `21315b9..40ab746`
+completed all seven selected source files with zero findings or tool failures.
+Tests/docs were inspected locally. Original failed-tool and budget-exhausted
+reports remain non-clean evidence, not retroactively successful reviews.
+
+Limits and follow-ups:
+
+- OCR remains expensive: the last seven-file fix review took 244.6s and reported
+  827,904 total tokens, including 688,000 cache-read tokens. Resume avoided
+  repeating completed files but did not establish a token-cost improvement.
+  These are provider-reported usage metrics, not billed-token totals. Use narrow
+  owned slices and inspect phase reports before claiming overall savings.
+- The graph bridge connects, but the October 3 index is stale and omits these
+  new scripts. Coordinate a restart of old indexing clients before refreshing;
+  do not kill other coding sessions. Verify coverage after refresh.
+- Start a new coding session to activate the updated Hindsight bank settings.
+  The tool configurator preserves existing provider/model/credential settings.
+- An additional broad PostgreSQL run exposed eight failures that persisted in a
+  serialized nine-file diagnostic run (114 cases passed, one skipped). The
+  affected source and tests are unchanged by this initiative. Failures include
+  expired historical evidence fixtures, a stale lifecycle exposure-shape
+  expectation, and a Mnemon edge foreign-key failure. Do not describe these as
+  merely parallel bootstrap races or claim every integration suite is green.
+  Follow up in the growthbook-experiment-store, app-market-collection,
+  apptweak-keyword-metrics, ga4-collection, market-claim, lifecycle-engagement,
+  lifecycle-measurement and mnemon-backend integration suites. Preserve current
+  freshness and authorization semantics while correcting fixtures/contracts or
+  verified product defects; rerun them serially in a disposable test database.
+
+Reports/logs are private ignored artifacts in the dedicated
+`.worktrees/development-efficiency/.lantern-dev/` checkout. The final quality,
+build, publisher PostgreSQL and clean-review reports respectively use directories
+`validation-0836c546-d04a-4fa1-8931-2eca499b37a9`,
+`validation-62506806-2dab-4706-b533-7f60002fb1ba`,
+`validation-ec776761-4d44-4d28-b41e-a798f003d1f9`, and
+`review-3f255248-7971-4f88-b1ee-05cf6b828fb8`. Failed serialized diagnostic evidence
+is retained in `validation-eb6ef7f7-8595-4f5f-9add-d971453e94d5`.
+Concurrent deployment commits on master were not part of this fixed-snapshot
+validation. Approximate product completion remains about 83%: this initiative
+improves development infrastructure, not autonomous business capabilities.
