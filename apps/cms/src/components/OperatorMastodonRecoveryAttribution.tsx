@@ -83,8 +83,14 @@ export function OperatorMastodonRecoveryAttribution({
         return;
       }
       setConfirmed(true);
+      const digest = (response.body as { attributionSha256?: unknown })
+        .attributionSha256;
+      const digestMessage =
+        typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)
+          ? ` Attribution content SHA-256: ${digest}.`
+          : "";
       setMessage(
-        `Attribution recorded as evidence ${receipt.data.evidenceId}. No action state or publishing permissions were changed. Refresh triage for current state.`,
+        `Attribution recorded as evidence ${receipt.data.evidenceId}.${digestMessage} No action state or publishing permissions were changed. Refresh triage for current state.`,
       );
       router.refresh();
     } catch {

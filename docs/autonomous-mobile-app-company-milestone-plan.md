@@ -1950,9 +1950,15 @@ preview, stable request identity and trusted actor. It does not materialize
 publication success or clear the account guard. See
 [recovery attribution](slice-m13-s01aa-mastodon-recovery-attribution.md).
 
+M13-S01ab adds explicit digest-bound human acceptance, fresh bounded account/status
+GET verification, and atomic official-publication evidence, immutable acceptance
+receipt, action success and events. Replays confirm receipts without provider I/O;
+no POST or new dispatch authority is granted. See
+[verified publication acceptance](slice-m13-s01ab-mastodon-verified-publication-acceptance.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Missing-result crash-gap recovery and explicit
-operator acceptance/materialization remain a follow-on. See
+approval-bound Mastodon profiles. Missing-result crash-gap recovery remains a
+follow-on; verified acceptance now handles only recorded uncertain results. See
 [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

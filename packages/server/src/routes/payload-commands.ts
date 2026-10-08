@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { canonicalSha256 } from "@lantern/core";
 import { PayloadOperatorCommandRequestSchema } from "@lantern/contracts";
 import { enrichLogContext, type LanternLogger } from "@lantern/observability";
 import type { OperatorCommandService } from "../operator-command-service.js";
@@ -38,7 +39,12 @@ export function createPayloadCommandsRouter(options: {
       },
       "Payload operator command completed",
     );
-    response.json({ result });
+    response.json({
+      result,
+      ...(input.command.type === "social_publication.recovery.attribute"
+        ? { attributionSha256: canonicalSha256(result) }
+        : {}),
+    });
   });
 
   return router;

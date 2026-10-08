@@ -28,8 +28,53 @@ export const mastodonReconciliationClockSkewMs = 30_000;
 export const mastodonReconciliationWindowMs = 120_000;
 export const maxMastodonReconciliationObservations = 25;
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
+export const MastodonRecoveryCandidateSchema = z
+  .object({
+    provider: z.literal("mastodon"),
+    statusId: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/),
+    accountId: z.string().min(1),
+    statusUrl: z.string().min(1).max(2048),
+    permalink: z.string().min(1).max(2048).nullable(),
+    publishedAt: z.iso.datetime(),
+    plainText: z.string(),
+    sourceSha256: sha,
+  })
+  .strict();
+export type MastodonRecoveryCandidate = z.infer<
+  typeof MastodonRecoveryCandidateSchema
+>;
 export const mastodonRecoveryAttributionSource =
   "mastodon:recovery_attribution";
+export const mastodonRecoveryAcceptanceSource = "mastodon:recovery_acceptance";
+export const MastodonRecoveryAcceptanceInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    actionId: z.uuid(),
+    attributionEvidenceId: z.uuid(),
+    expectedAttributionSha256: sha,
+    reason: z.string().trim().min(1).max(500),
+    publicationAcceptanceAcknowledged: z.literal(true),
+  })
+  .strict();
+export type MastodonRecoveryAcceptanceInput = z.infer<
+  typeof MastodonRecoveryAcceptanceInputSchema
+>;
+export const MastodonRecoveryAcceptanceReceiptSchema = z
+  .object({
+    applicationId: z.uuid(),
+    evidenceId: z.uuid(),
+    publicationEvidenceId: z.uuid(),
+    actorId: z.string().trim().min(1).max(200),
+    input: MastodonRecoveryAcceptanceInputSchema,
+    observationId: z.uuid(),
+    verifiedStatusSha256: sha,
+    verifiedAt: z.iso.datetime(),
+    recordedAt: z.iso.datetime(),
+    actionMaterialized: z.literal(true),
+    dispatchPermissionGranted: z.literal(false),
+    replayPermissionGranted: z.literal(false),
+  })
+  .strict();
 export const MastodonRecoveryAttributionInputSchema = z
   .object({
     requestId: z.uuid(),

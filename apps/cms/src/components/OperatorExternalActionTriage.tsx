@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { OperatorMastodonRecoveryRead } from "./OperatorMastodonRecoveryRead";
 import { OperatorMastodonRecoveryAttribution } from "./OperatorMastodonRecoveryAttribution";
+import { OperatorMastodonRecoveryAcceptance } from "./OperatorMastodonRecoveryAcceptance";
 import { canonicalSha256 } from "@lantern/core";
 import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 import type {
@@ -172,6 +173,15 @@ export function OperatorExternalActionTriage({
               />
             ))
         : null}
+      {c.status === "reconciling" &&
+      triage.currentAttemptReconciliations.some(
+        (r) => r.outcome === "unique_candidate",
+      ) ? (
+        <OperatorMastodonRecoveryAcceptance
+          applicationId={c.applicationId}
+          actionId={c.id}
+        />
+      ) : null}
     </article>
   );
 }
