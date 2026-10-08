@@ -11,10 +11,10 @@
     "./schema": "./dist/schemas/company.schema.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc --incremental -p tsconfig.json",
     "generate": "node scripts/generate.mjs",
     "generate:check": "node scripts/generate.mjs --check",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc --incremental -p tsconfig.json --noEmit --tsBuildInfoFile .turbo/typecheck.tsbuildinfo"
   },
   "dependencies": {
     "ajv": "^8.20.0"

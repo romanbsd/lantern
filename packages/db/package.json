@@ -10,11 +10,11 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc --incremental -p tsconfig.json",
     "migrate": "node dist/migrate-cli.js",
     "platform-stop": "node dist/platform-stop-cli.js",
     "provision:roles": "node dist/provision-roles-cli.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc --incremental -p tsconfig.json --noEmit --tsBuildInfoFile .turbo/typecheck.tsbuildinfo"
   },
   "dependencies": {
     "@lantern/company-model": "workspace:*",

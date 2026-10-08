@@ -88,6 +88,10 @@ not required unless requested.
 
 ## Implementation and testing
 
+- Use [development workflow](docs/development-workflow.md) and
+  [seam recipes](docs/development-seams.md). Prepare the adverse-case matrix first;
+  use `node scripts/slice-context.mjs <base>` for bounded handoffs and
+  `./scripts/dev-check.sh --from <base>` for cheap iteration. These are not acceptance.
 - After each slice, review the committed range: preview with
   `ocr review --from <base> --to HEAD --preview`, then run
   `ocr review --from <base> --to HEAD --audience agent --format json --effort medium --concurrency 3 --timeout 4`.
@@ -96,6 +100,10 @@ not required unless requested.
   the fix. OCR excludes tests and docs by default; inspect those locally too.
   If OCR fails, report the reason; never treat zero findings from a failed run
   as a clean review.
+- Prefer `./scripts/review-slice.sh --from <base>`: configured provider/model only,
+  fixed committed range, bounded token budget, exact fail-closed coverage. Resume
+  its unchanged report before editing; never combine preview/resume or restart a
+  whole review merely to recover timed-out items. Inspect excluded files locally.
 - Start with shared contracts and the authoritative service/store seam, then
   wire transports and UI. Batch portfolio reads; avoid per-application query
   fan-out.

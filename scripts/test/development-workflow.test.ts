@@ -1,0 +1,455 @@
+import { describe, it, expect, afterEach } from "vitest";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import {
+  classifyReview,
+  parseReviewOptions,
+  reviewSlice,
+} from "../review-slice.mjs";
+import { affectedPackages, sliceContext } from "../slice-context.mjs";
+import { fingerprint, runPhase } from "../development-lib.mjs";
+import { devCheck, planChecks } from "../dev-check.mjs";
+import { measurePhase } from "../measure-phase.mjs";
+import { assessGraph } from "../development-doctor.mjs";
+import {
+  scopedGraphArguments,
+  graphProject,
+  bridgeHandlers,
+} from "../development-graph-mcp.mjs";
+import {
+  configureTools,
+  configuredDevelopmentTools,
+} from "../configure-development-tools.mjs";
+
+const directories: string[] = [];
+afterEach(() => {
+  for (const path of directories.splice(0))
+    rmSync(path, { recursive: true, force: true });
+});
+function temporary() {
+  const root = mkdtempSync(join(tmpdir(), "lantern-dev-test-"));
+  directories.push(root);
+  return root;
+}
+function fixture() {
+  const root = temporary();
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "user.name", "Fixture");
+  writeFileSync(join(root, ".gitignore"), ".lantern-dev/\n");
+  mkdirSync(join(root, "packages"));
+  mkdirSync(join(root, "apps"));
+  writeFileSync(join(root, "source.txt"), "one\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(join(root, "source.txt"), "two\n");
+  git("add", ".");
+  git("commit", "-qm", "change");
+  return { root, git, range: { base, head: git("rev-parse", "HEAD") } };
+}
+const item = {
+  item_id: "store",
+  path: "packages/db/src/store.ts",
+  fingerprint: "abc",
+};
+function evidence(range = { base: "base", head: "head" }) {
+  return {
+    status: "complete",
+    session_id: "session",
+    comments: [],
+    manifest: {
+      terminal_state: "complete",
+      input: { resolved_base: range.base, resolved_head: range.head },
+      coverage: {
+        selected: [item],
+        completed: [item],
+        reused: [],
+        failed: [],
+        waived: [],
+      },
+    },
+    tool_calls: { failure: 0 },
+    summary: {
+      total_tokens: 100,
+      input_tokens: 80,
+      output_tokens: 20,
+      cache_read_tokens: 60,
+    },
+  };
+}
+describe("fail-closed OCR evidence", () => {
+  it("distinguishes completed findings from a clean review and preserves token accounting", () => {
+    expect(
+      classifyReview(evidence(), { base: "base", head: "head" }),
+    ).toMatchObject({
+      status: "clean",
+      findings: 0,
+      metrics: { total_tokens: 100, cache_read_tokens: 60 },
+    });
+    const raw = { ...evidence(), comments: [{ message: "real issue" }] };
+    expect(classifyReview(raw, { base: "base", head: "head" })).toMatchObject({
+      status: "findings",
+      findings: 1,
+    });
+  });
+  it.each(["partial", "failed", "skipped"])(
+    "never accepts %s with zero findings",
+    (status) => {
+      expect(
+        classifyReview(
+          { ...evidence(), status },
+          { base: "base", head: "head" },
+        ).status,
+      ).not.toBe("clean");
+    },
+  );
+  it("refuses unknown fields, wrong ranges, missing coverage, failed tools and waivers as acceptance", () => {
+    expect(classifyReview({}, { base: "base", head: "head" }).status).toBe(
+      "invalid",
+    );
+    expect(
+      classifyReview(evidence(), { base: "base", head: "changed" }).status,
+    ).toBe("stale");
+    const failed = evidence();
+    failed.tool_calls.failure = 1;
+    expect(classifyReview(failed, { base: "base", head: "head" }).status).toBe(
+      "incomplete",
+    );
+    const missing = evidence();
+    missing.manifest.coverage.completed = [];
+    expect(classifyReview(missing, { base: "base", head: "head" }).status).toBe(
+      "incomplete",
+    );
+  });
+  it("requires the exact selected fingerprint and disjoint completed/reused identities", () => {
+    const wrong = evidence();
+    wrong.manifest.coverage.completed = [{ ...item, fingerprint: "different" }];
+    expect(classifyReview(wrong, { base: "base", head: "head" }).status).toBe(
+      "incomplete",
+    );
+    const duplicate = evidence();
+    duplicate.manifest.coverage.reused = [item];
+    expect(
+      classifyReview(duplicate, { base: "base", head: "head" }).status,
+    ).toBe("incomplete");
+    const resumed = evidence();
+    resumed.manifest.coverage.completed = [];
+    resumed.manifest.coverage.reused = [item];
+    expect(classifyReview(resumed, { base: "base", head: "head" }).status).toBe(
+      "clean",
+    );
+    const empty = evidence();
+    empty.manifest.coverage.selected = [];
+    empty.manifest.coverage.completed = [];
+    expect(classifyReview(empty, { base: "base", head: "head" }).status).toBe(
+      "not_reviewed",
+    );
+  });
+  it("rejects provider/model overrides, invalid budgets and preview/resume combinations", () => {
+    expect(() =>
+      parseReviewOptions(["--from", "base", "--model", "x"]),
+    ).toThrow(/Unsupported/);
+    expect(() =>
+      parseReviewOptions(["--from", "base", "--provider", "x"]),
+    ).toThrow(/Unsupported/);
+    expect(() =>
+      parseReviewOptions(["--from", "base", "--budget", "NaN"]),
+    ).toThrow(/integer/);
+    expect(() =>
+      parseReviewOptions(["--from", "base", "--preview", "--resume", "x"]),
+    ).toThrow(/separate/);
+  });
+  it("invokes configured OCR, saves incomplete evidence, resumes unchanged inputs, and refuses changed inputs", async () => {
+    const f = fixture(),
+      calls: string[][] = [];
+    let partial = true;
+    const runner = async (name: string, command: string, args: string[]) => {
+      expect(command).toBe("ocr");
+      calls.push(args);
+      if (name === "review") {
+        const raw = evidence(f.range);
+        if (partial) raw.status = "partial";
+        writeFileSync(args[args.indexOf("--output") + 1]!, JSON.stringify(raw));
+      }
+      return { name, exitCode: 0, elapsedMs: 12, log: "fixture.log" };
+    };
+    const options = parseReviewOptions(["--from", f.range.base]);
+    const first = await reviewSlice(options, { root: f.root, runner });
+    expect(first.result.status).toBe("incomplete");
+    expect(calls[1]).toContain("1000000");
+    expect(calls.flat()).not.toContain("--provider");
+    expect(calls.flat()).not.toContain("--model");
+    partial = false;
+    const resumed = await reviewSlice(
+      { ...options, resume: first.reportPath },
+      { root: f.root, runner },
+    );
+    expect(resumed.result.status).toBe("clean");
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toContain("--resume");
+    expect(calls[2]).not.toContain("--preview");
+    writeFileSync(join(f.root, "source.txt"), "changed\n");
+    f.git("add", ".");
+    f.git("commit", "-qm", "changed");
+    await expect(
+      reviewSlice(
+        { ...options, resume: first.reportPath },
+        { root: f.root, runner },
+      ),
+    ).rejects.toThrow(/Cannot resume/);
+    expect(calls).toHaveLength(3);
+  });
+  it("records process failure and source changes without certifying review", async () => {
+    const f = fixture();
+    const result = await reviewSlice(
+      parseReviewOptions(["--from", f.range.base]),
+      {
+        root: f.root,
+        runner: async (name: string, _command: string, args: string[]) => {
+          if (name === "review") {
+            writeFileSync(
+              args[args.indexOf("--output") + 1]!,
+              JSON.stringify(evidence(f.range)),
+            );
+            writeFileSync(join(f.root, "source.txt"), "raced\n");
+          }
+          return { name, exitCode: 0, elapsedMs: 1, log: "fixture" };
+        },
+      },
+    );
+    expect(result.result.status).toBe("stale");
+    expect(
+      JSON.parse(readFileSync(result.reportPath, "utf8")).result.status,
+    ).toBe("stale");
+    const fresh = fixture();
+    const failed = await reviewSlice(
+      parseReviewOptions(["--from", fresh.range.base]),
+      {
+        root: fresh.root,
+        runner: async (name: string) => ({
+          name,
+          exitCode: 7,
+          elapsedMs: 1,
+          log: "failure",
+        }),
+      },
+    );
+    expect(failed.result.status).toBe("failed");
+  });
+});
+describe("measured development checks and context", () => {
+  it("detects changed/deleted/untracked source while ignored artifacts do not invalidate evidence", () => {
+    const f = fixture(),
+      original = fingerprint(f.root);
+    mkdirSync(join(f.root, ".lantern-dev"));
+    writeFileSync(join(f.root, ".lantern-dev/report.json"), "{}");
+    expect(fingerprint(f.root)).toBe(original);
+    writeFileSync(join(f.root, "new.txt"), "untracked");
+    expect(fingerprint(f.root)).not.toBe(original);
+    const context = sliceContext(f.root, f.range.base);
+    expect(context.changedFiles).toEqual(["new.txt", "source.txt"]);
+    expect(context.dirty).toBe(true);
+    expect(context.graph.status).toBe("not_checked");
+    expect(context.memory.status).toBe("not_checked");
+  });
+  it("expands transitive dependents and conservatively selects all packages for shared configuration", () => {
+    const packages = [
+      { name: "a", path: "packages/a", dependencies: [] },
+      { name: "b", path: "packages/b", dependencies: ["a"] },
+      { name: "c", path: "packages/c", dependencies: ["b"] },
+      { name: "other", path: "packages/other", dependencies: [] },
+    ];
+    expect(
+      (
+        affectedPackages(packages, ["packages/a/src/a.ts"]) as {
+          name: string;
+        }[]
+      ).map((p: { name: string }) => p.name),
+    ).toEqual(["a", "b", "c"]);
+    expect(affectedPackages(packages, ["tsconfig.base.json"])).toHaveLength(4);
+    expect(affectedPackages(packages, ["docs/runbook.md"])).toEqual([]);
+  });
+  it("runs the actual process, retains failure exit codes, and writes owner-only logs", async () => {
+    const root = temporary();
+    const result = await runPhase(
+      "failure",
+      process.execPath,
+      ["-e", "process.stderr.write('fixture failure');process.exit(9)"],
+      { root, directory: root },
+    );
+    expect(result.exitCode).toBe(9);
+    expect(readFileSync(result.log, "utf8")).toBe("fixture failure");
+    expect(statSync(result.log).mode & 0o777).toBe(0o600);
+  });
+  it("stops on a failed iteration phase and never labels cheap checks as acceptance", async () => {
+    const f = fixture();
+    const result = await devCheck(
+      { from: f.range.base, tests: [] },
+      {
+        root: f.root,
+        runner: async (name: string) => ({
+          name,
+          exitCode: 8,
+          elapsedMs: 5,
+          log: "failure",
+        }),
+      },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.acceptance).toBe(false);
+    expect(result.phases).toHaveLength(1);
+    expect(planChecks(f.root, ["source.txt"], [], [])).toHaveLength(1);
+    const measured = await measurePhase("quality", process.execPath, [], {
+      root: f.root,
+      runner: async (name: string) => ({
+        name,
+        exitCode: 0,
+        elapsedMs: 5,
+        log: "passed",
+      }),
+    });
+    expect(measured.status).toBe("passed");
+    expect(measured.acceptance).toBe(false);
+  });
+});
+describe("repository-scoped graph and tooling configuration", () => {
+  it("never labels missing or stale graph coverage as fresh", () => {
+    expect(
+      assessGraph(
+        "indexed_at: 2026-10-03T11:06:51Z",
+        "no_recorded_issue metadata_changed",
+        "2026-10-08T12:00:00Z",
+      ).status,
+    ).toBe("stale");
+    expect(
+      assessGraph("ready", "no_recorded_issue", "2026-10-08T12:00:00Z").status,
+    ).toBe("unknown");
+    expect(
+      assessGraph(
+        "indexed_at: 2026-10-08T13:00:00Z",
+        "metadata_match",
+        "2026-10-08T12:00:00Z",
+      ),
+    ).toMatchObject({ status: "best_effort_current", exhaustive: false });
+    expect(
+      assessGraph(
+        "indexed_at: 2026-10-08T13:00:00Z",
+        "parse_partial",
+        "2026-10-08T12:00:00Z",
+      ).status,
+    ).toBe("stale");
+  });
+  it("rejects writes and cross-repository symbols, paths and projects", () => {
+    expect(() => scopedGraphArguments("delete_project", {})).toThrow(
+      /read-only/,
+    );
+    expect(() =>
+      scopedGraphArguments("search_graph", { project: "other" }),
+    ).toThrow(/Cross-repository/);
+    expect(() =>
+      scopedGraphArguments("get_code_snippet", {
+        qualified_name: "Other.function",
+      }),
+    ).toThrow(/symbol/);
+    expect(() =>
+      scopedGraphArguments("check_index_coverage", {
+        paths: ["../other/source.ts"],
+      }),
+    ).toThrow(/path/);
+    expect(() =>
+      scopedGraphArguments("get_file_outline", { file_path: ".env" }),
+    ).toThrow(/Credential/);
+    expect(
+      scopedGraphArguments("search_graph", { name_pattern: "Store" }),
+    ).toEqual({ project: graphProject, name_pattern: "Store" });
+  });
+  it("advertises only read tools and forwards the enforced Lantern project", async () => {
+    const calls: unknown[] = [];
+    const handlers = bridgeHandlers({
+      listTools: async () => ({
+        tools: [
+          { name: "search_graph", inputSchema: {} },
+          { name: "delete_project", inputSchema: {} },
+        ],
+      }),
+      callTool: async (args: unknown) => {
+        calls.push(args);
+        return { content: [] };
+      },
+    });
+    expect(
+      ((await handlers.list()).tools as { name: string }[]).map(
+        (tool) => tool.name,
+      ),
+    ).toEqual(["lantern_search_graph"]);
+    await handlers.call({
+      name: "lantern_search_graph",
+      arguments: { name_pattern: "Store" },
+    });
+    expect(calls).toEqual([
+      {
+        name: "search_graph",
+        arguments: { project: graphProject, name_pattern: "Store" },
+      },
+    ]);
+  });
+  it("preserves credentials, provider/model and unrelated memory settings; changes only the named bank and server", () => {
+    const result = configuredDevelopmentTools(
+      {
+        apiToken: "fixture-secret",
+        banks: { unrelated: { autoInject: "reflect" } },
+      },
+      {
+        provider: "configured",
+        model: "configured-model",
+        providers: { configured: { api_key: "fixture-key" } },
+      },
+      "/repo",
+    );
+    expect(result.ocr.provider).toBe("configured");
+    expect(result.ocr.model).toBe("configured-model");
+    expect(result.ocr.providers.configured.api_key).toBe("fixture-key");
+    expect(result.hindsight.apiToken).toBe("fixture-secret");
+    expect(result.hindsight.banks.unrelated).toEqual({ autoInject: "reflect" });
+    expect(result.hindsight.banks["coding-agent::lantern"].gitIngest).toBe(
+      "full",
+    );
+    expect(result.ocr.mcp_servers.lantern_graph.tools).not.toContain(
+      "index_repository",
+    );
+  });
+  it("dry-runs without writes; applying is idempotent with owner-only recoverable backups", () => {
+    const home = temporary();
+    for (const directory of [".hindsight", ".opencodereview"])
+      mkdirSync(join(home, directory));
+    const hp = join(home, ".hindsight/coding-agent.json"),
+      op = join(home, ".opencodereview/config.json");
+    writeFileSync(hp, JSON.stringify({ apiUrl: "http://localhost:8888" }));
+    writeFileSync(
+      op,
+      JSON.stringify({ provider: "configured", model: "configured" }),
+    );
+    expect(configureTools(home).changed).toHaveLength(2);
+    expect(JSON.parse(readFileSync(op, "utf8")).mcp_servers).toBeUndefined();
+    expect(configureTools(home, true).providerModelPreserved).toBe(true);
+    expect(configureTools(home, true).changed).toEqual([]);
+    expect(statSync(`${op}.lantern-development-backup`).mode & 0o777).toBe(
+      0o600,
+    );
+    expect(
+      JSON.parse(readFileSync(`${op}.lantern-development-backup`, "utf8")),
+    ).toEqual({ provider: "configured", model: "configured" });
+  });
+});
