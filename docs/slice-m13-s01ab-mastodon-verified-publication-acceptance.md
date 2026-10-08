@@ -114,6 +114,30 @@ passed all 226 tests, including actual PostgreSQL and authenticated HTTP checks.
 small portfolio-wide margin; the new recovery helpers have full function coverage.
 The configured committed-range OCR review follows this validation.
 
+Initial OCR completed all 27 selected files (zero failed items; one tool failure
+was reported) and returned 15 comments, including duplicate/style suggestions.
+Verified hardening fixes preserve invalid numeric HTML entities instead of
+throwing, give malformed URLs the same fail-closed verification error, and narrow
+the evidence trigger's lookup to official publications with a partial scoped
+index. Shared constants, the database-clock reader, normalized text and explicit
+result typing remove small sources of drift.
+
+Retained decisions: the two GETs intentionally share a 15-second operation
+deadline, rather than granting each a new full timeout; raw caught provider
+errors are not logged because they can contain bodies or credentials (safe error
+type/provider kind are logged). The publication evidence builder remains a
+package export because the runtime uses it; an internal import is not an
+authorization boundary. The two small UI forms keep their independently tested
+receipt validators and stable retry identities; a generic hook is deferred until
+another recovery flow needs the abstraction. Follow-up gates and OCR are recorded
+after checking the fix commit.
+
+Post-fix validation passed: production build, all 229 focused tests with actual
+PostgreSQL, and the full quality gate (3,777 tests, 90 skipped; 23 VCR tests).
+Coverage: 86.73% statements, 80.67% branches, 85.04% functions, 87.93% lines.
+Malformed numeric entities now remain literal and produce a bounded `no_match`
+when their text differs; they still grant neither acceptance nor proof of absence.
+
 Next: missing-result crash-gap recovery with explicit provenance and bounded
 read-only investigation; additional provider adapters and production drills.
 Approximate overall project completion remains **83%** pending live evidence.

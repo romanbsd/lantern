@@ -15,6 +15,8 @@ import {
   mastodonStatusesReadScope,
   mastodonProvider,
   mastodonPublicationCapability,
+  mastodonRecoveryVerificationMaxAgeMs,
+  mastodonReconciliationClockSkewMs,
   type MastodonRecoveryAcceptanceInput,
 } from "@lantern/contracts";
 import {
@@ -32,6 +34,7 @@ import {
   MastodonDispatchStateError,
   readMastodonReconciliation,
   readUncertainDispatch,
+  readClock,
 } from "./mastodon-dispatch-store.js";
 import { buildMastodonPublicationEvidence } from "./social-publication-evidence.js";
 import { insertCompanyEvent } from "./company-event-store.js";
@@ -93,15 +96,15 @@ export class PostgresMastodonRecoveryAcceptanceStore {
         throw new MastodonDispatchStateError(
           "Recovery read connection changed",
         );
-      const [clock] = await tx<
-        { now: Date }[]
-      >`SELECT clock_timestamp() AS now`;
-      if (!clock) throw new Error("Recovery acceptance clock unavailable");
-      const recordedAt = clock.now.toISOString();
+      const recordedAt = await readClock(tx);
       const age = Date.parse(recordedAt) - Date.parse(verification.verifiedAt);
-      if (!Number.isFinite(age) || age > 30_000 || age < -30_000)
+      if (
+        !Number.isFinite(age) ||
+        age > mastodonRecoveryVerificationMaxAgeMs ||
+        age < -mastodonReconciliationClockSkewMs
+      )
         throw new MastodonDispatchStateError("Recovery verification expired");
-      let publication;
+      let publication: ReturnType<typeof verifyMastodonRecoveryCandidate>;
       try {
         publication = verifyMastodonRecoveryCandidate(
           request,

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   EvidenceReferenceSchema,
+  SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+  mastodonRecoveryAttributionSource,
+  mastodonRecoveryAcceptanceSource,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
   LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
@@ -38,9 +41,9 @@ export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
  * generic write rather than what makes them unreadable.
  */
 export const RESERVED_EVIDENCE_SOURCES: readonly string[] = [
-  "social:official_publication",
-  "mastodon:recovery_attribution",
-  "mastodon:recovery_acceptance",
+  SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+  mastodonRecoveryAttributionSource,
+  mastodonRecoveryAcceptanceSource,
   PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
   DELIVERY_GATE_EVIDENCE_SOURCE,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,

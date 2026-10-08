@@ -29,17 +29,22 @@ export function verifyMastodonRecoveryCandidate(
     request.accountIdentity,
   );
   const text = mastodonPublicationStatusText(request.revision);
+  const normalizedText = normalizePlainStatusText(text);
   const created = Date.parse(s.publishedAt);
   const statusUrl = s.statusUrl;
-  const url = new URL(statusUrl);
+  let url: URL;
+  try {
+    url = new URL(statusUrl);
+  } catch {
+    throw new Error("Recovery candidate verification mismatch");
+  }
   if (
     observation.outcome !== "unique_candidate" ||
     s.statusId !== observation.observedStatusId ||
     s.accountId !== accountId ||
     s.sourceSha256 !== observation.observedStatusSha256 ||
-    canonicalSha256(normalizePlainStatusText(text)) !==
-      observation.targetTextSha256 ||
-    s.plainText !== normalizePlainStatusText(text) ||
+    canonicalSha256(normalizedText) !== observation.targetTextSha256 ||
+    s.plainText !== normalizedText ||
     created < Date.parse(observation.windowStartedAt) ||
     created > Date.parse(observation.windowEndedAt) ||
     url.protocol !== "https:" ||
