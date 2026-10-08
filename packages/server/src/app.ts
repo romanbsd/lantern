@@ -4,6 +4,7 @@ import express, {
   type RequestHandler,
 } from "express";
 import { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
+import { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import {
   BilledToolCallService,
@@ -867,6 +868,10 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    mastodonRecoveryAttributions: new MastodonRecoveryAttributionService(
+      new PostgresMastodonDispatchStore(options.database.sql),
+      recordAudit,
+    ),
     ...(options.runControl
       ? {
           mastodonRecoveryReads: new MastodonRecoveryReadService(

@@ -1,4 +1,13 @@
 import { randomUUID } from "node:crypto";
+import {
+  parseCompanyDefinition,
+  type Evidence,
+  type JsonValue,
+} from "@lantern/company-model";
+import {
+  deriveIdempotentEvidenceId,
+  recordEvidenceInTransaction,
+} from "./evidence-store.js";
 import type { Sql, TransactionSql } from "postgres";
 import {
   ExternalActionAdmissionSchema,
@@ -16,6 +25,9 @@ import {
   MastodonReconciliationRecordSchema,
   maxMastodonReconciliationObservations,
   type MastodonReconciliationInput,
+  MastodonRecoveryAttributionInputSchema,
+  MastodonRecoveryAttributionReceiptSchema,
+  mastodonRecoveryAttributionSource,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 export class MastodonDispatchStateError extends Error {
@@ -33,6 +45,130 @@ type Row = {
 
 export class PostgresMastodonDispatchStore {
   constructor(private readonly sql: Sql) {}
+  /** Record human judgment, never publication success or execution permission. */
+  async recordAttribution(
+    applicationId: string,
+    raw: unknown,
+    actorId: string,
+  ) {
+    const input = MastodonRecoveryAttributionInputSchema.parse(raw);
+    const evidenceId = deriveIdempotentEvidenceId(
+      applicationId,
+      mastodonRecoveryAttributionSource,
+      input.requestId,
+    );
+    // Validate trusted actor identity before replay as well as new writes.
+    actorId =
+      MastodonRecoveryAttributionReceiptSchema.shape.actorId.parse(actorId);
+    return this.sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`mastodon-attribution:${applicationId}:${input.requestId}`},0))`;
+      const [prior] = await tx<
+        { content: unknown }[]
+      >`SELECT content FROM evidence_records WHERE application_id=${applicationId} AND id=${evidenceId} AND source=${mastodonRecoveryAttributionSource}`;
+      if (prior) {
+        const receipt = MastodonRecoveryAttributionReceiptSchema.parse(
+          prior.content,
+        );
+        if (
+          receipt.applicationId !== applicationId ||
+          receipt.evidenceId !== evidenceId ||
+          receipt.actorId !== actorId ||
+          canonicalSha256(receipt.input) !== canonicalSha256(input)
+        )
+          throw new MastodonDispatchStateError(
+            "Recovery attribution request conflicts",
+          );
+        return receipt;
+      }
+      const [action] = await tx<
+        {
+          company_id: string;
+          request_sha256: string;
+          execution_attempt_count: number;
+          trace_id: string;
+          correlation_id: string | null;
+        }[]
+      >`
+        SELECT a.company_id,a.request_sha256,a.execution_attempt_count,a.trace_id,a.correlation_id FROM external_actions a
+        JOIN applications app ON app.id=a.application_id AND app.company_id=a.company_id
+        WHERE a.application_id=${applicationId} AND a.id=${input.actionId} AND a.action_type=${mastodonPublicationCapability}
+          AND a.status='reconciling' AND app.status='active' FOR UPDATE OF a FOR SHARE OF app`;
+      if (!action)
+        throw new MastodonDispatchStateError(
+          "Current reconciling action unavailable",
+        );
+      const [row] = await tx<
+        ReconciliationRow[]
+      >`SELECT * FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND id=${input.observationId}`;
+      if (!row)
+        throw new MastodonDispatchStateError(
+          "Recovery observation unavailable",
+        );
+      const observation = readReconciliationRecord(row);
+      if (
+        observation.actionId !== input.actionId ||
+        observation.companyId !== action.company_id ||
+        observation.requestSha256 !== action.request_sha256 ||
+        observation.attempt !== action.execution_attempt_count ||
+        observation.outcome !== "unique_candidate" ||
+        canonicalSha256(observation) !== input.expectedObservationSha256
+      )
+        throw new MastodonDispatchStateError(
+          "Recovery observation does not match current unique candidate",
+        );
+      const { started, result } = await readUncertainDispatch(tx, observation);
+      if (
+        started.id !== observation.dispatchStartedId ||
+        result.id !== observation.providerResultId
+      )
+        throw new MastodonDispatchStateError(
+          "Recovery observation checkpoint identity mismatch",
+        );
+      const recordedAt = await readClock(tx);
+      const receipt = MastodonRecoveryAttributionReceiptSchema.parse({
+        applicationId,
+        evidenceId,
+        actorId,
+        input,
+        recordedAt,
+        judgment: "operator_attributed_candidate",
+        actionMaterialized: false,
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+        id: evidenceId,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        applicationId,
+        companyId: action.company_id,
+        createdAt: recordedAt,
+        createdBy: { kind: "human", id: actorId },
+        traceId: action.trace_id,
+        causationId: observation.id,
+        correlationId: action.correlation_id ?? input.actionId,
+        source: mastodonRecoveryAttributionSource,
+        observedAt: recordedAt,
+        content: receipt as JsonValue,
+        contentSha256: canonicalSha256(receipt),
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+        provenance: [
+          {
+            kind: "tool",
+            source: "mastodon:reconciliation_observation",
+            observedAt: observation.readCompletedAt,
+            contentSha256: input.expectedObservationSha256,
+            revision: observation.version,
+          },
+        ],
+      });
+      await recordEvidenceInTransaction(tx, evidence);
+      return receipt;
+    });
+  }
   async getReconciliation(applicationId: string, id: string) {
     const [row] = await this.sql<
       ReconciliationRow[]

@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { OperatorMastodonRecoveryRead } from "./OperatorMastodonRecoveryRead";
+import { OperatorMastodonRecoveryAttribution } from "./OperatorMastodonRecoveryAttribution";
+import { canonicalSha256 } from "@lantern/core";
 import { externalActionAdmissionsPath } from "../operator-ui/external-action-routes";
 import type {
   ExternalActionTriage,
@@ -110,6 +112,14 @@ export function OperatorExternalActionTriage({
             {r.matchingCandidateCount ?? "unknown"} · observed status{" "}
             {r.observedStatusId ?? "none"} · read completed {r.readCompletedAt}{" "}
             · {r.failureKind ?? "no read failure"}
+            {c.status === "reconciling" && r.outcome === "unique_candidate" ? (
+              <OperatorMastodonRecoveryAttribution
+                applicationId={c.applicationId}
+                actionId={c.id}
+                observationId={r.id}
+                expectedObservationSha256={canonicalSha256(r)}
+              />
+            ) : null}
           </li>
         ))}
       </ul>

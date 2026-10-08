@@ -1944,6 +1944,12 @@ deterministic worker, for current reconciling Mastodon attempts with recorded
 uncertain results. Run-bound observations are replay-safe and never materialize
 success or authorize publishing. See [operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md).
 
+M13-S01aa records an explicit operator attribution judgment for an immutable
+unique current-attempt candidate as canonical evidence, with digest-bound
+preview, stable request identity and trusted actor. It does not materialize
+publication success or clear the account guard. See
+[recovery attribution](slice-m13-s01aa-mastodon-recovery-attribution.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
 approval-bound Mastodon profiles. Missing-result crash-gap recovery and explicit
 operator acceptance/materialization remain a follow-on. See
