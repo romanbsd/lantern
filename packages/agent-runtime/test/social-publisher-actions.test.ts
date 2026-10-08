@@ -1748,7 +1748,7 @@ if (!admissionDatabaseUrl) {
             ).currentAttemptDispatchGaps,
           ).toEqual([]);
           const events =
-            await sql`SELECT id FROM company_events WHERE application_id=${applicationId} AND idempotency_key=${`${t.action.id}:dispatch-gap:${started.id}`}`;
+            await sql`SELECT id FROM company_events WHERE application_id=${applicationId} AND idempotency_key=${`${applicationId}:${t.action.id}:dispatch-gap:${started.id}`}`;
           expect(events).toHaveLength(1);
         }
         expect(t.postStatus).not.toHaveBeenCalled();

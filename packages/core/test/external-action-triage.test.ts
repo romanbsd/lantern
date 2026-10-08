@@ -136,6 +136,20 @@ describe("bounded Mastodon checkpoint triage", () => {
       }).success,
     ).toBe(false);
   });
+  it("refuses missing gap snapshots instead of converting unknown history into observed zero", () => {
+    const i = input();
+    for (const missing of [
+      { ...i, currentAttemptDispatchGaps: undefined },
+      { ...i, hasOlderCurrentAttemptDispatchGaps: undefined },
+    ]) {
+      expect(ExternalActionTriageInputSchema.safeParse(missing).success).toBe(
+        false,
+      );
+      expect(() =>
+        classifyExternalActionTriage(missing as ExternalActionTriageInput),
+      ).toThrow();
+    }
+  });
   it("keeps reviewed uncertainty ahead of truncated dispatch inference", () => {
     const i = input();
     i.currentAttemptAdmissions = Array.from({ length: 25 }, () => receipt(i));

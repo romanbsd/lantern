@@ -248,7 +248,7 @@ export class PostgresMastodonDispatchGapStore {
         eventType: "external_action.reconciling",
         aggregateType: "external_action",
         aggregateId: input.actionId,
-        idempotencyKey: `${input.actionId}:dispatch-gap:${started.id}`,
+        idempotencyKey: `${applicationId}:${input.actionId}:dispatch-gap:${started.id}`,
         payload: {
           attempt: started.attempt,
           errorCode: mastodonDispatchGapFailureCode,
