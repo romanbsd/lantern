@@ -150,6 +150,13 @@ The original-`0080` fixture upgraded successfully with `0081`; the focused
 migration and publication suite passed all 182 tests afterward. Runtime code is
 unchanged from the green post-fix build and full quality gate.
 
+Final migration OCR completed both selected files with no failures or tool
+failures. Its request for a regression guard is addressed by querying actual
+`pg_indexes` and `pg_get_functiondef` in the PostgreSQL acceptance test, asserting
+the scoped partial index and official-publication-only lookup. All 182 focused
+migration/publication tests and the full quality gate passed again. The final
+test-only guard is locally inspected because OCR excludes tests/docs by default.
+
 Next: missing-result crash-gap recovery with explicit provenance and bounded
 read-only investigation; additional provider adapters and production drills.
 Approximate overall project completion remains **83%** pending live evidence.
