@@ -106,6 +106,23 @@ plus 23 isolated VCR tests. Coverage: 86.77% statements, 80.84% branches, 85.18%
 functions and 87.96% lines, with unchanged thresholds. The committed-range OCR
 review follows this validation; no review-clean claim is made before it completes.
 
+Initial OCR was partial: 15 of 21 files completed and six timed out (not a clean
+review). Its missing-snapshot finding is fixed: gap arrays and omission flags are
+required, so absent data cannot silently become observed zero. Form validation
+messages now explain each acknowledgment separately. Self-review also makes gap
+event identities explicitly application-scoped.
+
+The digest-remount suggestion is intentionally not applied. A recorded observation
+is immutable; changing its digest prop must not discard a saved ambiguous request
+and silently create another logical operation. A regression test preserves the
+exact saved command across that prop change. Application/action/target changes
+still remount; operators inspect Evidence before explicitly reloading for a new
+operation. Complete review coverage and fix validation follow below.
+
+Post-fix production build and all 265 focused tests passed. The full quality gate
+also passed, with its original coverage thresholds; final review resumes the
+timed-out work rather than treating the partial report as acceptance.
+
 Controlled seams do not prove live Mastodon, production deployment or genuine OS
 process death. Approximate completion remains **83%**. Next: queued GET-only
 investigation with explicit immutable gap provenance, then attribution and

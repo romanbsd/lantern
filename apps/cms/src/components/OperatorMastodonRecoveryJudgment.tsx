@@ -84,7 +84,9 @@ export function OperatorMastodonRecoveryJudgment({
       command = parsed;
     } catch {
       setMessage(
-        "Enter a reason and acknowledge that uncertainty is not proof of provider success or inactivity.",
+        gap
+          ? "Enter a reason and acknowledge that the provider outcome is unknown; this is local quarantine only."
+          : "Enter a reason and acknowledge that attribution is a judgment, not proof of causality.",
       );
       return;
     }

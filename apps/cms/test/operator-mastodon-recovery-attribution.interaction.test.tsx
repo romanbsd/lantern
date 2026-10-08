@@ -46,6 +46,17 @@ async function mount() {
   return {
     container,
     checkbox,
+    rerender: async (digest: string) =>
+      act(async () =>
+        root.render(
+          <OperatorMastodonRecoveryAttribution
+            applicationId={app}
+            actionId={action}
+            observationId={observation}
+            expectedObservationSha256={digest}
+          />,
+        ),
+      ),
     submit: async () =>
       act(async () => {
         container
@@ -76,6 +87,23 @@ function success(command: { applicationId: string; input: unknown }) {
   };
 }
 describe("operator recovery attribution judgment", () => {
+  it("keeps the saved logical operation when an immutable target's digest prop changes after ambiguity", async () => {
+    submitLanternCommand.mockRejectedValueOnce(new Error("interrupted"));
+    const t = await mount();
+    await t.submit();
+    const saved = submitLanternCommand.mock.calls[0]![0];
+    await t.rerender("b".repeat(64));
+    expect(t.checkbox.disabled).toBe(true);
+    submitLanternCommand.mockImplementationOnce(async (command) =>
+      success(command),
+    );
+    await t.submit();
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(saved);
+    expect(
+      submitLanternCommand.mock.calls[1]![0].input.expectedObservationSha256,
+    ).toBe("a".repeat(64));
+    expect(t.container.textContent).toContain("Attribution recorded");
+  });
   it("suppresses duplicate submissions while the first request is in flight", async () => {
     let settle: ((value: ReturnType<typeof success>) => void) | undefined;
     submitLanternCommand.mockImplementationOnce(

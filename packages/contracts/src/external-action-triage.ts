@@ -100,9 +100,8 @@ export const ExternalActionTriageInputSchema = z
     hasOlderCurrentAttemptReconciliations: z.boolean(),
     currentAttemptDispatchGaps: z
       .array(MastodonDispatchGapReceiptSchema)
-      .max(maxMastodonDispatchGaps)
-      .default([]),
-    hasOlderCurrentAttemptDispatchGaps: z.boolean().default(false),
+      .max(maxMastodonDispatchGaps),
+    hasOlderCurrentAttemptDispatchGaps: z.boolean(),
   })
   .strict()
   .refine(
