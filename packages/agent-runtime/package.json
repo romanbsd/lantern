@@ -29,8 +29,8 @@
     "@lantern/observability": "workspace:*",
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
-    "eve": "0.71.0",
-    "pg-boss": "^12.36.0",
+    "eve": "^0.74.0",
+    "pg-boss": "^12.37.0",
     "postgres": "^3.4.9",
     "zod": "^4.6.5"
   },

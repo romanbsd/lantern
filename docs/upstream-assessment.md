@@ -87,7 +87,7 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 
 ### Eve 0.70.0 upgrade review (2026-10-03)
 
-Lantern now pins `eve@0.70.0` in the host fixture, marketing role app, and
+Lantern pinned `eve@0.70.0` in the host fixture, marketing role app, and
 agent runtime. The compatibility review covered the [0.68.0](https://github.com/vercel/eve/releases/tag/eve@0.68.0),
 [0.69.0](https://github.com/vercel/eve/releases/tag/eve@0.69.0), and
 [0.70.0](https://github.com/vercel/eve/releases/tag/eve@0.70.0) release notes.
@@ -104,13 +104,30 @@ Eve connection sign-in is not configured for these roles. The 0.69 handoff
 boundary requires draining old sessions before replacing the role bundles;
 see [Eve self-hosting notes](eve-self-hosting-notes.md).
 
+### Eve 0.74.0 upgrade review (2026-10-09)
+
+Lantern now pins `eve@0.74.0` in the host fixture, marketing role app, and
+agent runtime. The compatibility review covered the
+[0.72.0](https://github.com/vercel/eve/releases/tag/eve@0.72.0),
+[0.73.0](https://github.com/vercel/eve/releases/tag/eve@0.73.0), and
+[0.74.0](https://github.com/vercel/eve/releases/tag/eve@0.74.0) release notes.
+The 0.72 `evaluate` → `decide` rename lives in `eve/ai`, which Lantern does not
+import, and the `action.*` instrumentation removal does not apply because
+Lantern does not call `defineInstrumentation`. The 0.73 self-modification mount
+split does not apply because these agents do not mount self-modification. Eve
+0.74 keeps an approved tool call pending until it returns, and a denial carries
+a reason; Lantern does not render Eve message parts. The HTTP facade still
+parks on `input.requested` and `turn.waiting`, and resumes with `InputResponse`.
+`defineAgent`, `defineTool`, `disableTool`, and `eve/client` typecheck against
+this pin.
+
 ## RunWisp
 
 - Source: `https://github.com/runwisp/runwisp`; GPL-3.0-or-later.
 - Published package reviewed on 2026-09-25: `runwisp@1.0.1` (Go daemon shipped
   as a per-platform binary behind the npm wrapper). Lantern now declares
-  `^1.3.1` in `packages/runwisp`; the 1.0.1 binary validation below does not
-  establish 1.3.1 compatibility. Lantern runs the daemon from its own systemd unit and
+  `^1.5.0` in `packages/runwisp`; the 1.0.1 binary validation below does not
+  establish 1.5.0 compatibility. Lantern runs the daemon from its own systemd unit and
   container entrypoint, never through `runwisp service install`.
 - Integration decision: RunWisp supervises the Eve role processes; Lantern's
   PostgreSQL `eve_fleet_agents` remains the desired-state source and the
