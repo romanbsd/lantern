@@ -114,6 +114,59 @@ function cleanReview(f: ReturnType<typeof fixture>) {
   return path;
 }
 describe("serialized development validation", () => {
+  it.each(["passed", "failed", "stale"])(
+    "preserves the %s outcome's diagnostics when owned lock cleanup fails",
+    async (outcome) => {
+      const f = fixture(),
+        review = cleanReview(f);
+      const result = await validateDevelopment(
+        options(f.base, "--review-report", review),
+        {
+          root: f.root,
+          env,
+          databaseLock,
+          removeLock: () => {
+            throw new Error("lock cleanup failed");
+          },
+          runner: async (
+            name: string,
+            _command: string,
+            _args: string[],
+            context: { directory: string },
+          ) => {
+            if (outcome === "failed")
+              throw new Error("primary validation fault");
+            if (outcome === "stale")
+              writeFileSync(join(f.root, "source.txt"), "changed");
+            return phase(name, context.directory);
+          },
+        },
+      );
+      expect(result.status).toBe(outcome === "stale" ? "stale" : "failed");
+      expect(result.acceptance).toBe(false);
+      expect(result.cleanupError).toBe("lock cleanup failed");
+      expect(result.error).toBe(
+        outcome === "failed"
+          ? "primary validation fault"
+          : "lock cleanup failed",
+      );
+      expect(JSON.parse(readFileSync(result.reportPath, "utf8"))).toMatchObject(
+        {
+          status: result.status,
+          error: result.error,
+          cleanupError: result.cleanupError,
+        },
+      );
+      expect(
+        JSON.parse(
+          readFileSync(
+            join(f.root, ".lantern-dev/validation.lock/owner.json"),
+            "utf8",
+          ),
+        ).head,
+      ).toBe(f.head);
+    },
+  );
   it("requires non-secret reasons and orders unique phases build first", () => {
     expect(() =>
       parseValidationOptions([

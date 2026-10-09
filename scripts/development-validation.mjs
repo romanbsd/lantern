@@ -236,6 +236,7 @@ export async function validateDevelopment(
     env = process.env,
     runner = runPhase,
     databaseLock = withValidationDatabaseLock,
+    removeLock = rmSync,
   } = {},
 ) {
   const directory = artifactDirectory(root, "validation-suite"),
@@ -409,11 +410,12 @@ export async function validateDevelopment(
   } finally {
     if (ownLock) {
       try {
-        rmSync(lockPath, { recursive: true });
+        removeLock(lockPath, { recursive: true });
       } catch (error) {
-        report.status = "failed";
+        report.cleanupError = errorMessage(error);
+        if (report.status === "passed") report.status = "failed";
         report.acceptance = false;
-        report.error = errorMessage(error);
+        report.error ??= report.cleanupError;
       }
     }
     writeReport(reportPath, report);
