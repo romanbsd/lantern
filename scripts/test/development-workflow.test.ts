@@ -96,6 +96,105 @@ function evidence(range = { base: "base", head: "head" }) {
   };
 }
 describe("fail-closed OCR evidence", () => {
+  it("explains reserved guidance space and refuses an oversized combined brief before OCR", async () => {
+    const f = fixture();
+    const path = join(temporary(), "brief.md");
+    writeFileSync(path, "x".repeat(7900));
+    let calls = 0;
+    await expect(
+      reviewSlice(
+        parseReviewOptions(["--from", f.range.base, "--background-file", path]),
+        {
+          root: f.root,
+          runner: async () => {
+            calls++;
+            throw new Error("must not run");
+          },
+        },
+      ),
+    ).rejects.toThrow(
+      /including built-in guidance; supplied brief may contain at most/,
+    );
+    expect(calls).toBe(0);
+  });
+  it("retains failed null-comment diagnostics without accepting malformed or stale evidence", () => {
+    const raw = { ...evidence(), status: "failed", comments: null };
+    raw.manifest.terminal_state = "failed";
+    raw.manifest.coverage.completed = [];
+    raw.manifest.coverage.failed = [{ classification: "timeout" }] as never[];
+    raw.tool_calls.failure = 2;
+    expect(classifyReview(raw, { base: "base", head: "head" })).toMatchObject({
+      status: "incomplete",
+      sessionId: "session",
+      terminalState: "failed",
+      toolFailures: 2,
+      failureClassifications: ["timeout"],
+      coverage: { selected: 1, completed: 0, failed: 1 },
+      metrics: { total_tokens: 100 },
+    });
+    expect(
+      classifyReview(
+        { ...evidence(), comments: null },
+        { base: "base", head: "head" },
+      ).status,
+    ).toBe("invalid");
+    expect(
+      classifyReview(raw, { base: "base", head: "other" }),
+    ).not.toHaveProperty("sessionId");
+    expect(
+      classifyReview({ ...raw, summary: null }, { base: "base", head: "head" }),
+    ).not.toHaveProperty("sessionId");
+  });
+  it("persists nonzero null-comment failures and resumes only the unchanged report", async () => {
+    const f = fixture(),
+      calls: string[][] = [];
+    let failed = true;
+    const runner = async (name: string, _command: string, args: string[]) => {
+      calls.push(args);
+      if (name === "review") {
+        const raw = { ...evidence(f.range), comments: failed ? null : [] };
+        if (failed) {
+          raw.status = raw.manifest.terminal_state = "failed";
+          raw.manifest.coverage.completed = [];
+          raw.manifest.coverage.failed = [
+            { classification: "timeout" },
+          ] as never[];
+        }
+        writeFileSync(args[args.indexOf("--output") + 1]!, JSON.stringify(raw));
+      }
+      return {
+        name,
+        exitCode: name === "review" && failed ? 1 : 0,
+        elapsedMs: 12,
+        log: "fixture.log",
+      };
+    };
+    const options = parseReviewOptions(["--from", f.range.base]);
+    const first = await reviewSlice(options, { root: f.root, runner });
+    const persisted = JSON.parse(readFileSync(first.reportPath, "utf8"));
+    expect(persisted.result).toMatchObject({
+      status: "failed",
+      sessionId: "session",
+      failureClassifications: ["timeout"],
+    });
+    expect(persisted.result.reason).toContain("exit 1");
+    const reviewArgs = calls[1]!;
+    expect(reviewArgs[reviewArgs.indexOf("--timeout") + 1]).toBe("4");
+    expect(reviewArgs[reviewArgs.indexOf("--background") + 1]).toContain(
+      "node_modules",
+    );
+    failed = false;
+    const resumed = await reviewSlice(
+      { ...options, resume: first.reportPath },
+      { root: f.root, runner },
+    );
+    expect(resumed.result.status).toBe("clean");
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toContain("--resume");
+    expect(
+      JSON.parse(readFileSync(first.reportPath, "utf8")).result.status,
+    ).toBe("failed");
+  });
   it("keeps preview and incomplete review out of the successful acceptance exit code", () => {
     expect(reviewExitCode("clean")).toBe(0);
     expect(reviewExitCode("preview_only")).toBe(2);

@@ -175,8 +175,16 @@ if (!databaseUrl) {
        ORDER BY collected_at
     `;
     expect(artifacts.map((item) => item.content)).toEqual([
-      JSON.stringify({ fixture: "10" }),
-      JSON.stringify({ fixture: "12" }),
+      JSON.stringify({
+        fixture: "10",
+        startDate: "2026-08-06",
+        endDate: "2026-09-02",
+      }),
+      JSON.stringify({
+        fixture: "12",
+        startDate: "2026-08-31",
+        endDate: "2026-09-03",
+      }),
     ]);
 
     const crossed = await handlerAt("2026-09-04T09:00:00Z")({

@@ -205,6 +205,9 @@ importers:
       nock:
         specifier: 15.0.1
         version: 15.0.1
+      postgres:
+        specifier: ^3.4.9
+        version: 3.4.9
       prettier:
         specifier: ^3.9.9
         version: 3.9.9

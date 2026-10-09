@@ -47,9 +47,11 @@ if (!databaseUrl) {
       }
     }
     await applyMigrations(sql, stagedMigrations);
-    expect(await applyMigrations(sql, directory)).toEqual([
-      "0062_growthbook_experiment_integrity.sql",
-    ]);
+    const pending = (await readdir(directory))
+      .filter((name) => /^\d+_.*\.sql$/.test(name) && name >= "0062_")
+      .sort();
+    expect(await applyMigrations(sql, directory)).toEqual(pending);
+    expect(await applyMigrations(sql, directory)).toEqual([]);
     await sql`INSERT INTO applications
       (id, company_id, slug, name, status, default_monthly_budget_micros)
       VALUES (${applicationId}, ${companyId}, ${`growthbook-${applicationId}`},

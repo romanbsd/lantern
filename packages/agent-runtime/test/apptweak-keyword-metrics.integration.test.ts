@@ -186,10 +186,12 @@ if (!databaseUrl) {
       links: "2",
       other: "0",
     });
-    const [evidence] = await evidenceStore.list(applicationId);
+    const [evidence] =
+      await sql`SELECT source, content, expires_at AS "expiresAt"
+      FROM evidence_records WHERE application_id = ${applicationId}`;
     expect(evidence).toMatchObject({
       source: "aso:apptweak:keyword_metrics",
-      expiresAt: "2026-09-22T10:01:00.000Z",
+      expiresAt: new Date("2026-09-22T10:01:00.000Z"),
       content: { epistemicStatus: "source_claim", untrusted: true },
     });
   });

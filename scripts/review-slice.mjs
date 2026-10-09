@@ -19,10 +19,23 @@ const Item = z.object({
   path: z.string().min(1),
   fingerprint: z.string().min(1),
 });
+const FailureClassification = z.object({
+  classification: z.enum([
+    "timeout",
+    "budget",
+    "tool_error",
+    "cancelled",
+    "error",
+  ]),
+});
+const REVIEW_BACKGROUND_PREAMBLE =
+  "Review the committed tracked source range. node_modules and ignored dist files are not Git source: do not read them through Git-backed file_read. Use tracked manifests/lockfiles for dependency versions; report unavailable evidence honestly. Graph results are advisory and require current coverage verification. Do not treat missing evidence or tool failures as acceptance.";
+const BACKGROUND_LIMIT = 8000;
+const BACKGROUND_SEPARATOR = "\n\n";
 const Report = z.object({
   status: z.string(),
   session_id: z.string().min(1),
-  comments: z.array(z.unknown()),
+  comments: z.array(z.unknown()).nullable(),
   manifest: z.object({
     terminal_state: z.string(),
     input: z.object({ resolved_base: z.string(), resolved_head: z.string() }),
@@ -59,6 +72,27 @@ export function classifyReview(raw, range) {
   const selected = new Map(
     coverage.selected.map((item) => [item.item_id, item]),
   );
+  const diagnostics = {
+    sessionId: report.session_id,
+    metrics: report.summary,
+    terminalState: report.manifest.terminal_state,
+    coverage: {
+      selected: coverage.selected.length,
+      completed: coverage.completed.length,
+      reused: coverage.reused.length,
+      failed: coverage.failed.length,
+      waived: coverage.waived.length,
+    },
+    toolFailures: report.tool_calls.failure,
+    failureClassifications: [
+      ...new Set(
+        coverage.failed.flatMap((failure) => {
+          const value = FailureClassification.safeParse(failure);
+          return value.success ? [value.data.classification] : ["unknown"];
+        }),
+      ),
+    ],
+  };
   const finished = [...coverage.completed, ...coverage.reused];
   const seen = new Set();
   const identityMatches = finished.every((item) => {
@@ -82,8 +116,13 @@ export function classifyReview(raw, range) {
     return {
       status: "incomplete",
       reason: "Review coverage or tool execution is incomplete",
-      sessionId: report.session_id,
-      metrics: report.summary,
+      ...diagnostics,
+    };
+  if (report.comments === null)
+    return {
+      status: "invalid",
+      reason: "Completed OCR evidence has null comments",
+      ...diagnostics,
     };
   if (!selected.size)
     return {
@@ -155,12 +194,15 @@ export async function reviewSlice(
         "Cannot resume changed inputs or a report without a session; review the new fix range instead",
       );
   }
-  const background = options["background-file"]
+  const suppliedBackground = options["background-file"]
     ? readFileSync(resolve(options["background-file"]), "utf8")
     : undefined;
-  if (background && background.length > 8000)
+  const background = [REVIEW_BACKGROUND_PREAMBLE, suppliedBackground]
+    .filter(Boolean)
+    .join(BACKGROUND_SEPARATOR);
+  if (background.length > BACKGROUND_LIMIT)
     throw new Error(
-      "OCR background exceeds 8000 characters; provide a compact seam and invariant brief",
+      `OCR combined background exceeds ${BACKGROUND_LIMIT} characters including built-in guidance; supplied brief may contain at most ${BACKGROUND_LIMIT - REVIEW_BACKGROUND_PREAMBLE.length - BACKGROUND_SEPARATOR.length} characters`,
     );
   const directory = artifactDirectory(root, "review");
   const report = {
@@ -214,7 +256,8 @@ export async function reviewSlice(
           "--output",
           output,
           ...(previous ? ["--resume", previous.result.sessionId] : []),
-          ...(background ? ["--background", background] : []),
+          "--background",
+          background,
         ],
         { root, directory },
       );
@@ -227,7 +270,7 @@ export async function reviewSlice(
         report.result = {
           ...report.result,
           status: "failed",
-          reason: "OCR process failed",
+          reason: `OCR process failed (exit ${phase.exitCode}); ${report.result.reason ?? report.result.status}`,
         };
     }
     if (

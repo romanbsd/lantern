@@ -54,6 +54,12 @@ commands rather than trusting a task-cache hit as final acceptance.
 
 ## Measure the complete gates once code is stable
 
+Prefer the [D04 consolidated runner](development-validation.md) after OCR fixes
+stabilize: `node scripts/development-validation.mjs --reason initial --from HEAD~1`.
+It builds current exports, runs guarded PostgreSQL suites serially, then quality;
+review evidence is required before its result can claim full slice acceptance.
+The single-phase commands below remain useful diagnostics, not complete gates.
+
 ```sh
 node scripts/measure-phase.mjs quality -- ./scripts/quality.sh
 node scripts/measure-phase.mjs build -- ./scripts/build.sh
@@ -88,6 +94,18 @@ Resume requires unchanged source fingerprint and range and
 never combines `--preview` with `--resume`. Finish unfinished review before editing
 if practical, fix all verified findings together, and review the new fix range.
 Never blindly restart the entire slice to recover one timeout.
+
+Failed/partial OCR reports may contain `comments: null`. The wrapper retains
+their validated session, token totals, coverage counts, failure classifications,
+and failed-tool count so the same report can be resumed normally. Null comments
+are never clean evidence, even when OCR otherwise claims completion. A nonzero
+OCR exit stays failed; malformed evidence or a different committed range cannot
+provide a resumable session. Original reports are never overwritten on resume.
+
+The wrapper prepends compact source-only retrieval guidance to review context:
+ignored `node_modules`/`dist` files are unavailable through Git-backed file reads.
+This guidance does not guarantee reviewer compliance or waive tool failures.
+The combined supplied brief and guidance must fit the 8000-character limit.
 
 Acceptance requires terminal completion, exact selected item identities and
 fingerprints covered once by completed/reused items, no failures/waivers/tool
@@ -212,17 +230,30 @@ Limits and follow-ups:
   do not kill other coding sessions. Verify coverage after refresh.
 - Start a new coding session to activate the updated Hindsight bank settings.
   The tool configurator preserves existing provider/model/credential settings.
-- An additional broad PostgreSQL run exposed eight failures that persisted in a
+- An earlier broad PostgreSQL run exposed eight failures that persisted in a
   serialized nine-file diagnostic run (114 cases passed, one skipped). The
-  affected source and tests are unchanged by this initiative. Failures include
+  original D01-D03 slice did not change those source/tests. Failures included
   expired historical evidence fixtures, a stale lifecycle exposure-shape
   expectation, and a Mnemon edge foreign-key failure. Do not describe these as
   merely parallel bootstrap races or claim every integration suite is green.
-  Follow up in the growthbook-experiment-store, app-market-collection,
+  D04 corrected the fixtures/contracts in growthbook-experiment-store, app-market-collection,
   apptweak-keyword-metrics, ga4-collection, market-claim, lifecycle-engagement,
-  lifecycle-measurement and mnemon-backend integration suites. Preserve current
-  freshness and authorization semantics while correcting fixtures/contracts or
-  verified product defects; rerun them serially in a disposable test database.
+  lifecycle-measurement and mnemon-backend integration suites without relaxing
+  freshness or authorization. Its isolated snapshot passed 506 SQL-enabled
+  cases across 71 guarded files with no skips, but its correction review failed.
+  See [validation workflow](development-validation.md) and
+  [integration acceptance](development-integration.md). Until the combined
+  current-master review and serialized gates pass, those earlier results are
+  historical evidence, not acceptance of this integrated checkout.
+
+The eight failures above were reproduced and corrected in D04. A new serialized
+run passed all 506 cases across 71 discovered guarded suites, including actual
+database-lock contention and restricted-role Mnemon tenant isolation. See
+[D04 validation](development-validation.md) for causes, commands and refusals.
+The full D04 build/SQL/quality gate passed on `6172f7e`; fix-range OCR timed out
+twice, with tool failures on the bounded resume. [D04 evidence and blocker](development-validation.md#current-verification-and-review-blocker)
+records the exact private artifacts. Acceptance remains false, and the slice is
+not merged. Earlier failed reports remain historical evidence, not successful runs.
 
 Reports/logs are private ignored artifacts in the dedicated
 `.worktrees/development-efficiency/.lantern-dev/` checkout. The final quality,

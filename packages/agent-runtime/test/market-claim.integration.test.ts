@@ -134,10 +134,12 @@ if (!databaseUrl) {
       links: "1",
       other: "0",
     });
-    const [evidence] = await evidenceStore.list(applicationId);
+    // This is historical immutable evidence, not a request for current belief.
+    const [evidence] = await sql`SELECT content, expires_at AS "expiresAt"
+      FROM evidence_records WHERE application_id = ${applicationId}`;
     expect(evidence).toMatchObject({
       content: { epistemicStatus: "source_claim", untrusted: true },
-      expiresAt: "2026-10-05T08:00:00.000Z",
+      expiresAt: new Date("2026-10-05T08:00:00.000Z"),
     });
   });
 }
