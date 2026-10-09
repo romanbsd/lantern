@@ -269,7 +269,10 @@ if (!databaseUrl) {
         scheduleId,
         name: "Weekly market scan",
         operation: "market_map",
-        state: "healthy",
+        state:
+          Date.now() < Date.parse("2026-09-16T00:01:00.000Z")
+            ? "healthy"
+            : "stale",
         evidenceCount: 1,
         rankCheckpointCount: 2,
         observedRankCount: 2,
@@ -277,10 +280,12 @@ if (!databaseUrl) {
         coverageLimit: 200,
       }),
     ]);
-    const [evidence] = await evidenceStore.list(applicationId);
+    const [evidence] =
+      await sql`SELECT source, content, expires_at AS "expiresAt"
+      FROM evidence_records WHERE application_id = ${applicationId}`;
     expect(evidence).toMatchObject({
       source: "aso:app_market:app_store_market_map",
-      expiresAt: "2026-09-16T00:01:00.000Z",
+      expiresAt: new Date("2026-09-16T00:01:00.000Z"),
       content: {
         epistemicStatus: "source_claim",
         provider: "app-market-mcp",

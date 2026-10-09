@@ -2,7 +2,15 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   PostgresApplicationStore,
   PostgresEvidenceStore,
@@ -27,6 +35,7 @@ if (!databaseUrl) {
   const otherApplicationId = "82222222-2222-4222-8222-222222222222";
   let sql: ReturnType<typeof postgres>;
   let commands: LifecycleOpsCommandService;
+  afterEach(() => vi.useRealTimers());
 
   function journey(connectionId: string) {
     return {
@@ -167,6 +176,8 @@ if (!databaseUrl) {
   });
 
   it("records evidence and a company event for a ready dry run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-09-09T00:30:00.000Z"));
     const connectionId = await createConnection({
       enabled: true,
       capabilities: ["lifecycle.engagement.dry_run"],
@@ -198,6 +209,7 @@ if (!databaseUrl) {
     `;
     expect(eventRows).toHaveLength(1);
     expect(eventRows[0]?.event_type).toBe("evidence.recorded");
+    vi.useRealTimers();
   });
 
   it("returns the same logical result without a second evidence row for a duplicate request", async () => {

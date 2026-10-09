@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev:check": "node scripts/dev-check.mjs",
+    "dev:validate": "node scripts/development-validation.mjs",
     "dev:context": "node scripts/slice-context.mjs",
     "dev:review": "node scripts/review-slice.mjs",
     "dev:benchmark": "node scripts/benchmark-vitest.mjs",
@@ -51,6 +52,7 @@
     "jsdom": "^30.1.2",
     "knip": "^6.40.0",
     "nock": "15.0.1",
+    "postgres": "^3.4.9",
     "prettier": "^3.9.9",
     "turbo": "^2.11.7",
     "typescript": "^6.0.3",

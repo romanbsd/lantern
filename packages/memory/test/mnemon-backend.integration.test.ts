@@ -26,6 +26,7 @@ const evidenceId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
   const tenantSchema = `lantern_memory_${randomBytes(6).toString("hex")}`;
   const mnemonSchema = `mnemon_memory_${randomBytes(6).toString("hex")}`;
+  const mnemonRole = `mnemon_test_${randomBytes(6).toString("hex")}`;
   const quoteIdent = (value: string): string =>
     `"${value.replaceAll('"', '""')}"`;
   let sql: ReturnType<typeof postgres>;
@@ -37,7 +38,26 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
 
   beforeAll(async () => {
     sql = postgres(testDatabaseUrl ?? "", { max: 1, prepare: false });
-    pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+    const databaseName = decodeURIComponent(
+      new URL(testDatabaseUrl ?? "").pathname.slice(1),
+    );
+    await sql.unsafe(
+      `CREATE ROLE ${quoteIdent(mnemonRole)} NOLOGIN NOSUPERUSER NOBYPASSRLS`,
+    );
+    await sql.unsafe(
+      `GRANT CREATE ON DATABASE ${quoteIdent(databaseName)} TO ${quoteIdent(mnemonRole)}`,
+    );
+    pool = new Pool({
+      connectionString: testDatabaseUrl,
+      max: 1,
+      options: `-c role=${mnemonRole}`,
+    });
+    const {
+      rows: [role],
+    } = await pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
+      "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+    );
+    expect(role).toEqual({ rolsuper: false, rolbypassrls: false });
     cleanupTasks.push(async () => {
       await sql.unsafe(
         `DROP SCHEMA IF EXISTS ${quoteIdent(tenantSchema)} CASCADE`,
@@ -47,6 +67,15 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
       );
       await sql.end({ timeout: 5 });
       await pool.end();
+      const admin = postgres(testDatabaseUrl ?? "", { max: 1, prepare: false });
+      try {
+        await admin.unsafe(
+          `REVOKE CREATE ON DATABASE ${quoteIdent(databaseName)} FROM ${quoteIdent(mnemonRole)}`,
+        );
+        await admin.unsafe(`DROP ROLE ${quoteIdent(mnemonRole)}`);
+      } finally {
+        await admin.end();
+      }
     });
     await sql.unsafe(`CREATE SCHEMA ${quoteIdent(tenantSchema)}`);
     await sql.unsafe(`SET search_path TO ${quoteIdent(tenantSchema)}, public`);
@@ -62,6 +91,9 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     } finally {
       await sql.unsafe("SELECT pg_advisory_unlock(724651987)");
     }
+    await sql.unsafe(
+      "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public",
+    );
     await sql`
       INSERT INTO evidence_records (
         application_id, id, company_id, source, observed_at, content_sha256,
@@ -78,7 +110,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     backend = new MnemonDerivedMemoryBackend({
       pool,
       schema: mnemonSchema,
-      allowRlsBypass: true,
+      allowRlsBypass: false,
       logger: createLogger({ service: "test", level: "silent" }),
     });
     cleanupTasks.push(() => backend.close());
@@ -207,7 +239,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     const degraded = new MnemonDerivedMemoryBackend({
       pool,
       schema: degradedSchema,
-      allowRlsBypass: true,
+      allowRlsBypass: false,
       embeddingProvider,
       embeddingFailureMode: "keyword",
       logger: createLogger({ service: "test", level: "silent" }),
@@ -246,7 +278,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     backend = new MnemonDerivedMemoryBackend({
       pool,
       schema: mnemonSchema,
-      allowRlsBypass: true,
+      allowRlsBypass: false,
       logger: createLogger({ service: "test", level: "silent" }),
     });
     projector = new MemoryOutboxProjector(

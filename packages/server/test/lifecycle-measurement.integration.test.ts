@@ -1932,8 +1932,8 @@ if (!databaseUrl) {
     `;
     expect(links[0]?.count).toBe("0");
 
-    // The audit sink is best-effort: a sink that is down is the one thing this
-    // path logs, and that line is where untrusted caller text would leak if the
+    // Audit dual-writes the event and reports a failed sink. These lines are
+    // where untrusted caller text would leak if the
     // recorder logged its payload. Drive the failure and read what was written
     // rather than assuming a silent logger hides it.
     const failureLogs: string[] = [];
@@ -1956,8 +1956,16 @@ if (!databaseUrl) {
       applicationId,
       metadata: { planKey, requestKeySha256: canonicalSha256(requestKey) },
     });
-    expect(failureLogs).toHaveLength(1);
-    const failureLine = failureLogs[0] ?? "";
+    expect(failureLogs).toHaveLength(2);
+    const failureLine =
+      failureLogs.find((line) => line.includes('"audit.write_failed"')) ?? "";
+    expect(
+      failureLogs.filter(
+        (line) =>
+          JSON.parse(line).eventType ===
+          "lifecycle.measurement_result_recorded",
+      ),
+    ).toHaveLength(1);
     // The line names the event and the failed sink, and carries the key as the
     // digest the audit row carries rather than the caller's raw text.
     expect(failureLine).toContain("audit.write_failed");
@@ -4886,6 +4894,9 @@ if (!databaseUrl) {
         // the answer can only echo back — so the plan revision the read named
         // is what the answer's own statement of it is held to.
         primaryMetricKey: plan.primaryMetric.metricKey,
+        allocation: plan.allocation,
+        confidenceLevel: plan.minimumConfidenceLevel,
+        guardrailMetricKeys: [],
         eligiblePopulationSha256: plan.eligiblePopulationSha256,
         assignedUnit: plan.assignedUnit,
         assignmentMethod: plan.assignmentMethod,
