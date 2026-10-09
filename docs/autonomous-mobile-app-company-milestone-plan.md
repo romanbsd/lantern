@@ -1058,7 +1058,7 @@ generated hosts JSON; recovery CLI works when Payload is down.
 
 Delivered: contracts + migration seed for the eight marketing roles
 (`20200`–`20207`); `@lantern/runwisp` was initially pinned to `^1.0.1`
-(current dependency `^1.3.1`); server reconcile path;
+(current dependency `^1.5.0`); server reconcile path;
 Payload Agents views; deploy unit + ops docs. Mid-turn Workflow lock release
 after restart is **not** production-proven — see
 [eve-self-hosting-notes.md](eve-self-hosting-notes.md).

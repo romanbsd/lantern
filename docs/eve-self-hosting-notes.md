@@ -4,8 +4,8 @@ Pinned for the Lantern Eve fleet control plane:
 
 | Component       | Version / path                                           |
 | --------------- | -------------------------------------------------------- |
-| Eve             | `^0.66.1` / locked `0.66.3` (`apps/eve-marketing-team`)  |
-| RunWisp         | `^1.3.1` (locked `1.3.1`, `@lantern/runwisp` dependency) |
+| Eve             | `^0.74.0` / locked `0.74.0` (`apps/eve-marketing-team`)  |
+| RunWisp         | `^1.5.0` (locked `1.5.0`, `@lantern/runwisp` dependency) |
 | RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`            |
 | Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`           |
 | RunWisp control | Unix socket `/run/lantern/runwisp.sock`, `User=lantern`  |
@@ -91,7 +91,7 @@ budget, or audit data to make an old Eve workflow replay.
 
 ## Host assumptions
 
-- Ubuntu/Debian VPS, Node compatible with the pinned Eve `0.70.0`, `pnpm` workspace.
+- Ubuntu/Debian VPS, Node compatible with the pinned Eve `0.74.0`, `pnpm` workspace.
 - Secrets in root-owned env files under `/etc/lantern/eve-workers/`.
 - One shared Workflow database if/when enabled (`WORKFLOW_QUEUE_NAMESPACE=eve`
   unless the pinned Eve docs remove it).

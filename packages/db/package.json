@@ -24,7 +24,7 @@
     "@lantern/observability": "workspace:*",
     "@romanbsd/mnemon-core": "github:romanbsd/mnemon-eve#c0c48defa6f63ef3975081cd1723d0283dacea66&path:/packages/core",
     "date-fns": "4.4.0",
-    "drizzle-orm": "^0.45.3",
+    "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
     "postgres": "^3.4.9"
   },
