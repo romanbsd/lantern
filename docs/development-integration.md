@@ -26,6 +26,16 @@ coverage threshold, or approval policy changes are part of this slice.
 
 ## Execute the final acceptance pass
 
+When reconciling dependency updates, run workspace-wide lint before committing
+and reviewing the stable snapshot. Frozen installation alone does not prove type
+compatibility. Nock 15 exposes `Definition` through its merged default namespace;
+the VCR helpers use `nock.Definition`, without changing sanitized recordings or
+runtime behavior. Scoped lint and all 23 strict replay cases exercise this seam.
+
+```sh
+pnpm exec eslint .
+```
+
 Lock cleanup must also preserve the primary error/stale outcome and record its
 own failure separately; passed/failed/stale regression cases enforce this.
 

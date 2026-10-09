@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import nock, { type Definition } from "nock";
+import nock from "nock";
+
+type Definition = nock.Definition;
 import { createGooglePlayServiceAccountTokenProvider } from "../../src/index.js";
 
 const fixtureName = "google-play-quality.json";
