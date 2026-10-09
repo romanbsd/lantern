@@ -142,6 +142,8 @@ not required unless requested.
   quality. Record rerun reasons; partial runs are never slice acceptance.
 - Build changed workspace packages before validation; package imports resolve
   `dist`. Keep source and shared artifacts stable until each full run finishes.
+- Dependency updates/reconciliation require workspace-wide lint before OCR and
+  expensive final gates; a frozen install is not type-compatibility evidence.
 - PostgreSQL suites that each install extensions can race when run in parallel.
   Serialize migration/bootstrap or run those suites independently; do not
   misclassify the harness race as product behavior.

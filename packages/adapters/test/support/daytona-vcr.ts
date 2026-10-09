@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import nock, { type Definition } from "nock";
+import nock from "nock";
+
+type Definition = nock.Definition;
 import { daytonaSdkVersion } from "../../src/daytona-coding-sandbox.js";
 
 const fixtureName = "daytona-sandbox-lifecycle.json";

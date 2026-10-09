@@ -1,5 +1,7 @@
 import { fileURLToPath } from "node:url";
-import nock, { type Definition } from "nock";
+import nock from "nock";
+
+type Definition = nock.Definition;
 
 const fixtureName = "pagespeed-mobile.json";
 const fixtureDirectory = fileURLToPath(
