@@ -135,15 +135,21 @@ startup and graph coverage before relying on it. A configured MCP entry is not
 proof that the server connected; OCR can otherwise fall back to its file tools.
 
 ```sh
-codebase-memory-mcp cli index_status '{"project":"Users-roman-projects-lantern"}'
-codebase-memory-mcp cli index_repository '{"repo_path":"/Users/roman/projects/lantern"}'
+codebase-memory-mcp cli index_status --project Users-roman-projects-lantern
+codebase-memory-mcp cli index_repository --repo-path /Users/roman/projects/lantern
 ```
 
-Refresh after merges and when touched-path coverage is stale. Current host
-0.11.0 reports an unverified/pre-coordination active daemon and refuses refresh;
-do not kill other sessions automatically. Restart existing graph clients together
-when convenient, then refresh and verify the index. Until then use scoped source
-fallback and state that graph freshness is blocked.
+Refresh after merges and when touched-path coverage is stale. On October 10,
+normal CLI refresh on host 0.11.0 succeeded without restarting or terminating
+other clients. A fresh read-only bridge checked all 27 D06 changed paths with
+`best_effort_current`, no omissions. This supersedes the earlier coordination
+blocker, not the remaining whole-repository parse gaps.
+
+If a session's MCP transport is closed, try a fresh CLI/bridge connection first.
+Restricted shells may block the tool's normal private-cache coordination; obtain
+the appropriate execution permission rather than relaxing cache protection.
+Do not kill other sessions or assume every transport recovered because one fresh
+client works. See [graph activation proof](development-graph-activation.md).
 
 ## Benchmark before enabling optimizations
 
@@ -225,9 +231,11 @@ Limits and follow-ups:
   repeating completed files but did not establish a token-cost improvement.
   These are provider-reported usage metrics, not billed-token totals. Use narrow
   owned slices and inspect phase reports before claiming overall savings.
-- The graph bridge connects, but the October 3 index is stale and omits these
-  new scripts. Coordinate a restart of old indexing clients before refreshing;
-  do not kill other coding sessions. Verify coverage after refresh.
+- The original graph proof used an October 3 index missing these scripts. D07
+  recovered indexing through the normal CLI and verified fresh-client coverage.
+  The current session's old MCP transport may still need a new session; use the
+  fresh read-only bridge or CLI and verify each relied-on path. No other coding
+  sessions were terminated. This proves retrieval capability, not OCR savings.
 - Start a new coding session to activate the updated Hindsight bank settings.
   The tool configurator preserves existing provider/model/credential settings.
 - An earlier broad PostgreSQL run exposed eight failures that persisted in a

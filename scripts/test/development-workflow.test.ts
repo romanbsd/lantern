@@ -430,6 +430,18 @@ describe("measured development checks and context", () => {
     expect(context.changedFiles).toEqual(["new.txt", "source.txt"]);
     expect(context.dirty).toBe(true);
     expect(context.graph.status).toBe("not_checked");
+    expect(context.graph.command.args).toEqual([
+      "cli",
+      "index_status",
+      "--project",
+      graphProject,
+    ]);
+    expect(context.graph.refresh.args).toEqual([
+      "cli",
+      "index_repository",
+      "--repo-path",
+      f.root,
+    ]);
     expect(context.memory.status).toBe("not_checked");
   });
   it("expands transitive dependents and conservatively selects all packages for shared configuration", () => {
