@@ -35,6 +35,14 @@ const evidence = () => ({
   ],
 });
 describe("measured Vitest benchmark", () => {
+  it.each([
+    "Missing successful Vitest report",
+    "Invalid Vitest suite",
+    "Incomplete Vitest test evidence",
+    "Invalid Vitest test counts",
+  ])("preserves each safe validation reason: %s", (message) => {
+    expect(benchmarkFailureReason(new Error(message))).toBe(message);
+  });
   it("retains useful failure diagnostics without exposing report contents", () => {
     expect(
       benchmarkFailureReason(new SyntaxError("private report content")),
