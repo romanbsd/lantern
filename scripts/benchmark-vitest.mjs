@@ -106,6 +106,21 @@ export function benchmarkEvidence(report) {
   };
 }
 
+export function benchmarkFailureReason(error) {
+  if (error instanceof SyntaxError) return "malformed_json";
+  const safeMessages = new Set([
+    "Missing successful Vitest report",
+    "Invalid Vitest suite",
+    "Incomplete Vitest test evidence",
+    "Invalid Vitest test counts",
+  ]);
+  if (error instanceof Error && safeMessages.has(error.message))
+    return error.message;
+  if (error?.code === "ENOENT") return "missing_report";
+  if (error?.code === "EACCES") return "unreadable_report";
+  return "report_read_or_validation_failed";
+}
+
 async function benchmarkRunner(args) {
   const directory = artifactDirectory(repositoryRoot, "benchmark-trial");
   const output = join(directory, "vitest.json");
@@ -120,11 +135,17 @@ async function benchmarkRunner(args) {
       JSON.parse(readFileSync(output, "utf8")),
     );
     return { ...result, ...evidence, directory };
-  } catch {
+  } catch (error) {
+    const failureReason = benchmarkFailureReason(error);
     process.stderr.write(
-      `Invalid Vitest benchmark evidence; see ${directory}\n`,
+      `Invalid Vitest benchmark evidence (${failureReason}); see ${directory}\n`,
     );
-    return { ...result, directory, errorCode: "invalid_test_evidence" };
+    return {
+      ...result,
+      directory,
+      errorCode: "invalid_test_evidence",
+      failureReason,
+    };
   }
 }
 
@@ -136,11 +157,9 @@ export async function runBenchmark(
   const sourceFingerprint = readFingerprint();
   const trials = [];
   for (let run = 0; run < options.runs; run++) {
-    const order = options.compareIsolation
-      ? run % 2 === 0
-        ? [true, false]
-        : [false, true]
-      : [true];
+    let order = [true];
+    if (options.compareIsolation)
+      order = run % 2 === 0 ? [true, false] : [false, true];
     for (const isolate of order) {
       let result;
       try {
