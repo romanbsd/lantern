@@ -159,10 +159,19 @@ node scripts/benchmark-vitest.mjs --profile http --runs 2
 node scripts/benchmark-vitest.mjs --profile vcr --runs 2
 ```
 
-Benchmarks record every trial and medians, fail if any trial fails, and never alter
-configuration. Isolation comparison is restricted to pure suites; HTTP and VCR
-remain isolated. Database integration flags/URL are removed from benchmark children.
-The production test gate retains isolation and original coverage thresholds.
+Benchmarks require non-empty, fully passed Vitest JSON reports. Counts and test
+identity digests must match across every trial; missing reports, skips, failures,
+invalid timings, or changed source fingerprints invalidate all medians. Comparison
+order alternates each round to reduce warm-cache ordering bias (not eliminate it).
+Private per-trial reports/logs live under `.lantern-dev/benchmark-trial-*`.
+
+Isolation comparison is restricted to pure suites; HTTP and VCR remain isolated.
+All four database URL variables, integration flags, and `LANTERN_VCR_RECORD` are
+removed from child environments, so VCR remains replay-only. Benchmarks never
+alter configuration and always report `acceptance: false`; the production test
+gate retains isolation and original coverage thresholds. Use `--output FILE`
+to retain a summary (existing files are never overwritten). A passed measurement
+is not evidence that an optimization is safe or that a feature is accepted.
 
 ## Execution ledger and evidence
 

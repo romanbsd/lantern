@@ -1,6 +1,14 @@
-import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { fail, isMain, repositoryRoot } from "./development-lib.mjs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  artifactDirectory,
+  fail,
+  fingerprint,
+  isMain,
+  repositoryRoot,
+  runPhase,
+} from "./development-lib.mjs";
 
 export function parseBenchmarkOptions(args) {
   const options = { profile: "pure", runs: 2, compareIsolation: false };
@@ -49,28 +57,91 @@ function median(values) {
     mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
+export function benchmarkEnvironment(source = process.env) {
+  const excluded = new Set([
+    "DATABASE_URL",
+    "LANTERN_DATABASE_URL",
+    "PAYLOAD_DATABASE_URL",
+    "TEST_DATABASE_URL",
+    "LANTERN_INTEGRATION_TESTS",
+    "LANTERN_VCR_RECORD",
+  ]);
+  return Object.fromEntries(
+    Object.entries(source).filter(([key]) => !excluded.has(key)),
+  );
+}
+
+export function benchmarkEvidence(report) {
+  if (report?.success !== true || !Array.isArray(report.testResults))
+    throw new Error("Missing successful Vitest report");
+  const identities = [];
+  for (const suite of report.testResults) {
+    if (suite.status !== "passed" || !Array.isArray(suite.assertionResults))
+      throw new Error("Invalid Vitest suite");
+    for (const test of suite.assertionResults) {
+      if (
+        test.status !== "passed" ||
+        typeof test.fullName !== "string" ||
+        typeof suite.name !== "string"
+      )
+        throw new Error("Incomplete Vitest test evidence");
+      identities.push(JSON.stringify([suite.name, test.fullName]));
+    }
+  }
+  if (
+    identities.length === 0 ||
+    new Set(identities).size !== identities.length ||
+    report.numTotalTests !== identities.length ||
+    report.numPassedTests !== identities.length ||
+    report.numFailedTests !== 0 ||
+    report.numPendingTests !== 0 ||
+    report.numTodoTests !== 0
+  )
+    throw new Error("Invalid Vitest test counts");
+  return {
+    testCount: identities.length,
+    testDigest: createHash("sha256")
+      .update(JSON.stringify(identities.sort()))
+      .digest("hex"),
+  };
+}
+
+async function benchmarkRunner(args) {
+  const directory = artifactDirectory(repositoryRoot, "benchmark-trial");
+  const output = join(directory, "vitest.json");
+  const result = await runPhase(
+    "vitest",
+    "./node_modules/.bin/vitest",
+    [...args, "--reporter=json", `--outputFile=${output}`],
+    { root: repositoryRoot, directory, env: benchmarkEnvironment() },
+  );
+  try {
+    const evidence = benchmarkEvidence(
+      JSON.parse(readFileSync(output, "utf8")),
+    );
+    return { ...result, ...evidence, directory };
+  } catch {
+    process.stderr.write(
+      `Invalid Vitest benchmark evidence; see ${directory}\n`,
+    );
+    return { ...result, directory, errorCode: "invalid_test_evidence" };
+  }
+}
+
 export async function runBenchmark(
   options,
-  runner = async (args) => {
-    const started = performance.now();
-    const env = { ...process.env };
-    delete env.DATABASE_URL;
-    delete env.LANTERN_INTEGRATION_TESTS;
-    const exitCode = await new Promise((accept, reject) => {
-      const child = spawn("./node_modules/.bin/vitest", args, {
-        cwd: repositoryRoot,
-        env,
-        stdio: ["ignore", "ignore", "inherit"],
-      });
-      child.once("error", reject);
-      child.once("exit", (code) => accept(code ?? 1));
-    });
-    return { exitCode, elapsedMs: Math.round(performance.now() - started) };
-  },
+  runner = benchmarkRunner,
+  readFingerprint = () => fingerprint(repositoryRoot),
 ) {
+  const sourceFingerprint = readFingerprint();
   const trials = [];
-  for (const isolate of options.compareIsolation ? [true, false] : [true]) {
-    for (let run = 0; run < options.runs; run++) {
+  for (let run = 0; run < options.runs; run++) {
+    const order = options.compareIsolation
+      ? run % 2 === 0
+        ? [true, false]
+        : [false, true]
+      : [true];
+    for (const isolate of order) {
       let result;
       try {
         result = await runner(benchmarkArguments(options.profile, isolate));
@@ -80,13 +151,30 @@ export async function runBenchmark(
         );
         result = { exitCode: 1, elapsedMs: 0, errorCode: "runner_failed" };
       }
-      trials.push({ profile: options.profile, isolate, ...result });
+      const valid =
+        result.exitCode === 0 &&
+        Number.isFinite(result.elapsedMs) &&
+        result.elapsedMs > 0 &&
+        Number.isInteger(result.testCount) &&
+        result.testCount > 0 &&
+        /^[a-f0-9]{64}$/.test(result.testDigest ?? "");
+      trials.push({ profile: options.profile, isolate, ...result, valid });
     }
   }
+  const sourceUnchanged = readFingerprint() === sourceFingerprint;
+  const comparable =
+    trials.length > 0 &&
+    trials.every(
+      (trial) =>
+        trial.valid &&
+        trial.testCount === trials[0].testCount &&
+        trial.testDigest === trials[0].testDigest,
+    );
   const groups = [...new Set(trials.map((trial) => trial.isolate))].map(
     (isolate) => {
       const group = trials.filter((trial) => trial.isolate === isolate);
-      const passed = group.every((trial) => trial.exitCode === 0);
+      const passed =
+        sourceUnchanged && comparable && group.every((trial) => trial.valid);
       return {
         isolate,
         passed,
@@ -95,9 +183,12 @@ export async function runBenchmark(
     },
   );
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "vitest-benchmark",
-    status: trials.every((trial) => trial.exitCode === 0) ? "passed" : "failed",
+    status: sourceUnchanged && comparable ? "passed" : "failed",
+    sourceFingerprint,
+    sourceUnchanged,
+    comparable,
     trials,
     groups,
     enabledOptimization: false,
