@@ -3,6 +3,7 @@ import {
   benchmarkArguments,
   benchmarkEnvironment,
   benchmarkEvidence,
+  benchmarkFailureReason,
   parseBenchmarkOptions,
   runBenchmark,
 } from "../benchmark-vitest.mjs";
@@ -34,6 +35,22 @@ const evidence = () => ({
   ],
 });
 describe("measured Vitest benchmark", () => {
+  it("retains useful failure diagnostics without exposing report contents", () => {
+    expect(
+      benchmarkFailureReason(new SyntaxError("private report content")),
+    ).toBe("malformed_json");
+    expect(
+      benchmarkFailureReason(new Error("Invalid Vitest test counts")),
+    ).toBe("Invalid Vitest test counts");
+    expect(
+      benchmarkFailureReason(
+        Object.assign(new Error("private path"), { code: "ENOENT" }),
+      ),
+    ).toBe("missing_report");
+    expect(benchmarkFailureReason(new Error("private report content"))).toBe(
+      "report_read_or_validation_failed",
+    );
+  });
   it("keeps named suites and refuses non-pure isolation comparisons", () => {
     expect(benchmarkArguments("pure")).toEqual([
       "run",
