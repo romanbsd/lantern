@@ -71,20 +71,27 @@ export function benchmarkEnvironment(source = process.env) {
   );
 }
 
+const evidenceErrors = {
+  report: "Missing successful Vitest report",
+  suite: "Invalid Vitest suite",
+  test: "Incomplete Vitest test evidence",
+  counts: "Invalid Vitest test counts",
+};
+
 export function benchmarkEvidence(report) {
   if (report?.success !== true || !Array.isArray(report.testResults))
-    throw new Error("Missing successful Vitest report");
+    throw new Error(evidenceErrors.report);
   const identities = [];
   for (const suite of report.testResults) {
     if (suite.status !== "passed" || !Array.isArray(suite.assertionResults))
-      throw new Error("Invalid Vitest suite");
+      throw new Error(evidenceErrors.suite);
     for (const test of suite.assertionResults) {
       if (
         test.status !== "passed" ||
         typeof test.fullName !== "string" ||
         typeof suite.name !== "string"
       )
-        throw new Error("Incomplete Vitest test evidence");
+        throw new Error(evidenceErrors.test);
       identities.push(JSON.stringify([suite.name, test.fullName]));
     }
   }
@@ -97,7 +104,7 @@ export function benchmarkEvidence(report) {
     report.numPendingTests !== 0 ||
     report.numTodoTests !== 0
   )
-    throw new Error("Invalid Vitest test counts");
+    throw new Error(evidenceErrors.counts);
   return {
     testCount: identities.length,
     testDigest: createHash("sha256")
@@ -108,12 +115,7 @@ export function benchmarkEvidence(report) {
 
 export function benchmarkFailureReason(error) {
   if (error instanceof SyntaxError) return "malformed_json";
-  const safeMessages = new Set([
-    "Missing successful Vitest report",
-    "Invalid Vitest suite",
-    "Incomplete Vitest test evidence",
-    "Invalid Vitest test counts",
-  ]);
+  const safeMessages = new Set(Object.values(evidenceErrors));
   if (error instanceof Error && safeMessages.has(error.message))
     return error.message;
   if (error?.code === "ENOENT") return "missing_report";
