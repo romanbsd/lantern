@@ -17,7 +17,7 @@ import {
 
 const Item = z.object({
   item_id: z.string().min(1),
-  path: z.string().regex(/^[A-Za-z0-9_./-]+$/),
+  path: z.string().min(1),
   fingerprint: z.string().min(1),
 });
 export function readGroupArtifact(root, path) {
@@ -29,6 +29,21 @@ export function readGroupArtifact(root, path) {
       "Group evidence must stay inside this checkout's .lantern-dev",
     );
   return JSON.parse(readFileSync(target, "utf8"));
+}
+function reportPair(root, path) {
+  return {
+    report: readGroupArtifact(root, path),
+    raw: readGroupArtifact(root, join(path, "..", "ocr.json")),
+  };
+}
+export function literalExclude(path) {
+  if (
+    /[\0\r\n,]/.test(path) ||
+    path.startsWith("/") ||
+    path.split("/").some((part) => !part || part === "." || part === "..")
+  )
+    throw new Error("Path cannot be represented safely in OCR exclusions");
+  return path.replace(/[\\*?[\]]/g, "\\$&");
 }
 function matches(value, range, hash) {
   return (
@@ -67,21 +82,23 @@ export function combineReviewGroups(items, entries, range, hash) {
     throw new Error("Expected review identities must be unique and nonempty");
   const seen = new Set();
   const sessions = [];
+  let findings = 0;
   for (const { report, raw } of entries) {
     if (
       report.kind !== "ocr-review" ||
       !matches(report, range, hash) ||
-      report.result?.status !== "clean" ||
+      !["clean", "findings"].includes(report.result?.status) ||
       !report.phases?.length ||
       report.phases.some((x) => x.exitCode !== 0)
     )
       throw new Error("Group wrapper is stale or failed");
     const result = classifyReview(raw, range);
-    if (result.status !== "clean")
+    if (!["clean", "findings"].includes(result.status))
       throw new Error(
         "Group has unfinished coverage, findings or tool failures",
       );
     sessions.push(result.sessionId);
+    findings += result.findings;
     for (const item of raw.manifest.coverage.selected) {
       const want = expected.get(item.item_id);
       if (
@@ -94,10 +111,13 @@ export function combineReviewGroups(items, entries, range, hash) {
       seen.add(item.item_id);
     }
   }
+  let status = "incomplete";
+  if (seen.size === expected.size) status = findings ? "findings" : "clean";
   return {
-    status: seen.size === expected.size ? "clean" : "incomplete",
+    status,
     selected: expected.size,
     covered: seen.size,
+    findings,
     sessionId: createHash("sha256")
       .update(JSON.stringify({ items, sessions }))
       .digest("hex"),
@@ -144,10 +164,13 @@ export function groupReviewEvidence(
   hash,
   { preview = livePreview } = {},
 ) {
-  if (value.kind !== "ocr-review-groups" || !matches(value, range, hash))
+  if (
+    value.kind !== "ocr-review-groups" ||
+    !matches(value, range, hash) ||
+    value.result?.status !== "clean"
+  )
     throw new Error("Grouped review inputs changed");
-  const seed = readGroupArtifact(root, value.seed);
-  const rawSeed = readGroupArtifact(root, join(value.seed, "..", "ocr.json"));
+  const { report: seed, raw: rawSeed } = reportPair(root, value.seed);
   const items = expectedGroupItems(
     seed,
     rawSeed,
@@ -155,10 +178,7 @@ export function groupReviewEvidence(
     range,
     hash,
   );
-  const entries = value.groups.map((path) => ({
-    report: readGroupArtifact(root, path),
-    raw: readGroupArtifact(root, join(path, "..", "ocr.json")),
-  }));
+  const entries = value.groups.map((path) => reportPair(root, path));
   const result = combineReviewGroups(items, entries, range, hash);
   if (result.status !== "clean")
     throw new Error("Combined review omits required source files");
@@ -228,10 +248,16 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     report.groups = previous.groups;
     report.attempts = previous.attempts;
   }
-  const entries = report.groups.map((path) => ({
-    report: readGroupArtifact(root, path),
-    raw: readGroupArtifact(root, join(path, "..", "ocr.json")),
-  }));
+  const entries = report.groups.map((path) => reportPair(root, path));
+  const lastAttempt = report.attempts.at(-1);
+  if (lastAttempt && !report.groups.includes(lastAttempt)) {
+    const entry = reportPair(root, lastAttempt);
+    if (["clean", "findings"].includes(entry.report.result?.status)) {
+      combineReviewGroups(items, [...entries, entry], range, hash);
+      entries.push(entry);
+      report.groups.push(lastAttempt);
+    }
+  }
   combineReviewGroups(items, entries, range, hash);
   const covered = new Set(
     entries.flatMap((x) =>
@@ -242,10 +268,38 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
   if (next.length) {
     const exclude = items
       .filter((x) => !next.some((i) => i.item_id === x.item_id))
-      .map((x) => x.path)
+      .map((x) => literalExclude(x.path))
       .join(",");
     const groupDirectory = artifactDirectory(root, "review-group");
     const output = join(groupDirectory, "ocr.json");
+    const groupPreviewPath = join(groupDirectory, "preview.json");
+    const exclusions = exclude ? ["--exclude", exclude] : [];
+    const groupPreview = await runner(
+      "preview-group",
+      "ocr",
+      [
+        ...common,
+        ...exclusions,
+        "--preview",
+        "--format",
+        "json",
+        "--output",
+        groupPreviewPath,
+      ],
+      { root, directory: groupDirectory },
+    );
+    if (groupPreview.exitCode)
+      throw new Error("Group preview failed before dispatch");
+    const plannedPaths = previewPaths(
+      readGroupArtifact(root, groupPreviewPath),
+    );
+    if (
+      plannedPaths.length !== next.length ||
+      next.some((item) => !plannedPaths.includes(item.path))
+    )
+      throw new Error(
+        "Group preview differs from plan; no provider dispatched",
+      );
     const previousAttemptPath = report.attempts.at(-1);
     const previousAttempt = previousAttemptPath
       ? readGroupArtifact(root, previousAttemptPath)
@@ -253,6 +307,13 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     const previousRaw = previousAttemptPath
       ? readGroupArtifact(root, join(previousAttemptPath, "..", "ocr.json"))
       : null;
+    if (
+      previousAttempt &&
+      (!matches(previousAttempt, range, hash) ||
+        previousRaw.manifest?.input?.resolved_base !== range.base ||
+        previousRaw.manifest?.input?.resolved_head !== range.head)
+    )
+      throw new Error("Cannot resume stale native group evidence");
     const sameGroup =
       previousRaw &&
       previousRaw.manifest.coverage.selected.length === next.length &&
@@ -271,7 +332,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       "ocr",
       [
         ...common,
-        ...(exclude ? ["--exclude", exclude] : []),
+        ...exclusions,
         "--audience",
         "agent",
         "--format",
@@ -294,15 +355,30 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       ],
       { root, directory: groupDirectory },
     );
-    const raw = JSON.parse(readFileSync(output, "utf8"));
+    let raw = null;
+    let result;
+    try {
+      raw = JSON.parse(readFileSync(output, "utf8"));
+      result = classifyReview(raw, range);
+      const selected = z.array(Item).parse(raw.manifest?.coverage?.selected);
+      if (
+        selected.length !== next.length ||
+        next.some(
+          (i) => !selected.some((s) => JSON.stringify(s) === JSON.stringify(i)),
+        )
+      )
+        throw new Error("OCR group selection differs from the exact plan");
+    } catch (error) {
+      result = { status: "failed", reason: errorMessage(error) };
+    }
     const group = {
       schemaVersion: 1,
       kind: "ocr-review",
       range,
       inputSha256: hash,
       nodeVersion: process.version,
-      phases: [groupPhase],
-      result: classifyReview(raw, range),
+      phases: [groupPreview, groupPhase],
+      result,
     };
     if (groupPhase.exitCode)
       group.result = {
@@ -313,22 +389,16 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     const target = join(groupDirectory, "report.json");
     writeReport(target, group);
     report.attempts.push(target);
-    // Check planned selection even for a failed review. Never accept widened/narrowed exclusions.
-    const selected = z.array(Item).parse(raw.manifest?.coverage?.selected);
     if (
-      selected.length !== next.length ||
-      next.some(
-        (i) => !selected.some((s) => JSON.stringify(s) === JSON.stringify(i)),
-      )
-    )
-      throw new Error("OCR group selection differs from the exact plan");
-    if (groupPhase.exitCode === 0 && group.result.status === "clean") {
+      groupPhase.exitCode === 0 &&
+      ["clean", "findings"].includes(group.result.status)
+    ) {
       report.groups.push(target);
       entries.push({ report: group, raw });
     } else
       report.result = {
         status: "failed",
-        reason: "Group requires findings resolution or unchanged native resume",
+        reason: "Group requires unchanged native resume or log inspection",
         groupReport: target,
       };
   }
@@ -362,12 +432,7 @@ if (isMain(import.meta.url)) {
     if (!options.seed) throw new Error("--seed is required");
     const report = await reviewGroupStep(options);
     process.stdout.write(`${JSON.stringify(report)}\n`);
-    process.exitCode =
-      report.result.status === "clean"
-        ? 0
-        : report.result.status === "incomplete"
-          ? 2
-          : 1;
+    process.exitCode = { clean: 0, incomplete: 2 }[report.result.status] ?? 1;
   } catch (error) {
     process.stderr.write(`${errorMessage(error)}\n`);
     process.exitCode = 1;

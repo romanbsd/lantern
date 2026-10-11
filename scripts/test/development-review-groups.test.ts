@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fingerprint } from "../development-lib.mjs";
 import {
@@ -10,6 +10,7 @@ import {
   reviewGroupStep,
   groupReviewEvidence,
   readGroupArtifact,
+  literalExclude,
 } from "../development-review-groups.mjs";
 
 const range = { base: "base", head: "head" },
@@ -104,7 +105,6 @@ describe("exact grouped review evidence", () => {
     expect(() => combineReviewGroups(items, entries, range, hash)).toThrow();
   });
   it.each([
-    "finding",
     "tool_failure",
     "waiver",
     "missing_completion",
@@ -116,7 +116,6 @@ describe("exact grouped review evidence", () => {
     "null_comments",
   ])("refuses %s even when the wrapper claims clean", (kind) => {
     const e = entry();
-    if (kind === "finding") e.raw.comments = [{ content: "unresolved" }];
     if (kind === "tool_failure") e.raw.tool_calls.failure = 1;
     if (kind === "waiver") e.raw.manifest.coverage.waived = [a];
     if (kind === "missing_completion") e.raw.manifest.coverage.completed = [];
@@ -130,6 +129,23 @@ describe("exact grouped review evidence", () => {
   });
 });
 
+it("retains completed findings without granting clean acceptance", () => {
+  const e = entry();
+  e.raw.comments = [{ content: "unresolved" }];
+  e.report.result.status = "findings";
+  expect(combineReviewGroups([a], [e], range, hash)).toMatchObject({
+    status: "findings",
+    covered: 1,
+    findings: 1,
+  });
+});
+it("encodes literal route paths instead of treating bracket names as globs", () => {
+  expect(literalExclude("apps/cms/(payload)/[[...segments]]/page.tsx")).toBe(
+    "apps/cms/(payload)/\\[\\[...segments\\]\\]/page.tsx",
+  );
+  expect(() => literalExclude("scripts/a,b.mjs")).toThrow("safely");
+  expect(() => literalExclude("../outside.mjs")).toThrow("safely");
+});
 const roots: string[] = [];
 afterEach(() =>
   roots
@@ -146,8 +162,10 @@ function checkout(items = [a, b]) {
   git("config", "user.email", "fixture@example.invalid");
   writeFileSync(join(root, ".gitignore"), ".lantern-dev/\n");
   mkdirSync(join(root, "scripts"));
-  for (const item of items)
+  for (const item of items) {
+    mkdirSync(dirname(join(root, item.path)), { recursive: true });
     writeFileSync(join(root, item.path), "export const value = 1;\n");
+  }
   git("add", ".");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
@@ -185,17 +203,22 @@ function fakeRunner(
     expect(command).toBe("ocr");
     calls.push(args);
     const output = args[args.indexOf("--output") + 1]!;
-    if (name === "preview")
+    const excluded = args.includes("--exclude")
+      ? args[args.indexOf("--exclude") + 1]!.split(",").map((path) =>
+          path.replace(/\\([\\*?[\]])/g, "$1"),
+        )
+      : [];
+    if (name.startsWith("preview"))
       writeFileSync(
         output,
         JSON.stringify({
-          files: f.items.map((i) => ({ path: i.path, will_review: true })),
+          files: f.items.map((i) => ({
+            path: i.path,
+            will_review: !excluded.includes(i.path),
+          })),
         }),
       );
     else {
-      const excluded = args.includes("--exclude")
-        ? args[args.indexOf("--exclude") + 1]!.split(",")
-        : [];
       const e = entry(f.items.filter((i) => !excluded.includes(i.path)));
       e.raw.manifest.input = {
         resolved_base: f.range.base,
@@ -217,6 +240,31 @@ function fakeRunner(
   };
 }
 describe("bounded group execution", () => {
+  it("persists process/output failures without claiming coverage", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const good = fakeRunner(f, calls);
+    const result = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      {
+        runner: async (name, command, args, options) =>
+          name.startsWith("preview")
+            ? good(name, command, args, options)
+            : {
+                name,
+                exitCode: 1,
+                elapsedMs: 1,
+                log: join(options.directory, "failed.log"),
+              },
+      },
+    );
+    expect(result.result.status).toBe("failed");
+    expect(result.groups).toHaveLength(0);
+    expect(readGroupArtifact(f.root, result.reportPath)).toMatchObject({
+      result: { status: "failed" },
+    });
+    expect(result.attempts).toHaveLength(1);
+  });
   it("dispatches one exact group, then only the remaining group without changing provider/model", async () => {
     const c = { item_id: "c", path: "scripts/c.mjs", fingerprint: "diff-c" };
     const f = checkout([a, b, c]),
@@ -286,8 +334,45 @@ describe("bounded group execution", () => {
       ),
     ).rejects.toThrow("unchanged");
     expect(calls).toHaveLength(0);
-    expect(() => readGroupArtifact(f.root, join(f.root, a.path))).toThrow(
-      "inside this checkout",
-    );
+    expect(() => {
+      readGroupArtifact(f.root, join(f.root, a.path));
+    }).toThrow("inside this checkout");
   });
 });
+it.skipIf(process.env.LANTERN_OCR_CONFORMANCE !== "1")(
+  "native preview excludes only the exact special-character route",
+  () => {
+    const first = {
+      ...a,
+      path: "apps/cms/src/app/(payload)/[[...segments]]/page.tsx",
+    };
+    const second = { ...b, path: "apps/cms/src/app/(payload)/other/page.tsx" };
+    const f = checkout([first, second]);
+    const output = join(f.root, ".lantern-dev", "native-preview.json");
+    execFileSync("ocr", [
+      "review",
+      "--repo",
+      f.root,
+      "--from",
+      f.range.base,
+      "--to",
+      f.range.head,
+      "--preview",
+      "--format",
+      "json",
+      "--exclude",
+      literalExclude(first.path),
+      "--output",
+      output,
+    ]);
+    const preview = readGroupArtifact(f.root, output) as {
+      files: { path: string; will_review: boolean }[];
+    };
+    expect(preview.files.find((x) => x.path === first.path)?.will_review).toBe(
+      false,
+    );
+    expect(preview.files.find((x) => x.path === second.path)?.will_review).toBe(
+      true,
+    );
+  },
+);
