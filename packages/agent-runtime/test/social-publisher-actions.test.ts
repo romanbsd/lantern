@@ -2,6 +2,7 @@ import type { JsonValue, Run } from "@lantern/company-model";
 import {
   MastodonDispatchStartedSchema,
   MastodonDispatchResultSchema,
+  MastodonDispatchGapReceiptSchema,
   MastodonReconciliationRecordSchema,
   MastodonRecoveryAcceptanceReceiptSchema,
   SocialPublicationActionRequestSchema,
@@ -11,6 +12,7 @@ import { SecretResolutionError } from "@lantern/config";
 import { SocialExportNotFoundError, canonicalSha256 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { randomUUID } from "node:crypto";
+import { dispatchGapFixture } from "../../../test-support/mastodon-dispatch-gap-fixture.js";
 import { createMastodonReconciler } from "./../src/mastodon-reconciliation.js";
 import { createMastodonRecoveryReadHandler } from "./../src/mastodon-recovery-read.js";
 import { MastodonRecoveryReadService } from "./../../server/src/mastodon-recovery-read-service.js";
@@ -427,6 +429,8 @@ describe("Social publisher (Mastodon) external action", () => {
       });
       const store = {
         getUncertainDispatch: vi.fn(async () => ({ started, result })),
+        getGapDispatch:
+          vi.fn<PostgresMastodonDispatchStore["getGapDispatch"]>(),
         recordReconciliation: vi.fn<
           PostgresMastodonDispatchStore["recordReconciliation"]
         >(async (input) =>
@@ -434,7 +438,10 @@ describe("Social publisher (Mastodon) external action", () => {
             ...started,
             ...input,
             phase: "reconciliation_observed",
-            version: "mastodon_reconciliation_observation_v1",
+            version:
+              input.dispatchGapId === null
+                ? "mastodon_reconciliation_observation_v1"
+                : "mastodon_reconciliation_observation_v2",
             recordedAt: "2026-09-09T12:05:02.000Z",
             sourceClaim: true,
             dispatchPermissionGranted: false,
@@ -528,10 +535,12 @@ describe("Social publisher (Mastodon) external action", () => {
       });
       const dispatches = {
         ...t.store,
-        recoveryTarget: vi.fn(async () => ({
-          started: t.started,
-          result: t.result,
-        })),
+        recoveryTarget: vi.fn<PostgresMastodonDispatchStore["recoveryTarget"]>(
+          async () => ({
+            started: t.started,
+            result: t.result,
+          }),
+        ),
         getReconciliation: vi.fn(async () => saved),
       };
       const action = { ...t.context.action, status: "reconciling" as const };
@@ -595,6 +604,70 @@ describe("Social publisher (Mastodon) external action", () => {
         workerInfo,
       };
     }
+    it.each(["valid", "foreign", "changed"])(
+      "binds read-only gap provenance: %s",
+      async (mode) => {
+        const t = workerFixture();
+        const base = dispatchGapFixture();
+        const gap = MastodonDispatchGapReceiptSchema.parse({
+          ...base,
+          applicationId: t.started.applicationId,
+          companyId: t.started.companyId,
+          evidenceId: randomUUID(),
+          started: t.started,
+          input: {
+            ...base.input,
+            actionId: t.action.id,
+            dispatchStartedId: t.started.id,
+            expectedStartedSha256: canonicalSha256(t.started),
+          },
+        });
+        t.run.input = {
+          ...(t.run.input as Record<string, JsonValue>),
+          dispatchGapId: gap.evidenceId,
+        };
+        t.dispatches.recoveryTarget.mockResolvedValue({
+          started: t.started,
+          result: null,
+          gap,
+        });
+        t.dispatches.getGapDispatch.mockResolvedValue({
+          started: t.started,
+          result: null,
+          gap:
+            mode === "foreign"
+              ? { ...gap, applicationId: randomUUID() }
+              : mode === "changed"
+                ? { ...gap, evidenceId: randomUUID() }
+                : gap,
+        });
+        if (mode !== "valid") {
+          await expect(t.handler(t.context)).rejects.toThrow();
+          expect(t.client.recentStatuses).not.toHaveBeenCalled();
+          expect(t.store.recordReconciliation).not.toHaveBeenCalled();
+          return;
+        }
+        const observed = await t.handler(t.context);
+        expect(observed).toMatchObject({
+          dispatchGapId: gap.evidenceId,
+          providerResultId: null,
+          version: "mastodon_reconciliation_observation_v2",
+          dispatchPermissionGranted: false,
+          replayPermissionGranted: false,
+        });
+        expect(t.dispatches.getUncertainDispatch).not.toHaveBeenCalled();
+        expect(t.client.recentStatuses).toHaveBeenCalledOnce();
+        expect(t.action.status).toBe("reconciling");
+        expect(await t.handler(t.context)).toEqual(observed);
+        expect(t.client.recentStatuses).toHaveBeenCalledOnce();
+        t.run.input = {
+          ...(t.run.input as Record<string, JsonValue>),
+          dispatchGapId: randomUUID(),
+        };
+        await expect(t.handler(t.context)).rejects.toThrow(/identity mismatch/);
+        expect(t.client.recentStatuses).toHaveBeenCalledOnce();
+      },
+    );
     it("runs an operator-requested observation job without changing the action and never repeats a persisted read", async () => {
       const t = workerFixture();
       const observed = await t.handler(t.context);

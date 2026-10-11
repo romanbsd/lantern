@@ -1961,9 +1961,16 @@ gap provenance, transactional action/event persistence, replay-safe operator
 command and bounded triage history. It does not fabricate a provider result or
 grant replay authority. See [dispatch-gap quarantine](slice-m13-s01ac-mastodon-dispatch-gap-quarantine.md).
 
+M13-S01ad extends queued GET-only recovery to explicit immutable gap provenance.
+Versioned observations, scoped SQL constraints and Payload triage preserve
+uncertainty; gap candidates cannot enter the existing attribution/acceptance
+workflow. Publishing, account-guard release and held-fund recovery remain
+unauthorized. See [gap-bound investigations](slice-m13-s01ad-gap-bound-recovery-reads.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
-approval-bound Mastodon profiles. Queued investigation of missing-result gap
-provenance remains next; verified acceptance still handles only recorded uncertain results. See
+approval-bound Mastodon profiles. Gap-bound investigation is implemented; gap-bound
+human attribution and verified acceptance remain next. Existing acceptance still
+requires recorded uncertain results. See
 [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

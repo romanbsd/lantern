@@ -267,6 +267,7 @@ async function target(
     observation.attempt !== row.execution_attempt_count ||
     observation.requestSha256 !== action.requestSha256 ||
     observation.outcome !== "unique_candidate" ||
+    observation.providerResultId === null ||
     canonicalSha256(observation) !== judgment.input.expectedObservationSha256 ||
     canonicalSha256(request) !== action.requestSha256 ||
     action.capability !== mastodonPublicationCapability

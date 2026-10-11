@@ -25,10 +25,12 @@ export function OperatorMastodonRecoveryRead({
   applicationId,
   actionId,
   dispatchStartedId,
+  dispatchGapId = null,
 }: {
   applicationId: string;
   actionId: string;
   dispatchStartedId: string;
+  dispatchGapId?: string | null;
 }) {
   const router = useRouter();
   const pending = useRef(false);
@@ -51,6 +53,7 @@ export function OperatorMastodonRecoveryRead({
             requestId: crypto.randomUUID(),
             actionId,
             dispatchStartedId,
+            dispatchGapId,
             reason: new FormData(event.currentTarget).get("reason"),
           },
         });
