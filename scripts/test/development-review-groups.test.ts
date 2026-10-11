@@ -1,0 +1,397 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { execFileSync } from "node:child_process";
+import { fingerprint } from "../development-lib.mjs";
+import {
+  combineReviewGroups,
+  expectedGroupItems,
+  reviewGroupStep,
+  groupReviewEvidence,
+  readGroupArtifact,
+  literalExclude,
+} from "../development-review-groups.mjs";
+
+const range = { base: "base", head: "head" },
+  hash = "source";
+const a = { item_id: "a", path: "scripts/a.mjs", fingerprint: "diff-a" };
+const b = { item_id: "b", path: "scripts/b.mjs", fingerprint: "diff-b" };
+function entry(items = [a]) {
+  return {
+    report: {
+      kind: "ocr-review",
+      range,
+      inputSha256: hash,
+      phases: [{ exitCode: 0 }],
+      result: { status: "clean" },
+    },
+    raw: {
+      status: "complete",
+      session_id: items[0]!.item_id,
+      comments: [] as unknown[] | null,
+      manifest: {
+        terminal_state: "complete",
+        input: { resolved_base: range.base, resolved_head: range.head },
+        coverage: {
+          selected: items,
+          completed: items,
+          reused: [],
+          failed: [] as unknown[],
+          waived: [] as unknown[],
+        },
+      },
+      tool_calls: { failure: 0 },
+      summary: {
+        total_tokens: 100,
+        input_tokens: 80,
+        output_tokens: 20,
+        cache_read_tokens: 60,
+      },
+    },
+  };
+}
+describe("exact grouped review evidence", () => {
+  it("covers every identity exactly once across separate complete reviews", () => {
+    expect(
+      combineReviewGroups([a, b], [entry([a]), entry([b])], range, hash),
+    ).toMatchObject({ status: "clean", selected: 2, covered: 2 });
+  });
+  it("does not accept a clean subset as slice acceptance", () => {
+    expect(combineReviewGroups([a, b], [entry()], range, hash)).toMatchObject({
+      status: "incomplete",
+      covered: 1,
+    });
+  });
+  it("binds seed selection to the entire unfiltered preview", () => {
+    const e = entry([a, b]);
+    expect(
+      expectedGroupItems(e.report, e.raw, [a.path, b.path], range, hash),
+    ).toEqual([a, b]);
+    expect(() =>
+      expectedGroupItems(e.report, e.raw, [a.path], range, hash),
+    ).toThrow("unfiltered preview");
+    expect(() =>
+      expectedGroupItems(e.report, e.raw, [a.path, a.path], range, hash),
+    ).toThrow();
+    expect(() =>
+      expectedGroupItems(
+        e.report,
+        e.raw,
+        [a.path, b.path],
+        { ...range, head: "changed" },
+        hash,
+      ),
+    ).toThrow("stale");
+  });
+  it.each([
+    "overlap",
+    "fingerprint",
+    "path",
+    "id",
+    "empty",
+    "duplicate_expected",
+  ])("refuses %s identities", (kind) => {
+    let items = [a, b];
+    const entries = [entry([a]), entry([b])];
+    if (kind === "overlap") entries.push(entry([a]));
+    if (kind === "fingerprint")
+      entries[1] = entry([{ ...b, fingerprint: "changed" }]);
+    if (kind === "path")
+      entries[1] = entry([{ ...b, path: "scripts/foreign.mjs" }]);
+    if (kind === "id") entries[1] = entry([{ ...b, item_id: "foreign" }]);
+    if (kind === "empty") items = [];
+    if (kind === "duplicate_expected") items = [a, a];
+    expect(() => combineReviewGroups(items, entries, range, hash)).toThrow();
+  });
+  it.each([
+    "tool_failure",
+    "waiver",
+    "missing_completion",
+    "failed_item",
+    "process_failure",
+    "wrapper_lie",
+    "source_change",
+    "range_change",
+    "null_comments",
+  ])("refuses %s even when the wrapper claims clean", (kind) => {
+    const e = entry();
+    if (kind === "tool_failure") e.raw.tool_calls.failure = 1;
+    if (kind === "waiver") e.raw.manifest.coverage.waived = [a];
+    if (kind === "missing_completion") e.raw.manifest.coverage.completed = [];
+    if (kind === "failed_item") e.raw.manifest.coverage.failed = [a];
+    if (kind === "process_failure") e.report.phases[0]!.exitCode = 1;
+    if (kind === "wrapper_lie") e.report.result.status = "failed";
+    if (kind === "source_change") e.report.inputSha256 = "changed";
+    if (kind === "range_change") e.raw.manifest.input.resolved_head = "changed";
+    if (kind === "null_comments") e.raw.comments = null;
+    expect(() => combineReviewGroups([a], [e], range, hash)).toThrow();
+  });
+});
+
+it("retains completed findings without granting clean acceptance", () => {
+  const e = entry();
+  e.raw.comments = [{ content: "unresolved" }];
+  e.report.result.status = "findings";
+  expect(combineReviewGroups([a], [e], range, hash)).toMatchObject({
+    status: "findings",
+    covered: 1,
+    findings: 1,
+  });
+});
+it("encodes literal route paths instead of treating bracket names as globs", () => {
+  expect(literalExclude("apps/cms/(payload)/[[...segments]]/page.tsx")).toBe(
+    "apps/cms/(payload)/\\[\\[...segments\\]\\]/page.tsx",
+  );
+  expect(() => {
+    literalExclude("scripts/a,b.mjs");
+  }).toThrow("safely");
+  expect(() => {
+    literalExclude("../outside.mjs");
+  }).toThrow("safely");
+});
+const roots: string[] = [];
+afterEach(() =>
+  roots
+    .splice(0)
+    .forEach((root) => rmSync(root, { recursive: true, force: true })),
+);
+function checkout(items = [a, b]) {
+  const root = mkdtempSync(join(tmpdir(), "lantern-review-groups-"));
+  roots.push(root);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  writeFileSync(join(root, ".gitignore"), ".lantern-dev/\n");
+  mkdirSync(join(root, "scripts"));
+  for (const item of items) {
+    mkdirSync(dirname(join(root, item.path)), { recursive: true });
+    writeFileSync(join(root, item.path), "export const value = 1;\n");
+  }
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  for (const item of items)
+    writeFileSync(join(root, item.path), "export const value = 2;\n");
+  git("add", ".");
+  git("commit", "-qm", "change");
+  const actualRange = { base, head: git("rev-parse", "HEAD") },
+    actualHash = fingerprint(root);
+  const seedDirectory = join(root, ".lantern-dev", "seed");
+  mkdirSync(seedDirectory, { recursive: true });
+  const seed = join(seedDirectory, "report.json");
+  const e = entry(items);
+  e.report.range = actualRange;
+  e.report.inputSha256 = actualHash;
+  e.raw.manifest.input = {
+    resolved_base: actualRange.base,
+    resolved_head: actualRange.head,
+  };
+  writeFileSync(seed, JSON.stringify(e.report));
+  writeFileSync(join(seedDirectory, "ocr.json"), JSON.stringify(e.raw));
+  return { root, seed, items, range: actualRange, hash: actualHash };
+}
+function fakeRunner(
+  f: ReturnType<typeof checkout>,
+  calls: string[][],
+  fail = false,
+) {
+  return async (
+    name: string,
+    command: string,
+    args: string[],
+    { directory }: { directory: string },
+  ) => {
+    expect(command).toBe("ocr");
+    calls.push(args);
+    const output = args[args.indexOf("--output") + 1]!;
+    const excluded = args.includes("--exclude")
+      ? args[args.indexOf("--exclude") + 1]!.split(",").map((path) =>
+          path.replace(/\\([\\*?[\]])/g, "$1"),
+        )
+      : [];
+    if (name.startsWith("preview"))
+      writeFileSync(
+        output,
+        JSON.stringify({
+          files: f.items.map((i) => ({
+            path: i.path,
+            will_review: !excluded.includes(i.path),
+          })),
+        }),
+      );
+    else {
+      const e = entry(f.items.filter((i) => !excluded.includes(i.path)));
+      e.raw.manifest.input = {
+        resolved_base: f.range.base,
+        resolved_head: f.range.head,
+      };
+      if (fail) {
+        e.raw.status = "partial";
+        e.raw.manifest.terminal_state = "partial";
+        e.raw.manifest.coverage.completed = [];
+      }
+      writeFileSync(output, JSON.stringify(e.raw));
+    }
+    return {
+      name,
+      exitCode: 0,
+      elapsedMs: 1,
+      log: join(directory, `${name}.log`),
+    };
+  };
+}
+describe("bounded group execution", () => {
+  it("persists process/output failures without claiming coverage", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const good = fakeRunner(f, calls);
+    const result = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      {
+        runner: async (
+          name: string,
+          command: string,
+          args: string[],
+          options: { directory: string },
+        ) =>
+          name.startsWith("preview")
+            ? good(name, command, args, options)
+            : {
+                name,
+                exitCode: 1,
+                elapsedMs: 1,
+                log: join(options.directory, "failed.log"),
+              },
+      },
+    );
+    expect(result.result.status).toBe("failed");
+    expect(result.groups).toHaveLength(0);
+    expect(readGroupArtifact(f.root, result.reportPath)).toMatchObject({
+      result: { status: "failed" },
+    });
+    expect(result.attempts).toHaveLength(1);
+  });
+  it("dispatches one exact group, then only the remaining group without changing provider/model", async () => {
+    const c = { item_id: "c", path: "scripts/c.mjs", fingerprint: "diff-c" };
+    const f = checkout([a, b, c]),
+      calls: string[][] = [];
+    const runner = fakeRunner(f, calls);
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      { runner },
+    );
+    expect(first.result).toMatchObject({ status: "incomplete", covered: 2 });
+    const second = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      { runner },
+    );
+    expect(second.result).toMatchObject({ status: "clean", covered: 3 });
+    const reviews = calls.filter((x) => !x.includes("--preview"));
+    expect(reviews).toHaveLength(2);
+    expect(reviews[0]![reviews[0]!.indexOf("--exclude") + 1]).toBe(c.path);
+    expect(reviews[1]![reviews[1]!.indexOf("--exclude") + 1]).toBe(
+      `${a.path},${b.path}`,
+    );
+    for (const args of reviews) {
+      expect(args).not.toContain("--provider");
+      expect(args).not.toContain("--model");
+      expect(args[args.indexOf("--max-tokens-budget") + 1]).toBe("1000000");
+      expect(args[args.indexOf("--timeout") + 1]).toBe("4");
+      expect(args[args.indexOf("--concurrency") + 1]).toBe("3");
+    }
+    expect(
+      groupReviewEvidence(f.root, second, f.range, f.hash, {
+        preview: () => ({
+          files: f.items.map((i) => ({ path: i.path, will_review: true })),
+        }),
+      }).status,
+    ).toBe("clean");
+    for (const status of ["findings", "incomplete"]) {
+      expect(() =>
+        groupReviewEvidence(
+          f.root,
+          { ...second, result: { ...second.result, status } },
+          f.range,
+          f.hash,
+        ),
+      ).toThrow("Grouped review is not clean");
+    }
+    expect(() =>
+      groupReviewEvidence(f.root, second, f.range, f.hash, {
+        preview: () => ({ files: [{ path: a.path, will_review: true }] }),
+      }),
+    ).toThrow("unfiltered preview");
+  });
+  it("resumes the failed unchanged native group instead of restarting it", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      { runner: fakeRunner(f, calls, true) },
+    );
+    expect(first.result.status).toBe("failed");
+    const second = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(second.result.status).toBe("clean");
+    expect(calls.at(-1)).toContain("--resume");
+    expect(calls.at(-1)![calls.at(-1)!.indexOf("--resume") + 1]).toBe("a");
+    expect(second.attempts).toHaveLength(2);
+  });
+  it("refuses dirty source before invoking OCR and refuses artifact escapes", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    writeFileSync(join(f.root, a.path), "changed\n");
+    await expect(
+      reviewGroupStep(
+        { repo: f.root, seed: f.seed },
+        { runner: fakeRunner(f, calls) },
+      ),
+    ).rejects.toThrow("unchanged");
+    expect(calls).toHaveLength(0);
+    expect(() => {
+      readGroupArtifact(f.root, join(f.root, a.path));
+    }).toThrow("inside this checkout");
+  });
+});
+it.skipIf(process.env.LANTERN_OCR_CONFORMANCE !== "1")(
+  "native preview excludes only the exact special-character route",
+  () => {
+    const first = {
+      ...a,
+      path: "apps/cms/src/app/(payload)/[[...segments]]/page.tsx",
+    };
+    const second = { ...b, path: "apps/cms/src/app/(payload)/other/page.tsx" };
+    const f = checkout([first, second]);
+    const output = join(f.root, ".lantern-dev", "native-preview.json");
+    execFileSync("ocr", [
+      "review",
+      "--repo",
+      f.root,
+      "--from",
+      f.range.base,
+      "--to",
+      f.range.head,
+      "--preview",
+      "--format",
+      "json",
+      "--exclude",
+      literalExclude(first.path),
+      "--output",
+      output,
+    ]);
+    const preview = readGroupArtifact(f.root, output) as {
+      files: { path: string; will_review: boolean }[];
+    };
+    expect(preview.files.find((x) => x.path === first.path)?.will_review).toBe(
+      false,
+    );
+    expect(preview.files.find((x) => x.path === second.path)?.will_review).toBe(
+      true,
+    );
+  },
+);

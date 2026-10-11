@@ -73,6 +73,10 @@ The phase wrapper records one phase, not a complete acceptance verdict.
 
 ## Review a fixed committed range
 
+For repeatedly budget-incomplete reviews, use [bounded review groups](development-review-groups.md).
+This preserves the configured limits and requires the exact combined coverage;
+it is not permission to omit files or accept partial results.
+
 ```sh
 ./scripts/review-slice.sh --from HEAD~1 --preview
 ./scripts/review-slice.sh --from HEAD~1

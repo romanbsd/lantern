@@ -11,6 +11,7 @@ import postgres from "postgres";
 import ts from "typescript";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
 import { classifyReview } from "./review-slice.mjs";
+import { groupReviewEvidence } from "./development-review-groups.mjs";
 import {
   artifactDirectory,
   fingerprint,
@@ -189,6 +190,10 @@ function artifactJson(root, path) {
 export function reviewEvidence(root, path, range, hash) {
   if (!path) return { status: "not_supplied" };
   const { value, target } = artifactJson(root, path);
+  if (value.kind === "ocr-review-groups") {
+    const result = groupReviewEvidence(root, value, range, hash);
+    return { ...result, reportPath: target };
+  }
   if (
     value.kind !== "ocr-review" ||
     value.inputSha256 !== hash ||
