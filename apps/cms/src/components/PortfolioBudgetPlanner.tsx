@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { PortfolioHome } from "@lantern/db";
 import {
   PortfolioBudgetPlanningInputSchema,
@@ -25,18 +25,15 @@ export function PortfolioBudgetPlanner({
     result: PortfolioBudgetPlanningPreview;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const snapshotKey = useMemo(
-    () =>
-      JSON.stringify([
-        snapshotAt,
-        applications.map((app) => [
-          app.applicationId,
-          app.remainingMicros,
-          app.name,
-        ]),
-      ]),
-    [snapshotAt, applications],
-  );
+  // Recompute bounded content: array identity alone is not a freshness guarantee.
+  const snapshotKey = JSON.stringify([
+    snapshotAt,
+    applications.map((app) => [
+      app.applicationId,
+      app.remainingMicros,
+      app.name,
+    ]),
+  ]);
   const visiblePreview =
     preview?.snapshotKey === snapshotKey ? preview.result : null;
   const supported =
