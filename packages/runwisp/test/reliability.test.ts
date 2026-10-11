@@ -108,13 +108,13 @@ describe("dummy process fleet supervision", () => {
 });
 
 describe("runwisp dependency smoke", () => {
-  it("declares the current runwisp 1.5.0 range", async () => {
+  it("declares the current runwisp 1.5.1 range", async () => {
     const packageJson = JSON.parse(
       await import("node:fs/promises").then((fs) =>
         fs.readFile(new URL("../package.json", import.meta.url), "utf8"),
       ),
     ) as { dependencies: { runwisp: string } };
-    expect(packageJson.dependencies.runwisp).toBe("^1.5.0");
+    expect(packageJson.dependencies.runwisp).toBe("^1.5.1");
   });
 });
 

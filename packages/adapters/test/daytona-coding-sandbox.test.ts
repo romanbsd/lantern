@@ -71,7 +71,7 @@ const spec = {
 };
 
 describe("DaytonaCodingSandboxProvider", () => {
-  it("records the SDK version that package.json pins exactly", () => {
+  it("records the SDK dependency range declared in package.json", () => {
     const manifest = JSON.parse(
       readFileSync(new URL("../package.json", import.meta.url), "utf8"),
     ) as { dependencies: Record<string, string> };
