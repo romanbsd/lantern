@@ -35,6 +35,8 @@ export class MastodonRecoveryAttributionService {
       metadata: {
         actionId: input.actionId,
         observationId: input.observationId,
+        dispatchGapId: input.dispatchGapId ?? null,
+        diagnosticOnly: input.dispatchGapId !== undefined,
         requestId: input.requestId,
         evidenceId: result.evidenceId,
         deduplicationKey: `${applicationId}:${result.evidenceId}`,

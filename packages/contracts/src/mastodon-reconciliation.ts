@@ -83,6 +83,7 @@ export const MastodonRecoveryAttributionInputSchema = z
     requestId: z.uuid(),
     actionId: z.uuid(),
     observationId: z.uuid(),
+    dispatchGapId: z.uuid().optional(),
     expectedObservationSha256: sha,
     reason: z.string().trim().min(1).max(500),
     attributionAcknowledged: z.literal(true),
@@ -97,13 +98,29 @@ export const MastodonRecoveryAttributionReceiptSchema = z
     evidenceId: z.uuid(),
     actorId: z.string().trim().min(1).max(200),
     input: MastodonRecoveryAttributionInputSchema,
+    gapProvenance: z
+      .object({
+        kind: z.literal("local_dispatch_gap"),
+        dispatchGapId: z.uuid(),
+        providerResultId: z.null(),
+      })
+      .strict()
+      .optional(),
     recordedAt: z.iso.datetime(),
     judgment: z.literal("operator_attributed_candidate"),
     actionMaterialized: z.literal(false),
     dispatchPermissionGranted: z.literal(false),
     replayPermissionGranted: z.literal(false),
   })
-  .strict();
+  .strict()
+  .superRefine((receipt, ctx) => {
+    if (receipt.input.dispatchGapId !== receipt.gapProvenance?.dispatchGapId)
+      ctx.addIssue({
+        code: "custom",
+        path: ["gapProvenance"],
+        message: "Attribution gap provenance must match its explicit input",
+      });
+  });
 export const MastodonReconciliationObservationSchema = z
   .object({
     outcome: z.enum([

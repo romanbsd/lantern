@@ -19,7 +19,7 @@ afterEach(async () => {
   dispose = undefined;
   vi.clearAllMocks();
 });
-async function mount() {
+async function mount(dispatchGapId?: string) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -29,6 +29,7 @@ async function mount() {
         applicationId={app}
         actionId={action}
         observationId={observation}
+        {...(dispatchGapId ? { dispatchGapId } : {})}
         expectedObservationSha256={"a".repeat(64)}
       />,
     ),
@@ -46,13 +47,14 @@ async function mount() {
   return {
     container,
     checkbox,
-    rerender: async (digest: string) =>
+    rerender: async (digest: string, nextGapId = dispatchGapId) =>
       act(async () =>
         root.render(
           <OperatorMastodonRecoveryAttribution
             applicationId={app}
             actionId={action}
             observationId={observation}
+            {...(nextGapId ? { dispatchGapId: nextGapId } : {})}
             expectedObservationSha256={digest}
           />,
         ),
@@ -87,6 +89,50 @@ function success(command: { applicationId: string; input: unknown }) {
   };
 }
 describe("operator recovery attribution judgment", () => {
+  it("retains diagnostic gap identity after ambiguity and refuses a receipt without its provenance", async () => {
+    const dispatchGapId = "44444444-4444-4444-8444-444444444444";
+    submitLanternCommand.mockRejectedValueOnce(new Error("interrupted"));
+    const t = await mount(dispatchGapId);
+    expect(t.container.textContent).toContain(
+      "Publication acceptance remains blocked",
+    );
+    await t.submit();
+    const saved = submitLanternCommand.mock.calls[0]![0];
+    expect(saved.input.dispatchGapId).toBe(dispatchGapId);
+    const changedGapId = "55555555-5555-4555-8555-555555555555";
+    await t.rerender("b".repeat(64), changedGapId);
+    expect(t.container.textContent).toContain(dispatchGapId);
+    expect(t.container.textContent).not.toContain(changedGapId);
+    submitLanternCommand.mockImplementationOnce(success);
+    await t.submit();
+    expect(refresh).not.toHaveBeenCalled();
+    submitLanternCommand.mockImplementationOnce((command) => {
+      const response = success(command);
+      return {
+        ...response,
+        json: async () => {
+          const body = await response.json();
+          return {
+            result: {
+              ...body.result,
+              gapProvenance: {
+                kind: "local_dispatch_gap",
+                dispatchGapId,
+                providerResultId: null,
+              },
+            },
+          };
+        },
+      };
+    });
+    await t.submit();
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(saved);
+    expect(submitLanternCommand.mock.calls[2]![0]).toEqual(saved);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(t.container.textContent).toContain(
+      "No action state or publishing permissions were changed",
+    );
+  });
   it("keeps the saved logical operation when an immutable target's digest prop changes after ambiguity", async () => {
     submitLanternCommand.mockRejectedValueOnce(new Error("interrupted"));
     const t = await mount();
