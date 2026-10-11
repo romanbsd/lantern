@@ -4,6 +4,7 @@ export function OperatorMastodonRecoveryAttribution(props: {
   applicationId: string;
   actionId: string;
   observationId: string;
+  dispatchGapId?: string;
   expectedObservationSha256: string;
 }) {
   return (

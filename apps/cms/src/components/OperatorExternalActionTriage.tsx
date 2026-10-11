@@ -118,11 +118,13 @@ export function OperatorExternalActionTriage({
             · {r.failureKind ?? "no read failure"}
             {c.status === "reconciling" &&
             r.outcome === "unique_candidate" &&
-            r.providerResultId !== null ? (
+            (r.providerResultId !== null ||
+              (r.dispatchGapId ?? null) !== null) ? (
               <OperatorMastodonRecoveryAttribution
                 applicationId={c.applicationId}
                 actionId={c.id}
                 observationId={r.id}
+                {...(r.dispatchGapId ? { dispatchGapId: r.dispatchGapId } : {})}
                 expectedObservationSha256={canonicalSha256(r)}
               />
             ) : null}

@@ -113,16 +113,19 @@ export class PostgresMastodonDispatchStore {
         observation.requestSha256 !== action.request_sha256 ||
         observation.attempt !== action.execution_attempt_count ||
         observation.outcome !== "unique_candidate" ||
-        observation.providerResultId === null ||
+        (observation.dispatchGapId ?? undefined) !== input.dispatchGapId ||
         canonicalSha256(observation) !== input.expectedObservationSha256
       )
         throw new MastodonDispatchStateError(
           "Recovery observation does not match current unique candidate",
         );
-      const { started, result } = await readUncertainDispatch(tx, observation);
+      const { started, result } =
+        input.dispatchGapId === undefined
+          ? await readUncertainDispatch(tx, observation)
+          : await readGapDispatch(tx, observation, input.dispatchGapId);
       if (
         started.id !== observation.dispatchStartedId ||
-        result.id !== observation.providerResultId
+        (result?.id ?? null) !== observation.providerResultId
       )
         throw new MastodonDispatchStateError(
           "Recovery observation checkpoint identity mismatch",
@@ -133,6 +136,15 @@ export class PostgresMastodonDispatchStore {
         evidenceId,
         actorId,
         input,
+        ...(input.dispatchGapId === undefined
+          ? {}
+          : {
+              gapProvenance: {
+                kind: "local_dispatch_gap",
+                dispatchGapId: input.dispatchGapId,
+                providerResultId: null,
+              },
+            }),
         recordedAt,
         judgment: "operator_attributed_candidate",
         actionMaterialized: false,

@@ -2300,7 +2300,14 @@ if (!admissionDatabaseUrl) {
         ),
       ).rejects.toThrow("does not match");
     });
-    it.each(["uncertain", "gap", "gap_late"])(
+    const recoverySources = [
+      "uncertain",
+      "gap",
+      "gap_late",
+      "gap_candidate",
+      "gap_candidate_late",
+    ];
+    it.each(recoverySources)(
       "queues a source-bound GET-only recovery run: %s",
       async (source) => {
         const t = await prepared("public", {
@@ -2502,7 +2509,7 @@ if (!admissionDatabaseUrl) {
           close: vi.fn(async () => {}),
         };
         client.recentStatuses.mockImplementation(async () => {
-          if (source === "gap_late")
+          if (source.endsWith("_late"))
             await store.finish({
               applicationId,
               startedId: String(checkpoint.id),
@@ -2511,7 +2518,22 @@ if (!admissionDatabaseUrl) {
               statusCode: null,
               responseSha256: null,
             });
-          return [];
+          return source.includes("candidate")
+            ? [
+                {
+                  id: "diagnostic-gap-candidate",
+                  uri: "https://mastodon.social/@spore/diagnostic-gap-candidate",
+                  content: `<p>${revision.copy}</p>`,
+                  created_at: new Date().toISOString(),
+                  account: {
+                    id: "42",
+                    username: "spore",
+                    acct: "spore",
+                    url: "https://mastodon.social/@spore",
+                  },
+                },
+              ]
+            : [];
         });
         const handler = createMastodonRecoveryReadHandler({
           dispatches: store,
@@ -2535,7 +2557,9 @@ if (!admissionDatabaseUrl) {
           expect(completed.status).toBe("completed");
           expect(completed.output).toMatchObject({
             id: run.id,
-            outcome: "no_match",
+            outcome: source.includes("candidate")
+              ? "unique_candidate"
+              : "no_match",
             dispatchGapId,
             providerResultId:
               source === "uncertain" ? expect.any(String) : null,
@@ -2578,6 +2602,185 @@ if (!admissionDatabaseUrl) {
               run.id,
             );
             if (!observed) throw new Error("Missing persisted gap observation");
+            if (source.includes("candidate")) {
+              const attributionInput = {
+                requestId: randomUUID(),
+                actionId: t.action.id,
+                observationId: observed.id,
+                dispatchGapId: dispatchGapId!,
+                expectedObservationSha256: canonicalSha256(observed),
+                reason: "Diagnostic human judgment only",
+                attributionAcknowledged: true as const,
+              };
+              for (const invalid of [
+                { ...attributionInput, dispatchGapId: randomUUID() },
+                {
+                  ...attributionInput,
+                  expectedObservationSha256: "f".repeat(64),
+                },
+              ])
+                await expect(
+                  store.recordAttribution(applicationId, invalid, "operator"),
+                ).rejects.toThrow();
+              await expect(
+                store.recordAttribution(
+                  otherApplicationId,
+                  attributionInput,
+                  "operator",
+                ),
+              ).rejects.toThrow();
+              const receipt = await store.recordAttribution(
+                applicationId,
+                attributionInput,
+                "operator",
+              );
+              expect(receipt).toMatchObject({
+                gapProvenance: {
+                  kind: "local_dispatch_gap",
+                  dispatchGapId,
+                  providerResultId: null,
+                },
+                actionMaterialized: false,
+                dispatchPermissionGranted: false,
+                replayPermissionGranted: false,
+              });
+              expect(
+                await store.recordAttribution(
+                  applicationId,
+                  attributionInput,
+                  "operator",
+                ),
+              ).toEqual(receipt);
+              const relayUrl = new URL(admissionDatabaseUrl);
+              relayUrl.searchParams.set(
+                "options",
+                `-c search_path=${schema},public`,
+              );
+              const relayDatabase = createDatabaseClient(relayUrl.toString());
+              const relay = createApp({
+                database: relayDatabase,
+                logger,
+                trustedOrigins: ["https://operator.example"],
+                sessionResolver: async () => null,
+                payloadCommandSecrets: ["fixture-gap-attribution-secret"],
+              }).listen(0, "127.0.0.1");
+              try {
+                await once(relay, "listening");
+                const address = relay.address();
+                if (!address || typeof address === "string")
+                  throw new Error("Gap relay unavailable");
+                const response = await fetch(
+                  `http://127.0.0.1:${String(address.port)}/internal/payload/commands`,
+                  {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      authorization: "Bearer fixture-gap-attribution-secret",
+                      "x-lantern-service-id": "payload-cms",
+                    },
+                    body: JSON.stringify({
+                      actor: { id: "operator" },
+                      command: {
+                        type: "social_publication.recovery.attribute",
+                        applicationId,
+                        input: attributionInput,
+                      },
+                    }),
+                  },
+                );
+                expect(response.status).toBe(200);
+                expect(
+                  ((await response.json()) as { result: unknown }).result,
+                ).toEqual(receipt);
+              } finally {
+                await new Promise<void>((resolve, reject) =>
+                  relay.close((error) => (error ? reject(error) : resolve())),
+                );
+                await relayDatabase.close();
+              }
+              await expect(
+                store.recordAttribution(
+                  applicationId,
+                  attributionInput,
+                  "foreign-actor",
+                ),
+              ).rejects.toThrow("conflicts");
+              await expect(
+                new PostgresMastodonRecoveryAcceptanceStore(sql).prepare(
+                  applicationId,
+                  {
+                    requestId: randomUUID(),
+                    actionId: t.action.id,
+                    attributionEvidenceId: receipt.evidenceId,
+                    expectedAttributionSha256: canonicalSha256(receipt),
+                    reason: "Must stay diagnostic",
+                    publicationAcceptanceAcknowledged: true,
+                  },
+                  "operator",
+                ),
+              ).rejects.toThrow("Recovery observation or action changed");
+              const events =
+                await sql`SELECT id FROM company_events WHERE application_id=${applicationId} AND aggregate_id=${receipt.evidenceId} AND event_type='evidence.recorded'`;
+              expect(events).toHaveLength(1);
+              const witness = await new PostgresEvidenceStore(sql).get(
+                applicationId,
+                receipt.evidenceId,
+              );
+              expect(witness?.causationId).toBe(observed.id);
+              if (!witness) throw new Error("Attribution witness missing");
+              for (const content of [
+                {
+                  ...receipt,
+                  gapProvenance: {
+                    ...receipt.gapProvenance,
+                    providerResultId: randomUUID(),
+                  },
+                },
+                { ...receipt, gapProvenance: undefined },
+              ]) {
+                const id = randomUUID();
+                const forged = JSON.parse(
+                  JSON.stringify({ ...content, evidenceId: id }),
+                );
+                await expect(
+                  new PostgresEvidenceStore(sql).record({
+                    ...witness,
+                    id,
+                    content: forged,
+                    contentSha256: canonicalSha256(forged),
+                  }),
+                ).rejects.toMatchObject({ code: "23514" });
+                expect(
+                  await new PostgresEvidenceStore(sql).get(applicationId, id),
+                ).toBeNull();
+              }
+            }
+            if (source.includes("candidate")) {
+              // Recorded judgments replay across mutable attempt changes; fresh ones do not.
+              const prior = await sql<
+                { content: unknown }[]
+              >`SELECT content FROM evidence_records WHERE application_id=${applicationId} AND source='mastodon:recovery_attribution' AND causation_id=${observed.id}`;
+              const receipt = prior[0]!.content as { input: unknown };
+              await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count+1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+              try {
+                expect(
+                  await store.recordAttribution(
+                    applicationId,
+                    receipt.input,
+                    "operator",
+                  ),
+                ).toEqual(receipt);
+                await expect(
+                  store.recordAttribution(
+                    applicationId,
+                    { ...(receipt.input as object), requestId: randomUUID() },
+                    "operator",
+                  ),
+                ).rejects.toThrow("does not match");
+              } finally {
+                await sql`UPDATE external_actions SET execution_attempt_count=execution_attempt_count-1 WHERE application_id=${applicationId} AND id=${t.action.id}`;
+              }
+            }
             if (source === "gap_late") {
               const lateResult = (await t.checkpoints()).find(
                 (d) => d.phase === "provider_result",
@@ -2666,7 +2869,9 @@ if (!admissionDatabaseUrl) {
             (await t.checkpoints()).filter(
               (d) => d.phase === "provider_result",
             ),
-          ).toHaveLength(source === "gap" ? 0 : 1);
+          ).toHaveLength(
+            source === "uncertain" || source.endsWith("_late") ? 1 : 0,
+          );
           if (source !== "uncertain")
             expect(t.postStatus).not.toHaveBeenCalled();
           expect((await actions.get(applicationId, t.action.id))!.status).toBe(

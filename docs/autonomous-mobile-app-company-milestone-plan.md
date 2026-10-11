@@ -1967,9 +1967,16 @@ uncertainty; gap candidates cannot enter the existing attribution/acceptance
 workflow. Publishing, account-guard release and held-fund recovery remain
 unauthorized. See [gap-bound investigations](slice-m13-s01ad-gap-bound-recovery-reads.md).
 
+M13-S01ae adds explicit, source-bound human attribution of a unique diagnostic gap
+candidate. Its receipt preserves the local-gap source and null provider result;
+it does not accept publication, release held funds or clear account quarantine.
+See [diagnostic gap attribution](slice-m13-s01ae-diagnostic-gap-attribution.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
 approval-bound Mastodon profiles. Gap-bound investigation is implemented; gap-bound
-human attribution and verified acceptance remain next. Existing acceptance still
+human attribution is available as a diagnostic judgment; verified acceptance
+remains next and requires a separately reviewed stopped/terminal-writer proof.
+Existing acceptance still
 requires recorded uncertain results. See
 [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
