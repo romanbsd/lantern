@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./portfolio-budget-planning": {
+      "types": "./dist/portfolio-budget-planning.d.ts",
+      "import": "./dist/portfolio-budget-planning.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

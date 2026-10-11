@@ -5,6 +5,7 @@ import { EmptyState } from "../operator-ui/empty-state";
 import { formatMicrosAsUsd } from "../operator-ui/money";
 import { PageHeader } from "../operator-ui/page-header";
 import { Stat } from "../operator-ui/stat";
+import { PortfolioBudgetPlanner } from "./PortfolioBudgetPlanner";
 
 export function OperatorHome({ home }: { home: PortfolioHome }) {
   return (
@@ -58,6 +59,11 @@ export function OperatorHome({ home }: { home: PortfolioHome }) {
           </ul>
         )}
       </Card>
+
+      <PortfolioBudgetPlanner
+        snapshotAt={home.generatedAt}
+        applications={home.charts.spendByApplication}
+      />
 
       <section aria-labelledby="portfolio-snapshot-heading">
         <div className="mb-4">
