@@ -244,6 +244,149 @@ function fakeRunner(
   };
 }
 describe("bounded group execution", () => {
+  it("accepts the CLI flag and rejects duplicate or invalid sizes before OCR", () => {
+    const script = join(
+      import.meta.dirname,
+      "..",
+      "development-review-groups.mjs",
+    );
+    const invoke = (...args: string[]) =>
+      execFileSync(process.execPath, [script, "--seed", "missing", ...args], {
+        stdio: "pipe",
+      });
+    expect(() => invoke("--group-size", "1")).toThrow("ENOENT");
+    expect(() => invoke("--group-size", "3")).not.toThrow("ENOENT");
+    expect(() => invoke("--group-size", "3")).toThrow();
+    expect(() => invoke("--group-size", "1", "--group-size", "2")).toThrow(
+      "Duplicate option",
+    );
+  });
+  it("resumes older reports with the two-file default", async () => {
+    const c = { item_id: "c", path: "scripts/c.mjs", fingerprint: "diff-c" };
+    const f = checkout([a, b, c]),
+      calls: string[][] = [];
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      { runner: fakeRunner(f, calls) },
+    );
+    const previous = readGroupArtifact(f.root, first.reportPath);
+    delete previous.groupSize;
+    writeFileSync(first.reportPath, JSON.stringify(previous));
+    const second = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(second).toMatchObject({
+      groupSize: 2,
+      result: { status: "clean", covered: 3 },
+    });
+  });
+  it.each([0, 3, 1.5, "01", "no", true])(
+    "rejects invalid group size %s before reading evidence or dispatching",
+    async (groupSize) => {
+      const calls: string[][] = [];
+      await expect(
+        reviewGroupStep(
+          { seed: "missing", groupSize },
+          { runner: async () => calls.push([]) },
+        ),
+      ).rejects.toThrow();
+      expect(calls).toEqual([]);
+    },
+  );
+  it("retains single-file mode on resume and validates the full union", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, groupSize: "1" },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(first).toMatchObject({
+      groupSize: 1,
+      result: { status: "incomplete", covered: 1 },
+    });
+    const second = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(second).toMatchObject({
+      groupSize: 1,
+      result: { status: "clean", covered: 2 },
+    });
+    expect(
+      groupReviewEvidence(f.root, second, f.range, f.hash, {
+        preview: () => ({
+          files: f.items.map((i) => ({ path: i.path, will_review: true })),
+        }),
+      }).status,
+    ).toBe("clean");
+    const reviews = calls.filter((args) => !args.includes("--preview"));
+    expect(reviews).toHaveLength(2);
+    expect(reviews[0]![reviews[0]!.indexOf("--exclude") + 1]).toBe(b.path);
+    expect(reviews[1]![reviews[1]!.indexOf("--exclude") + 1]).toBe(a.path);
+  });
+  it("splits only the failed group while retaining completed coverage and failure artifacts", async () => {
+    const c = { item_id: "c", path: "scripts/c.mjs", fingerprint: "diff-c" };
+    const d = { item_id: "d", path: "scripts/d.mjs", fingerprint: "diff-d" };
+    const f = checkout([a, b, c, d]),
+      calls: string[][] = [];
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      { runner: fakeRunner(f, calls) },
+    );
+    const failed = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      { runner: fakeRunner(f, calls, true) },
+    );
+    expect(failed.result.status).toBe("failed");
+    const failedArtifact = readGroupArtifact(f.root, failed.attempts[1]);
+    const split = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: failed.reportPath, groupSize: 1 },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(split.result).toMatchObject({ status: "incomplete", covered: 3 });
+    const done = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: split.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(done.result).toMatchObject({ status: "clean", covered: 4 });
+    expect(done.groups[0]).toBe(first.groups[0]);
+    expect(done.attempts).toHaveLength(4);
+    expect(done.attempts[1]).toBe(failed.attempts[1]);
+    expect(readGroupArtifact(f.root, failed.attempts[1])).toEqual(
+      failedArtifact,
+    );
+    const reviews = calls.filter((args) => !args.includes("--preview"));
+    expect(reviews).toHaveLength(4);
+    expect(reviews[2]).not.toContain("--resume");
+    expect(reviews[2]![reviews[2]!.indexOf("--exclude") + 1]).toBe(
+      `${a.path},${b.path},${d.path}`,
+    );
+    expect(reviews[3]![reviews[3]!.indexOf("--exclude") + 1]).toBe(
+      `${a.path},${b.path},${c.path}`,
+    );
+    for (const args of reviews) {
+      expect(args).not.toContain("--provider");
+      expect(args).not.toContain("--model");
+      expect(args[args.indexOf("--max-tokens-budget") + 1]).toBe("1000000");
+    }
+  });
+  it("refuses widening an unfinished native group without a provider call", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const failed = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, groupSize: 1 },
+      { runner: fakeRunner(f, calls, true) },
+    );
+    calls.length = 0;
+    await expect(
+      reviewGroupStep(
+        { repo: f.root, seed: f.seed, resume: failed.reportPath, groupSize: 2 },
+        { runner: fakeRunner(f, calls) },
+      ),
+    ).rejects.toThrow("Cannot widen");
+    expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+  });
   it("persists process/output failures without claiming coverage", async () => {
     const f = checkout(),
       calls: string[][] = [];
@@ -325,23 +468,28 @@ describe("bounded group execution", () => {
       }),
     ).toThrow("unfiltered preview");
   });
-  it("resumes the failed unchanged native group instead of restarting it", async () => {
-    const f = checkout(),
-      calls: string[][] = [];
-    const first = await reviewGroupStep(
-      { repo: f.root, seed: f.seed },
-      { runner: fakeRunner(f, calls, true) },
-    );
-    expect(first.result.status).toBe("failed");
-    const second = await reviewGroupStep(
-      { repo: f.root, seed: f.seed, resume: first.reportPath },
-      { runner: fakeRunner(f, calls) },
-    );
-    expect(second.result.status).toBe("clean");
-    expect(calls.at(-1)).toContain("--resume");
-    expect(calls.at(-1)![calls.at(-1)!.indexOf("--resume") + 1]).toBe("a");
-    expect(second.attempts).toHaveLength(2);
-  });
+  it.each([1, 2])(
+    "resumes the failed unchanged size-%s native group instead of restarting it",
+    async (groupSize) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      const first = await reviewGroupStep(
+        { repo: f.root, seed: f.seed, groupSize },
+        { runner: fakeRunner(f, calls, true) },
+      );
+      expect(first.result.status).toBe("failed");
+      const second = await reviewGroupStep(
+        { repo: f.root, seed: f.seed, resume: first.reportPath },
+        { runner: fakeRunner(f, calls) },
+      );
+      expect(second.result.status).toBe(
+        groupSize === 1 ? "incomplete" : "clean",
+      );
+      expect(calls.at(-1)).toContain("--resume");
+      expect(calls.at(-1)![calls.at(-1)!.indexOf("--resume") + 1]).toBe("a");
+      expect(second.attempts).toHaveLength(2);
+    },
+  );
   it("refuses dirty source before invoking OCR and refuses artifact escapes", async () => {
     const f = checkout(),
       calls: string[][] = [];

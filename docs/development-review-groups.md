@@ -3,7 +3,7 @@
 An incomplete group is not acceptance. No source file is waived. Provider/model,
 medium effort, concurrency 3, timeout 4 minutes, and the one-million-token bound
 per provider invocation are unchanged. One command dispatches at most one group
-of two files; aggregate cost can exceed one invocation and is retained in the
+of two files by default, or one file with `--group-size 1`; aggregate cost can exceed one invocation and is retained in the
 attempt artifacts. Inspect progress before continuing; stop zero-progress loops.
 
 ## Complete a review incrementally
@@ -33,6 +33,34 @@ Every group has its own exact native preview before provider dispatch; widened
 or narrowed exclusions refuse without a model call. Literal dynamic-route
 brackets are escaped and verified against the installed CLI. Commas and unsafe
 relative paths cannot be encoded and refuse explicitly.
+
+## Recover a budget-incomplete pair
+
+Inspect the failed report and try its unchanged native resume first. If it makes
+no progress, explicitly narrow the remaining work rather than repeatedly spending
+the same pair's budget or writing a private recovery script:
+
+```sh
+node scripts/development-review-groups.mjs --seed .lantern-dev/review-SEED/report.json \
+  --resume .lantern-dev/review-groups-FAILED/report.json --group-size 1
+node scripts/development-review-groups.mjs --seed .lantern-dev/review-SEED/report.json \
+  --resume .lantern-dev/review-groups-SPLIT/report.json
+```
+
+Use the actual report paths printed by each command. Only `1` and `2` are valid.
+The report retains `groupSize`; subsequent resumes inherit it when the flag is
+omitted. Older reports without this field retain the two-file default.
+Completed groups and all failed attempt artifacts remain in the history. The new
+single-file group receives a fresh native session, not the pair's session ID;
+an unchanged unfinished single-file group resumes its own session normally.
+Widening an unfinished group is refused before provider dispatch. Once that group
+finishes, an explicit `--group-size 2` may restore pair batching for remaining files.
+
+Splitting does not count a partial pair as completed coverage, waive a file,
+raise the token budget, change provider/model or guarantee lower total cost. Exact
+full-selection coverage remains the acceptance gate. Stop repeated zero-progress
+attempts and inspect their errors; a smaller group is not permission to bypass
+failed tools or unresolved findings.
 
 ## Fail-closed acceptance
 
