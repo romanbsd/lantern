@@ -9,12 +9,11 @@ import {
 } from "../packages/agent-runtime/dist/marketing-role-packs.js";
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-// Eve 0.70 adds session-owned task lifecycle tools automatically when an
-// authored tool can run as a task. They do not grant a new external actor or
-// provider capability. Keep them optional but continue to reject all other
-// unexpected tools, connections, skills, and subagents.
-const requiredFrameworkTools = new Set(["load_skill"]);
-const optionalFrameworkTools = new Set(["task_wait", "task_cancel"]);
+// Eve 0.76 adds eve__skill only when the agent declares a skill. These roles
+// declare none, so a catalog tool is unexpected. Session task tools stay
+// optional: eve adds eve__task_wait and eve__task_cancel only when an authored
+// tool can run as a task, and they do not grant an external actor.
+const optionalFrameworkTools = new Set(["eve__task_wait", "eve__task_cancel"]);
 const lanternEveTools = new Map([
   ["memory_recall", "memory_recall"],
   ["memory_remember", "memory_remember"],
@@ -54,13 +53,12 @@ for (const roleId of marketingRoleIds) {
   assert(manifest.skills?.length === 0, `${roleId}: unexpected skill`);
   assert(manifest.subagents?.length === 0, `${roleId}: unexpected subagent`);
   const rolePack = marketingRolePackRegistry.requireRole(roleId);
-  const expectedTools = new Set([
-    ...requiredFrameworkTools,
-    ...rolePack.toolGrants.flatMap((grant) => {
+  const expectedTools = new Set(
+    rolePack.toolGrants.flatMap((grant) => {
       const tool = lanternEveTools.get(grant);
       return tool ? [tool] : [];
     }),
-  ]);
+  );
   const activeTools = new Set(
     (manifest.tools ?? []).map((tool) => String(tool.name)),
   );
@@ -76,7 +74,7 @@ for (const roleId of marketingRoleIds) {
 }
 
 console.log(
-  `[VERIFY] ${marketingRoleIds.length} Eve marketing roles use direct OpenAI routing with role-granted Lantern tools plus session-owned framework task controls and no external tools, skills, connections, or subagents`,
+  `[VERIFY] ${marketingRoleIds.length} Eve marketing roles use direct OpenAI routing with role-granted Lantern tools, optional session task controls, and no catalog tools, skills, connections, or subagents`,
 );
 
 function assert(condition, message) {

@@ -121,6 +121,26 @@ parks on `input.requested` and `turn.waiting`, and resumes with `InputResponse`.
 `defineAgent`, `defineTool`, `disableTool`, and `eve/client` typecheck against
 this pin.
 
+### Eve 0.76.3 upgrade review (2026-10-11)
+
+Lantern now pins `eve@0.76.3` in the host fixture, marketing role app, and
+agent runtime. The compatibility review covered the
+[0.75.0](https://github.com/vercel/eve/releases/tag/eve@0.75.0),
+[0.75.1](https://github.com/vercel/eve/releases/tag/eve@0.75.1),
+[0.76.0](https://github.com/vercel/eve/releases/tag/eve@0.76.0), and
+[0.76.3](https://github.com/vercel/eve/releases/tag/eve@0.76.3) release notes.
+The 0.75 sandbox hook rename, schedule initial state, and `onSessionEnd()`
+hook do not apply: these agents use the default sandbox and declare no
+schedules. Eve 0.76 removes `load_skill` unless the agent declares a skill.
+These roles declare none, so the compiled-tool verifier no longer requires it
+and rejects it as unexpected. Session task tools are now `eve__task_wait` and
+`eve__task_cancel`; they stay optional. Lantern does not mount
+`eve/extensions/code` or `eve/extensions/git`, and it does not match
+`final_output`, `connection_search`, or `parentCallId`. Workflow state remains
+`<role-root>/.eve/.workflow-data`. A 0.75 checkpoint cannot hand off to a
+0.74 deployment, so the existing drain still applies before the role bundles
+are replaced together.
+
 ## RunWisp
 
 - Source: `https://github.com/runwisp/runwisp`; GPL-3.0-or-later.
