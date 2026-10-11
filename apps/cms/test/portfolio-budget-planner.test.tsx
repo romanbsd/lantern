@@ -153,6 +153,32 @@ describe("operator planning preview", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.textContent).not.toContain("Planning only —");
   });
+  it("detects an in-place snapshot update without relying on array identity", () => {
+    const mutable = applications.map((app) => ({ ...app }));
+    flushSync(() =>
+      root.render(
+        <PortfolioBudgetPlanner
+          snapshotAt={snapshotAt}
+          applications={mutable}
+        />,
+      ),
+    );
+    change("Planning pot (USD)", "50");
+    submit();
+    expect(container.textContent).toContain("Planning only —");
+    const first = mutable.at(0);
+    if (!first) throw new Error("Missing test application");
+    first.remainingMicros = "0";
+    flushSync(() =>
+      root.render(
+        <PortfolioBudgetPlanner
+          snapshotAt={snapshotAt}
+          applications={mutable}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Planning only —");
+  });
   it("includes a newly configured third app without source-specific defaults", () => {
     const third = {
       applicationId: "33333333-3333-4333-8333-333333333333",
