@@ -2578,6 +2578,76 @@ if (!admissionDatabaseUrl) {
               run.id,
             );
             if (!observed) throw new Error("Missing persisted gap observation");
+            if (source === "gap_late") {
+              const lateResult = (await t.checkpoints()).find(
+                (d) => d.phase === "provider_result",
+              );
+              if (!lateResult) throw new Error("Missing late provider result");
+              const providerSource = {
+                ...observed,
+                id: randomUUID(),
+                providerResultId: lateResult.id,
+                dispatchGapId: null,
+              };
+              const providerInput = MastodonReconciliationInputSchema.parse(
+                Object.fromEntries(
+                  Object.keys(MastodonReconciliationInputSchema.shape).map(
+                    (key) => [
+                      key,
+                      providerSource[key as keyof typeof providerSource],
+                    ],
+                  ),
+                ),
+              );
+              const providerObservation =
+                await store.recordReconciliation(providerInput);
+              const gapEvidence = await new PostgresEvidenceStore(sql).get(
+                applicationId,
+                observed.dispatchGapId!,
+              );
+              if (!gapEvidence) throw new Error("Missing gap evidence");
+              for (const [judgmentSource, content] of [
+                [
+                  "mastodon:recovery_attribution",
+                  {
+                    observationId: providerObservation.id,
+                    input: { observationId: observed.id },
+                  },
+                ],
+                [
+                  "mastodon:recovery_acceptance",
+                  {
+                    observationId: observed.id,
+                    input: { observationId: providerObservation.id },
+                  },
+                ],
+                ["mastodon:recovery_attribution", {}],
+              ] as const) {
+                const judgmentId = randomUUID();
+                await expect(
+                  new PostgresEvidenceStore(sql).record({
+                    ...gapEvidence,
+                    id: judgmentId,
+                    source: judgmentSource,
+                    causationId: observed.id,
+                    content,
+                    contentSha256: canonicalSha256(content),
+                    createdBy: { kind: "human", id: "operator" },
+                  }),
+                ).rejects.toMatchObject({
+                  code: "23514",
+                  message: expect.stringContaining(
+                    "Publication judgments require a scoped provider-result observation",
+                  ),
+                });
+                expect(
+                  await new PostgresEvidenceStore(sql).get(
+                    applicationId,
+                    judgmentId,
+                  ),
+                ).toBeNull();
+              }
+            }
             const wrongGap = {
               ...observed,
               id: randomUUID(),

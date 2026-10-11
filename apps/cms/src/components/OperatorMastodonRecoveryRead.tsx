@@ -105,7 +105,9 @@ export function OperatorMastodonRecoveryRead({
   return (
     <form onSubmit={submit} className="space-y-2 border rounded p-3">
       <p>
-        Request a worker read of recent statuses for this uncertain dispatch.
+        {dispatchGapId === null
+          ? "Request a worker read of recent statuses for this uncertain dispatch."
+          : "Request a diagnostic worker read bound to this local dispatch-gap receipt."}{" "}
         This cannot publish, accept a candidate or clear the account guard.
       </p>
       <label>

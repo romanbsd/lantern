@@ -90,7 +90,7 @@ export function createMastodonReconciler(
         dispatchGapId === null
           ? await store.getUncertainDispatch(expected)
           : await store.getGapDispatch?.(expected, dispatchGapId);
-      if (!pair) throw new Error("Gap recovery store unavailable");
+      if (!pair) throw new Error("Scoped recovery dispatch unavailable");
       started = MastodonDispatchStartedSchema.parse(pair.started);
       result =
         pair.result === null

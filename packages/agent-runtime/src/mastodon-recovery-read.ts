@@ -98,7 +98,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
       companyId: run.companyId,
       runId: run.id,
       actionId: input.actionId,
-      dispatchGapId: input.dispatchGapId,
+      dispatchGapId: input.dispatchGapId ?? null,
       actor: run.createdBy,
     };
     try {
