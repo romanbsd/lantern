@@ -165,6 +165,43 @@ describe("durable Mastodon dispatch boundary", () => {
       "social_publication.invocation_settlement_failed",
     );
   });
+  it.each([
+    ...identityDrifts,
+    ["startedId", randomUUID()],
+    ["admissionId", randomUUID()],
+  ] as const)(
+    "rejects settlement %s drift without misattributing its cause",
+    async (key, value) => {
+      const t = fixture();
+      const persistenceError = new Error("result write unavailable");
+      t.finish.mockRejectedValue(persistenceError);
+      const original = t.recordInvocationSettlement.getMockImplementation()!;
+      t.recordInvocationSettlement.mockImplementation(async (start) => ({
+        ...(await original(start)),
+        [key]: value,
+      }));
+      await expect(t.run()).rejects.toMatchObject({
+        code: "social_publication_checkpoint_unavailable",
+        outcomeUnknown: true,
+        retryable: false,
+      });
+      const failure = t.errorLog.mock.calls.find(
+        ([fields]) =>
+          typeof fields === "object" &&
+          fields !== null &&
+          "eventType" in fields &&
+          fields.eventType ===
+            "social_publication.invocation_settlement_failed",
+      )?.[0] as { err: Error } | undefined;
+      expect(failure?.err.message).toMatch(/(scope|identity) mismatch/);
+      expect(failure?.err.cause).toBeUndefined();
+      expect(t.errorLog.mock.calls[0]?.[0]).toMatchObject({
+        err: persistenceError,
+      });
+      expect(t.invoke).toHaveBeenCalledTimes(1);
+      expect(t.recordInvocationSettlement).toHaveBeenCalledTimes(1);
+    },
+  );
   it("does not mint a settlement for a pre-invocation abort or confirmed provider result", async () => {
     const t = fixture();
     await t.run();

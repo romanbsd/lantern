@@ -514,7 +514,12 @@ if (!admissionDatabaseUrl) {
         const forged = { ...settled, ...change, id: randomUUID() };
         await expect(sql`INSERT INTO mastodon_dispatch_checkpoints(application_id,id,action_id,admission_id,phase,record,recorded_at)
           VALUES (${applicationId},${forged.id},${t.action.id},${settled.admissionId},'invocation_settled',${sql.json(forged)},${forged.recordedAt})`).rejects.toMatchObject(
-          { code: "23514" },
+          {
+            code: "23514",
+            ...("startedId" in change || "recordedAt" in change
+              ? { message: "Dispatch checkpoint lacks scoped preceding intent" }
+              : {}),
+          },
         );
       }
       await expect(
