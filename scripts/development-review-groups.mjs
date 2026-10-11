@@ -164,12 +164,12 @@ export function groupReviewEvidence(
   hash,
   { preview = livePreview } = {},
 ) {
-  if (
-    value.kind !== "ocr-review-groups" ||
-    !matches(value, range, hash) ||
-    value.result?.status !== "clean"
-  )
+  if (value.kind !== "ocr-review-groups" || !matches(value, range, hash))
     throw new Error("Grouped review inputs changed");
+  if (value.result?.status !== "clean")
+    throw new Error(
+      "Grouped review is not clean: resolve findings or incomplete coverage",
+    );
   const { report: seed, raw: rawSeed } = reportPair(root, value.seed);
   const items = expectedGroupItems(
     seed,
@@ -253,7 +253,6 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
   if (lastAttempt && !report.groups.includes(lastAttempt)) {
     const entry = reportPair(root, lastAttempt);
     if (["clean", "findings"].includes(entry.report.result?.status)) {
-      combineReviewGroups(items, [...entries, entry], range, hash);
       entries.push(entry);
       report.groups.push(lastAttempt);
     }
