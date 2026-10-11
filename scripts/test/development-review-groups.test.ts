@@ -309,6 +309,16 @@ describe("bounded group execution", () => {
         }),
       }).status,
     ).toBe("clean");
+    for (const status of ["findings", "incomplete"]) {
+      expect(() =>
+        groupReviewEvidence(
+          f.root,
+          { ...second, result: { ...second.result, status } },
+          f.range,
+          f.hash,
+        ),
+      ).toThrow("Grouped review is not clean");
+    }
     expect(() =>
       groupReviewEvidence(f.root, second, f.range, f.hash, {
         preview: () => ({ files: [{ path: a.path, will_review: true }] }),
