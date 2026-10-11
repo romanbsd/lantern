@@ -4,6 +4,22 @@ import { IsoDateTimeSchema } from "./common.js";
 import { ApplicationIdSchema } from "./identifiers.js";
 
 const planningMoney = z.string().max(19).pipe(MoneyMicrosSchema);
+export const PORTFOLIO_PLANNING_MAX_APPLICATIONS = 100;
+export const PORTFOLIO_PLANNING_MAX_PRIORITY = 10_000;
+
+/** Reason describes the resulting boundary, including a rounding step reaching it. */
+export function portfolioPlanningReason(row: {
+  priority: number;
+  displayedHeadroomMicros: string;
+  allocationMicros: string;
+}) {
+  if (row.priority === 0) return "excluded_zero_priority";
+  if (BigInt(row.displayedHeadroomMicros) === 0n)
+    return "no_displayed_headroom";
+  if (BigInt(row.allocationMicros) === BigInt(row.displayedHeadroomMicros))
+    return "capped_by_displayed_headroom";
+  return "weighted_share";
+}
 export const PortfolioBudgetPlanningInputSchema = z
   .object({
     snapshotAt: IsoDateTimeSchema,
@@ -14,11 +30,15 @@ export const PortfolioBudgetPlanningInputSchema = z
           .object({
             applicationId: ApplicationIdSchema,
             displayedHeadroomMicros: planningMoney,
-            priority: z.number().int().min(0).max(10_000),
+            priority: z
+              .number()
+              .int()
+              .min(0)
+              .max(PORTFOLIO_PLANNING_MAX_PRIORITY),
           })
           .strict(),
       )
-      .max(100),
+      .max(PORTFOLIO_PLANNING_MAX_APPLICATIONS),
   })
   .strict()
   .superRefine((value, context) => {
@@ -48,7 +68,11 @@ export const PortfolioBudgetPlanningPreviewSchema = z
         z
           .object({
             applicationId: ApplicationIdSchema,
-            priority: z.number().int().min(0).max(10_000),
+            priority: z
+              .number()
+              .int()
+              .min(0)
+              .max(PORTFOLIO_PLANNING_MAX_PRIORITY),
             displayedHeadroomMicros: planningMoney,
             allocationMicros: planningMoney,
             reason: z.enum([
@@ -60,7 +84,7 @@ export const PortfolioBudgetPlanningPreviewSchema = z
           })
           .strict(),
       )
-      .max(100),
+      .max(PORTFOLIO_PLANNING_MAX_APPLICATIONS),
   })
   .strict()
   .superRefine((value, context) => {
@@ -81,6 +105,16 @@ export const PortfolioBudgetPlanningPreviewSchema = z
       ]),
     ];
     if (!amounts.every((amount) => /^\d{1,19}$/.test(amount))) return;
+    if (
+      value.allocations.some(
+        (row) => row.reason !== portfolioPlanningReason(row),
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["allocations"],
+        message: "Planning reason contradicts allocation facts",
+      });
     const total = value.allocations.reduce(
       (sum, row) => sum + BigInt(row.allocationMicros),
       0n,
