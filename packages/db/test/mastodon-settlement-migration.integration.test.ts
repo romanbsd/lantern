@@ -18,7 +18,7 @@ if (!databaseUrl) {
 } else {
   const schema = `lantern_settlement_upgrade_${randomBytes(6).toString("hex")}`;
   const directory = fileURLToPath(new URL("../migrations/", import.meta.url));
-  let sql: ReturnType<typeof postgres>;
+  let sql: ReturnType<typeof postgres> | undefined;
   let stagedMigrations: string | undefined;
 
   beforeAll(async () => {
@@ -51,6 +51,7 @@ if (!databaseUrl) {
   });
 
   it("upgrades applied 0085 without rewriting checksums and removes the competing guard", async () => {
+    if (!sql) throw new Error("PostgreSQL fixture was not initialized");
     const historical = await sql`
       SELECT filename, sha256 FROM lantern_schema_migrations ORDER BY filename
     `;
