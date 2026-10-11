@@ -89,6 +89,38 @@ function success(command: { applicationId: string; input: unknown }) {
   };
 }
 describe("operator recovery attribution judgment", () => {
+  it("refuses an otherwise valid gap receipt added to an original no-gap request", async () => {
+    const dispatchGapId = "44444444-4444-4444-8444-444444444444";
+    submitLanternCommand.mockImplementationOnce((command) => {
+      const response = success(command);
+      return {
+        ...response,
+        json: async () => {
+          const body = await response.json();
+          return {
+            result: {
+              ...body.result,
+              input: { ...command.input, dispatchGapId },
+              gapProvenance: {
+                kind: "local_dispatch_gap",
+                dispatchGapId,
+                providerResultId: null,
+              },
+            },
+          };
+        },
+      };
+    });
+    const t = await mount();
+    await t.submit();
+    const saved = submitLanternCommand.mock.calls[0]![0];
+    expect(refresh).not.toHaveBeenCalled();
+    expect(t.container.textContent).toContain("Attribution not confirmed");
+    submitLanternCommand.mockImplementationOnce(success);
+    await t.submit();
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(saved);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
   it("retains diagnostic gap identity after ambiguity and refuses a receipt without its provenance", async () => {
     const dispatchGapId = "44444444-4444-4444-8444-444444444444";
     submitLanternCommand.mockRejectedValueOnce(new Error("interrupted"));
