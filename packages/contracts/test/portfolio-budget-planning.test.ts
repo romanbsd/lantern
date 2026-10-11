@@ -26,6 +26,9 @@ describe("planning contract", () => {
   it("accepts reconciled hypothetical shares without authority", () =>
     expect(PortfolioBudgetPlanningPreviewSchema.parse(valid)).toEqual(valid));
   it.each([
+    { allocations: [{ ...row, reason: "capped_by_displayed_headroom" }] },
+    { allocations: [{ ...row, reason: "no_displayed_headroom" }] },
+    { allocations: [{ ...row, reason: "excluded_zero_priority" }] },
     { dispatchPermissionGranted: true },
     { budgetMutationPermissionGranted: true },
     { allocatedMicros: "6" },

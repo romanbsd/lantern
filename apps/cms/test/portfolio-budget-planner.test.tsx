@@ -127,6 +127,32 @@ describe("operator planning preview", () => {
     expect(container.textContent).not.toContain("Planning only —");
     expect(container.textContent).toContain("2026-10-12T01:00:00.000Z");
   });
+  it("invalidates a quote when headroom changes at the same timestamp", () => {
+    change("Planning pot (USD)", "50");
+    submit();
+    expect(container.textContent).toContain("Planning only —");
+    flushSync(() =>
+      root.render(
+        <PortfolioBudgetPlanner
+          snapshotAt={snapshotAt}
+          applications={applications.map((app, index) =>
+            index === 0 ? { ...app, remainingMicros: "0" } : app,
+          )}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Planning only —");
+    submit();
+    expect(container.textContent).toContain("no displayed headroom");
+  });
+  it("clears stale validation errors while correcting inputs", () => {
+    change("Planning pot (USD)", "bad");
+    submit();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    change("Planning pot (USD)", "50");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).not.toContain("Planning only —");
+  });
   it("includes a newly configured third app without source-specific defaults", () => {
     const third = {
       applicationId: "33333333-3333-4333-8333-333333333333",

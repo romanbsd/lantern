@@ -4,6 +4,8 @@ import { useState } from "react";
 import type { PortfolioHome } from "@lantern/db";
 import {
   PortfolioBudgetPlanningInputSchema,
+  PORTFOLIO_PLANNING_MAX_APPLICATIONS,
+  PORTFOLIO_PLANNING_MAX_PRIORITY,
   type PortfolioBudgetPlanningPreview,
 } from "@lantern/contracts/portfolio-budget-planning";
 import { previewPortfolioBudget } from "@lantern/core/portfolio-budget-planning";
@@ -18,12 +20,24 @@ export function PortfolioBudgetPlanner({
 }) {
   const [pot, setPot] = useState("0");
   const [priorities, setPriorities] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState<PortfolioBudgetPlanningPreview | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<{
+    snapshotKey: string;
+    result: PortfolioBudgetPlanningPreview;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const visiblePreview = preview?.snapshotAt === snapshotAt ? preview : null;
-  const supported = applications.length > 0 && applications.length <= 100;
+  const snapshotKey = JSON.stringify([
+    snapshotAt,
+    applications.map((app) => [
+      app.applicationId,
+      app.remainingMicros,
+      app.name,
+    ]),
+  ]);
+  const visiblePreview =
+    preview?.snapshotKey === snapshotKey ? preview.result : null;
+  const supported =
+    applications.length > 0 &&
+    applications.length <= PORTFOLIO_PLANNING_MAX_APPLICATIONS;
   return (
     <section
       aria-labelledby="portfolio-budget-planning-heading"
@@ -45,8 +59,8 @@ export function PortfolioBudgetPlanner({
       <p className="text-xs">Snapshot: {snapshotAt}</p>
       {!supported ? (
         <p role="status">
-          A preview requires between 1 and 100 listed applications; nothing is
-          truncated or allocated.
+          A preview requires between 1 and {PORTFOLIO_PLANNING_MAX_APPLICATIONS}{" "}
+          listed applications; nothing is truncated or allocated.
         </p>
       ) : null}
       <form
@@ -82,7 +96,10 @@ export function PortfolioBudgetPlanner({
             return;
           }
           setError(null);
-          setPreview(previewPortfolioBudget(parsed.data));
+          setPreview({
+            snapshotKey,
+            result: previewPortfolioBudget(parsed.data),
+          });
         }}
       >
         <label className="block">
@@ -94,6 +111,7 @@ export function PortfolioBudgetPlanner({
             onChange={(event) => {
               setPot(event.target.value);
               setPreview(null);
+              setError(null);
             }}
           />
         </label>
@@ -105,7 +123,7 @@ export function PortfolioBudgetPlanner({
               aria-label={`Priority for ${app.name}`}
               type="number"
               min="0"
-              max="10000"
+              max={PORTFOLIO_PLANNING_MAX_PRIORITY}
               step="1"
               className="ml-2 border rounded p-1"
               value={priorities[app.applicationId] ?? "1"}
@@ -115,6 +133,7 @@ export function PortfolioBudgetPlanner({
                   [app.applicationId]: event.target.value,
                 });
                 setPreview(null);
+                setError(null);
               }}
             />
           </label>

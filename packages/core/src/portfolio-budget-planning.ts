@@ -1,8 +1,14 @@
 import {
   PortfolioBudgetPlanningInputSchema,
   PortfolioBudgetPlanningPreviewSchema,
+  portfolioPlanningReason,
   type PortfolioBudgetPlanningPreview,
 } from "@lantern/contracts/portfolio-budget-planning";
+
+function compareIds(a: string, b: string) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
 
 /** Hypothetical snapshot planning only; never a reservation or execution decision. */
 export function previewPortfolioBudget(
@@ -17,7 +23,7 @@ export function previewPortfolioBudget(
       cap: BigInt(row.displayedHeadroomMicros),
       allocation: 0n,
     }))
-    .sort((a, b) => (a.applicationId < b.applicationId ? -1 : 1));
+    .sort((a, b) => compareIds(a.applicationId, b.applicationId));
   let remaining = budget;
   let eligible = rows.filter((row) => row.priority > 0 && row.cap > 0n);
   while (remaining > 0n && eligible.length > 0) {
@@ -43,15 +49,11 @@ export function previewPortfolioBudget(
       return { row, remainder: numerator % weight };
     });
     remaining -= eligible.reduce((sum, row) => sum + row.allocation, 0n);
-    shares.sort((a, b) =>
-      a.remainder === b.remainder
-        ? a.row.applicationId < b.row.applicationId
-          ? -1
-          : 1
-        : a.remainder > b.remainder
-          ? -1
-          : 1,
-    );
+    shares.sort((a, b) => {
+      if (a.remainder === b.remainder)
+        return compareIds(a.row.applicationId, b.row.applicationId);
+      return a.remainder > b.remainder ? -1 : 1;
+    });
     for (const { row } of shares) {
       if (remaining === 0n) break;
       row.allocation += 1n;
@@ -72,14 +74,11 @@ export function previewPortfolioBudget(
       priority: row.priority,
       displayedHeadroomMicros: row.cap.toString(),
       allocationMicros: row.allocation.toString(),
-      reason:
-        row.priority === 0
-          ? "excluded_zero_priority"
-          : row.cap === 0n
-            ? "no_displayed_headroom"
-            : row.allocation === row.cap
-              ? "capped_by_displayed_headroom"
-              : "weighted_share",
+      reason: portfolioPlanningReason({
+        priority: row.priority,
+        displayedHeadroomMicros: row.cap.toString(),
+        allocationMicros: row.allocation.toString(),
+      }),
     })),
   });
 }
