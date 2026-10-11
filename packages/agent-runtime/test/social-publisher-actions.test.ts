@@ -583,6 +583,7 @@ describe("Social publisher (Mastodon) external action", () => {
         level: "silent",
       });
       const workerInfo = vi.spyOn(workerLogger, "info");
+      const workerError = vi.spyOn(workerLogger, "error");
       const handler = createMastodonRecoveryReadHandler({
         dispatches,
         actions,
@@ -602,9 +603,10 @@ describe("Social publisher (Mastodon) external action", () => {
         context,
         handler,
         workerInfo,
+        workerError,
       };
     }
-    it.each(["valid", "foreign", "changed"])(
+    it.each(["valid", "foreign", "changed", "missing-port", "provider-result"])(
       "binds read-only gap provenance: %s",
       async (mode) => {
         const t = workerFixture();
@@ -641,10 +643,30 @@ describe("Social publisher (Mastodon) external action", () => {
                 ? { ...gap, evidenceId: randomUUID() }
                 : gap,
         });
+        if (mode === "missing-port")
+          Object.defineProperty(t.dispatches, "getGapDispatch", {
+            value: undefined,
+          });
+        if (mode === "provider-result")
+          Object.defineProperty(t.dispatches, "getGapDispatch", {
+            value: async () => ({ started: t.started, result: t.result, gap }),
+          });
         if (mode !== "valid") {
           await expect(t.handler(t.context)).rejects.toThrow();
           expect(t.client.recentStatuses).not.toHaveBeenCalled();
           expect(t.store.recordReconciliation).not.toHaveBeenCalled();
+          if (mode === "missing-port" || mode === "provider-result")
+            expect(t.workerError).toHaveBeenCalledWith(
+              expect.objectContaining({
+                err: expect.objectContaining({
+                  message:
+                    mode === "missing-port"
+                      ? "Gap recovery store capability unavailable"
+                      : "Gap recovery must not carry a provider result",
+                }),
+              }),
+              expect.any(String),
+            );
           return;
         }
         const observed = await t.handler(t.context);

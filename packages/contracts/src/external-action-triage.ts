@@ -183,7 +183,7 @@ export const ExternalActionTriageInputSchema = z
                 s.leaseId === o.leaseId &&
                 s.dispatchSequence === o.dispatchSequence,
             )) &&
-          ((o.dispatchGapId ?? null) !== null
+          (o.version === "mastodon_reconciliation_observation_v2"
             ? hasOlderCurrentAttemptDispatchGaps ||
               gaps.some(
                 (g) =>

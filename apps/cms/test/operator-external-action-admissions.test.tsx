@@ -83,6 +83,8 @@ describe("operator Mastodon admission history", () => {
         expect(html).toContain(g.started.id);
         expect(html).toContain("current_expired_lease");
         expect(html).toContain("Older gap receipts omitted");
+        expect(html).toContain(`Gap receipt: ${g.evidenceId}`);
+        expect(html).toContain("Queue read-only recovery");
         expect(html).not.toContain("No gap receipt recorded");
       }
     },

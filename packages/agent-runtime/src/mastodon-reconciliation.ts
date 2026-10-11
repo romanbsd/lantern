@@ -86,6 +86,8 @@ export function createMastodonReconciler(
         ...context.executionClaim,
         dispatchSequence,
       });
+      if (dispatchGapId !== null && !store.getGapDispatch)
+        throw new Error("Gap recovery store capability unavailable");
       const pair =
         dispatchGapId === null
           ? await store.getUncertainDispatch(expected)
@@ -97,6 +99,8 @@ export function createMastodonReconciler(
           ? null
           : MastodonDispatchResultSchema.parse(pair.result);
       if (dispatchGapId !== null) {
+        if (result !== null)
+          throw new Error("Gap recovery must not carry a provider result");
         if (!("gap" in pair)) throw new Error("Gap provenance missing");
         const gap = MastodonDispatchGapReceiptSchema.parse(pair.gap);
         if (
@@ -105,8 +109,7 @@ export function createMastodonReconciler(
           gap.companyId !== started.companyId ||
           gap.input.actionId !== started.actionId ||
           gap.input.dispatchStartedId !== started.id ||
-          canonicalSha256(gap.started) !== canonicalSha256(started) ||
-          result !== null
+          canonicalSha256(gap.started) !== canonicalSha256(started)
         )
           throw new Error("Gap recovery identity mismatch");
       }
