@@ -5,6 +5,7 @@ import {
   MastodonDispatchBeginInputSchema,
   MastodonDispatchStartedSchema,
   MastodonDispatchResultSchema,
+  MastodonDispatchGapReceiptSchema,
   MastodonReconciliationRecordSchema,
   MastodonReconciliationObservationSchema,
   reconciliationObservationFields,
@@ -50,7 +51,8 @@ export function createMastodonReconciler(
   store: Pick<
     PostgresMastodonDispatchStore,
     "getUncertainDispatch" | "recordReconciliation"
-  >,
+  > &
+    Partial<Pick<PostgresMastodonDispatchStore, "getGapDispatch">>,
   logger: LanternLogger,
   now: () => Date = () => new Date(),
 ) {
@@ -60,6 +62,7 @@ export function createMastodonReconciler(
     target: MastodonReconciliationTarget,
     read: (signal: AbortSignal) => Promise<readonly MastodonStatus[]>,
     observationId?: string,
+    dispatchGapId: string | null = null,
   ): Promise<MastodonStatus | null> => {
     const identity = {
       eventType: "social_publication.reconciliation_observed",
@@ -71,7 +74,7 @@ export function createMastodonReconciler(
       dispatchSequence,
     };
     let started: MastodonDispatchStarted;
-    let result: MastodonDispatchResult;
+    let result: MastodonDispatchResult | null;
     try {
       if (!context.executionClaim)
         throw new Error("Reconciliation execution claim missing");
@@ -83,16 +86,42 @@ export function createMastodonReconciler(
         ...context.executionClaim,
         dispatchSequence,
       });
-      const pair = await store.getUncertainDispatch(expected);
+      const pair =
+        dispatchGapId === null
+          ? await store.getUncertainDispatch(expected)
+          : await store.getGapDispatch?.(expected, dispatchGapId);
+      if (!pair) throw new Error("Gap recovery store unavailable");
       started = MastodonDispatchStartedSchema.parse(pair.started);
-      result = MastodonDispatchResultSchema.parse(pair.result);
+      result =
+        pair.result === null
+          ? null
+          : MastodonDispatchResultSchema.parse(pair.result);
+      if (dispatchGapId !== null) {
+        if (!("gap" in pair)) throw new Error("Gap provenance missing");
+        const gap = MastodonDispatchGapReceiptSchema.parse(pair.gap);
+        if (
+          gap.evidenceId !== dispatchGapId ||
+          gap.applicationId !== started.applicationId ||
+          gap.companyId !== started.companyId ||
+          gap.input.actionId !== started.actionId ||
+          gap.input.dispatchStartedId !== started.id ||
+          canonicalSha256(gap.started) !== canonicalSha256(started) ||
+          result !== null
+        )
+          throw new Error("Gap recovery identity mismatch");
+      }
       for (const key of MastodonDispatchBeginInputSchema.keyof().options)
-        if (started[key] !== expected[key] || result[key] !== expected[key])
+        if (
+          started[key] !== expected[key] ||
+          (result !== null && result[key] !== expected[key])
+        )
           throw new Error("Reconciliation dispatch identity mismatch");
       if (
-        result.outcome !== "uncertain" ||
-        result.startedId !== started.id ||
-        result.admissionId !== started.admissionId
+        (dispatchGapId === null && result === null) ||
+        (result !== null &&
+          (result.outcome !== "uncertain" ||
+            result.startedId !== started.id ||
+            result.admissionId !== started.admissionId))
       )
         throw new Error("Reconciliation requires linked uncertain result");
     } catch (error) {
@@ -247,7 +276,8 @@ export function createMastodonReconciler(
           }),
           id,
           dispatchStartedId: started.id,
-          providerResultId: result.id,
+          providerResultId: result?.id ?? null,
+          dispatchGapId,
           ...validated,
         }),
       );
@@ -257,7 +287,8 @@ export function createMastodonReconciler(
       if (
         record.id !== id ||
         record.dispatchStartedId !== started.id ||
-        record.providerResultId !== result.id ||
+        record.providerResultId !== (result?.id ?? null) ||
+        (record.dispatchGapId ?? null) !== dispatchGapId ||
         record.admissionId !== started.admissionId ||
         canonicalSha256(reconciliationObservationFields(record)) !==
           canonicalSha256(validated)
@@ -268,7 +299,8 @@ export function createMastodonReconciler(
           ...identity,
           observationId: record.id,
           dispatchStartedId: started.id,
-          providerResultId: result.id,
+          providerResultId: result?.id ?? null,
+          dispatchGapId,
           outcome: record.outcome,
           candidateCount: record.candidateCount,
           matchingCandidateCount: record.matchingCandidateCount,
@@ -283,7 +315,8 @@ export function createMastodonReconciler(
           ...identity,
           observationId: id,
           dispatchStartedId: started.id,
-          providerResultId: result.id,
+          providerResultId: result?.id ?? null,
+          dispatchGapId,
           observedOutcome: observation.outcome,
           candidateCount: observation.candidateCount,
           matchingCandidateCount: observation.matchingCandidateCount,

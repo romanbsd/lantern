@@ -19,7 +19,7 @@ afterEach(async () => {
   dispose = undefined;
   vi.clearAllMocks();
 });
-async function mount() {
+async function mount(dispatchGapId: string | null = null) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -29,6 +29,7 @@ async function mount() {
         applicationId={app}
         actionId={action}
         dispatchStartedId={started}
+        dispatchGapId={dispatchGapId}
       />,
     );
   });
@@ -52,6 +53,19 @@ async function mount() {
   };
 }
 describe("operator Mastodon recovery reader", () => {
+  it("preserves the exact gap source and request through an ambiguous retry", async () => {
+    const gap = "44444444-4444-4444-8444-444444444444";
+    submitLanternCommand.mockRejectedValueOnce(new Error("ambiguous response"));
+    const t = await mount(gap);
+    await t.submit();
+    const first = submitLanternCommand.mock.calls[0]![0];
+    expect(first).toMatchObject({
+      applicationId: app,
+      input: { dispatchGapId: gap, dispatchStartedId: started },
+    });
+    await t.submit();
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(first);
+  });
   it("surfaces a current HTTP refusal without claiming that earlier queue attempts did not commit", async () => {
     submitLanternCommand.mockResolvedValueOnce({
       ok: false,

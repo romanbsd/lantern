@@ -25,6 +25,8 @@ import {
   MastodonReconciliationRecordSchema,
   maxMastodonReconciliationObservations,
   type MastodonReconciliationInput,
+  MastodonDispatchGapReceiptSchema,
+  mastodonDispatchGapSource,
   MastodonRecoveryAttributionInputSchema,
   MastodonRecoveryAttributionReceiptSchema,
   mastodonRecoveryAttributionSource,
@@ -111,6 +113,7 @@ export class PostgresMastodonDispatchStore {
         observation.requestSha256 !== action.request_sha256 ||
         observation.attempt !== action.execution_attempt_count ||
         observation.outcome !== "unique_candidate" ||
+        observation.providerResultId === null ||
         canonicalSha256(observation) !== input.expectedObservationSha256
       )
         throw new MastodonDispatchStateError(
@@ -176,6 +179,7 @@ export class PostgresMastodonDispatchStore {
     applicationId: string,
     actionId: string,
     startedId: string,
+    dispatchGapId: string | null = null,
   ) {
     const [row] = await this.sql<
       Row[]
@@ -193,7 +197,16 @@ export class PostgresMastodonDispatchStore {
     const started = MastodonDispatchStartedSchema.parse(
       readMastodonDispatchCheckpoint(row),
     );
-    return readUncertainDispatch(this.sql, started);
+    return dispatchGapId === null
+      ? readUncertainDispatch(this.sql, started)
+      : readGapDispatch(this.sql, started, dispatchGapId);
+  }
+  getGapDispatch(raw: MastodonDispatchBeginInput, dispatchGapId: string) {
+    return readGapDispatch(
+      this.sql,
+      MastodonDispatchBeginInputSchema.parse(raw),
+      dispatchGapId,
+    );
   }
   getUncertainDispatch(raw: MastodonDispatchBeginInput) {
     return readUncertainDispatch(
@@ -217,16 +230,23 @@ export class PostgresMastodonDispatchStore {
             existing[key as keyof typeof existing],
           ]),
         );
-        if (canonicalSha256(existingInput) !== canonicalSha256(input))
+        if (
+          canonicalSha256(
+            MastodonReconciliationInputSchema.parse(existingInput),
+          ) !== canonicalSha256(input)
+        )
           throw new MastodonDispatchStateError(
             "Reconciliation observation conflicts",
           );
         return existing;
       }
-      const { started, result } = await readUncertainDispatch(tx, input);
+      const { started, result } =
+        input.dispatchGapId === null
+          ? await readUncertainDispatch(tx, input)
+          : await readGapDispatch(tx, input, input.dispatchGapId);
       if (
         started.id !== input.dispatchStartedId ||
-        result.id !== input.providerResultId
+        (result?.id ?? null) !== input.providerResultId
       )
         throw new MastodonDispatchStateError(
           "Reconciliation checkpoint identity mismatch",
@@ -235,14 +255,17 @@ export class PostgresMastodonDispatchStore {
         ...started,
         ...input,
         phase: "reconciliation_observed",
-        version: "mastodon_reconciliation_observation_v1",
+        version:
+          input.dispatchGapId === null
+            ? "mastodon_reconciliation_observation_v1"
+            : "mastodon_reconciliation_observation_v2",
         recordedAt: await readClock(tx),
         sourceClaim: true,
         dispatchPermissionGranted: false,
         replayPermissionGranted: false,
       });
-      await tx`INSERT INTO mastodon_reconciliation_observations(application_id,id,action_id,dispatch_started_id,provider_result_id,record,recorded_at)
-        VALUES (${record.applicationId},${record.id},${record.actionId},${record.dispatchStartedId},${record.providerResultId},${tx.json(record)},${record.recordedAt})`;
+      await tx`INSERT INTO mastodon_reconciliation_observations(application_id,id,action_id,dispatch_started_id,provider_result_id,dispatch_gap_id,record,recorded_at)
+        VALUES (${record.applicationId},${record.id},${record.actionId},${record.dispatchStartedId},${record.providerResultId},${record.dispatchGapId ?? null},${tx.json(record)},${record.recordedAt})`;
       return record;
     });
   }
@@ -346,6 +369,38 @@ export class PostgresMastodonDispatchStore {
     });
   }
 }
+async function readGapDispatch(
+  sql: Sql | TransactionSql,
+  input: MastodonDispatchBeginInput,
+  dispatchGapId: string,
+) {
+  const id =
+    MastodonDispatchGapReceiptSchema.shape.evidenceId.parse(dispatchGapId);
+  const [row] = await sql<{ content: unknown; record: unknown }[]>`
+    SELECT e.content,s.record FROM evidence_records e
+    JOIN mastodon_dispatch_checkpoints s ON s.application_id=e.application_id AND s.id=e.causation_id
+    WHERE e.application_id=${input.applicationId} AND e.company_id=${input.companyId}
+      AND e.id=${id} AND e.source=${mastodonDispatchGapSource}
+      AND s.action_id=${input.actionId} AND s.phase='dispatch_started'`;
+  if (!row)
+    throw new MastodonDispatchStateError("Scoped dispatch gap unavailable");
+  const gap = MastodonDispatchGapReceiptSchema.parse(row.content);
+  const started = MastodonDispatchStartedSchema.parse(row.record);
+  if (
+    gap.evidenceId !== id ||
+    gap.applicationId !== input.applicationId ||
+    gap.companyId !== input.companyId ||
+    gap.input.actionId !== input.actionId ||
+    gap.input.dispatchStartedId !== started.id ||
+    canonicalSha256(gap.started) !== canonicalSha256(started)
+  )
+    throw new MastodonDispatchStateError("Dispatch gap identity mismatch");
+  for (const key of MastodonDispatchBeginInputSchema.keyof().options)
+    if (started[key] !== input[key])
+      throw new MastodonDispatchStateError("Dispatch gap scope mismatch");
+  return { started, result: null, gap };
+}
+
 export async function readUncertainDispatch(
   sql: Sql | TransactionSql,
   input: MastodonDispatchBeginInput,
@@ -390,7 +445,8 @@ type ReconciliationRow = {
   application_id: string;
   action_id: string;
   dispatch_started_id: string;
-  provider_result_id: string;
+  provider_result_id: string | null;
+  dispatch_gap_id: string | null;
   record: unknown;
   recorded_at: Date;
 };
@@ -402,6 +458,7 @@ function readReconciliationRecord(row: ReconciliationRow) {
     r.actionId !== row.action_id ||
     r.dispatchStartedId !== row.dispatch_started_id ||
     r.providerResultId !== row.provider_result_id ||
+    (r.dispatchGapId ?? null) !== row.dispatch_gap_id ||
     Date.parse(r.recordedAt) !== row.recorded_at.getTime()
   )
     throw new MastodonDispatchStateError(

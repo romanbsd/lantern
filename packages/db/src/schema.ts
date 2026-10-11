@@ -4676,7 +4676,8 @@ export const mastodonReconciliationObservations = pgTable(
     id: uuid("id").notNull(),
     actionId: uuid("action_id").notNull(),
     dispatchStartedId: uuid("dispatch_started_id").notNull(),
-    providerResultId: uuid("provider_result_id").notNull(),
+    providerResultId: uuid("provider_result_id"),
+    dispatchGapId: uuid("dispatch_gap_id"),
     record: jsonb("record").notNull(),
     recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
   },
@@ -4703,6 +4704,21 @@ export const mastodonReconciliationObservations = pgTable(
         mastodonDispatchCheckpoints.id,
       ],
     }),
+    foreignKey({
+      name: "mastodon_reconciliation_gap_fk",
+      columns: [t.applicationId, t.dispatchGapId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }),
+    check(
+      "mastodon_reconciliation_gap_identity",
+      sql`${t.record}->>'dispatchGapId' IS NOT DISTINCT FROM ${t.dispatchGapId}::text`,
+    ),
+    check(
+      "mastodon_reconciliation_source",
+      sql`(${t.providerResultId} IS NOT NULL AND ${t.dispatchGapId} IS NULL
+      AND ${t.record}->>'version'='mastodon_reconciliation_observation_v1') OR
+      (${t.providerResultId} IS NULL AND ${t.dispatchGapId} IS NOT NULL AND ${t.record}->>'version'='mastodon_reconciliation_observation_v2')`,
+    ),
     index("mastodon_reconciliation_history").on(
       t.applicationId,
       t.actionId,
@@ -4721,7 +4737,7 @@ export const mastodonReconciliationObservations = pgTable(
     check(
       "mastodon_reconciliation_claim",
       sql`(${t.record}->>'phase'='reconciliation_observed'
-    AND ${t.record}->>'version'='mastodon_reconciliation_observation_v1'
+        AND ${t.record}->>'version' IN ('mastodon_reconciliation_observation_v1','mastodon_reconciliation_observation_v2')
     AND ${t.record}->'sourceClaim'='true'::jsonb AND ${t.record}->'dispatchPermissionGranted'='false'::jsonb
     AND ${t.record}->'replayPermissionGranted'='false'::jsonb) IS TRUE`,
     ),

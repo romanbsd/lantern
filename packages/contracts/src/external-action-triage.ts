@@ -175,14 +175,25 @@ export const ExternalActionTriageInputSchema = z
           o.requestSha256 === c.requestSha256 &&
           o.attempt === c.attemptCount &&
           (hasOlderCurrentAttemptDispatches ||
-            (dispatches.some(
+            dispatches.some(
               (s) =>
                 s.phase === "dispatch_started" &&
                 s.id === o.dispatchStartedId &&
                 s.admissionId === o.admissionId &&
                 s.leaseId === o.leaseId &&
                 s.dispatchSequence === o.dispatchSequence,
-            ) &&
+            )) &&
+          ((o.dispatchGapId ?? null) !== null
+            ? hasOlderCurrentAttemptDispatchGaps ||
+              gaps.some(
+                (g) =>
+                  g.evidenceId === o.dispatchGapId &&
+                  g.started.id === o.dispatchStartedId &&
+                  g.started.admissionId === o.admissionId &&
+                  g.started.leaseId === o.leaseId &&
+                  g.started.dispatchSequence === o.dispatchSequence,
+              )
+            : hasOlderCurrentAttemptDispatches ||
               dispatches.some(
                 (r) =>
                   r.phase === "provider_result" &&
@@ -192,7 +203,7 @@ export const ExternalActionTriageInputSchema = z
                   r.admissionId === o.admissionId &&
                   r.leaseId === o.leaseId &&
                   r.dispatchSequence === o.dispatchSequence,
-              ))),
+              )),
       ) &&
       new Set(observations.map((o) => o.id)).size === observations.length &&
       (!hasOlderCurrentAttemptReconciliations ||

@@ -34,6 +34,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
     | "recoveryTarget"
     | "getReconciliation"
     | "getUncertainDispatch"
+    | "getGapDispatch"
     | "recordReconciliation"
   >;
   actions: Pick<PostgresExternalActionStore, "get">;
@@ -97,6 +98,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
       companyId: run.companyId,
       runId: run.id,
       actionId: input.actionId,
+      dispatchGapId: input.dispatchGapId,
       actor: run.createdBy,
     };
     try {
@@ -112,7 +114,8 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         if (
           prior.companyId !== run.companyId ||
           prior.actionId !== input.actionId ||
-          prior.dispatchStartedId !== input.dispatchStartedId
+          prior.dispatchStartedId !== input.dispatchStartedId ||
+          (prior.dispatchGapId ?? null) !== (input.dispatchGapId ?? null)
         )
           throw new NonRetryableAgentError(
             "Recovery observation identity mismatch",
@@ -127,6 +130,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
         run.applicationId,
         input.actionId,
         input.dispatchStartedId,
+        input.dispatchGapId,
       );
       const action = await dependencies.actions.get(
         run.applicationId,
@@ -199,6 +203,7 @@ export function createMastodonRecoveryReadHandler(dependencies: {
               signal,
             ),
           run.id,
+          input.dispatchGapId,
         );
         const observation = await dependencies.dispatches.getReconciliation(
           run.applicationId,

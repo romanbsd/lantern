@@ -13,6 +13,7 @@ export const MastodonRecoveryReadInputSchema = z
     actionId: z.uuid(),
     dispatchStartedId: z.uuid(),
     reason: z.string().trim().min(1).max(500),
+    dispatchGapId: z.uuid().nullable().optional(),
   })
   .strict();
 export type MastodonRecoveryReadInput = z.infer<
@@ -214,11 +215,16 @@ export const MastodonReconciliationInputSchema = z
     ...MastodonDispatchBeginInputSchema.shape,
     id: z.uuid(),
     dispatchStartedId: z.uuid(),
-    providerResultId: z.uuid(),
+    providerResultId: z.uuid().nullable(),
+    dispatchGapId: z.uuid().nullable().default(null),
     ...MastodonReconciliationObservationSchema.shape,
   })
   .strict()
-  .refine(validObservation, "Invalid reconciliation observation");
+  .refine(validObservation, "Invalid reconciliation observation")
+  .refine(
+    (r) => (r.providerResultId === null) !== (r.dispatchGapId === null),
+    "Exactly one recovery source is required",
+  );
 export type MastodonReconciliationInput = z.infer<
   typeof MastodonReconciliationInputSchema
 >;
@@ -226,16 +232,27 @@ export const MastodonReconciliationRecordSchema = z
   .object({
     ...MastodonDispatchStartedSchema.shape,
     phase: z.literal("reconciliation_observed"),
-    version: z.literal("mastodon_reconciliation_observation_v1"),
+    version: z.enum([
+      "mastodon_reconciliation_observation_v1",
+      "mastodon_reconciliation_observation_v2",
+    ]),
     dispatchStartedId: z.uuid(),
-    providerResultId: z.uuid(),
+    providerResultId: z.uuid().nullable(),
+    dispatchGapId: z.uuid().nullable().optional(),
     ...MastodonReconciliationObservationSchema.shape,
     sourceClaim: z.literal(true),
     dispatchPermissionGranted: z.literal(false),
     replayPermissionGranted: z.literal(false),
   })
   .strict()
-  .refine(validObservation, "Invalid stored reconciliation observation");
+  .refine(validObservation, "Invalid stored reconciliation observation")
+  .refine(
+    (r) =>
+      r.version === "mastodon_reconciliation_observation_v1"
+        ? r.providerResultId !== null && (r.dispatchGapId ?? null) === null
+        : r.providerResultId === null && (r.dispatchGapId ?? null) !== null,
+    "Recovery version must bind its source",
+  );
 export type MastodonReconciliationRecord = z.infer<
   typeof MastodonReconciliationRecordSchema
 >;

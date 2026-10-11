@@ -2300,283 +2300,402 @@ if (!admissionDatabaseUrl) {
         ),
       ).rejects.toThrow("does not match");
     });
-    it("queues an operator recovery run, records a read-only result through the worker and replays without provider I/O", async () => {
-      const t = await prepared("public", {
-        postStatus: vi.fn(async () => {
-          throw new MastodonError("fixture uncertain", "network", true, null);
-        }),
-      });
-      await t.runtime.drainOnce();
-      const store = new PostgresMastodonDispatchStore(sql);
-      const checkpoint = (await t.checkpoints()).find(
-        (d) => d.phase === "dispatch_started",
-      )!;
-      const runs = new PostgresRunStore(sql);
-      let work: AgentJobHandler | undefined;
-      const enqueue = vi.fn<AgentTransport["enqueue"]>(async () =>
-        randomUUID(),
-      );
-      const transport: AgentTransport = {
-        enqueue,
-        start: async () => {},
-        stop: async () => {},
-        work: async (handler) => {
-          work = handler;
-        },
-        cancel: async () => {},
-        recover: async () => "unknown",
-        health: async () => ({ ready: true, queueDepth: 0 }),
-      };
-      const coordinator = new AgentRunCoordinator(runs, transport);
-      const audit = vi.fn(async () => {});
-      const service = new MastodonRecoveryReadService(
-        store,
-        coordinator,
-        audit,
-      );
-      const input = {
-        requestId: randomUUID(),
-        actionId: t.action.id,
-        dispatchStartedId: String(checkpoint.id),
-        reason: "Inspect uncertain dispatch after interruption",
-      };
-      const run = await service.queue(applicationId, input, "operator");
-      const dbUrl = new URL(admissionDatabaseUrl);
-      dbUrl.searchParams.set("options", `-c search_path=${schema},public`);
-      const database = createDatabaseClient(dbUrl.toString());
-      const server = createApp({
-        database,
-        trustedOrigins: ["https://operator.example"],
-        logger,
-        runControl: coordinator,
-        sessionResolver: async () => null,
-        payloadCommandSecrets: ["fixture-recovery-secret"],
-      }).listen(0, "127.0.0.1");
-      try {
-        await once(server, "listening");
-        const address = server.address();
-        if (!address || typeof address === "string")
-          throw new Error("Recovery HTTP fixture missing");
-        const endpoint = `http://127.0.0.1:${String(address.port)}/internal/payload/commands`;
-        const body = {
-          actor: { id: "operator" },
-          command: {
-            type: "social_publication.recovery.read",
-            applicationId,
-            input,
-          },
-        };
-        expect(
-          (
-            await fetch(endpoint, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(body),
-            })
-          ).status,
-        ).toBe(401);
-        const headers = {
-          "content-type": "application/json",
-          authorization: "Bearer fixture-recovery-secret",
-          "x-lantern-service-id": "payload-cms",
-        };
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
+    it.each(["uncertain", "gap", "gap_late"])(
+      "queues a source-bound GET-only recovery run: %s",
+      async (source) => {
+        const t = await prepared("public", {
+          postStatus: vi.fn(async () => {
+            throw new MastodonError("fixture uncertain", "network", true, null);
+          }),
         });
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({
-          result: { id: run.id, capability: mastodonRecoveryReadCapability },
-        });
-        expect(
-          (
-            await fetch(endpoint, {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                ...body,
-                command: { ...body.command, applicationId: otherApplicationId },
-              }),
-            })
-          ).status,
-        ).toBe(409);
-      } finally {
-        await new Promise<void>((resolve, reject) =>
-          server.close((e) => (e ? reject(e) : resolve())),
-        );
-        await database.close();
-      }
-      expect((await service.queue(applicationId, input, "operator")).id).toBe(
-        run.id,
-      );
-      expect(enqueue).toHaveBeenCalledOnce();
-      await expect(
-        service.queue(
-          applicationId,
-          { ...input, reason: "Conflicting request" },
-          "operator",
-        ),
-      ).rejects.toThrow("different request");
-      await expect(
-        service.queue(otherApplicationId, input, "operator"),
-      ).rejects.toThrow("unavailable");
-      const messages =
-        await sql`SELECT id FROM agent_messages WHERE application_id=${applicationId} AND run_id=${run.id} AND kind='command'`;
-      expect(messages).toHaveLength(1);
-      const client = {
-        verifyCredentials: vi.fn(async () => ({
-          id: "42",
-          username: "spore",
-          acct: "spore",
-          url: "https://mastodon.social/@spore",
-        })),
-        recentStatuses: vi.fn(async () => []),
-        close: vi.fn(async () => {}),
-      };
-      const handler = createMastodonRecoveryReadHandler({
-        dispatches: store,
-        actions,
-        connections: { get: async () => ({ ...connection, applicationId }) },
-        clientFor: () => client,
-        logger,
-      });
-      const runtime = new AgentWorkerRuntime(runs, transport, logger);
-      runtime.register(mastodonRecoveryReadCapability, handler);
-      await runtime.start();
-      try {
-        if (!work) throw new Error("Worker transport not registered");
-        await work({
-          jobId: randomUUID(),
-          runId: run.id,
-          retryCount: 0,
-          retryLimit: 0,
-        });
-        const completed = (await runs.get(applicationId, run.id))!;
-        expect(completed.status).toBe("completed");
-        expect(completed.output).toMatchObject({
-          id: run.id,
-          outcome: "no_match",
-          sourceClaim: true,
-          replayPermissionGranted: false,
-        });
-        await expect(
-          store.recordAttribution(
+        const store = new PostgresMastodonDispatchStore(sql);
+        let dispatchGapId: string | null = null;
+        if (source === "uncertain") await t.runtime.drainOnce();
+        else {
+          const claim = await actions.claimNextApproved([
+            "social.publication.publish.mastodon",
+          ]);
+          if (!claim) throw new Error("Missing gap claim");
+          await admissions.admit({
+            applicationId: applicationId as Parameters<
+              typeof admissions.admit
+            >[0]["applicationId"],
+            actionId: t.action.id,
+            expectedRequestSha256: t.action.requestSha256,
+            verifiedSecretRef: connection.secretRef!,
+            leaseId: claim.leaseId,
+            attempt: claim.attempt,
+            dispatchSequence: 1,
+          });
+          const start = await store.begin({
+            applicationId: applicationId as Parameters<
+              typeof store.begin
+            >[0]["applicationId"],
+            companyId,
+            actionId: t.action.id,
+            requestSha256: t.action.requestSha256,
+            leaseId: claim.leaseId,
+            attempt: claim.attempt,
+            dispatchSequence: 1,
+          });
+          await sql`UPDATE external_actions SET execution_lease_expires_at=clock_timestamp()-interval '1 second' WHERE application_id=${applicationId} AND id=${t.action.id}`;
+          const gap = await new PostgresMastodonDispatchGapStore(
+            sql,
+          ).quarantine(
             applicationId,
             {
               requestId: randomUUID(),
               actionId: t.action.id,
-              observationId: run.id,
-              expectedObservationSha256: canonicalSha256(completed.output),
-              reason: "Cannot attribute a missing candidate",
-              attributionAcknowledged: true,
+              dispatchStartedId: start.id,
+              expectedStartedSha256: canonicalSha256(start),
+              reason: "Investigate unanswered dispatch",
+              uncertaintyAcknowledged: true,
             },
             "operator",
-          ),
-        ).rejects.toThrow("does not match");
-        expect(
-          await handler({
-            run,
-            progress: async () => {},
-            isCancellationRequested: async () => false,
-          }),
-        ).toEqual(completed.output);
-        expect(client.recentStatuses).toHaveBeenCalledOnce();
-        expect(client.close).toHaveBeenCalledOnce();
-        expect((await actions.get(applicationId, t.action.id))!.status).toBe(
-          "reconciling",
+          );
+          dispatchGapId = gap.evidenceId;
+          expect(t.postStatus).not.toHaveBeenCalled();
+        }
+        const checkpoint = (await t.checkpoints()).find(
+          (d) => d.phase === "dispatch_started",
+        )!;
+        const runs = new PostgresRunStore(sql);
+        let work: AgentJobHandler | undefined;
+        const enqueue = vi.fn<AgentTransport["enqueue"]>(async () =>
+          randomUUID(),
         );
-        expect(
-          await store.hasUnresolvedPublication(
-            companyId,
-            accountIdentity,
-            randomUUID(),
-          ),
-        ).toBe("unresolved");
-        expect(
-          (
-            await new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+        const transport: AgentTransport = {
+          enqueue,
+          start: async () => {},
+          stop: async () => {},
+          work: async (handler) => {
+            work = handler;
+          },
+          cancel: async () => {},
+          recover: async () => "unknown",
+          health: async () => ({ ready: true, queueDepth: 0 }),
+        };
+        const coordinator = new AgentRunCoordinator(runs, transport);
+        const audit = vi.fn(async () => {});
+        const service = new MastodonRecoveryReadService(
+          store,
+          coordinator,
+          audit,
+        );
+        const input = {
+          requestId: randomUUID(),
+          actionId: t.action.id,
+          dispatchStartedId: String(checkpoint.id),
+          reason: "Inspect uncertain dispatch after interruption",
+          dispatchGapId,
+        };
+        const run = await service.queue(applicationId, input, "operator");
+        const dbUrl = new URL(admissionDatabaseUrl);
+        dbUrl.searchParams.set("options", `-c search_path=${schema},public`);
+        const database = createDatabaseClient(dbUrl.toString());
+        const server = createApp({
+          database,
+          trustedOrigins: ["https://operator.example"],
+          logger,
+          runControl: coordinator,
+          sessionResolver: async () => null,
+          payloadCommandSecrets: ["fixture-recovery-secret"],
+        }).listen(0, "127.0.0.1");
+        try {
+          await once(server, "listening");
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("Recovery HTTP fixture missing");
+          const endpoint = `http://127.0.0.1:${String(address.port)}/internal/payload/commands`;
+          const body = {
+            actor: { id: "operator" },
+            command: {
+              type: "social_publication.recovery.read",
               applicationId,
-              t.action.id,
-            )
-          ).currentAttemptReconciliations,
-        ).toEqual(
-          expect.arrayContaining([expect.objectContaining({ id: run.id })]),
+              input,
+            },
+          };
+          expect(
+            (
+              await fetch(endpoint, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+              })
+            ).status,
+          ).toBe(401);
+          const headers = {
+            "content-type": "application/json",
+            authorization: "Bearer fixture-recovery-secret",
+            "x-lantern-service-id": "payload-cms",
+          };
+          const response = await fetch(endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+          });
+          expect(response.status).toBe(200);
+          expect(await response.json()).toMatchObject({
+            result: { id: run.id, capability: mastodonRecoveryReadCapability },
+          });
+          expect(
+            (
+              await fetch(endpoint, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  ...body,
+                  command: {
+                    ...body.command,
+                    applicationId: otherApplicationId,
+                  },
+                }),
+              })
+            ).status,
+          ).toBe(409);
+        } finally {
+          await new Promise<void>((resolve, reject) =>
+            server.close((e) => (e ? reject(e) : resolve())),
+          );
+          await database.close();
+        }
+        expect((await service.queue(applicationId, input, "operator")).id).toBe(
+          run.id,
         );
-        expect(t.postStatus).toHaveBeenCalledOnce(); // Only the original uncertain publication.
-        const cancelRun = await service.queue(
-          applicationId,
-          { ...input, requestId: randomUUID() },
-          "operator",
-        );
-        client.verifyCredentials.mockImplementationOnce(async () => {
-          await runs.requestCancellation(cancelRun.id, "operator");
-          return {
+        expect(enqueue).toHaveBeenCalledOnce();
+        await expect(
+          service.queue(
+            applicationId,
+            { ...input, reason: "Conflicting request" },
+            "operator",
+          ),
+        ).rejects.toThrow("different request");
+        await expect(
+          service.queue(otherApplicationId, input, "operator"),
+        ).rejects.toThrow("unavailable");
+        const messages =
+          await sql`SELECT id FROM agent_messages WHERE application_id=${applicationId} AND run_id=${run.id} AND kind='command'`;
+        expect(messages).toHaveLength(1);
+        if (source !== "uncertain") {
+          const before = enqueue.mock.calls.length;
+          await expect(
+            service.queue(
+              applicationId,
+              {
+                ...input,
+                requestId: randomUUID(),
+                dispatchGapId: randomUUID(),
+              },
+              "operator",
+            ),
+          ).rejects.toThrow("gap unavailable");
+          expect(enqueue.mock.calls).toHaveLength(before);
+        }
+        const client = {
+          verifyCredentials: vi.fn(async () => ({
             id: "42",
             username: "spore",
             acct: "spore",
             url: "https://mastodon.social/@spore",
-          };
+          })),
+          recentStatuses: vi.fn(async () => []),
+          close: vi.fn(async () => {}),
+        };
+        client.recentStatuses.mockImplementation(async () => {
+          if (source === "gap_late")
+            await store.finish({
+              applicationId,
+              startedId: String(checkpoint.id),
+              outcome: "uncertain",
+              failureKind: "network",
+              statusCode: null,
+              responseSha256: null,
+            });
+          return [];
         });
-        await expect(
-          work({
+        const handler = createMastodonRecoveryReadHandler({
+          dispatches: store,
+          actions,
+          connections: { get: async () => ({ ...connection, applicationId }) },
+          clientFor: () => client,
+          logger,
+        });
+        const runtime = new AgentWorkerRuntime(runs, transport, logger);
+        runtime.register(mastodonRecoveryReadCapability, handler);
+        await runtime.start();
+        try {
+          if (!work) throw new Error("Worker transport not registered");
+          await work({
             jobId: randomUUID(),
-            runId: cancelRun.id,
+            runId: run.id,
             retryCount: 0,
             retryLimit: 0,
-          }),
-        ).resolves.toBeUndefined();
-        const cancelled = (await runs.get(applicationId, cancelRun.id))!;
-        expect(cancelled.status).toBe("cancelled");
-        expect(cancelled.output).toMatchObject({
-          disposition: "cancelled",
-          observationId: null,
-        });
-        expect(cancelled.error).toBeNull();
-        expect(
-          await store.getReconciliation(applicationId, cancelRun.id),
-        ).toBeNull();
-        expect(client.recentStatuses).toHaveBeenCalledOnce();
-        const failedCancelledRun = await service.queue(
-          applicationId,
-          { ...input, requestId: randomUUID() },
-          "operator",
-        );
-        client.verifyCredentials.mockImplementationOnce(async () => {
-          await runs.requestCancellation(failedCancelledRun.id, "operator");
-          throw new MastodonError(
-            "secret credential response",
-            "outage",
-            true,
-            503,
+          });
+          const completed = (await runs.get(applicationId, run.id))!;
+          expect(completed.status).toBe("completed");
+          expect(completed.output).toMatchObject({
+            id: run.id,
+            outcome: "no_match",
+            dispatchGapId,
+            providerResultId:
+              source === "uncertain" ? expect.any(String) : null,
+            version:
+              source === "uncertain"
+                ? "mastodon_reconciliation_observation_v1"
+                : "mastodon_reconciliation_observation_v2",
+            sourceClaim: true,
+            replayPermissionGranted: false,
+          });
+          await expect(
+            store.recordAttribution(
+              applicationId,
+              {
+                requestId: randomUUID(),
+                actionId: t.action.id,
+                observationId: run.id,
+                expectedObservationSha256: canonicalSha256(completed.output),
+                reason: "Cannot attribute a missing candidate",
+                attributionAcknowledged: true,
+              },
+              "operator",
+            ),
+          ).rejects.toThrow("does not match");
+          expect(
+            await handler({
+              run,
+              progress: async () => {},
+              isCancellationRequested: async () => false,
+            }),
+          ).toEqual(completed.output);
+          expect(client.recentStatuses).toHaveBeenCalledOnce();
+          expect(client.close).toHaveBeenCalledOnce();
+          if (source !== "uncertain") {
+            await expect(
+              sql`UPDATE mastodon_reconciliation_observations SET record=record WHERE application_id=${applicationId} AND id=${run.id}`,
+            ).rejects.toMatchObject({ code: "23514" });
+            const observed = await store.getReconciliation(
+              applicationId,
+              run.id,
+            );
+            if (!observed) throw new Error("Missing persisted gap observation");
+            const wrongGap = {
+              ...observed,
+              id: randomUUID(),
+              dispatchGapId: randomUUID(),
+            };
+            await expect(sql`INSERT INTO mastodon_reconciliation_observations
+            (application_id,id,action_id,dispatch_started_id,provider_result_id,dispatch_gap_id,record,recorded_at)
+            VALUES (${applicationId},${wrongGap.id},${t.action.id},${wrongGap.dispatchStartedId},NULL,${wrongGap.dispatchGapId},${sql.json(wrongGap)},${wrongGap.recordedAt})`).rejects.toMatchObject(
+              { code: "23514" },
+            );
+            await expect(
+              sql`DELETE FROM mastodon_reconciliation_observations WHERE application_id=${applicationId} AND id=${run.id}`,
+            ).rejects.toMatchObject({ code: "23514" });
+          }
+          expect(
+            (await t.checkpoints()).filter(
+              (d) => d.phase === "provider_result",
+            ),
+          ).toHaveLength(source === "gap" ? 0 : 1);
+          if (source !== "uncertain")
+            expect(t.postStatus).not.toHaveBeenCalled();
+          expect((await actions.get(applicationId, t.action.id))!.status).toBe(
+            "reconciling",
           );
-        });
-        await expect(
-          work({
-            jobId: randomUUID(),
-            runId: failedCancelledRun.id,
-            retryCount: 0,
-            retryLimit: 0,
-          }),
-        ).resolves.toBeUndefined();
-        const failedCancelled = (await runs.get(
-          applicationId,
-          failedCancelledRun.id,
-        ))!;
-        expect(failedCancelled.status).toBe("cancelled");
-        expect(failedCancelled.output).toMatchObject({
-          disposition: "cancelled",
-          failureObservedAfterCancellation: true,
-        });
-        expect(JSON.stringify(failedCancelled.output)).not.toContain(
-          "secret credential response",
-        );
-        expect(failedCancelled.error).toBeNull();
-        expect(client.recentStatuses).toHaveBeenCalledOnce();
-      } finally {
-        await runtime.stop();
-      }
-    });
+          expect(
+            await store.hasUnresolvedPublication(
+              companyId,
+              accountIdentity,
+              randomUUID(),
+            ),
+          ).toBe("unresolved");
+          expect(
+            (
+              await new PostgresExternalActionAdmissionReadStore(sql).diagnose(
+                applicationId,
+                t.action.id,
+              )
+            ).currentAttemptReconciliations,
+          ).toEqual(
+            expect.arrayContaining([expect.objectContaining({ id: run.id })]),
+          );
+          expect(t.postStatus).toHaveBeenCalledTimes(
+            source === "uncertain" ? 1 : 0,
+          );
+          const cancelRun = await service.queue(
+            applicationId,
+            { ...input, requestId: randomUUID() },
+            "operator",
+          );
+          client.verifyCredentials.mockImplementationOnce(async () => {
+            await runs.requestCancellation(cancelRun.id, "operator");
+            return {
+              id: "42",
+              username: "spore",
+              acct: "spore",
+              url: "https://mastodon.social/@spore",
+            };
+          });
+          await expect(
+            work({
+              jobId: randomUUID(),
+              runId: cancelRun.id,
+              retryCount: 0,
+              retryLimit: 0,
+            }),
+          ).resolves.toBeUndefined();
+          const cancelled = (await runs.get(applicationId, cancelRun.id))!;
+          expect(cancelled.status).toBe("cancelled");
+          expect(cancelled.output).toMatchObject({
+            disposition: "cancelled",
+            observationId: null,
+          });
+          expect(cancelled.error).toBeNull();
+          expect(
+            await store.getReconciliation(applicationId, cancelRun.id),
+          ).toBeNull();
+          expect(client.recentStatuses).toHaveBeenCalledOnce();
+          const failedCancelledRun = await service.queue(
+            applicationId,
+            { ...input, requestId: randomUUID() },
+            "operator",
+          );
+          client.verifyCredentials.mockImplementationOnce(async () => {
+            await runs.requestCancellation(failedCancelledRun.id, "operator");
+            throw new MastodonError(
+              "secret credential response",
+              "outage",
+              true,
+              503,
+            );
+          });
+          await expect(
+            work({
+              jobId: randomUUID(),
+              runId: failedCancelledRun.id,
+              retryCount: 0,
+              retryLimit: 0,
+            }),
+          ).resolves.toBeUndefined();
+          const failedCancelled = (await runs.get(
+            applicationId,
+            failedCancelledRun.id,
+          ))!;
+          expect(failedCancelled.status).toBe("cancelled");
+          expect(failedCancelled.output).toMatchObject({
+            disposition: "cancelled",
+            failureObservedAfterCancellation: true,
+          });
+          expect(JSON.stringify(failedCancelled.output)).not.toContain(
+            "secret credential response",
+          );
+          expect(failedCancelled.error).toBeNull();
+          expect(client.recentStatuses).toHaveBeenCalledOnce();
+        } finally {
+          await runtime.stop();
+        }
+      },
+    );
     it("serializes duplicate admissions and never upgrades replay to provider authority; receipts are immutable and scoped", async () => {
       const t = await prepared();
       const claim = await actions.claimNextApproved([

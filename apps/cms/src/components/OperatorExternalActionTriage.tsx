@@ -108,13 +108,17 @@ export function OperatorExternalActionTriage({
       <ul>
         {triage.currentAttemptReconciliations.map((r) => (
           <li key={r.id} className="break-all">
-            {r.id} · dispatch intent {r.dispatchStartedId} · uncertain result{" "}
-            {r.providerResultId} · {r.outcome} · candidates{" "}
-            {r.candidateCount ?? "unknown"} · matching{" "}
-            {r.matchingCandidateCount ?? "unknown"} · observed status{" "}
+            {r.id} · dispatch intent {r.dispatchStartedId} · source{" "}
+            {r.dispatchGapId
+              ? `gap ${r.dispatchGapId} (diagnostic-only)`
+              : r.providerResultId}{" "}
+            · {r.outcome} · candidates {r.candidateCount ?? "unknown"} ·
+            matching {r.matchingCandidateCount ?? "unknown"} · observed status{" "}
             {r.observedStatusId ?? "none"} · read completed {r.readCompletedAt}{" "}
             · {r.failureKind ?? "no read failure"}
-            {c.status === "reconciling" && r.outcome === "unique_candidate" ? (
+            {c.status === "reconciling" &&
+            r.outcome === "unique_candidate" &&
+            r.providerResultId !== null ? (
               <OperatorMastodonRecoveryAttribution
                 applicationId={c.applicationId}
                 actionId={c.id}
@@ -208,9 +212,20 @@ export function OperatorExternalActionTriage({
               />
             ))
         : null}
+      {c.status === "reconciling"
+        ? triage.currentAttemptDispatchGaps.map((gap) => (
+            <OperatorMastodonRecoveryRead
+              key={`gap:${gap.evidenceId}`}
+              applicationId={c.applicationId}
+              actionId={c.id}
+              dispatchStartedId={gap.started.id}
+              dispatchGapId={gap.evidenceId}
+            />
+          ))
+        : null}
       {c.status === "reconciling" &&
       triage.currentAttemptReconciliations.some(
-        (r) => r.outcome === "unique_candidate",
+        (r) => r.outcome === "unique_candidate" && r.providerResultId !== null,
       ) ? (
         <OperatorMastodonRecoveryAcceptance
           applicationId={c.applicationId}

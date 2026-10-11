@@ -23,6 +23,7 @@ export class MastodonRecoveryReadService {
       applicationId,
       input.actionId,
       input.dispatchStartedId,
+      input.dispatchGapId,
     );
     return queueCapabilityRunWithoutConnection({
       runControl: this.runs,
@@ -40,6 +41,7 @@ export class MastodonRecoveryReadService {
       auditMetadata: {
         actionId: input.actionId,
         dispatchStartedId: input.dispatchStartedId,
+        dispatchGapId: input.dispatchGapId,
         requestId: input.requestId,
       },
     });
