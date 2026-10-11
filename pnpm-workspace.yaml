@@ -21,6 +21,7 @@ minimumReleaseAgeExclude:
   - openai@7.9.0
   - eve@0.70.0
   - eve@0.74.0
+  - eve@0.76.3
   - "@ai-sdk/openai@4.0.59"
   - "@daytona/analytics-api-client@0.217.0"
   - "@daytona/api-client@0.217.0"
