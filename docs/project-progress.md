@@ -1,0 +1,93 @@
+# Delivery and operational readiness
+
+Reconciled 2026-10-12 against baseline `9edd240` and the M13-S03a working slice.
+The former **83% overall completion estimate is withdrawn**: it had no fixed
+denominator, mixed future company scope with current marketing delivery, and
+did not distinguish code from an operationally proven loop. Do not reuse it.
+
+## Read this before deciding to run autonomously
+
+Lantern has extensive locally tested infrastructure and adapters. The signed-in
+Mycologist first-use pilot was closed locally; the full live marketing loop and
+autonomous company are **not certified**. More schema fields, refusal cases, or
+review fixes do not independently close a business outcome or release gate.
+
+Use three separate views, never average them into a percentage:
+
+| Measure                  | Current evidence                                             | Meaning                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| First-use pilot          | L00-S02b locally closed; historical 2026-09-29 evidence      | Operator login, bounded research, evidence, opportunity, hypothesis and defer decision; not a fresh deployment attestation |
+| Next delivery wave v1    | 1 of 8 targets implemented and focused-tested below          | Equal-count delivery targets, **not** effort-weighted or whole-project completion                                          |
+| Production release gates | 0 of 6 have a closure certificate in this reconciled roadmap | **Unverified**, not six observed failures; local fixtures and code availability do not certify live operation              |
+
+The pilot evidence includes earlier failed/incomplete attempts followed by the
+[rebuilt-CMS completion](pilot-evidence/l00-s02-supervised-mycologist-pilot.md#rebuilt-cms-completion--2026-09-29).
+Use the latest section rather than its historical opening warning.
+
+## Fixed next delivery wave v1
+
+This is an explicitly bounded planning denominator. Adding a micro-slice does
+not add a new target. Change the denominator only through a named version and
+record the old and new scope. A target closes only at its stated exit; preserve
+the accepted commit and sanitized evidence. A full build/test report is required
+for slice acceptance separately from a focused-test implementation claim.
+
+| ID  | Operator outcome / acceptance boundary                                                                | Current status                                                  | Next blocker                                                                                                 |
+| --- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | M13-S03a implemented and focused-tested                         | Full slice acceptance; never grants spend authority                                                          |
+| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; restart scaffolding/rehearsal exists                      | Exact in-flight run, audit and side-effect proof                                                             |
+| W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                            | Explicitly approved credentialed publish/compensate drill                                                    |
+| W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                    | Scoped credentials and linked run/artifact/observation evidence                                              |
+| W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist    | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient |
+| W06 | Activate and automatically stop a tiny approved paid-acquisition canary                               | Partial; read/draft/preview work exists                         | Official provider execution/readback, reconciled spend and stop proof                                        |
+| W07 | Explain app-level revenue, acquisition cost and unit economics from authoritative sources             | Open                                                            | Bounded finance source/contracts and reconciliation; no private cross-app fact leakage                       |
+| W08 | Independently review/test a sandboxed patch, then govern its real release and rollback                | Partial; sandbox/artifacts/CI gates/release state machine exist | Governed repository/PR and provider release execution connected end-to-end                                   |
+
+W02–W04 close the immediate G2 operational gap; they should take precedence over
+another series of diagnostic micro-slices when authority and credentials exist.
+This task does not authorize live writes or billable drills. If those prerequisites
+are missing, report the external blocker and pick a coherent remaining code outcome.
+
+## Engineering map, not a percentage
+
+These are the original 16 milestone groups, not 16 equal-sized tasks. “Locally
+tested core” means a bounded production caller and local regression evidence,
+not that every provider, UI path or entire milestone exit has passed live.
+
+| Milestone               | Delivered core / source seam                                                                                                                                                  | Important remaining boundary                                                                           |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| M01 memory              | Scoped canonical memory and derived Mnemon projection: [memory package](../packages/memory/src)                                                                               | Current-deployment embedding, rebuild and isolation proof                                              |
+| M02 operations          | Native systemd deployment, backup/recovery and push deployment: [VPS guide](VPS_DEPLOYMENT.md)                                                                                | Credentialed operational certification, restore and in-flight restart                                  |
+| M03 portfolio           | Dynamic apps, profiles and connections: [application store](../packages/db/src/application-store.ts)                                                                          | Fresh third-app operator proof; production Paperclip organization workspace                            |
+| M04 measurement         | Shared ledger and collectors: [measurement store](../packages/db/src/measurement-store.ts)                                                                                    | Credentialed sensor proof, particularly the G2 measurement                                             |
+| M05 intake              | Schedules, voice/market evidence and ranked opportunities: [planning store](../packages/db/src/opportunity-planning-store.ts)                                                 | Repeated live decision cadence and measured benefit                                                    |
+| M06 marketing team      | Eight Eve roles, RunWisp, bounded tools and review: [Eve host](../packages/agent-runtime/src/eve-host.ts)                                                                     | Coordinated live campaign work and durable in-flight recovery                                          |
+| M07 owned content       | Draft/preview, approval, publication and variants: [publishing package](../packages/publishing/src)                                                                           | W03 live publication/compensation and attributable result                                              |
+| M08 stores/releases     | Official read/write, exact approval and release lifecycle adapters: [milestone detail](autonomous-mobile-app-company-milestone-plan.md#m08--aso-stores-and-release-promotion) | Live store certification and operator sign-off; implemented does not mean enabled                      |
+| M09 lifecycle           | Consent, journey delivery and holdout measurement: [lifecycle store](../packages/db/src/lifecycle-store.ts)                                                                   | Credentialed delivery, suppression and outcome proof                                                   |
+| M10 learning            | Provider statistics, decisions, attribution and learning promotion: [learning promotion](../packages/db/src/learning-promotion-store.ts)                                      | A measured real intervention feeding the next decision                                                 |
+| M11 social              | Official canary, listening and bounded recovery: [dispatch recorder](../packages/agent-runtime/src/mastodon-dispatch.ts)                                                      | W05 safe gap resolution and provider canary proof                                                      |
+| M12 paid                | Read reconciliation, local drafts and provider preview: [draft store](../packages/db/src/paid-media-draft-store.ts)                                                           | W06 activation, spend reconciliation and automatic stop                                                |
+| M13 autonomy/allocation | Limited capability profiles, reliability and [planning preview](slice-m13-s03a-portfolio-budget-planning.md)                                                                  | Expected-value/evidence-backed allocator, durable proposals, ledger admission and earned live autonomy |
+| M14 product             | Goals, roadmap, PostHog aggregates and GrowthBook actions: [goal service](../packages/server/src/product-goal-commitment-service.ts)                                          | Credentialed product experiments and attributable product change                                       |
+| M15 engineering         | Repository/CI evidence, sandbox patch artifacts, independent gates and release state                                                                                          | W08 governed real patch-to-release loop, not only artifact creation                                    |
+| M16 company             | Scoped Chatwoot/support evidence and human-assist workflow                                                                                                                    | W07 finance; incidents and governed self-improvement; never self-rewritten authority                   |
+
+## Release-gate evidence
+
+G1–G6 remain the authority progression in the [milestone plan](autonomous-mobile-app-company-milestone-plan.md#milestone-release-gates).
+Their prerequisites are cumulative. The [G2 verifier](../scripts/g2-production-proof.mjs)
+checks named application-scoped references; a healthy container or test count
+is not a substitute. No verified report supplied here closes G2, and later
+gates must not be inferred from later-numbered slices existing in the codebase.
+Gate requirements are operational prerequisites, not a claim that all current
+write entry points automatically consult a gate certificate.
+
+## Report after each slice
+
+Report: accepted commit and validation; the W-ID whose exit changed (or “no
+delivery target closed”); live gate status and exact blocker; current claim level.
+Use `implemented → tested → real-service tested → end-to-end exercised → production proven`.
+Do not count queued jobs, agent turns, new fields, fixture volume or test totals
+as additional business outcomes. Reconcile source/roadmap after merges and
+invalidate live evidence when deployment, provider bindings or relevant policy changes.

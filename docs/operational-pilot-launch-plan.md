@@ -9,7 +9,17 @@ Lantern is ready for a supervised operational pilot. It is not yet production
 proven as a fully autonomous company. Keep a human in the approval and
 publication loop throughout this plan.
 
-## Current readiness checkpoint (2026-09-28)
+## Current delivery checkpoint (2026-10-12)
+
+L00-S02b's latest [rebuilt-CMS completion](pilot-evidence/l00-s02-supervised-mycologist-pilot.md#rebuilt-cms-completion--2026-09-29)
+closed the signed-in **local** pilot, including a persisted budget audit, checked
+connection health, a market observation and linked opportunity/hypothesis/defer
+decision. The September 28 account below is historical context, superseded by
+that closeout—not a current missing-audit or login blocker. It does not attest
+to today's running deployment or close G2. See [current progress](project-progress.md)
+for the fixed delivery targets and live-proof boundaries.
+
+### Historical first drill (2026-09-28)
 
 [L00-S01](parallel-slice-l00-s01-payload-schema-readiness.md) is merged. The
 CMS applies the reviewed Payload migration before start, with
