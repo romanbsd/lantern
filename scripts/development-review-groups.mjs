@@ -23,6 +23,12 @@ const Item = z.object({
 const GroupSize = z
   .union([z.literal(1), z.literal(2), z.literal("1"), z.literal("2")])
   .transform(Number);
+const DEFAULT_GROUP_SIZE = 2;
+function parseGroupSize(value) {
+  const result = GroupSize.safeParse(value);
+  if (!result.success) throw new Error("Use --group-size 1|2");
+  return result.data;
+}
 export function readGroupArtifact(root, path) {
   const base = realpathSync(join(root, ".lantern-dev"));
   const target = realpathSync(resolve(root, path));
@@ -190,7 +196,8 @@ export function groupReviewEvidence(
 
 // One bounded provider invocation per command. Completed groups are never rerun.
 export async function reviewGroupStep(options, { runner = runPhase } = {}) {
-  let groupSize = GroupSize.parse(options.groupSize ?? 2);
+  let groupSize = parseGroupSize(options.groupSize ?? DEFAULT_GROUP_SIZE);
+  let previousGroupSize = DEFAULT_GROUP_SIZE;
   const root = resolve(options.repo ?? repositoryRoot);
   const seedPath = resolve(root, options.seed);
   const seed = readGroupArtifact(root, seedPath);
@@ -253,8 +260,10 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     report.groups = previous.groups;
     report.attempts = previous.attempts;
     // An omitted flag retains the prior mode; old reports used two files.
-    if (options.groupSize === undefined)
-      groupSize = GroupSize.parse(previous.groupSize ?? 2);
+    previousGroupSize = parseGroupSize(
+      previous.groupSize ?? DEFAULT_GROUP_SIZE,
+    );
+    if (options.groupSize === undefined) groupSize = previousGroupSize;
     report.groupSize = groupSize;
   }
   const entries = report.groups.map((path) => reportPair(root, path));
@@ -327,7 +336,8 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     if (
       previousRaw &&
       !report.groups.includes(previousAttemptPath) &&
-      previousRaw.manifest.coverage.selected.length < next.length
+      parseGroupSize(previousAttempt.plannedGroupSize ?? previousGroupSize) <
+        next.length
     )
       throw new Error("Cannot widen an unfinished review group");
     const sameGroup =
@@ -393,6 +403,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       range,
       inputSha256: hash,
       nodeVersion: process.version,
+      plannedGroupSize: next.length,
       phases: [groupPreview, groupPhase],
       result,
     };
