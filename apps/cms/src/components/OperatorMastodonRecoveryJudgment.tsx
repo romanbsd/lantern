@@ -38,19 +38,27 @@ export function OperatorMastodonRecoveryJudgment({
   const [locked, setLocked] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [message, setMessage] = useState("");
+  // An object also preserves a saved no-gap input; null means no attribution saved.
+  const [attributionSnapshot, setAttributionSnapshot] = useState<{
+    dispatchGapId: string | undefined;
+  } | null>(null);
   const gap = target.kind === "gap";
-  const attributionGapId =
-    saved.current?.type === "social_publication.recovery.attribute"
-      ? saved.current.input.dispatchGapId
-      : target.kind === "attribution"
-        ? target.dispatchGapId
-        : undefined;
+  let attributionGapId: string | undefined;
+  if (attributionSnapshot !== null)
+    attributionGapId = attributionSnapshot.dispatchGapId;
+  else if (target.kind === "attribution")
+    attributionGapId = target.dispatchGapId;
   const diagnostic = attributionGapId !== undefined;
-  const name = gap
-    ? "Dispatch gap"
-    : diagnostic
-      ? "Diagnostic attribution"
-      : "Attribution";
+  let name = "Attribution";
+  if (gap) name = "Dispatch gap";
+  else if (diagnostic) name = "Diagnostic attribution";
+  let description =
+    "Record this unique candidate as your attribution judgment. This does not prove causality, accept publication success, clear the account guard or authorize retry.";
+  if (gap)
+    description =
+      "Record an unanswered dispatch intent after lease expiry. The server refuses live leases, changed attempts and any recorded provider result. This cannot prove worker death, provider success or inactivity; it authorizes no retry. A recorded gap can be investigated separately through bounded diagnostic reads; publishing remains blocked.";
+  else if (diagnostic)
+    description = `Record a diagnostic attribution for gap ${attributionGapId}. This is a local missing-result inference, not a provider response or proof the writer stopped. Publication acceptance remains blocked; account quarantine and held funds are unchanged.`;
   async function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current || confirmed) return;
@@ -106,6 +114,8 @@ export function OperatorMastodonRecoveryJudgment({
       return;
     }
     saved.current = command;
+    if (command.type === "social_publication.recovery.attribute")
+      setAttributionSnapshot({ dispatchGapId: command.input.dispatchGapId });
     setLocked(true);
     pending.current = true;
     setBusy(true);
@@ -123,9 +133,13 @@ export function OperatorMastodonRecoveryJudgment({
         !response.ok ||
         !receipt.success ||
         receipt.data.applicationId !== target.applicationId ||
-        Object.entries(command.input).some(
-          ([key, value]) =>
-            (receipt.data.input as Record<string, unknown>)[key] !== value,
+        [
+          ...Object.keys(command.input),
+          ...Object.keys(receipt.data.input),
+        ].some(
+          (key) =>
+            (receipt.data.input as Record<string, unknown>)[key] !==
+            (command.input as Record<string, unknown>)[key],
         )
       ) {
         setMessage(
@@ -160,13 +174,7 @@ export function OperatorMastodonRecoveryJudgment({
     buttonLabel = gap ? "Retry saved gap request" : "Retry saved attribution";
   return (
     <form onSubmit={submit} className="space-y-2 border rounded p-3">
-      <p>
-        {gap
-          ? "Record an unanswered dispatch intent after lease expiry. The server refuses live leases, changed attempts and any recorded provider result. This cannot prove worker death, provider success or inactivity; it authorizes no retry. A recorded gap can be investigated separately through bounded diagnostic reads; publishing remains blocked."
-          : diagnostic
-            ? `Record a diagnostic attribution for gap ${attributionGapId}. This is a local missing-result inference, not a provider response or proof the writer stopped. Publication acceptance remains blocked; account quarantine and held funds are unchanged.`
-            : "Record this unique candidate as your attribution judgment. This does not prove causality, accept publication success, clear the account guard or authorize retry."}
-      </p>
+      <p>{description}</p>
       <label>
         {gap ? "Gap quarantine reason" : "Attribution reason"}
         <input

@@ -116,10 +116,7 @@ export function OperatorExternalActionTriage({
             matching {r.matchingCandidateCount ?? "unknown"} · observed status{" "}
             {r.observedStatusId ?? "none"} · read completed {r.readCompletedAt}{" "}
             · {r.failureKind ?? "no read failure"}
-            {c.status === "reconciling" &&
-            r.outcome === "unique_candidate" &&
-            (r.providerResultId !== null ||
-              (r.dispatchGapId ?? null) !== null) ? (
+            {c.status === "reconciling" && r.outcome === "unique_candidate" ? (
               <OperatorMastodonRecoveryAttribution
                 applicationId={c.applicationId}
                 actionId={c.id}

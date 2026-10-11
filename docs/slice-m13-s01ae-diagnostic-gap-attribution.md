@@ -41,3 +41,15 @@ identity survives ambiguous retries and changed display props.
 Run focused checks first, then committed-range configured OCR and a stable
 build → serialized PostgreSQL → quality/VCR run. Fixtures are not live Mastodon
 or VPS evidence.
+
+## Review decisions
+
+The implementation range `9e64dac..6723f82` received native coverage of all seven
+selected production files. Three UI findings were actionable: remove a redundant
+source check already guaranteed by the canonical schema, avoid render-time ref
+reads, and replace nested ternaries. Saved attribution source now lives in React
+state; the request ref is used only in event handlers. A local adversarial check
+also found that confirmation must compare both input key sets, refusing an extra
+gap ID in a response to a no-gap request. Actual-form tests cover that refusal and
+preservation of the saved operation. Failed/budget-exhausted review attempts stay
+recorded separately; they are not clean coverage or acceptance.
