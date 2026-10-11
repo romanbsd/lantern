@@ -24,11 +24,20 @@ const labels = {
 } satisfies Record<ExternalActionTriageClassification, string>;
 
 function checkpointDescription(checkpoint: MastodonDispatchCheckpoint) {
-  if (checkpoint.phase === "dispatch_started") return "Local dispatch intent";
-  if (checkpoint.phase === "invocation_settled")
-    return "Local invocation settled; result confirmation unresolved. Not remote inactivity or acceptance proof.";
-  return `Provider outcome: ${checkpoint.outcome}`;
+  switch (checkpoint.phase) {
+    case "dispatch_started":
+      return "Local dispatch intent";
+    case "invocation_settled":
+      return "Local invocation settled; result confirmation unresolved. Not remote inactivity or acceptance proof.";
+    case "provider_result":
+      return `Provider outcome: ${checkpoint.outcome}`;
+    default: {
+      const unhandled: never = checkpoint;
+      throw new Error(`Unknown dispatch checkpoint: ${String(unhandled)}`);
+    }
+  }
 }
+
 export function OperatorExternalActionTriage({
   triage,
 }: {
