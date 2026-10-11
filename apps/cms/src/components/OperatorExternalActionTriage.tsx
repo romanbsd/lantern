@@ -9,6 +9,7 @@ import type {
   ExternalActionTriage,
   ExternalActionTriageClassification,
   MastodonDispatchResult,
+  MastodonDispatchCheckpoint,
 } from "@lantern/contracts";
 
 const labels = {
@@ -22,6 +23,12 @@ const labels = {
   unclassified_failure: "Insufficient checkpoints to classify failure",
 } satisfies Record<ExternalActionTriageClassification, string>;
 
+function checkpointDescription(checkpoint: MastodonDispatchCheckpoint) {
+  if (checkpoint.phase === "dispatch_started") return "Local dispatch intent";
+  if (checkpoint.phase === "invocation_settled")
+    return "Local invocation settled; result confirmation unresolved. Not remote inactivity or acceptance proof.";
+  return `Provider outcome: ${checkpoint.outcome}`;
+}
 export function OperatorExternalActionTriage({
   triage,
 }: {
@@ -168,9 +175,7 @@ export function OperatorExternalActionTriage({
         {triage.currentAttemptDispatches.map((d) => (
           <li key={d.id} className="break-all">
             {d.id} · dispatch {d.dispatchSequence} · {d.recordedAt} ·{" "}
-            {d.phase === "dispatch_started"
-              ? "Local dispatch intent"
-              : `Provider outcome: ${d.outcome}`}{" "}
+            {checkpointDescription(d)}{" "}
             {d.phase === "provider_result"
               ? `· ${d.failureKind ?? "no failure"} · HTTP ${d.statusCode ?? "not recorded"} · response digest ${d.responseSha256 ?? "none"}`
               : null}

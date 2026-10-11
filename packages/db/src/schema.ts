@@ -4640,7 +4640,7 @@ export const mastodonDispatchCheckpoints = pgTable(
     ),
     check(
       "mastodon_dispatch_phase",
-      sql`${t.phase} IN ('dispatch_started','provider_result')`,
+      sql`${t.phase} IN ('dispatch_started','provider_result','invocation_settled')`,
     ),
     check(
       "mastodon_dispatch_identity",
@@ -4653,7 +4653,7 @@ export const mastodonDispatchCheckpoints = pgTable(
     ),
     check(
       "mastodon_dispatch_outcome",
-      sql`${t.phase}='dispatch_started' OR (
+      sql`${t.phase} IN ('dispatch_started','invocation_settled') OR (
     ${t.record}->>'outcome' IN ('response_recorded','definite_rejection','uncertain','not_sent')
     AND CASE WHEN ${t.record}->>'outcome'='response_recorded' THEN
       ${t.record}->>'responseSha256' ~ '^[a-f0-9]{64}$' AND ${t.record}->>'failureKind' IS NULL AND ${t.record}->>'statusCode' IS NULL
@@ -4663,6 +4663,17 @@ export const mastodonDispatchCheckpoints = pgTable(
       AND (${t.record}->>'outcome'<>'definite_rejection' OR (${t.record}->>'statusCode')::integer>=400)
       AND (${t.record}->>'outcome'<>'not_sent' OR ${t.record}->>'statusCode' IS NULL) END
   ) IS TRUE`,
+    ),
+    check(
+      "mastodon_dispatch_settlement",
+      sql`${t.phase}<>'invocation_settled' OR (
+        ${t.record}->>'invocationState'='settled'
+        AND ${t.record}->>'scope'='local_invocation_only'
+        AND ${t.record}->>'providerResultConfirmation'='unconfirmed'
+        AND ${t.record}->'dispatchPermissionGranted'='false'::jsonb
+        AND ${t.record}->'replayPermissionGranted'='false'::jsonb
+        AND NOT (${t.record} ?| ARRAY['outcome','failureKind','statusCode','responseSha256'])
+      ) IS TRUE`,
     ),
   ],
 );
