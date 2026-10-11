@@ -17,7 +17,7 @@ Use three separate views, never average them into a percentage:
 | Measure                  | Current evidence                                             | Meaning                                                                                                                    |
 | ------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | First-use pilot          | L00-S02b locally closed; historical 2026-09-29 evidence      | Operator login, bounded research, evidence, opportunity, hypothesis and defer decision; not a fresh deployment attestation |
-| Next delivery wave v1    | 1 of 8 targets implemented and focused-tested below          | Equal-count delivery targets, **not** effort-weighted or whole-project completion                                          |
+| Next delivery wave v1    | 1 of 8 targets closed: W01 at `ff691a3`                      | Equal-count delivery targets, **not** effort-weighted or whole-project completion                                          |
 | Production release gates | 0 of 6 have a closure certificate in this reconciled roadmap | **Unverified**, not six observed failures; local fixtures and code availability do not certify live operation              |
 
 The pilot evidence includes earlier failed/incomplete attempts followed by the
@@ -34,7 +34,7 @@ for slice acceptance separately from a focused-test implementation claim.
 
 | ID  | Operator outcome / acceptance boundary                                                                | Current status                                                  | Next blocker                                                                                                 |
 | --- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | M13-S03a implemented and focused-tested                         | Full slice acceptance; never grants spend authority                                                          |
+| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                     | No spend authority; goal/evidence-based allocation remains future M13 work                                   |
 | W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; restart scaffolding/rehearsal exists                      | Exact in-flight run, audit and side-effect proof                                                             |
 | W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                            | Explicitly approved credentialed publish/compensate drill                                                    |
 | W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                    | Scoped credentials and linked run/artifact/observation evidence                                              |
