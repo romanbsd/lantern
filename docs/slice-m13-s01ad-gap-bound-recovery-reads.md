@@ -38,6 +38,9 @@ pair. Its trigger verifies the actual gap's source, company, causation and exact
 stored intent. Prior migration checksums remain untouched. Observation
 update/delete/truncate protections and bounded time-window checks remain.
 The ORM declarations mirror these changes.
+Judgment guards resolve each receipt's canonical observation path, require a
+scoped provider-result witness, and reject unresolved references. Extra JSON
+fields cannot redirect attribution to a different observation.
 
 Gap observations expose the existing bounded outcomes: unique candidate, no
 match, multiple matches, incomplete/invalid response, or read failure. Missing

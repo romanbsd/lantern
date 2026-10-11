@@ -54,12 +54,21 @@ BEGIN
 END $$;
 
 CREATE FUNCTION refuse_gap_publication_judgment() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE observation_id text;
 BEGIN
-  IF NEW.source IN ('mastodon:recovery_attribution','mastodon:recovery_acceptance') AND EXISTS (
+  IF NEW.source = 'mastodon:recovery_attribution' THEN
+    observation_id := NEW.content->'input'->>'observationId';
+  ELSIF NEW.source = 'mastodon:recovery_acceptance' THEN
+    observation_id := NEW.content->>'observationId';
+  ELSE
+    RETURN NEW;
+  END IF;
+  IF NOT EXISTS (
     SELECT 1 FROM mastodon_reconciliation_observations o WHERE o.application_id=NEW.application_id
-      AND o.id::text=COALESCE(NEW.content->>'observationId',NEW.content->'input'->>'observationId')
-      AND o.provider_result_id IS NULL
-  ) THEN RAISE EXCEPTION 'Gap observations are diagnostic-only' USING ERRCODE='23514'; END IF;
+      AND o.id::text=observation_id
+      AND o.record->>'companyId'=NEW.company_id::text
+      AND o.provider_result_id IS NOT NULL
+  ) THEN RAISE EXCEPTION 'Publication judgments require a scoped provider-result observation; gap observations are diagnostic-only' USING ERRCODE='23514'; END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER mastodon_gap_judgment_guard BEFORE INSERT ON evidence_records

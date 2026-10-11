@@ -57,6 +57,10 @@ describe("operator Mastodon recovery reader", () => {
     const gap = "44444444-4444-4444-8444-444444444444";
     submitLanternCommand.mockRejectedValueOnce(new Error("ambiguous response"));
     const t = await mount(gap);
+    expect(t.container.textContent).toContain(
+      "diagnostic worker read bound to this local dispatch-gap receipt",
+    );
+    expect(t.container.textContent).not.toContain("this uncertain dispatch");
     await t.submit();
     const first = submitLanternCommand.mock.calls[0]![0];
     expect(first).toMatchObject({
