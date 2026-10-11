@@ -1972,6 +1972,12 @@ candidate. Its receipt preserves the local-gap source and null provider result;
 it does not accept publication, release held funds or clear account quarantine.
 See [diagnostic gap attribution](slice-m13-s01ae-diagnostic-gap-attribution.md).
 
+M13-S01af preserves a distinct, immutable local-invocation settlement checkpoint
+when an invocation actually finishes but its provider result cannot be confirmed.
+Bounded triage exposes it without remote-outcome or acceptance claims. It does not
+close writer quiescence, clear quarantine or authorize publication. See
+[local invocation settlement](slice-m13-s01af-local-invocation-settlement.md).
+
 Full per-action policy dispatch remains open outside the billed public-read and
 approval-bound Mastodon profiles. Gap-bound investigation is implemented; gap-bound
 human attribution is available as a diagnostic judgment; verified acceptance

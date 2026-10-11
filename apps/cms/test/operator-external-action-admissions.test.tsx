@@ -89,6 +89,41 @@ describe("operator Mastodon admission history", () => {
       }
     },
   );
+  it("renders local settlement separately from provider result without acceptance authority", () => {
+    const gap = dispatchGapFixture();
+    const triage = externalActionTriageFixture(
+      gap.applicationId,
+      gap.input.actionId,
+    );
+    triage.currentAction = {
+      ...triage.currentAction,
+      companyId: gap.companyId,
+      requestSha256: gap.started.requestSha256,
+      attemptCount: gap.started.attempt,
+    };
+    triage.currentAttemptDispatches = [
+      gap.started,
+      {
+        ...gap.started,
+        id: gap.evidenceId,
+        startedId: gap.started.id,
+        phase: "invocation_settled",
+        invocationState: "settled",
+        scope: "local_invocation_only",
+        providerResultConfirmation: "unconfirmed",
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <OperatorExternalActionTriage triage={triage} />,
+    );
+    expect(html).toContain("Local invocation settled");
+    expect(html).toContain("Not remote inactivity or acceptance proof");
+    expect(html).not.toContain("Provider outcome:");
+    expect(html).not.toContain("Accept verified publication");
+    expect(html).not.toContain("Dispatch now");
+  });
   it("renders safe provider checkpoints without copy, dispatch controls or exaggerated proof", () => {
     const f = externalActionTriageFixture();
     const c = f.currentAction;

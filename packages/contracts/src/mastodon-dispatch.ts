@@ -96,9 +96,26 @@ export const MastodonDispatchResultSchema = z
 export type MastodonDispatchResult = z.infer<
   typeof MastodonDispatchResultSchema
 >;
+/** A settled local promise, not a provider response or remote inactivity proof. */
+export const MastodonInvocationSettlementSchema = z
+  .object({
+    ...identity,
+    phase: z.literal("invocation_settled"),
+    startedId: a.id,
+    invocationState: z.literal("settled"),
+    scope: z.literal("local_invocation_only"),
+    providerResultConfirmation: z.literal("unconfirmed"),
+    dispatchPermissionGranted: z.literal(false),
+    replayPermissionGranted: z.literal(false),
+  })
+  .strict();
+export type MastodonInvocationSettlement = z.infer<
+  typeof MastodonInvocationSettlementSchema
+>;
 export const MastodonDispatchCheckpointSchema = z.discriminatedUnion("phase", [
   MastodonDispatchStartedSchema,
   MastodonDispatchResultSchema,
+  MastodonInvocationSettlementSchema,
 ]);
 export type MastodonDispatchCheckpoint = z.infer<
   typeof MastodonDispatchCheckpointSchema
