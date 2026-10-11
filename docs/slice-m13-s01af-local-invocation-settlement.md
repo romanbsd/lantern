@@ -25,7 +25,9 @@ The canonical contract distinguishes this phase from `provider_result`, excludes
 provider outcome fields and fixes both permission flags to false. The existing
 store locks the scoped immutable start, checks its full identity and replays the
 settlement idempotently. Migration 0085 extends the existing checkpoint table;
-previous migrations and checkpoint JSON stay unchanged. Admission/start linkage,
+0086 consolidates linkage and settlement ordering in the existing immutable guard
+and removes the competing trigger without rewriting 0085 or its applied checksum.
+Previous migrations and checkpoint JSON stay unchanged. Admission/start linkage,
 false authority, absence of provider claims, ordering and immutability are guarded
 in PostgreSQL. Existing bounded triage reads expose the new phase without another
 store or transport. Payload labels it explicitly as not acceptance proof.
