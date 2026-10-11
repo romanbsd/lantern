@@ -50,6 +50,12 @@ without presenting attribution or acceptance controls for their candidates.
 
 ## Failure and replay behavior
 
+The recovery form displays the exact dispatch intent and gap receipt IDs. A
+completed observation does not disable later, explicit diagnostic reads: a failed
+read, incomplete response, or late provider checkpoint may warrant another
+bounded investigation. A separate read has a new request ID; an ambiguous retry
+retains its original ID and target. Neither operation authorizes publication.
+
 - Foreign, missing, stale or mismatched gap/intent references refuse before
   enqueue or status collection. No caller-authored observation is accepted.
 - Scope-aware run replay returns the persisted observation without another
@@ -76,6 +82,30 @@ The existing publication mock must remain uncalled for gap cases.
 
 Full build, quality, PostgreSQL and committed-range OCR evidence is retained by
 the development workflow; fixtures do not establish live Mastodon or VPS proof.
+
+## Review decisions
+
+The corrected original range (`d3f3a88..cc75162`) received complete native review
+coverage: 11/11 selected files, with seven findings. This is complete review with
+findings, **not** clean acceptance. The correction batch:
+
+- Displays each form's exact gap receipt and dispatch intent, and replaces the
+  stale quarantine copy that said bounded reads were unavailable. Render and
+  interaction tests check these identifiers and controls.
+- Logs distinct missing-gap-capability and unexpected-provider-result errors;
+  refusal tests assert no provider read and no observation persistence.
+- Branches on the validated observation version rather than optional-field
+  presence, and indexes the new scoped gap foreign key in SQL and ORM.
+- Keeps `providerResultId` required but nullable on reconciliation input. Gap
+  provenance must explicitly say `null`; immutable legacy record hydration must
+  not inject fields or alter canonical digests. Input normalization and historical
+  record hydration intentionally have different requirements.
+- Keeps explicit repeat diagnostic reads available after an observation. They
+  are bounded read-only investigations, not retries of publication. A new logical
+  read receives a new ID; ambiguous submission retries keep the saved ID.
+
+Tooling and feature review histories are retained separately; final integrated
+acceptance requires a clean correction review and current stable validation.
 
 ## Next boundary
 

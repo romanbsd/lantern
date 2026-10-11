@@ -110,6 +110,10 @@ export function OperatorMastodonRecoveryRead({
           : "Request a diagnostic worker read bound to this local dispatch-gap receipt."}{" "}
         This cannot publish, accept a candidate or clear the account guard.
       </p>
+      <p className="text-sm break-all">
+        Dispatch intent: {dispatchStartedId}
+        {dispatchGapId === null ? null : <> · Gap receipt: {dispatchGapId}</>}
+      </p>
       <label>
         Audit reason
         <input

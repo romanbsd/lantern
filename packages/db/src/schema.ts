@@ -4709,6 +4709,10 @@ export const mastodonReconciliationObservations = pgTable(
       columns: [t.applicationId, t.dispatchGapId],
       foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
     }),
+    index("mastodon_reconciliation_gap_idx").on(
+      t.applicationId,
+      t.dispatchGapId,
+    ),
     check(
       "mastodon_reconciliation_gap_identity",
       sql`${t.record}->>'dispatchGapId' IS NOT DISTINCT FROM ${t.dispatchGapId}::text`,

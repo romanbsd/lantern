@@ -49,3 +49,21 @@ Adverse-case matrix: missing/foreign/duplicate file; changed source/range/diff
 fingerprint; stale seed; process/tool failure; unresolved findings; null comments;
 malformed raw output; artifact escape; failed-group resume; no completed-group
 redispatch. These are developer evidence checks, not application authority.
+
+## Pilot findings
+
+The M13-S01ad pilot covered all 11 native-selected production files using six
+bounded groups. Seven findings were retained for one correction batch. A group
+whose reviewer read an invented filename was rejected despite completing both
+files; only that invalid group was reviewed afresh, preserving the eight files
+already covered by valid groups and all failure artifacts. Native resume is the
+default for unfinished groups; a fresh invalid-group review is an explicit
+recovery action, not permission to restart completed valid groups.
+
+The tooling's last correction review (`4fd01de..9f6baa5`) completed both selected
+files with zero findings in 50.8 seconds. Focused tests passed 50/50, including
+real installed-CLI exclusion conformance. These observations do **not** establish
+the proposed elapsed-time or token savings. Full gates also exposed an existing
+recovery-test timeout and a privacy-test assertion colliding with a safe UUID;
+failed runs remain failed evidence. The integrated source still requires its own
+stable build, PostgreSQL, quality and correction-review reports.

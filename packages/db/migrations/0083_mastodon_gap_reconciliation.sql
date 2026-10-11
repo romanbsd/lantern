@@ -3,6 +3,8 @@ ALTER TABLE mastodon_reconciliation_observations ALTER COLUMN provider_result_id
 ALTER TABLE mastodon_reconciliation_observations ADD COLUMN dispatch_gap_id uuid;
 ALTER TABLE mastodon_reconciliation_observations ADD CONSTRAINT mastodon_reconciliation_gap_fk
   FOREIGN KEY(application_id,dispatch_gap_id) REFERENCES evidence_records(application_id,id);
+CREATE INDEX mastodon_reconciliation_gap_idx
+  ON mastodon_reconciliation_observations(application_id,dispatch_gap_id);
 ALTER TABLE mastodon_reconciliation_observations ADD CONSTRAINT mastodon_reconciliation_source
   CHECK ((provider_result_id IS NOT NULL AND dispatch_gap_id IS NULL
           AND record->>'version'='mastodon_reconciliation_observation_v1')

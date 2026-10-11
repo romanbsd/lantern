@@ -147,7 +147,7 @@ export function OperatorMastodonRecoveryJudgment({
     <form onSubmit={submit} className="space-y-2 border rounded p-3">
       <p>
         {gap
-          ? "Record an unanswered dispatch intent after lease expiry. The server refuses live leases, changed attempts and any recorded provider result. This cannot prove worker death, provider success or inactivity; it authorizes no retry. Bounded recovery reads for missing-result provenance are not available yet."
+          ? "Record an unanswered dispatch intent after lease expiry. The server refuses live leases, changed attempts and any recorded provider result. This cannot prove worker death, provider success or inactivity; it authorizes no retry. A recorded gap can be investigated separately through bounded diagnostic reads; publishing remains blocked."
           : "Record this unique candidate as your attribution judgment. This does not prove causality, accept publication success, clear the account guard or authorize retry."}
       </p>
       <label>

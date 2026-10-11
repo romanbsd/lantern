@@ -53,6 +53,40 @@ async function mount(dispatchGapId: string | null = null) {
   };
 }
 describe("operator Mastodon recovery reader", () => {
+  it("uses a new request only for an explicit separate diagnostic read of the same gap", async () => {
+    const gap = "44444444-4444-4444-8444-444444444444";
+    submitLanternCommand.mockImplementation(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: {
+          id: crypto.randomUUID(),
+          applicationId: app,
+          capability: "social.publication.reconcile.mastodon",
+          input: command.input,
+        },
+      }),
+    }));
+    const t = await mount(gap);
+    await t.submit();
+    const first = submitLanternCommand.mock.calls[0]![0];
+    await t.submit();
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+    const separate = [...t.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Start a separate recovery read",
+    );
+    expect(separate).toBeDefined();
+    await act(async () => separate!.click());
+    await t.submit();
+    const second = submitLanternCommand.mock.calls[1]![0];
+    expect(second.input.requestId).not.toBe(first.input.requestId);
+    expect(second.input).toMatchObject({
+      dispatchGapId: gap,
+      dispatchStartedId: started,
+      actionId: action,
+    });
+    expect(t.container.textContent).toContain("Publishing remains blocked");
+  });
   it("preserves the exact gap source and request through an ambiguous retry", async () => {
     const gap = "44444444-4444-4444-8444-444444444444";
     submitLanternCommand.mockRejectedValueOnce(new Error("ambiguous response"));
@@ -61,6 +95,8 @@ describe("operator Mastodon recovery reader", () => {
       "diagnostic worker read bound to this local dispatch-gap receipt",
     );
     expect(t.container.textContent).not.toContain("this uncertain dispatch");
+    expect(t.container.textContent).toContain(`Gap receipt: ${gap}`);
+    expect(t.container.textContent).toContain(`Dispatch intent: ${started}`);
     await t.submit();
     const first = submitLanternCommand.mock.calls[0]![0];
     expect(first).toMatchObject({
