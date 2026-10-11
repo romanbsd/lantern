@@ -1,16 +1,14 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap reconciled after `ee1bad2`
+Status: approved direction; delivery/readiness reconciled 2026-10-12 after `9edd240`
 
-Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
-levels stated below. M08-S01a's provider-neutral read-side workspace is locally
-implemented without enabling store writes. M05-S02 has a production-sensor live
-smoke utility and a Chatwoot support-theme adapter, but still needs credentialed
-results. G2 production proofing
-remains the immediate external gate; M08 provider adapters and all M08-S02
-writes follow it.
-Many delivered slices remain fixture-tested rather than real-service or
-VPS-proven; G2 cannot close until the production-proofing backlog below passes.
+Delivery and operational authority are tracked separately in the
+[current progress ledger](project-progress.md). The unsupported overall 83%
+estimate is retired. Local implementations now extend through store metadata/
+release actions, lifecycle, experiments, social, paid drafts, product and sandbox
+engineering. Their existence does not close the cumulative release gates.
+G2 live proof remains an immediate operational prerequisite; store-write code
+is present, but its live certification/enablement is not inferred from code or tests.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
@@ -30,11 +28,10 @@ Hindsight may still be used by development tools, but it is not a
 Lantern service, dependency, or source of product truth.
 
 The [operational pilot launch plan](operational-pilot-launch-plan.md) is the
-near-term use path. Its September 27 check found a running local stack whose
-Payload admin route fails on a missing `users` table even though the CMS health
-check passes. [L00-S01](parallel-slice-l00-s01-payload-schema-readiness.md)
-owns the reviewed migration and database-backed readiness fix. Prove
-first-operator login before calling the stack usable. A supervised Mycologist
+near-term use path. L00-S01 fixed Payload schema/bootstrap readiness, and the
+latest L00-S02b evidence records a signed-in local pilot closeout. The earlier
+missing `users` failure and pending browser checks are historical, not current
+delivery status. Re-prove operator login on each new deployment. A supervised Mycologist
 market scan and
 evidence-backed opportunity can then begin before all provider integrations
 or future company agents are deployed. Public VPS operation still requires
@@ -139,13 +136,14 @@ deployed, that store writes, lifecycle, social, or ad adapters are live, that
 Eve mid-turn restart or credentialed role turns are production-proven, or that
 G2's independently measured owned-content loop has been live-exercised.
 
-## Current independent implementation wave
+## Historical independent implementation wave (merged)
 
-M09-S03a, M10-S02a, M11-S02a, M15-S03a, M15-S04a, and M16-S01b are merged and
-reconciled. The following slices can start from that baseline and run
-concurrently. Each owns distinct modules and a reserved migration; workers
-should leave shared barrel exports, route registration, package lock changes,
-and milestone status edits to one final integration pass.
+The slices below and the preceding M09-S03a/M11-S02a/M15-S03a/M15-S04a/M16-S01b
+wave are merged. This table preserves ownership/migration history; it is not
+a list of new assignments. In particular, attribution, listening, repository/CI
+bindings and the Daytona patch-artifact foundation already have production
+callers and tests. New parallel plans must target their missing operator exits,
+not replay these foundations. Current targets are in [project progress](project-progress.md).
 
 | Slice                                                                   | Independent responsibility                        | Reserved migration |
 | ----------------------------------------------------------------------- | ------------------------------------------------- | ------------------ |
@@ -1997,6 +1995,13 @@ incident revokes relevant authority.
 
 ### M13-S03 — Portfolio goal and budget allocator
 
+M13-S03a implements a [read-only planning preview](slice-m13-s03a-portfolio-budget-planning.md)
+from the existing authenticated portfolio snapshot, explicit manual priorities
+and a hypothetical pot. It uses lossless capped allocation, does not change
+ceilings or reserve funds, and explicitly does not evaluate all ledger limits.
+Goal/evidence/expected-value ranking, durable proposals, approval and actual
+ledger admission remain separate work; do not call the full allocator complete.
+
 Build: portfolio goals, app priorities, reserves, risk appetite, and exploration
 budget; rank expected value/uncertainty/cost/fit; reserve through existing
 ledgers; recommend first, then only earned low-risk execution; prevent sensitive
@@ -2328,13 +2333,14 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ### G2-S00 — Production-proofing before store writes
 
-Status: **required; blocks M08 approval-gated writes and G2 closure**. The
+Status: **required; blocks live M08 operational certification and G2 closure**. The
 application-scoped PostgreSQL verifier and operator runbook are implemented in
 `scripts/g2-production-proof.mjs` and `docs/g2-production-proofing.md`; no live
 drill has passed yet.
 
 Build: a dedicated live drill, not a footnote. Until every exit below passes,
-do not start approval-gated store metadata writes or claim G2.
+do not certify/enable live store metadata writes or claim G2. The already-present
+write adapters are locally implemented capabilities, not evidence of gate closure.
 
 Exit:
 
@@ -2427,18 +2433,20 @@ production proven.
 3. Run `pnpm smoke:artifact-s3` for **M04-S05** against the selected Garage or
    hosted S3-compatible bucket; implementation, the smoke utility, and local
    PostgreSQL integration are complete, but credentialed evidence is pending.
-4. After G2, complete **M08-S01** official ASC + Play MCP snapshot ingestion and
-   AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
-   metadata writes. The provider-neutral M08-S01a workspace is already locally
-   implemented; it does not unlock external writes.
+4. **M08** official snapshots, intelligence, approval-gated metadata and release
+   adapters are locally implemented. After G2, credentialedly certify their
+   exact scope/readback and platform behavior before live enablement; do not
+   reopen their implemented foundation as if it were future code work.
 5. Run the M05-S02 Google Play/feed/Chatwoot/UnifAPI smoke against credentialed
    providers. The UnifAPI SERP adapter, per-application billed-tool path, and
    immutable evidence projection are implemented; live proof and broader
    public-data operations remain.
-6. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
-   ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
-   then **M11** official canary + Postiz, then **M12** adport + official Ads
-   MCPs.
+6. **M09–M11** have locally tested delivery/measurement/learning/social paths;
+   pursue their missing credentialed end-to-end exits, not another duplicate
+   foundation. **M12** paid activation/automatic stop, **M13** full allocation,
+   **M15** governed patch-to-release and **M16** finance remain major code gaps.
+   Use the fixed next-wave outcomes in [project progress](project-progress.md)
+   to choose work; a diagnostic micro-slice does not advance a production gate.
 
 The production Paperclip/OpenSoul fork deviation remains documented in
 M03-S03. XMPP remains a later bridge, not a prerequisite. At every gate, mark

@@ -1,4 +1,5 @@
 export * from "./budgets.js";
+export * from "./portfolio-budget-planning.js";
 export * from "./attribution-confidence.js";
 export * from "./canonical-json.js";
 export * from "./deterministic-id.js";
