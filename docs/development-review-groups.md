@@ -27,6 +27,13 @@ group resumes its native session; completed groups are not reviewed again.
 Source changes require a new seed, never a stale resume. Existing OCR defaults
 still exclude tests/docs; inspect those locally.
 
+Completed groups with findings retain their coverage while the remaining files
+are reviewed, enabling one correction batch. They never grant clean acceptance.
+Every group has its own exact native preview before provider dispatch; widened
+or narrowed exclusions refuse without a model call. Literal dynamic-route
+brackets are escaped and verified against the installed CLI. Commas and unsafe
+relative paths cannot be encoded and refuse explicitly.
+
 ## Fail-closed acceptance
 
 The consolidated validation runner accepts the final grouped report through

@@ -143,8 +143,12 @@ it("encodes literal route paths instead of treating bracket names as globs", () 
   expect(literalExclude("apps/cms/(payload)/[[...segments]]/page.tsx")).toBe(
     "apps/cms/(payload)/\\[\\[...segments\\]\\]/page.tsx",
   );
-  expect(() => literalExclude("scripts/a,b.mjs")).toThrow("safely");
-  expect(() => literalExclude("../outside.mjs")).toThrow("safely");
+  expect(() => {
+    literalExclude("scripts/a,b.mjs");
+  }).toThrow("safely");
+  expect(() => {
+    literalExclude("../outside.mjs");
+  }).toThrow("safely");
 });
 const roots: string[] = [];
 afterEach(() =>
@@ -247,7 +251,12 @@ describe("bounded group execution", () => {
     const result = await reviewGroupStep(
       { repo: f.root, seed: f.seed },
       {
-        runner: async (name, command, args, options) =>
+        runner: async (
+          name: string,
+          command: string,
+          args: string[],
+          options: { directory: string },
+        ) =>
           name.startsWith("preview")
             ? good(name, command, args, options)
             : {
