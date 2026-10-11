@@ -7,6 +7,7 @@ import {
   type MastodonDispatchOutcome,
   type MastodonDispatchStarted,
   type MastodonDispatchBeginInput,
+  type MastodonInvocationSettlement,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { MastodonError, type MastodonStatus } from "@lantern/adapters";
@@ -170,14 +171,7 @@ export function createMastodonDispatchRecorder(
             const settlement = MastodonInvocationSettlementSchema.parse(
               await store.recordInvocationSettlement(start),
             );
-            assertCheckpointIdentity(settlement, start);
-            if (
-              settlement.startedId !== start.id ||
-              settlement.admissionId !== start.admissionId
-            )
-              throw new Error("Invocation settlement identity mismatch", {
-                cause: error,
-              });
+            assertInvocationSettlementIdentity(settlement, start);
             logger.warn(
               {
                 ...identity,
@@ -257,4 +251,16 @@ function assertCheckpointIdentity(
   for (const key of MastodonDispatchBeginInputSchema.keyof().options)
     if (actual[key] !== expected[key])
       throw new Error("Dispatch checkpoint scope mismatch");
+}
+
+function assertInvocationSettlementIdentity(
+  actual: MastodonInvocationSettlement,
+  expected: MastodonDispatchStarted,
+) {
+  assertCheckpointIdentity(actual, expected);
+  if (
+    actual.startedId !== expected.id ||
+    actual.admissionId !== expected.admissionId
+  )
+    throw new Error("Invocation settlement identity mismatch");
 }
