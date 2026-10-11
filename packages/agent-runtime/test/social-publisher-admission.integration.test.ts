@@ -6,6 +6,8 @@ import {
   MastodonReconciliationInputSchema,
   MastodonRecoveryAcceptanceReceiptSchema,
   MastodonDispatchGapReceiptSchema,
+  MastodonDispatchStartedSchema,
+  MastodonInvocationSettlementSchema,
   SocialPublicationActionRequestSchema,
   mastodonPublicationCapability,
   mastodonProvider,
@@ -425,6 +427,120 @@ if (!admissionDatabaseUrl) {
         ).map((r) => r.record);
       return { ...test, action, runtime, receipts, checkpoints };
     }
+    async function verifyLocalInvocationSettlement() {
+      const dispatches = new PostgresMastodonDispatchStore(sql);
+      const logger = createLogger({
+        service: "settlement-test",
+        level: "silent",
+      });
+      const t = await prepared("public", {
+        dispatchPublication: createMastodonDispatchRecorder(
+          {
+            begin: dispatches.begin.bind(dispatches),
+            finish: async () => {
+              throw new Error("result confirmation unavailable");
+            },
+            recordInvocationSettlement:
+              dispatches.recordInvocationSettlement.bind(dispatches),
+          },
+          logger,
+        ),
+      });
+      expect(await t.runtime.drainOnce()).toBe(true);
+      expect(t.postStatus).toHaveBeenCalledTimes(1);
+      const checkpoints = await t.checkpoints();
+      expect(checkpoints).toHaveLength(2);
+      const started = checkpoints.find((r) => r.phase === "dispatch_started")!;
+      const settled = MastodonInvocationSettlementSchema.parse(
+        checkpoints.find((r) => r.phase === "invocation_settled"),
+      );
+      expect(settled).toMatchObject({
+        startedId: started.id,
+        admissionId: started.admissionId,
+        invocationState: "settled",
+        scope: "local_invocation_only",
+        providerResultConfirmation: "unconfirmed",
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      const before = await actions.get(applicationId, t.action.id);
+      expect(before).toMatchObject({
+        status: "reconciling",
+        providerReference: null,
+      });
+      expect(
+        await sql`SELECT id FROM evidence_records WHERE application_id=${applicationId} AND causation_id=${t.action.id}`,
+      ).toHaveLength(0);
+      const parsedStart = MastodonDispatchStartedSchema.parse(started);
+      const replays = await Promise.all([
+        dispatches.recordInvocationSettlement(parsedStart),
+        dispatches.recordInvocationSettlement(parsedStart),
+      ]);
+      expect(replays).toEqual([settled, settled]);
+      expect(await actions.get(applicationId, t.action.id)).toEqual(before);
+      expect(await t.runtime.drainOnce()).toBe(false);
+      expect(t.postStatus).toHaveBeenCalledTimes(1);
+      expect(
+        await dispatches.hasUnresolvedPublication(
+          companyId,
+          accountIdentity,
+          randomUUID(),
+        ),
+      ).toBe("unresolved");
+      const triage = await new PostgresExternalActionAdmissionReadStore(
+        sql,
+      ).diagnose(applicationId, t.action.id);
+      expect(triage.currentAttemptDispatches).toContainEqual(settled);
+      await expect(
+        dispatches.recordInvocationSettlement({
+          ...parsedStart,
+          applicationId: randomUUID(),
+        }),
+      ).rejects.toThrow("intent unavailable");
+      await expect(
+        dispatches.recordInvocationSettlement({
+          ...parsedStart,
+          requestSha256: "f".repeat(64),
+        }),
+      ).rejects.toThrow("identity mismatch");
+      for (const change of [
+        { startedId: randomUUID() },
+        { scope: "provider" },
+        { dispatchPermissionGranted: true },
+        { replayPermissionGranted: true },
+        { outcome: "response_recorded", responseSha256: "a".repeat(64) },
+        { recordedAt: "2000-01-01T00:00:00.000Z" },
+      ]) {
+        const forged = { ...settled, ...change, id: randomUUID() };
+        await expect(sql`INSERT INTO mastodon_dispatch_checkpoints(application_id,id,action_id,admission_id,phase,record,recorded_at)
+          VALUES (${applicationId},${forged.id},${t.action.id},${settled.admissionId},'invocation_settled',${sql.json(forged)},${forged.recordedAt})`).rejects.toMatchObject(
+          { code: "23514" },
+        );
+      }
+      await expect(
+        sql`UPDATE mastodon_dispatch_checkpoints SET record=record WHERE application_id=${applicationId} AND id=${settled.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`DELETE FROM mastodon_dispatch_checkpoints WHERE application_id=${applicationId} AND id=${settled.id}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      expect(await t.checkpoints()).toEqual(checkpoints);
+      // A later confirmed result is additive; it never rewrites local history
+      // or materializes the action/publication by itself.
+      const providerResponse = await t.postStatus.mock.results[0]!.value;
+      await dispatches.finish({
+        applicationId: parsedStart.applicationId,
+        startedId: parsedStart.id,
+        outcome: "response_recorded",
+        failureKind: null,
+        statusCode: null,
+        responseSha256: canonicalSha256(providerResponse),
+      });
+      expect(await dispatches.recordInvocationSettlement(parsedStart)).toEqual(
+        settled,
+      );
+      expect(await actions.get(applicationId, t.action.id)).toEqual(before);
+      expect(t.postStatus).toHaveBeenCalledTimes(1);
+    }
     it("publishes through the real runtime, gate and stores with approval-bound receipt, result and evidence", async () => {
       const provider = harness().postStatus;
       const store = new PostgresMastodonDispatchStore(sql);
@@ -494,6 +610,12 @@ if (!admissionDatabaseUrl) {
         ),
       ).toBe("clear");
     });
+    // The first publication case above verifies a clean account. Subsequent
+    // cases retain immutable account history, including this quarantine.
+    it(
+      "persists local invocation settlement through the real runtime without accepting or replaying publication",
+      verifyLocalInvocationSettlement,
+    );
     it("reads real admission history through the mounted operator API without dispatch or content exposure", async () => {
       const t = await prepared("public", {
         postStatus: vi.fn(async () => {
