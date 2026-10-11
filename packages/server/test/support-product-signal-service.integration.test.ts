@@ -133,7 +133,7 @@ if (!databaseUrl) {
       kind: "message_created",
       direction: "incoming",
       isPrivate: false,
-      providerConversationId: "555",
+      providerConversationId: "private-conversation-fixture-555",
       providerMessageId: randomUUID().replaceAll("-", "").slice(0, 12),
       occurredAt: "2026-09-01T12:00:00.000Z",
       providerUpdatedAt: "2026-09-01T12:00:00.000Z",
@@ -218,9 +218,10 @@ if (!databaseUrl) {
 
   it("turns a redacted support event into one product feedback item without a roadmap decision", async () => {
     const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const requestId = "55555555-5555-4555-8555-555555555555";
     const proposed = await service.proposeSignal(
       applicationId,
-      proposeInput(evidenceId),
+      proposeInput(evidenceId, requestId),
       "operator-1",
     );
     expect(proposed.status).toBe("proposed");
@@ -327,13 +328,17 @@ if (!databaseUrl) {
     `;
     expect(audits.length).toBeGreaterThan(0);
     const serialized = JSON.stringify(audits);
+    expect(serialized).toContain(requestId);
     expect(serialized).not.toContain("Calendar export");
-    expect(serialized).not.toContain("555");
+    // Safe UUIDs may contain 555; assert absence of the actual private identifier.
+    expect(serialized).not.toContain("private-conversation-fixture-555");
     const signalRow = await sql<Array<{ statement: string }>>`
       SELECT statement FROM support_product_signals
        WHERE application_id = ${applicationId} AND id = ${proposed.id}
     `;
-    expect(signalRow[0]?.statement).not.toContain("555");
+    expect(signalRow[0]?.statement).not.toContain(
+      "private-conversation-fixture-555",
+    );
   });
 
   it("refuses missing, cross-application, and unvalidated materialization", async () => {
