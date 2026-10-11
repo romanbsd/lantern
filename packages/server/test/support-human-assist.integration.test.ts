@@ -2,7 +2,7 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MoneyMicrosSchema } from "@lantern/contracts";
 import {
   PostgresApplicationStore,
@@ -288,7 +288,9 @@ if (!databaseUrl) {
         maxAttempts: 3,
       },
     );
-    await runtime.drainAvailable();
+    await vi.waitFor(async () => {
+      expect(await runtime.drainAvailable()).toBe(1);
+    });
     const succeeded = await sql<
       Array<{ status: string; provider_reference: string }>
     >`
@@ -337,7 +339,11 @@ if (!databaseUrl) {
         maxAttempts: 3,
       },
     );
-    await ambiguousRuntime.drainAvailable();
+    // Claiming is clock-gated and polled in production. A first empty drain
+    // must not be mistaken for completion of this approved action.
+    await vi.waitFor(async () => {
+      expect(await ambiguousRuntime.drainAvailable()).toBe(1);
+    });
     const reconciling = await sql<Array<{ status: string }>>`
       SELECT status FROM external_actions WHERE id = ${ambiguousProposal.id}
     `;
