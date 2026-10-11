@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -255,8 +261,7 @@ describe("bounded group execution", () => {
         stdio: "pipe",
       });
     expect(() => invoke("--group-size", "1")).toThrow("ENOENT");
-    expect(() => invoke("--group-size", "3")).not.toThrow("ENOENT");
-    expect(() => invoke("--group-size", "3")).toThrow();
+    expect(() => invoke("--group-size", "3")).toThrow("Use --group-size 1|2");
     expect(() => invoke("--group-size", "1", "--group-size", "2")).toThrow(
       "Duplicate option",
     );
@@ -386,6 +391,50 @@ describe("bounded group execution", () => {
       ),
     ).rejects.toThrow("Cannot widen");
     expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+  });
+  it("does not confuse under-selected OCR output with a smaller planned group", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const runner = fakeRunner(f, calls);
+    const failed = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      {
+        runner: async (
+          name: string,
+          command: string,
+          args: string[],
+          options: { directory: string },
+        ) => {
+          const phase = await runner(name, command, args, options);
+          if (!name.startsWith("preview")) {
+            const output = args[args.indexOf("--output") + 1]!;
+            const raw = JSON.parse(readFileSync(output, "utf8"));
+            raw.manifest.coverage.selected = [
+              raw.manifest.coverage.selected[0],
+            ];
+            raw.manifest.coverage.completed = [
+              raw.manifest.coverage.completed[0],
+            ];
+            writeFileSync(output, JSON.stringify(raw));
+          }
+          return phase;
+        },
+      },
+    );
+    expect(failed.result.status).toBe("failed");
+    expect(readGroupArtifact(f.root, failed.attempts[0])).toMatchObject({
+      plannedGroupSize: 2,
+      result: {
+        status: "failed",
+        reason: expect.stringContaining("OCR group selection differs"),
+      },
+    });
+    const recovered = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: failed.reportPath },
+      { runner },
+    );
+    expect(recovered.result).toMatchObject({ status: "clean", covered: 2 });
+    expect(recovered.attempts).toHaveLength(2);
   });
   it("persists process/output failures without claiming coverage", async () => {
     const f = checkout(),
