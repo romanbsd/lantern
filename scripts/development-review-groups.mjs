@@ -20,6 +20,9 @@ const Item = z.object({
   path: z.string().min(1),
   fingerprint: z.string().min(1),
 });
+const GroupSize = z
+  .union([z.literal(1), z.literal(2), z.literal("1"), z.literal("2")])
+  .transform(Number);
 export function readGroupArtifact(root, path) {
   const base = realpathSync(join(root, ".lantern-dev"));
   const target = realpathSync(resolve(root, path));
@@ -187,6 +190,7 @@ export function groupReviewEvidence(
 
 // One bounded provider invocation per command. Completed groups are never rerun.
 export async function reviewGroupStep(options, { runner = runPhase } = {}) {
+  let groupSize = GroupSize.parse(options.groupSize ?? 2);
   const root = resolve(options.repo ?? repositoryRoot);
   const seedPath = resolve(root, options.seed);
   const seed = readGroupArtifact(root, seedPath);
@@ -235,6 +239,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     preview,
     groups: [],
     attempts: [],
+    groupSize,
     result: { status: "incomplete" },
   };
   if (options.resume) {
@@ -247,6 +252,10 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       throw new Error("Cannot resume changed grouped inputs");
     report.groups = previous.groups;
     report.attempts = previous.attempts;
+    // An omitted flag retains the prior mode; old reports used two files.
+    if (options.groupSize === undefined)
+      groupSize = GroupSize.parse(previous.groupSize ?? 2);
+    report.groupSize = groupSize;
   }
   const entries = report.groups.map((path) => reportPair(root, path));
   const lastAttempt = report.attempts.at(-1);
@@ -263,7 +272,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       x.raw.manifest.coverage.selected.map((i) => i.item_id),
     ),
   );
-  const next = items.filter((x) => !covered.has(x.item_id)).slice(0, 2);
+  const next = items.filter((x) => !covered.has(x.item_id)).slice(0, groupSize);
   if (next.length) {
     const exclude = items
       .filter((x) => !next.some((i) => i.item_id === x.item_id))
@@ -313,6 +322,14 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
         previousRaw.manifest?.input?.resolved_head !== range.head)
     )
       throw new Error("Cannot resume stale native group evidence");
+    // Narrowing is explicit recovery. Widening an unfinished native group
+    // would discard its resume identity and repeat already attempted work.
+    if (
+      previousRaw &&
+      !report.groups.includes(previousAttemptPath) &&
+      previousRaw.manifest.coverage.selected.length < next.length
+    )
+      throw new Error("Cannot widen an unfinished review group");
     const sameGroup =
       previousRaw &&
       previousRaw.manifest.coverage.selected.length === next.length &&
@@ -418,15 +435,16 @@ if (isMain(import.meta.url)) {
       options = {};
     for (let i = 0; i < args.length; i += 2) {
       if (
-        !["--seed", "--resume", "--repo"].includes(args[i]) ||
+        !["--seed", "--resume", "--repo", "--group-size"].includes(args[i]) ||
         !args[i + 1] ||
         args[i + 1].startsWith("--")
       )
         throw new Error(
-          "Use --seed REPORT [--resume GROUP_REPORT] [--repo CHECKOUT]",
+          "Use --seed REPORT [--resume GROUP_REPORT] [--repo CHECKOUT] [--group-size 1|2]",
         );
-      if (options[args[i].slice(2)]) throw new Error("Duplicate option");
-      options[args[i].slice(2)] = args[i + 1];
+      const key = args[i] === "--group-size" ? "groupSize" : args[i].slice(2);
+      if (options[key]) throw new Error("Duplicate option");
+      options[key] = args[i + 1];
     }
     if (!options.seed) throw new Error("--seed is required");
     const report = await reviewGroupStep(options);
