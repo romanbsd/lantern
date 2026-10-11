@@ -65,3 +65,15 @@ Final acceptance also requires configured OCR, complete quality/coverage,
 production build and the serialized PostgreSQL gate. Existing dashboard PG
 tests cover the reused read model; no new query, persistence seam or provider
 is introduced. This is not real-service, causal allocation or live spending proof.
+
+## Accepted local evidence
+
+Source commit: `ff691a342ace02c15b13099ae198b687d1e0b67b`.
+Original feature coverage completed for all eight selected OCR items; verified
+findings were handled through committed correction ranges. The final correction
+review is clean. Production build, 512 PostgreSQL tests, 4,006 main tests and
+23 VCR tests passed; 92 expected main-suite skips remain explicit.
+The stable report records `acceptance: true`:
+`.lantern-dev/validation-suite-d9e69af2-3850-4195-af35-678d6db6baea/report.json`.
+These artifacts are local and ignored, not a production certificate. This closes
+W01 only; it neither closes a live release gate nor completes the full allocator.
