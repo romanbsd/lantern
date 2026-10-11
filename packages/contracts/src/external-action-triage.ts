@@ -153,7 +153,7 @@ export const ExternalActionTriageInputSchema = z
                 r.leaseId === d.leaseId &&
                 r.dispatchSequence === d.dispatchSequence,
             )) &&
-          (d.phase !== "provider_result" ||
+          (d.phase === "dispatch_started" ||
             hasOlderCurrentAttemptDispatches ||
             dispatches.some(
               (s) =>

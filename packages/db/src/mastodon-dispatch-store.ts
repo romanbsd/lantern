@@ -16,11 +16,13 @@ import {
   MastodonDispatchResultSchema,
   MastodonDispatchFinishInputSchema,
   MastodonDispatchCheckpointSchema,
+  MastodonInvocationSettlementSchema,
   maxMastodonDispatchCheckpoints,
   mastodonPublicationCapability,
   type MastodonDispatchBeginInput,
   type MastodonDispatchFinishInput,
   type MastodonDispatchCheckpoint,
+  type MastodonDispatchStarted,
   MastodonReconciliationInputSchema,
   MastodonReconciliationRecordSchema,
   maxMastodonReconciliationObservations,
@@ -47,6 +49,47 @@ type Row = {
 
 export class PostgresMastodonDispatchStore {
   constructor(private readonly sql: Sql) {}
+  /** Called only after invoke settles and its result cannot be confirmed. */
+  async recordInvocationSettlement(raw: MastodonDispatchStarted) {
+    const expected = MastodonDispatchStartedSchema.parse(raw);
+    return this.sql.begin(async (tx) => {
+      const [row] = await tx<Row[]>`SELECT * FROM mastodon_dispatch_checkpoints
+        WHERE application_id=${expected.applicationId} AND id=${expected.id}
+          AND phase='dispatch_started' FOR UPDATE`;
+      if (!row)
+        throw new MastodonDispatchStateError(
+          "Scoped dispatch intent unavailable",
+        );
+      const started = readMastodonDispatchCheckpoint(row);
+      if (canonicalSha256(started) !== canonicalSha256(expected))
+        throw new MastodonDispatchStateError(
+          "Dispatch settlement identity mismatch",
+        );
+      const [prior] = await tx<
+        Row[]
+      >`SELECT * FROM mastodon_dispatch_checkpoints
+        WHERE application_id=${expected.applicationId} AND admission_id=${expected.admissionId}
+          AND phase='invocation_settled'`;
+      if (prior)
+        return MastodonInvocationSettlementSchema.parse(
+          readMastodonDispatchCheckpoint(prior),
+        );
+      const record = MastodonInvocationSettlementSchema.parse({
+        ...expected,
+        id: randomUUID(),
+        startedId: expected.id,
+        phase: "invocation_settled",
+        recordedAt: await readClock(tx),
+        invocationState: "settled",
+        scope: "local_invocation_only",
+        providerResultConfirmation: "unconfirmed",
+        dispatchPermissionGranted: false,
+        replayPermissionGranted: false,
+      });
+      await insertCheckpoint(tx, record);
+      return record;
+    });
+  }
   /** Record human judgment, never publication success or execution permission. */
   async recordAttribution(
     applicationId: string,

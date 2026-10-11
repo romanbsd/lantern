@@ -3,6 +3,7 @@ import {
   MastodonDispatchResultSchema,
   MastodonDispatchOutcomeSchema,
   MastodonDispatchBeginInputSchema,
+  MastodonInvocationSettlementSchema,
   type MastodonDispatchOutcome,
   type MastodonDispatchStarted,
   type MastodonDispatchBeginInput,
@@ -62,7 +63,10 @@ export function mastodonDispatchFailure(
   };
 }
 export function createMastodonDispatchRecorder(
-  store: Pick<PostgresMastodonDispatchStore, "begin" | "finish">,
+  store: Pick<
+    PostgresMastodonDispatchStore,
+    "begin" | "finish" | "recordInvocationSettlement"
+  >,
   logger: LanternLogger,
 ) {
   return async (
@@ -120,6 +124,7 @@ export function createMastodonDispatchRecorder(
       },
       "Local dispatch intent recorded; not provider receipt proof",
     );
+    let invocationSettled = false;
     const finish = async (outcome: MastodonDispatchOutcome) => {
       try {
         const parsed = MastodonDispatchOutcomeSchema.parse(outcome);
@@ -160,6 +165,40 @@ export function createMastodonDispatchRecorder(
           },
           "Provider checkpoint persistence failed; reconcile without replay",
         );
+        if (invocationSettled) {
+          try {
+            const settlement = MastodonInvocationSettlementSchema.parse(
+              await store.recordInvocationSettlement(start),
+            );
+            assertCheckpointIdentity(settlement, start);
+            if (
+              settlement.startedId !== start.id ||
+              settlement.admissionId !== start.admissionId
+            )
+              throw new Error("Invocation settlement identity mismatch", {
+                cause: error,
+              });
+            logger.warn(
+              {
+                ...identity,
+                eventType: "social_publication.invocation_settled",
+                startedId: start.id,
+                checkpointId: settlement.id,
+              },
+              "Local invocation settled; provider-result confirmation and remote outcome remain unresolved",
+            );
+          } catch (settlementError) {
+            logger.error(
+              {
+                ...identity,
+                eventType: "social_publication.invocation_settlement_failed",
+                startedId: start.id,
+                err: normalizeError(settlementError),
+              },
+              "Local invocation settlement persistence unconfirmed; no recovery authority",
+            );
+          }
+        }
         throw new ExternalActionExecutionError(
           "Provider checkpoint persistence uncertain",
           "social_publication_checkpoint_unavailable",
@@ -184,7 +223,9 @@ export function createMastodonDispatchRecorder(
     let response: MastodonStatus;
     try {
       response = await invoke();
+      invocationSettled = true;
     } catch (error) {
+      invocationSettled = true;
       const outcome = mastodonDispatchFailure(error);
       await finish(outcome);
       if (

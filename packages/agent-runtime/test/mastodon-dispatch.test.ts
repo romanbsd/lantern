@@ -4,6 +4,7 @@ import { MastodonError } from "@lantern/adapters";
 import {
   MastodonDispatchStartedSchema,
   MastodonDispatchResultSchema,
+  MastodonInvocationSettlementSchema,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { createLogger } from "@lantern/observability";
@@ -57,6 +58,22 @@ function fixture() {
     content: "private fixture body",
     created_at: "2026-10-07T12:00:01.000Z",
   };
+  const recordInvocationSettlement = vi.fn<
+    PostgresMastodonDispatchStore["recordInvocationSettlement"]
+  >(async (started) => {
+    events.push("settled");
+    return MastodonInvocationSettlementSchema.parse({
+      ...started,
+      id: randomUUID(),
+      startedId: started.id,
+      phase: "invocation_settled",
+      invocationState: "settled",
+      scope: "local_invocation_only",
+      providerResultConfirmation: "unconfirmed",
+      dispatchPermissionGranted: false,
+      replayPermissionGranted: false,
+    });
+  });
   const invoke = vi.fn(async () => {
     events.push("invoke");
     return response;
@@ -64,17 +81,17 @@ function fixture() {
   const logger = createLogger({ service: "dispatch-test", level: "silent" });
   const errorLog = vi.spyOn(logger, "error");
   const run = (current = context) =>
-    createMastodonDispatchRecorder({ begin, finish }, logger)(
-      current,
-      1,
-      invoke,
-    );
+    createMastodonDispatchRecorder(
+      { begin, finish, recordInvocationSettlement },
+      logger,
+    )(current, 1, invoke);
   return {
     context,
     controller,
     start,
     begin,
     finish,
+    recordInvocationSettlement,
     response,
     invoke,
     events,
@@ -93,6 +110,72 @@ const identityDrifts = [
   ["requestSha256", "f".repeat(64)],
 ] as const;
 describe("durable Mastodon dispatch boundary", () => {
+  it("does not record local settlement until an abort-ignoring invocation settles", async () => {
+    const t = fixture();
+    let resolveInvocation!: (value: typeof t.response) => void;
+    t.invoke.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInvocation = resolve;
+        }),
+    );
+    t.finish.mockRejectedValue(new Error("result write unavailable"));
+    const pending = t.run();
+    await vi.waitFor(() => expect(t.invoke).toHaveBeenCalledTimes(1));
+    t.controller.abort();
+    expect(t.recordInvocationSettlement).not.toHaveBeenCalled();
+    resolveInvocation(t.response);
+    await expect(pending).rejects.toMatchObject({ outcomeUnknown: true });
+    expect(t.recordInvocationSettlement).toHaveBeenCalledExactlyOnceWith(
+      t.start,
+    );
+    expect(t.events).toEqual(["start", "settled"]);
+  });
+  it("records local rejection settlement when result persistence fails, without replay", async () => {
+    const t = fixture();
+    t.invoke.mockRejectedValue(
+      new MastodonError("private body", "network", false),
+    );
+    t.finish.mockRejectedValue(new Error("database unavailable"));
+    await expect(t.run()).rejects.toMatchObject({
+      outcomeUnknown: true,
+      retryable: false,
+    });
+    expect(t.recordInvocationSettlement).toHaveBeenCalledExactlyOnceWith(
+      t.start,
+    );
+    expect(t.invoke).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.stringify(t.recordInvocationSettlement.mock.calls),
+    ).not.toContain("private body");
+  });
+  it("logs failed settlement separately and preserves original uncertain outcome", async () => {
+    const t = fixture();
+    t.finish.mockRejectedValue(new Error("result write unavailable"));
+    t.recordInvocationSettlement.mockRejectedValue(
+      new Error("settlement unavailable"),
+    );
+    await expect(t.run()).rejects.toMatchObject({
+      code: "social_publication_checkpoint_unavailable",
+      outcomeUnknown: true,
+    });
+    expect(t.recordInvocationSettlement).toHaveBeenCalledTimes(1);
+    expect(t.invoke).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(t.errorLog.mock.calls)).toContain(
+      "social_publication.invocation_settlement_failed",
+    );
+  });
+  it("does not mint a settlement for a pre-invocation abort or confirmed provider result", async () => {
+    const t = fixture();
+    await t.run();
+    expect(t.recordInvocationSettlement).not.toHaveBeenCalled();
+    const aborted = fixture();
+    aborted.controller.abort();
+    aborted.finish.mockRejectedValue(new Error("result unavailable"));
+    await expect(aborted.run()).rejects.toMatchObject({ outcomeUnknown: true });
+    expect(aborted.recordInvocationSettlement).not.toHaveBeenCalled();
+    expect(aborted.invoke).not.toHaveBeenCalled();
+  });
   it("persists intent before invocation, then only a safe response digest", async () => {
     const t = fixture();
     expect(await t.run()).toEqual(t.response);
