@@ -22,6 +22,17 @@ const input = (
 });
 
 describe("portfolio planning (no budget authority)", () => {
+  it("labels a displayed boundary reached by remainder rounding", () => {
+    const result = previewPortfolioBudget(input("9", ["5", "10"]));
+    expect(result.allocations.map((row) => row.allocationMicros)).toEqual([
+      "5",
+      "4",
+    ]);
+    expect(result.allocations.map((row) => row.reason)).toEqual([
+      "capped_by_displayed_headroom",
+      "weighted_share",
+    ]);
+  });
   it.each([
     ["7", ["10", "10"], [2, 1], ["5", "2"], "0"],
     ["9", ["2", "20"], [1, 1], ["2", "7"], "0"],
