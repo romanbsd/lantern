@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { PortfolioHome } from "@lantern/db";
 import {
   PortfolioBudgetPlanningInputSchema,
@@ -25,14 +25,18 @@ export function PortfolioBudgetPlanner({
     result: PortfolioBudgetPlanningPreview;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const snapshotKey = JSON.stringify([
-    snapshotAt,
-    applications.map((app) => [
-      app.applicationId,
-      app.remainingMicros,
-      app.name,
-    ]),
-  ]);
+  const snapshotKey = useMemo(
+    () =>
+      JSON.stringify([
+        snapshotAt,
+        applications.map((app) => [
+          app.applicationId,
+          app.remainingMicros,
+          app.name,
+        ]),
+      ]),
+    [snapshotAt, applications],
+  );
   const visiblePreview =
     preview?.snapshotKey === snapshotKey ? preview.result : null;
   const supported =
@@ -91,7 +95,7 @@ export function PortfolioBudgetPlanner({
           });
           if (!parsed.success || !supported) {
             setError(
-              "Invalid snapshot, amount, or priority. Priorities must be integers from 0 to 10000; zero excludes an app.",
+              `Invalid snapshot, amount, or priority. Priorities must be integers from 0 to ${String(PORTFOLIO_PLANNING_MAX_PRIORITY)}; zero excludes an app.`,
             );
             return;
           }
