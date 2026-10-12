@@ -6,6 +6,7 @@ allowBuilds:
   esbuild: true
   protobufjs: false
   "@romanbsd/mnemon-core@https://codeload.github.com/romanbsd/mnemon-eve/tar.gz/c0c48defa6f63ef3975081cd1723d0283dacea66#path:/packages/core": true
+  cbor-extract: false
 
 overrides:
   "@types/pg": 8.23.1
@@ -30,4 +31,5 @@ minimumReleaseAgeExclude:
   - "@daytona/toolbox-api-client@0.217.0"
 
 patchedDependencies:
+  eve@0.77.0: patches/eve@0.77.0.patch
   supertest@7.3.1: patches/supertest@7.3.1.patch

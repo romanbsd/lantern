@@ -9,6 +9,9 @@
         "config": ["vitest.config.ts", "vitest.vcr.config.ts"]
       }
     },
+    "apps/eve-host-fixture": {
+      "ignoreDependencies": ["@workflow/world-postgres"]
+    },
     "apps/cms": {
       "payload": {
         "config": [],

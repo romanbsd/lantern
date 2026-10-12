@@ -1,0 +1,83 @@
+diff --git a/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js b/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js
+index cd4ecc82f725839408ad29eb43b3f57041c1673b..0106ef85122f8fac6915d8073773f6bcf1d6d95b 100644
+--- a/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js
++++ b/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js
+@@ -1 +1,76 @@
+-import{isEveDevEnvironment}from"#internal/application/dev-environment.js";import{shutdownActiveSandboxHandles}from"#execution/sandbox/active-handles.js";const SHUTDOWN_SIGNALS=[`SIGINT`,`SIGTERM`];let installed=!1;function shouldInstallSandboxShutdown(e){return!(isEveDevEnvironment()||e.EVE_DEVELOPMENT_SANDBOX_RUN_ID!==void 0||e.VERCEL!==void 0)}async function runSandboxShutdown(e){let t,n=new Promise(n=>{t=setTimeout(()=>{e(`eve: sandbox shutdown timed out; continuing exit`),n()},15e3),t.unref?.()});try{await Promise.race([shutdownActiveSandboxHandles({log:e}),n])}finally{clearTimeout(t)}}function exitCodeForSignal(e){return e===`SIGINT`?130:143}function installSandboxShutdownHandlers(e){if(shouldInstallSandboxShutdown(e.process.env)){e.nitroApp?.hooks?.hook(`close`,async()=>{await runSandboxShutdown(e.log)});for(let t of SHUTDOWN_SIGNALS)e.process.once(t,()=>{runSandboxShutdown(e.log).finally(()=>{e.process.exit(exitCodeForSignal(t))})})}}function sandboxShutdownPlugin(e){installed||(installed=!0,installSandboxShutdownHandlers({log:e=>console.error(e),nitroApp:e,process}))}export{sandboxShutdownPlugin as default,installSandboxShutdownHandlers,runSandboxShutdown,shouldInstallSandboxShutdown};
+\ No newline at end of file
++import { getWorld } from "#internal/workflow/runtime.js";
++import { isEveDevEnvironment } from "#internal/application/dev-environment.js";
++import { shutdownActiveSandboxHandles } from "#execution/sandbox/active-handles.js";
++const SHUTDOWN_SIGNALS = [`SIGINT`, `SIGTERM`];
++let installed = !1;
++function shouldInstallSandboxShutdown(e) {
++  return !(
++    isEveDevEnvironment() ||
++    e.EVE_DEVELOPMENT_SANDBOX_RUN_ID !== void 0 ||
++    e.VERCEL !== void 0
++  );
++}
++async function runSandboxShutdown(
++  e,
++  closeWorld = async () => (await getWorld()).close?.(),
++) {
++  let t,
++    n = new Promise((n) => {
++      ((t = setTimeout(() => {
++        (e(`eve: runtime shutdown timed out; continuing exit`), n());
++      }, 15e3)),
++        t.unref?.());
++    });
++  try {
++    await Promise.race([
++      Promise.allSettled([
++        Promise.resolve().then(closeWorld),
++        shutdownActiveSandboxHandles({ log: e }),
++      ]).then((results) => {
++        for (let index = 0; index < results.length; index++) {
++          const result = results[index];
++          if (result.status === `rejected`)
++            e(
++              `eve: ${index === 0 ? `workflow` : `sandbox`} shutdown failed (${result.reason instanceof Error ? result.reason.name : `unknown`})`,
++            );
++        }
++      }),
++      n,
++    ]);
++  } finally {
++    clearTimeout(t);
++  }
++}
++function exitCodeForSignal(e) {
++  return e === `SIGINT` ? 130 : 143;
++}
++function installSandboxShutdownHandlers(e) {
++  if (shouldInstallSandboxShutdown(e.process.env)) {
++    let shutdownPromise;
++    const shutdown = () => (shutdownPromise ??= runSandboxShutdown(e.log));
++    e.nitroApp?.hooks?.hook(`close`, async () => {
++      await shutdown();
++    });
++    for (let t of SHUTDOWN_SIGNALS)
++      e.process.once(t, () => {
++        shutdown().finally(() => {
++          e.process.exit(exitCodeForSignal(t));
++        });
++      });
++  }
++}
++function sandboxShutdownPlugin(e) {
++  installed ||
++    ((installed = !0),
++    installSandboxShutdownHandlers({
++      log: (e) => console.error(e),
++      nitroApp: e,
++      process,
++    }));
++}
++export {
++  sandboxShutdownPlugin as default,
++  installSandboxShutdownHandlers,
++  runSandboxShutdown,
++  shouldInstallSandboxShutdown,
++};

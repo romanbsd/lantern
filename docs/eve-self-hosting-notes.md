@@ -64,6 +64,12 @@ the same session without replay. This is not a diagnosis of the cause or a
 PostgreSQL/RunWisp recovery certificate. Drain active turns before replacement;
 ordinary fixture continuity and healthy processes do not close W02.
 
+[W02c](slice-w02c-persistent-workflow-recovery.md) adds a pinned shutdown patch
+that awaits Workflow closure before exit. The authenticated PostgreSQL fixture
+now proves same-session local recovery with one checkpoint effect. Production
+world selection is unchanged; native RunWisp/binding/accounting proof remains
+required. The graceful persistent proof is not the interrupted local-world test.
+
 `scripts/start-eve-worker` uses `exec` so SIGTERM reaches Eve.
 
 Graceful stop on generated services is `15s`. That does not by itself guarantee
