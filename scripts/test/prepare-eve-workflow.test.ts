@@ -19,7 +19,25 @@ describe("Workflow bootstrap refuses unverified targets", () => {
   it("refuses an incomplete install before connecting", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-workflow-test-"));
     try {
-      await expect(assertPatchedWorkflowPackage(directory)).rejects.toThrow();
+      await expect(
+        assertPatchedWorkflowPackage(directory),
+      ).rejects.toMatchObject({
+        code: "WORKFLOW_INSTALLATION_INVALID",
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it.each([
+    ["{broken", "WORKFLOW_INSTALLATION_INVALID"],
+    ['{"version":"5.0.3"}', "WORKFLOW_PATCH_MISSING"],
+  ])("classifies malformed or missing artifacts", async (manifest, code) => {
+    const directory = await mkdtemp(join(tmpdir(), "lantern-workflow-test-"));
+    try {
+      await writeFile(join(directory, "package.json"), manifest);
+      await expect(
+        assertPatchedWorkflowPackage(directory),
+      ).rejects.toMatchObject({ code });
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

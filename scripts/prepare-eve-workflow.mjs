@@ -11,6 +11,9 @@ import { promisify } from "node:util";
 import postgres from "postgres";
 
 const execFileAsync = promisify(execFile);
+const EXPECTED_WORKFLOW_VERSION = "5.0.3";
+const BOOTSTRAP_TIMEOUT_MS = 60_000;
+const LOCK_WAIT_MS = BOOTSTRAP_TIMEOUT_MS + 10_000;
 class PreparationError extends Error {
   constructor(code, message) {
     super(message);
@@ -29,18 +32,33 @@ const fingerprints = {
 
 // Fail before any database connection if an install lost the ownership patch.
 export async function assertPatchedWorkflowPackage(packageDirectory) {
-  const manifest = JSON.parse(
-    await readFile(join(packageDirectory, "package.json"), "utf8"),
-  );
-  if (manifest.version !== "5.0.3")
+  let manifest;
+  try {
+    manifest = JSON.parse(
+      await readFile(join(packageDirectory, "package.json"), "utf8"),
+    );
+  } catch {
+    throw new PreparationError(
+      "WORKFLOW_INSTALLATION_INVALID",
+      "PostgreSQL Workflow installation is incomplete or malformed",
+    );
+  }
+  if (manifest?.version !== EXPECTED_WORKFLOW_VERSION)
     throw new PreparationError(
       "WORKFLOW_VERSION_UNVERIFIED",
       "Unverified PostgreSQL Workflow package version",
     );
   for (const [path, expected] of Object.entries(fingerprints)) {
-    const actual = createHash("sha256")
-      .update(await readFile(join(packageDirectory, path)))
-      .digest("hex");
+    let content;
+    try {
+      content = await readFile(join(packageDirectory, path));
+    } catch {
+      throw new PreparationError(
+        "WORKFLOW_PATCH_MISSING",
+        "PostgreSQL Workflow queue ownership patch is missing",
+      );
+    }
+    const actual = createHash("sha256").update(content).digest("hex");
     if (actual !== expected)
       throw new PreparationError(
         "WORKFLOW_PATCH_MISSING",
@@ -80,7 +98,7 @@ export async function prepareEveWorkflow(databaseUrl) {
   });
   try {
     await sql.begin(async (transaction) => {
-      await transaction`set local lock_timeout = '15s'`;
+      await transaction`select set_config('lock_timeout', ${`${LOCK_WAIT_MS}ms`}, true)`;
       await transaction`select pg_advisory_xact_lock(hashtextextended('lantern.eve.workflow.bootstrap', 0))`;
       const directory = await mkdtemp(
         join(tmpdir(), "lantern-workflow-setup-"),
@@ -94,7 +112,7 @@ export async function prepareEveWorkflow(databaseUrl) {
           {
             cwd: directory,
             env: { PATH: process.env.PATH, DATABASE_URL: databaseUrl },
-            timeout: 60_000,
+            timeout: BOOTSTRAP_TIMEOUT_MS,
             maxBuffer: 256 * 1024,
           },
         );
@@ -108,7 +126,7 @@ export async function prepareEveWorkflow(databaseUrl) {
         await rm(directory, { recursive: true, force: true });
       }
     });
-    return { version: "5.0.3", legacyQueueAdoption: false };
+    return { version: EXPECTED_WORKFLOW_VERSION, legacyQueueAdoption: false };
   } finally {
     await sql.end({ timeout: 5 });
   }
