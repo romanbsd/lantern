@@ -5,11 +5,15 @@
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs"],
+      "ignoreDependencies": ["@workflow/world-postgres", "pg"],
       "vitest": {
         "config": ["vitest.config.ts", "vitest.vcr.config.ts"]
       }
     },
     "apps/eve-host-fixture": {
+      "ignoreDependencies": ["@workflow/world-postgres"]
+    },
+    "apps/eve-marketing-team": {
       "ignoreDependencies": ["@workflow/world-postgres"]
     },
     "apps/cms": {
