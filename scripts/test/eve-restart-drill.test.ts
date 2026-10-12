@@ -1,5 +1,72 @@
-import { describe, expect, it } from "vitest";
-import { assertRestartEvidence } from "../eve-restart-drill.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  assertRestartEvidence,
+  finalizeDrill,
+  signalFixtureGroup,
+} from "../eve-restart-drill.mjs";
+
+const directories: string[] = [];
+afterEach(async () => {
+  for (const directory of directories.splice(0))
+    await rm(directory, { recursive: true, force: true });
+});
+
+describe("owned process cleanup preserves failure evidence", () => {
+  it("tolerates an already absent process group, but propagates permission faults", () => {
+    const gone = vi.fn(() => {
+      throw Object.assign(new Error("gone"), { code: "ESRCH" });
+    });
+    expect(signalFixtureGroup(1234, "SIGTERM", gone)).toBe(false);
+    expect(gone).toHaveBeenCalledWith(-1234, "SIGTERM");
+    const denied = Object.assign(new Error("denied"), { code: "EPERM" });
+    expect(() =>
+      signalFixtureGroup(1234, "SIGKILL", () => {
+        throw denied;
+      }),
+    ).toThrow(denied);
+  });
+  it.each([true, false])(
+    "persists cleanup faults without masking an existing error: %s",
+    async (existingFailure) => {
+      const directory = await mkdtemp(
+        join(tmpdir(), "lantern-restart-finalize-test-"),
+      );
+      directories.push(directory);
+      const report = {
+        status: existingFailure ? "failed" : "passed",
+        ...(existingFailure ? { error: "original timeout" } : {}),
+      };
+      const fault = Object.assign(new Error("stop denied"), { code: "EPERM" });
+      const closeLog = vi.fn();
+      const emit = vi.fn();
+      const result = finalizeDrill({
+        directory,
+        report,
+        stopHost: () => {
+          throw fault;
+        },
+        closeLog,
+        emit,
+      });
+      if (existingFailure) await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toBe(fault);
+      expect(closeLog).toHaveBeenCalledOnce();
+      expect(emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "failed",
+          effectCount: 0,
+          cleanupFailures: [{ stage: "stop_host", code: "EPERM" }],
+        }),
+      );
+      const persisted = await readFile(join(directory, "report.json"), "utf8");
+      expect(persisted).toContain('"status": "failed"');
+      if (existingFailure) expect(persisted).toContain("original timeout");
+    },
+  );
+});
 
 describe("restart proof does not manufacture acceptance", () => {
   const valid = {
