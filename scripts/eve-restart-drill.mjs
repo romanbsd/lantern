@@ -120,7 +120,11 @@ async function assertPostgresFixtureOwnership(databaseUrl) {
         exists(select 1 from pg_catalog.pg_namespace where nspname = 'pgboss') as "pgBossSchema",
         exists(select 1 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'workflow' and c.relname = '_pgboss_pending_jobs') as "legacyStaging"`;
-    if (rows.length !== 1 || rows[0].pgBossSchema || rows[0].legacyStaging)
+    if (rows.length !== 1)
+      throw new Error(
+        "Could not establish PostgreSQL fixture migration ownership",
+      );
+    if (rows[0].pgBossSchema || rows[0].legacyStaging)
       throw new Error(
         "Refusing PostgreSQL world bootstrap: existing pg-boss schema or legacy staging data",
       );
