@@ -492,7 +492,7 @@ documented in [the OpenSoul adapter guide](docs/opensoul-organizational-adapter.
 New organizational agents will use the maintained lowercase
 [`eve`](https://github.com/vercel/eve) framework. Resolve the current release at
 implementation time and pin the reviewed artifact. The current foundation
-declares `eve` `^0.66.1` and locks the resolved `0.66.3`; its npm artifact is
+declares `eve` `^0.77.0` and locks the resolved `0.77.0`; its npm artifact is
 locked by integrity because the published package does not include a
 `gitHead`. It supports Lantern's Node 26
 runtime. Eve supplies agent instructions, skills, typed tools,
@@ -509,6 +509,12 @@ or `pnpm eve:fixture:build` to verify the self-hosted Node artifact. For manual
 inspection, build first and run `./scripts/eve-fixture.sh start`; the bind and
 port default to `127.0.0.1:2000` and accept `LANTERN_EVE_HOST_BIND` and
 `LANTERN_EVE_HOST_PORT`.
+
+Run `node scripts/eve-restart-drill.mjs` for the separate, disposable
+[in-flight process-restart drill](docs/slice-w02a-eve-inflight-restart-drill.md).
+It retains scoped evidence, needs no provider key, and exits nonzero unless the
+original session completes without repeating its checkpoint effect. The local
+0.77.0 drill currently times out; continuity is not restart certification.
 
 The production marketing workspace defines all eight role hosts under
 `apps/eve-marketing-team`. `pnpm eve:marketing:build` compiles every role and

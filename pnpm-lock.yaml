@@ -196,6 +196,9 @@ importers:
       eslint:
         specifier: ^10.12.0
         version: 10.12.0(jiti@2.7.0)
+      eve:
+        specifier: ^0.77.0
+        version: 0.77.0(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
       jsdom:
         specifier: ^30.1.2
         version: 30.1.2(@noble/hashes@2.4.0)
@@ -285,8 +288,8 @@ importers:
   apps/eve-host-fixture:
     dependencies:
       eve:
-        specifier: ^0.76.3
-        version: 0.76.3(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
+        specifier: ^0.77.0
+        version: 0.77.0(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -301,8 +304,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/agent-runtime
       eve:
-        specifier: ^0.76.3
-        version: 0.76.3(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
+        specifier: ^0.77.0
+        version: 0.77.0(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -396,8 +399,8 @@ importers:
         specifier: workspace:*
         version: link:../publishing
       eve:
-        specifier: ^0.76.3
-        version: 0.76.3(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
+        specifier: ^0.77.0
+        version: 0.77.0(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
       pg-boss:
         specifier: ^12.37.1
         version: 12.37.1(@opentelemetry/api@1.9.1)
@@ -4112,13 +4115,13 @@ packages:
     resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
     engines: {node: '>= 0.6'}
 
-  eve@0.76.3:
-    resolution: {integrity: sha512-HX9DYinxSo/7YjRfhmDPgcfCTDCYzdaG9UF0UcLSwTWWy7QXw4pfQ0YAoIFXHnHKMk2zN7cXr9kichKaOMmBYw==}
+  eve@0.77.0:
+    resolution: {integrity: sha512-Gp50ST5kiyDw8qvGBUOqak1lBwNt7fNdZ68TrowfkUu2nMrrG4PFSED5ybhy+rSkX6z41l+Tqncm/2DE8n4b5A==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
       '@opentelemetry/api': ^1.0.0
-      ai: ^7.0.128
+      ai: ^7.0.137
       braintrust: ^3.0.0
       chat: ^4.41.0
       dd-trace: ^6.13.0
@@ -9242,7 +9245,7 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@0.76.3(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5)):
+  eve@0.77.0(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5)):
     dependencies:
       ai: 7.0.137(zod@4.6.5)
       nitro: 3.0.260903-beta
