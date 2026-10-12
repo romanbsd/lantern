@@ -67,7 +67,10 @@ export async function assertPatchedWorkflowPackage(packageDirectory) {
   }
 }
 
-export async function prepareEveWorkflow(databaseUrl) {
+export async function prepareEveWorkflow(
+  databaseUrl,
+  { roleIsolation = false } = {},
+) {
   let parsed;
   try {
     parsed = new URL(databaseUrl);
@@ -91,10 +94,24 @@ export async function prepareEveWorkflow(databaseUrl) {
     dirname(require.resolve("@workflow/world-postgres")),
   );
   await assertPatchedWorkflowPackage(packageDirectory);
+  const { createLogger } =
+    await import("../packages/observability/dist/index.js");
+  const noticeLogger = createLogger({ service: "eve-workflow-bootstrap" });
   const sql = postgres(databaseUrl, {
     max: 1,
     prepare: false,
     connect_timeout: 5,
+    onnotice: (notice) =>
+      noticeLogger.info(
+        {
+          eventType: "eve.workflow.database_notice",
+          actor: "operator",
+          code: /^[A-Z0-9]{5}$/.test(notice.code ?? "")
+            ? notice.code
+            : "PG_NOTICE",
+        },
+        "Workflow database notice",
+      ),
   });
   try {
     await sql.begin(async (transaction) => {
@@ -116,6 +133,11 @@ export async function prepareEveWorkflow(databaseUrl) {
             maxBuffer: 256 * 1024,
           },
         );
+        if (roleIsolation) {
+          const { WORKFLOW_ROLE_ISOLATION_SQL } =
+            await import("../packages/eve-world/dist/index.js");
+          await transaction.unsafe(WORKFLOW_ROLE_ISOLATION_SQL);
+        }
       } catch {
         // Child output may include connection details. Keep it out of errors/logs.
         throw new PreparationError(
@@ -126,7 +148,11 @@ export async function prepareEveWorkflow(databaseUrl) {
         await rm(directory, { recursive: true, force: true });
       }
     });
-    return { version: EXPECTED_WORKFLOW_VERSION, legacyQueueAdoption: false };
+    return {
+      version: EXPECTED_WORKFLOW_VERSION,
+      legacyQueueAdoption: false,
+      roleIsolation,
+    };
   } finally {
     await sql.end({ timeout: 5 });
   }
@@ -140,7 +166,16 @@ if (
     await import("../packages/observability/dist/index.js");
   const logger = createLogger({ service: "eve-workflow-bootstrap" });
   try {
-    const result = await prepareEveWorkflow(process.env.DATABASE_URL);
+    if (
+      process.argv.slice(2).some((argument) => argument !== "--role-isolation")
+    )
+      throw new PreparationError(
+        "ARGUMENT_INVALID",
+        "Only --role-isolation is supported",
+      );
+    const result = await prepareEveWorkflow(process.env.DATABASE_URL, {
+      roleIsolation: process.argv.includes("--role-isolation"),
+    });
     logger.info(
       { eventType: "eve.workflow.prepared", actor: "operator", ...result },
       "Prepared PostgreSQL Workflow storage; fleet selection unchanged",

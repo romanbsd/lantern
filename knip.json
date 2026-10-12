@@ -14,7 +14,7 @@
       "ignoreDependencies": ["@workflow/world-postgres"]
     },
     "apps/eve-marketing-team": {
-      "ignoreDependencies": ["@workflow/world-postgres"]
+      "ignoreDependencies": ["@workflow/world-postgres", "@lantern/eve-world"]
     },
     "apps/cms": {
       "payload": {

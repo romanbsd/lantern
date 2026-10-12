@@ -3,6 +3,7 @@ set -eu
 
 # Exec Eve so RunWisp SIGTERM reaches the worker process directly.
 role=${1:?role required}
+export LANTERN_EVE_ROLE="$role"
 port=${2:?port required}
 root=${LANTERN_ROOT:-/opt/lantern/current}
 agent_dir="$root/apps/eve-marketing-team/agents/$role"

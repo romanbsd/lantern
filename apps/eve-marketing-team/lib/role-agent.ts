@@ -11,7 +11,13 @@ export function defineMarketingRoleAgent(
   roleId: MarketingRoleId,
 ): DefinedAgent {
   const pack = marketingRolePackRegistry.requireRole(roleId);
+  const persistentWorld = process.env.LANTERN_EVE_PERSISTENT_WORLD;
+  if (persistentWorld && !["0", "1"].includes(persistentWorld))
+    throw new Error("LANTERN_EVE_PERSISTENT_WORLD must be 0 or 1");
   return defineAgent({
+    ...(persistentWorld === "1"
+      ? { experimental: { workflow: { world: "@lantern/eve-world" } } }
+      : {}),
     description: pack.displayName,
     model: openai(modelName(pack.modelClass)),
     modelContextWindowTokens: positiveInteger(

@@ -314,6 +314,9 @@ importers:
       '@lantern/agent-runtime':
         specifier: workspace:*
         version: link:../../packages/agent-runtime
+      '@lantern/eve-world':
+        specifier: workspace:*
+        version: link:../../packages/eve-world
       '@workflow/world-postgres':
         specifier: 5.0.3
         version: 5.0.3(patch_hash=e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)
@@ -562,6 +565,37 @@ importers:
       '@types/node':
         specifier: ^26.6.5
         version: 26.6.5
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.3)(jsdom@30.1.2(@noble/hashes@2.4.0))(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.77.4)(tsx@4.22.4)(yaml@2.9.1))
+
+  packages/eve-world:
+    dependencies:
+      '@lantern/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@lantern/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@workflow/world':
+        specifier: 5.0.3
+        version: 5.0.3
+      '@workflow/world-postgres':
+        specifier: 5.0.3
+        version: 5.0.3(patch_hash=e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

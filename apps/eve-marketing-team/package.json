@@ -11,6 +11,7 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.91",
     "@lantern/agent-runtime": "workspace:*",
+    "@lantern/eve-world": "workspace:*",
     "@workflow/world-postgres": "5.0.3",
     "eve": "^0.77.0"
   },
