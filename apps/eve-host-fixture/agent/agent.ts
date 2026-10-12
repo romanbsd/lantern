@@ -1,11 +1,18 @@
 import { defineAgent, type DefinedAgent } from "eve";
 import { mockModel } from "eve/evals";
+import { waitForFixtureRelease } from "./restart-state.js";
 
 const agent: DefinedAgent = defineAgent({
   modelContextWindowTokens: 32_000,
   model: mockModel(
-    ({ lastUserMessage, userMessageCount }) =>
-      `Lantern fixture turn ${String(userMessageCount)}: ${lastUserMessage ?? ""}`,
+    async ({ lastUserMessage, userMessageCount, toolResults }) => {
+      if (lastUserMessage === "restart-checkpoint") {
+        if (toolResults.length === 0)
+          return { toolCalls: [{ name: "restart_checkpoint", input: {} }] };
+        return waitForFixtureRelease();
+      }
+      return `Lantern fixture turn ${String(userMessageCount)}: ${lastUserMessage ?? ""}`;
+    },
   ),
 });
 
