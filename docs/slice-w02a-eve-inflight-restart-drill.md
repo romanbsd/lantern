@@ -67,3 +67,17 @@ Eve is aligned at `^0.77.0` in the three runtime workspace packages and the root
 development-tool dependency. The release-age
 exception names only that exact new version. Drain existing sessions before
 changing deployed Eve versions; this drill never attempts cross-version replay.
+
+## Code acceptance
+
+Accepted source: `a4aa298794d3c4f14e6eb0715dfe20a353e47cb6`.
+Configured OCR completed original coverage and committed corrections; the final
+correction review is clean. Stable build, 512 PostgreSQL tests, 4,022 main tests
+and 23 VCR tests passed. The main suite retains 92 expected skips. The ignored
+local report records `acceptance: true`:
+`.lantern-dev/validation-suite-3ec4aabf-f75d-4b94-b116-5ac37264d442/report.json`.
+
+This accepts the diagnostic and dependency changes, **not recovery readiness**.
+The independent control passes, including with `TMPDIR` unset; the actual
+restart still fails to finish within the bound. No delivery target or production
+gate closed in W02a. Next-wave delivery remains 1/8 targets closed.
