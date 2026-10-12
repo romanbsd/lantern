@@ -69,8 +69,41 @@ PostgreSQL tests, not a mock migration or substitute queue implementation.
 
 Next: prove role-isolated startup recovery, queue routing, and session storage on
 the common database before selecting PostgreSQL for all roles. A job prefix alone
-does not establish recovery isolation. Then exercise native Ubuntu/RunWisp restart
+does not establish recovery isolation: installed `@workflow/world` 5.0.3
+`dist/recovery.js` lists all pending/running runs, then applies the starting
+worker's namespace to each delivery. The next boundary must persist role ownership,
+filter recovery by that ownership, and refuse cross-role session reads/writes.
+Test two different roles with concurrent active sessions, restart one, and prove
+only its original session resumes without another effect or accidental takeover.
+Do not assume a queue namespace also partitions storage.
+
+Then exercise native Ubuntu/RunWisp restart
 with protected callbacks, real run/budget/audit linkage and exact side-effect
 counts. Graceful restart evidence is not abrupt host-loss recovery evidence.
 
 Wave 1 remains **1/8 closed (12.5%)**, W02 open, **0/6 live release gates** certified.
+
+## Accepted validation
+
+Accepted implementation: `fda1dc87c21f6b7ca2f484d02f44d17f630852ac`.
+The initial range `8e438db..dcac876` completed OCR after two unchanged resumes;
+both budget-exhausted partial attempts remained incomplete, never clean. All four
+verified findings were fixed together: direct `pg` dependency, lock wait aligned
+with child timeout, classified installation failures, and one version constant.
+
+The correction range `dcac876..fda1dc8` has complete, clean configured-provider
+OCR in `.lantern-dev/review-b1d6ab59-82d5-4f13-81db-39ae5cc7361f/report.json`.
+The patch, tests, lockfile and docs excluded by OCR were inspected locally.
+Full serialized validation against an owned disposable PostgreSQL 18 fixture is
+`.lantern-dev/validation-suite-10a805fb-75b3-4e83-bbda-980c831dd4f3/report.json`:
+`status: passed`, `acceptance: true`.
+
+- Production build, formatting, lint, typecheck, dependency checks and coverage passed.
+- PostgreSQL: **516 passed, zero skipped**, 74 suites.
+- Main suite: **4,048 passed, 96 expected skipped**, 464 files.
+- Strict VCR: **23 passed, zero skipped**, 15 files.
+
+The final acceptance run used frozen source and required no broad-gate rerun.
+This documents acceptance of preparation/preservation, not production rollout,
+native recovery, or live provider execution. The disposable container was removed;
+private review and validation artifacts remain under `.lantern-dev`.
