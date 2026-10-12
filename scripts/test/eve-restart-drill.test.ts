@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClientError } from "eve/client";
@@ -9,6 +9,7 @@ import {
   assertRestartEvidence,
   finalizeDrill,
   signalFixtureGroup,
+  runRestartDrill,
 } from "../eve-restart-drill.mjs";
 
 const createSession = vi.hoisted(() => vi.fn());
@@ -77,12 +78,55 @@ describe("compiled fixture authorization proof", () => {
 });
 
 const directories: string[] = [];
+afterEach(() => vi.unstubAllEnvs());
 afterEach(async () => {
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
 });
 
+describe("persistent-world database refusal", () => {
+  it.each([
+    undefined,
+    "not-a-url",
+    "https://example.test/test",
+    "postgres://fixture:fixture@127.0.0.1/lantern_production",
+  ])(
+    "rejects missing or non-disposable database configuration before starting: %s",
+    async (value) => {
+      createSession.mockClear();
+      vi.stubEnv("DATABASE_URL", value);
+      await expect(runRestartDrill("control", "postgres")).rejects.toThrow(
+        /DATABASE_URL/,
+      );
+      expect(createSession).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("owned process cleanup preserves failure evidence", () => {
+  it("does not certify success when runtime shutdown logged a failure", async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "lantern-restart-finalize-test-"),
+    );
+    directories.push(directory);
+    await writeFile(
+      join(directory, "host.log"),
+      "eve: workflow shutdown failed (Error)",
+    );
+    const emit = vi.fn();
+    await expect(
+      finalizeDrill({
+        directory,
+        report: { status: "passed", worldMode: "postgres" },
+        stopHost: vi.fn(),
+        closeLog: vi.fn(),
+        emit,
+      }),
+    ).rejects.toThrow("drain cleanly");
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", level: "error" }),
+    );
+  });
   it("emits a failed fallback, not success, when the report cannot be persisted", async () => {
     const directory = await mkdtemp(
       join(tmpdir(), "lantern-restart-finalize-test-"),
