@@ -77,6 +77,10 @@ preparation command using the common database and a pinned queue-ownership patch
 It prevents upstream bootstrap/startup from adopting or deleting Lantern's
 pg-boss jobs. Fleet world selection remains unchanged pending role isolation.
 
+[W02e](slice-w02e-role-isolated-workflow.md) adds opt-in role storage policies,
+an SDK-loadable adapter and fail-closed recovery. Its PostgreSQL/instance proof
+does not yet certify interrupted Eve HTTP sessions or the native fleet.
+
 Graceful stop on generated services is `15s`. That does not by itself guarantee
 Workflow queue lock release on mid-turn restart (historical Eve /
 `@workflow/world-postgres` issue). Before declaring Postgres Workflow production
