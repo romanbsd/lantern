@@ -161,6 +161,7 @@ export async function finalizeDrill({
     report.status = "failed";
     report.error ??= "Finalization failed: persist_report";
     report.persistenceError = error.code ?? error.name;
+    report.level = "error";
   } finally {
     emit(report);
   }
