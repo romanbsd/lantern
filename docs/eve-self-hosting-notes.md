@@ -72,6 +72,11 @@ required. The graceful persistent proof is not the interrupted local-world test.
 
 `scripts/start-eve-worker` uses `exec` so SIGTERM reaches Eve.
 
+[W02d](slice-w02d-workflow-queue-ownership.md) provides an explicit, serialized
+preparation command using the common database and a pinned queue-ownership patch.
+It prevents upstream bootstrap/startup from adopting or deleting Lantern's
+pg-boss jobs. Fleet world selection remains unchanged pending role isolation.
+
 Graceful stop on generated services is `15s`. That does not by itself guarantee
 Workflow queue lock release on mid-turn restart (historical Eve /
 `@workflow/world-postgres` issue). Before declaring Postgres Workflow production
