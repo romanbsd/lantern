@@ -3,10 +3,61 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  assertFixtureAuthorization,
   assertRestartEvidence,
   finalizeDrill,
   signalFixtureGroup,
 } from "../eve-restart-drill.mjs";
+
+const createSession = vi.hoisted(() => vi.fn());
+vi.mock("eve/client", () => ({
+  Client: class {
+    sessions = { create: createSession };
+  },
+}));
+
+describe("compiled fixture authorization proof", () => {
+  it("requires both anonymous and wrong-password attempts to be refused", async () => {
+    createSession.mockReset().mockRejectedValue({ status: 401 });
+    await assertFixtureAuthorization("http://127.0.0.1:12345", {
+      username: "fixture",
+      password: "disposable",
+    });
+    expect(createSession).toHaveBeenCalledTimes(2);
+  });
+  it("fails when an unauthorized session is admitted", async () => {
+    createSession.mockReset().mockResolvedValue({});
+    await expect(
+      assertFixtureAuthorization("http://127.0.0.1:12345", {
+        username: "fixture",
+        password: "disposable",
+      }),
+    ).rejects.toThrow("accepted missing or incorrect credentials");
+  });
+  it("does not mistake an unavailable server for a refusal", async () => {
+    const failure = new Error("unavailable");
+    createSession.mockReset().mockRejectedValue(failure);
+    await expect(
+      assertFixtureAuthorization("http://127.0.0.1:12345", {
+        username: "fixture",
+        password: "disposable",
+      }),
+    ).rejects.toBe(failure);
+  });
+  it("also fails when anonymous access is refused but a wrong password is accepted", async () => {
+    createSession
+      .mockReset()
+      .mockRejectedValueOnce({ status: 401 })
+      .mockResolvedValueOnce({});
+    await expect(
+      assertFixtureAuthorization("http://127.0.0.1:12345", {
+        username: "fixture",
+        password: "disposable",
+      }),
+    ).rejects.toThrow("accepted missing or incorrect credentials");
+    expect(createSession).toHaveBeenCalledTimes(2);
+  });
+});
 
 const directories: string[] = [];
 afterEach(async () => {

@@ -77,6 +77,25 @@ export function assertRestartEvidence({
     throw new Error("Expected original fixture output after restart");
 }
 
+export async function assertFixtureAuthorization(host, credentials) {
+  for (const auth of [
+    undefined,
+    { basic: { ...credentials, password: randomUUID() } },
+  ]) {
+    try {
+      await new Client({ host, auth }).sessions.create({
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch (error) {
+      if (error.status === 401) continue;
+      throw error;
+    }
+    throw new Error(
+      "Compiled fixture accepted missing or incorrect credentials",
+    );
+  }
+}
+
 async function availablePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
@@ -180,13 +199,19 @@ async function stop(child) {
   }
 }
 
-export async function runRestartDrill(mode = "restart") {
+export async function runRestartDrill(
+  mode = "restart",
+  worldMode = "development",
+) {
   if (!["restart", "control"].includes(mode))
     throw new Error("Unknown drill mode");
+  if (!["development", "compiled"].includes(worldMode))
+    throw new Error("Unknown world mode");
   if (process.platform === "win32")
     throw new Error("Unix process groups required");
   const directory = await mkdtemp(join(tmpdir(), "lantern-eve-restart-"));
   const applicationId = randomUUID();
+  const credentials = { username: "lantern-fixture", password: randomUUID() };
   await cp(join(fixture, "agent"), join(directory, "agent"), {
     recursive: true,
   });
@@ -200,7 +225,8 @@ export async function runRestartDrill(mode = "restart") {
   const env = {
     ...(process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}),
     ...(process.env.TMPDIR !== undefined ? { TMPDIR: process.env.TMPDIR } : {}),
-    EVE_DEV: "1",
+    ...(worldMode === "development" ? { EVE_DEV: "1" } : {}),
+    WORKFLOW_LOCAL_DATA_DIR: join(directory, ".eve/.workflow-data"),
     LANTERN_EVE_RESTART_FIXTURE_DIR: directory,
     LANTERN_EVE_RESTART_APPLICATION_ID: applicationId,
   };
@@ -235,6 +261,7 @@ export async function runRestartDrill(mode = "restart") {
     claimLevel: "local-process-exercised",
     w02Closed: false,
     mode,
+    worldMode,
     directory,
     applicationId,
     status: "failed",
@@ -254,6 +281,11 @@ export async function runRestartDrill(mode = "restart") {
       throw new Error("Fixture build failed; inspect retained host.log");
     const port = await availablePort();
     const baseUrl = `http://127.0.0.1:${port}`;
+    // Credentials exist only in runtime env/client, never in the build environment.
+    env.LANTERN_EVE_FIXTURE_USERNAME = credentials.username;
+    env.LANTERN_EVE_FIXTURE_PASSWORD = credentials.password;
+    // Queue delivery must use this host, not auto-discover another local listener.
+    env.WORKFLOW_LOCAL_BASE_URL = baseUrl;
     const start = async () => {
       child = launch(["start", "--host", "127.0.0.1", "--port", String(port)]);
       await boundedWait(async () => {
@@ -272,7 +304,11 @@ export async function runRestartDrill(mode = "restart") {
       }, "fixture health");
     };
     await start();
-    const client = new Client({ host: baseUrl });
+    if (worldMode === "compiled") {
+      await assertFixtureAuthorization(baseUrl, credentials);
+      report.authenticationChecked = true;
+    }
+    const client = new Client({ host: baseUrl, auth: { basic: credentials } });
     const { response } = await client.sessions.create({
       message: "restart-checkpoint",
       clientContext: { applicationId },
@@ -301,7 +337,11 @@ export async function runRestartDrill(mode = "restart") {
     }, "checkpoint followed by blocked model step");
     if (mode === "restart") await stop(child);
     await writeFile(join(directory, "release"), "release original turn");
-    if (mode === "restart") await start();
+    if (mode === "restart") {
+      await start();
+      if (worldMode === "compiled")
+        await assertFixtureAuthorization(baseUrl, credentials);
+    }
     // Reattach only: never send a replacement user turn, retry a tool or unlock a queue.
     const session = client.sessions.attach(sessionId);
     const events = [];
@@ -360,16 +400,19 @@ export async function runRestartDrill(mode = "restart") {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const arguments_ = process.argv.slice(2);
   if (
-    arguments_.length > 1 ||
-    (arguments_.length === 1 && arguments_[0] !== "--control")
+    arguments_.some(
+      (argument) => !["--control", "--compiled-world"].includes(argument),
+    ) ||
+    new Set(arguments_).size !== arguments_.length
   ) {
     process.stderr.write(
-      "Usage: node scripts/eve-restart-drill.mjs [--control]\n",
+      "Usage: node scripts/eve-restart-drill.mjs [--control] [--compiled-world]\n",
     );
     process.exitCode = 64;
   } else
     runRestartDrill(
-      arguments_[0] === "--control" ? "control" : "restart",
+      arguments_.includes("--control") ? "control" : "restart",
+      arguments_.includes("--compiled-world") ? "compiled" : "development",
     ).catch((error) => {
       process.stderr.write(`${error.name}: ${error.message}\n`);
       process.exitCode = 1;

@@ -63,6 +63,10 @@ Then exercise the production Lantern binding and durable audit through the
 native Ubuntu/RunWisp restart path, independently counting external effects and
 budget settlement. Only that integrated outcome may close W02.
 
+[W02b](slice-w02b-authenticated-compiled-restart.md) adds authenticated compiled
+controls. That mode also shows bounded restart non-completion; it does not
+justify switching the production launcher or bypassing authentication.
+
 Eve is aligned at `^0.77.0` in the three runtime workspace packages and the root
 development-tool dependency. The release-age
 exception names only that exact new version. Drain existing sessions before
