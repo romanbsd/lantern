@@ -16,7 +16,8 @@ Supply `DATABASE_URL` through the deployment environment. The command deliberate
 does not load `.env`, accept `WORKFLOW_POSTGRES_URL`, or use upstream default
 credentials. It verifies the exact installed 5.0.3 queue and migration safety
 fingerprints before connecting, holds a database advisory lock while bootstrapping,
-and bounds the subprocess to 60 seconds. Repeated preparation uses the upstream
+and bounds the subprocess to 60 seconds. The lock wait permits 70 seconds so a
+second preparation can wait for a healthy first bootstrap. Repeated preparation uses the upstream
 migration journal. The lock serializes this command, not arbitrary upstream CLIs.
 
 Run this command as an explicit operator migration, not on every worker startup.
