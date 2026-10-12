@@ -432,7 +432,7 @@ export async function runRestartDrill(
         report.restartStopOutcome !== "terminated"
       )
         throw new Error(
-          "Persistent restart requires a graceful host termination",
+          `Persistent restart requires a graceful host termination; observed ${report.restartStopOutcome}`,
         );
     }
     await writeFile(join(directory, "release"), "release original turn");
