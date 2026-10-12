@@ -74,7 +74,7 @@ restart with one effect and a matching persistent run ID. Paired controls are
 separate evidence; neither this local proof nor code acceptance closes W02.
 
 Next, introduce an explicit production-world configuration and migration seam,
-with role-safe queue routing, common PostgreSQL credentials, reviewed migrations
+with role-safe queue routing and recovery scans (not just a job prefix), common PostgreSQL credentials, reviewed migrations
 that cannot migrate/drop Lantern's pg-boss schema, graceful resource
 ordering, protected callback routes and integrated logging. Then exercise the
 native Ubuntu/RunWisp restart through Lantern's actual run binding and accounting,
@@ -84,3 +84,24 @@ Do not change deployed world or Eve versions while active sessions are undrained
 Sources: [official PostgreSQL-world configuration and security guidance](https://github.com/vercel/workflow/tree/main/packages/world-postgres),
 and the installed Eve 0.77.0 shutdown implementation. External documentation is
 design context; the fixture tests establish this pinned combination's behavior.
+
+## Accepted code and evidence
+
+Accepted source: `0bf5261893684eb82cffa2b8d0694903312f6f60`. Configured OCR
+completed selected coverage and reviewed all correction ranges; its final
+correction is clean. The unsupported dependency patch, tests and docs were
+inspected locally. No provider/model override was used.
+
+The final serialized report records `acceptance: true`:
+`.lantern-dev/validation-suite-ebf6c749-28d7-4f30-b3df-d1bb533b9dd7/report.json`.
+Build and quality passed; PostgreSQL passed 514 tests across 73 files with no
+skips; main tests passed 4,039 with 94 expected skips; strict VCR passed 23 with
+no skips. The report links the earlier complete run and records the migration
+safety correction as the rerun reason.
+
+Repeated pinned-host restart/control runs completed with one effect and the
+original run ID in PostgreSQL. Real refusal tests preserved seeded legacy queue
+and staging rows. Production world configuration remains unchanged. This
+documentation-only closeout does not extend the source certificate to future
+runtime changes. W02 is still open: delivery-wave closure remains 1/8 and live
+release gates remain 0/6 certified.
