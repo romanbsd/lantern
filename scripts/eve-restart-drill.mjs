@@ -156,6 +156,11 @@ export async function finalizeDrill({
       join(directory, "report.json"),
       JSON.stringify(report, null, 2),
     );
+  } catch (error) {
+    finalizationError ??= error;
+    report.status = "failed";
+    report.error ??= "Finalization failed: persist_report";
+    report.persistenceError = error.code ?? error.name;
   } finally {
     emit(report);
   }
