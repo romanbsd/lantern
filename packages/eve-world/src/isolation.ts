@@ -20,7 +20,17 @@ SELECT jsonb_agg(jsonb_build_object('table', c.relname, 'enabled', c.relrowsecur
   'forced', c.relforcerowsecurity, 'policy', p.polname, 'command', p.polcmd,
   'permissive', p.polpermissive, 'roles', p.polroles,
   'using', pg_get_expr(p.polqual, p.polrelid),
-  'check', pg_get_expr(p.polwithcheck, p.polrelid)) ORDER BY c.relname, p.polname) AS manifest
+    'check', pg_get_expr(p.polwithcheck, p.polrelid),
+    'acceptedRoles', ARRAY[${roles}],
+    'roleColumn', (SELECT jsonb_build_object('notNull', a.attnotnull,
+      'type', format_type(a.atttypid, a.atttypmod),
+      'default', pg_get_expr(d.adbin, d.adrelid))
+      FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE a.attrelid = c.oid AND a.attname = 'lantern_role_key' AND NOT a.attisdropped),
+    'roleChecks', (SELECT jsonb_agg(jsonb_build_object('name', k.conname,
+      'definition', pg_get_constraintdef(k.oid), 'validated', k.convalidated) ORDER BY k.conname)
+      FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'c'))
+    ORDER BY c.relname, p.polname) AS manifest
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_policy p ON p.polrelid = c.oid
 WHERE n.nspname = 'workflow' AND c.relname IN (${tables})`;
@@ -50,6 +60,10 @@ BEGIN
     SELECT version INTO recorded_version FROM workflow.lantern_role_isolation WHERE id = 1;
     IF recorded_version IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'Unknown Workflow isolation version'; END IF;
   END IF;
+  FOREACH t IN ARRAY ARRAY['workflow_runs', 'workflow_stream_chunks'] LOOP
+    EXECUTE format('ALTER TABLE workflow.%I DROP CONSTRAINT IF EXISTS %I', t, t || '_lantern_role_key_check');
+    EXECUTE format('ALTER TABLE workflow.%I ADD CONSTRAINT %I CHECK (lantern_role_key IN (${roles.replaceAll("'", "''")}))', t, t || '_lantern_role_key_check');
+  END LOOP;
   FOREACH t IN ARRAY ARRAY[${tables}] LOOP
     EXECUTE format('ALTER TABLE workflow.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE workflow.%I FORCE ROW LEVEL SECURITY', t);

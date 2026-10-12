@@ -24,7 +24,10 @@ refuses. Inspect ownership rather than deleting legacy state to proceed.
 Preparation installs FORCE row-level policies on all nine runtime tables. Runs
 have a persistent `lantern_role_key`; child records require a run visible to the
 same role. Stream chunks also have role ownership because streams can exist
-without a run. A versioned policy manifest detects changes at world creation.
+without a run. A versioned manifest detects policy, role-column/default/check and
+canonical role-list changes at world creation. Re-preparation refreshes the owned
+role constraints; adding/removing canonical roles requires this explicit
+maintenance step. Constraints reject incompatible existing records atomically.
 Runtime credentials must not be superuser or BYPASSRLS. Graphile retains its
 upstream table-owner worker permission model; do not disable Workflow's policies
 to make Graphile start. Grant runtime SELECT only on `lantern_role_isolation`.
@@ -98,3 +101,30 @@ explains owner/superuser bypass and FORCE policies. Exact integration behavior i
 established by the pinned-package tests, not inferred from documentation.
 
 Progress remains delivery wave **1/8 closed (12.5%)** and live gates **0/6 certified**.
+
+## Verification status — 2026-10-13
+
+Implementation commit: `d44bd15`. This slice is **not accepted** yet.
+
+- Focused checks after review fixes: 17 unit tests and all 3 real-PostgreSQL
+  cases passed. Changed-file ESLint and the new package TypeScript build passed.
+- Initial workspace ESLint/Knip passed; full quality, production build and the
+  complete PostgreSQL acceptance suite have not been run for this slice.
+- OCR retained valid coverage for 4 of 11 selected files. The core two-file
+  group completed but had a failed dependency read: OCR attempted to Git-read
+  `node_modules/@workflow/world-postgres/dist/index.js`, which is not tracked.
+  An unchanged native resume and explicit one-file narrowing did not recover
+  tool-complete evidence. Provider/model and review limits were not overridden.
+- Verified findings were fixed: trim the opt-in flag, attest role-column/check
+  state and refresh owned constraints on preparation, and retain safe wrapped
+  SQLSTATE codes on initialization/recovery failures. Exact fixed pool options
+  remain intentional; the adapter does not adopt an arbitrary general pool.
+
+Local review artifacts: seed
+`.lantern-dev/review-03899a5c-efe0-4357-96a2-4118ef51157b/report.json`, final failed
+group recovery
+`.lantern-dev/review-groups-1a34d522-ee47-4a24-9cd4-28164b3b3233/report.json`.
+They describe the original committed range, not clean evidence for the fixes.
+Resolve dependency retrieval in OCR before correction review and full serialized
+acceptance. Do not restart identical failed reviews, waive missing coverage, or
+enable this world in production on the strength of focused checks.

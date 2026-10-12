@@ -8,6 +8,19 @@ export { WORKFLOW_ROLE_ISOLATION_SQL } from "./isolation.js";
 
 export class WorkflowIsolationError extends Error {}
 const logger = createLogger({ service: "eve-world" });
+// Preserve bounded diagnostic codes, never provider messages or connection data.
+function failureCode(error: unknown, fallback: string): string {
+  for (let depth = 0; depth < 3 && error instanceof Error; depth++) {
+    if (
+      "code" in error &&
+      typeof error.code === "string" &&
+      /^[A-Z0-9_]{1,32}$/.test(error.code)
+    )
+      return error.code;
+    error = error.cause;
+  }
+  return fallback;
+}
 export async function createWorld(
   configuration: {
     roleKey?: string;
@@ -117,7 +130,7 @@ export async function createWorld(
             },
             "Role recovery enqueued",
           );
-        } catch {
+        } catch (error) {
           logger.error(
             {
               eventType: "eve.world.recovery_failed",
@@ -127,6 +140,7 @@ export async function createWorld(
               err: normalizeError(
                 new WorkflowIsolationError("Role recovery refused"),
               ),
+              errorCode: failureCode(error, "WORLD_RECOVERY_REFUSED"),
             },
             "Role recovery refused",
           );
@@ -163,13 +177,7 @@ export async function createWorld(
                 "Persistent world initialization refused",
               ),
         ),
-        errorCode:
-          error instanceof Error &&
-          "code" in error &&
-          typeof error.code === "string" &&
-          /^[A-Z0-9_]{1,32}$/.test(error.code)
-            ? error.code
-            : "WORLD_ISOLATION_REFUSED",
+        errorCode: failureCode(error, "WORLD_ISOLATION_REFUSED"),
       },
       "Persistent world initialization refused",
     );
