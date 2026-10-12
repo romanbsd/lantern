@@ -5,8 +5,9 @@ import { eveChannel } from "eve/channels/eve";
 const fixtureAuth: AuthFn = (request) => {
   const username = process.env.LANTERN_EVE_FIXTURE_USERNAME;
   const password = process.env.LANTERN_EVE_FIXTURE_PASSWORD;
-  if (!username || !password) return null;
+  if (!username || !password)
+    return process.env.EVE_DEV === "1" ? localDev()(request) : null;
   return httpBasic({ username, password })(request);
 };
 
-export default eveChannel({ auth: [fixtureAuth, localDev()] });
+export default eveChannel({ auth: fixtureAuth });

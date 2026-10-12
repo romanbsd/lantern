@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Disposable pinned-Eve proof, not a production fleet command or W02 certificate.
 import { spawn } from "node:child_process";
-import { Client } from "eve/client";
+import { Client, ClientError } from "eve/client";
 import {
   access,
   copyFile,
@@ -87,7 +87,7 @@ export async function assertFixtureAuthorization(host, credentials) {
         signal: AbortSignal.timeout(5_000),
       });
     } catch (error) {
-      if (error.status === 401) continue;
+      if (error instanceof ClientError && error.status === 401) continue;
       throw error;
     }
     throw new Error(
