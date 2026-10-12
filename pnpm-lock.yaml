@@ -171,6 +171,7 @@ overrides:
   qs: 6.16.0
 
 patchedDependencies:
+  '@workflow/world-postgres@5.0.3': e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705
   eve@0.77.0: 4ed69046083d48ed026b7a43c33f1dc34508b2e47ccd41327cba19bf45c3e618
   supertest@7.3.1: 34d6c0116e0f77636de572e07317c7f28f717a8c303ff96ba082cbcd5e0f7c36
 
@@ -290,7 +291,7 @@ importers:
     dependencies:
       '@workflow/world-postgres':
         specifier: 5.0.3
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)
+        version: 5.0.3(patch_hash=e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)
       eve:
         specifier: ^0.77.0
         version: 0.77.0(patch_hash=4ed69046083d48ed026b7a43c33f1dc34508b2e47ccd41327cba19bf45c3e618)(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
@@ -307,6 +308,9 @@ importers:
       '@lantern/agent-runtime':
         specifier: workspace:*
         version: link:../../packages/agent-runtime
+      '@workflow/world-postgres':
+        specifier: 5.0.3
+        version: 5.0.3(patch_hash=e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)
       eve:
         specifier: ^0.77.0
         version: 0.77.0(patch_hash=4ed69046083d48ed026b7a43c33f1dc34508b2e47ccd41327cba19bf45c3e618)(@opentelemetry/api@1.9.1)(ai@7.0.137(zod@4.6.5))
@@ -8715,7 +8719,7 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
 
-  '@workflow/world-postgres@5.0.3(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)':
+  '@workflow/world-postgres@5.0.3(patch_hash=e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)':
     dependencies:
       '@vercel/queue': 0.8.0(@opentelemetry/api@1.9.1)
       '@workflow/errors': 5.0.3
