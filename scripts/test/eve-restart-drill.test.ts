@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClientError } from "eve/client";
+import { EventEmitter } from "node:events";
 import type * as EveClient from "eve/client";
 import {
   assertFixtureAuthorization,
@@ -10,6 +11,7 @@ import {
   finalizeDrill,
   signalFixtureGroup,
   runRestartDrill,
+  stopFixtureHost,
 } from "../eve-restart-drill.mjs";
 
 const createSession = vi.hoisted(() => vi.fn());
@@ -104,6 +106,64 @@ describe("persistent-world database refusal", () => {
 });
 
 describe("owned process cleanup preserves failure evidence", () => {
+  it("reports absent, exited and vanished hosts explicitly", async () => {
+    expect(await stopFixtureHost(undefined)).toBe("missing");
+    expect(
+      await stopFixtureHost({ pid: 123, exitCode: 0, signalCode: null }),
+    ).toBe("already-exited");
+    const child = Object.assign(new EventEmitter(), {
+      pid: 123,
+      exitCode: null,
+      signalCode: null,
+    });
+    expect(await stopFixtureHost(child, 100, () => false)).toBe("missing");
+  });
+  it("clears its grace timer after a successful stop", async () => {
+    vi.useFakeTimers();
+    try {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 123,
+        exitCode: null as number | null,
+        signalCode: null,
+      });
+      const signal = vi.fn(() => {
+        child.exitCode = 0;
+        child.emit("exit");
+        return true;
+      });
+      expect(await stopFixtureHost(child, 15_000, signal)).toBe("terminated");
+      expect(vi.getTimerCount()).toBe(0);
+      expect(signal).toHaveBeenCalledExactlyOnceWith(123, "SIGTERM");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("reports escalation as forced rather than a graceful drain", async () => {
+    vi.useFakeTimers();
+    try {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 123,
+        exitCode: null as number | null,
+        signalCode: null,
+      });
+      const signal = vi.fn((_pid: number, kind: string) => {
+        if (kind === "SIGKILL") {
+          child.exitCode = 137;
+          child.emit("exit");
+        }
+        return true;
+      });
+      const stopped = stopFixtureHost(child, 100, signal);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await stopped).toBe("forced");
+      expect(signal.mock.calls.map((call) => call[1])).toEqual([
+        "SIGTERM",
+        "SIGKILL",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("does not certify success when runtime shutdown logged a failure", async () => {
     const directory = await mkdtemp(
       join(tmpdir(), "lantern-restart-finalize-test-"),
