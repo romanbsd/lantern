@@ -5,7 +5,7 @@
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs"],
-      "ignoreDependencies": ["@workflow/world-postgres", "pg"],
+      "ignoreDependencies": ["@workflow/world-postgres"],
       "vitest": {
         "config": ["vitest.config.ts", "vitest.vcr.config.ts"]
       }
