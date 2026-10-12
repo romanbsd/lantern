@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +15,29 @@ afterEach(async () => {
 });
 
 describe("owned process cleanup preserves failure evidence", () => {
+  it("emits a failed fallback, not success, when the report cannot be persisted", async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "lantern-restart-finalize-test-"),
+    );
+    directories.push(directory);
+    await mkdir(join(directory, "report.json"));
+    const emit = vi.fn();
+    await expect(
+      finalizeDrill({
+        directory,
+        report: { status: "passed" },
+        stopHost: vi.fn(),
+        closeLog: vi.fn(),
+        emit,
+      }),
+    ).rejects.toThrow();
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "failed",
+        error: "Finalization failed: persist_report",
+      }),
+    );
+  });
   it("tolerates an already absent process group, but propagates permission faults", () => {
     const gone = vi.fn(() => {
       throw Object.assign(new Error("gone"), { code: "ESRCH" });
