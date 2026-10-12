@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ClientError } from "eve/client";
+import type * as EveClient from "eve/client";
 import {
   assertFixtureAuthorization,
   assertRestartEvidence,
@@ -10,7 +12,8 @@ import {
 } from "../eve-restart-drill.mjs";
 
 const createSession = vi.hoisted(() => vi.fn());
-vi.mock("eve/client", () => ({
+vi.mock("eve/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof EveClient>()),
   Client: class {
     sessions = { create: createSession };
   },
@@ -18,7 +21,9 @@ vi.mock("eve/client", () => ({
 
 describe("compiled fixture authorization proof", () => {
   it("requires both anonymous and wrong-password attempts to be refused", async () => {
-    createSession.mockReset().mockRejectedValue({ status: 401 });
+    createSession
+      .mockReset()
+      .mockRejectedValue(new ClientError(401, "refused"));
     await assertFixtureAuthorization("http://127.0.0.1:12345", {
       username: "fixture",
       password: "disposable",
@@ -47,7 +52,7 @@ describe("compiled fixture authorization proof", () => {
   it("also fails when anonymous access is refused but a wrong password is accepted", async () => {
     createSession
       .mockReset()
-      .mockRejectedValueOnce({ status: 401 })
+      .mockRejectedValueOnce(new ClientError(401, "refused"))
       .mockResolvedValueOnce({});
     await expect(
       assertFixtureAuthorization("http://127.0.0.1:12345", {
@@ -56,6 +61,18 @@ describe("compiled fixture authorization proof", () => {
       }),
     ).rejects.toThrow("accepted missing or incorrect credentials");
     expect(createSession).toHaveBeenCalledTimes(2);
+  });
+  it("does not accept an unrelated error with a forged status field", async () => {
+    const failure = Object.assign(new Error("not an HTTP refusal"), {
+      status: 401,
+    });
+    createSession.mockReset().mockRejectedValue(failure);
+    await expect(
+      assertFixtureAuthorization("http://127.0.0.1:12345", {
+        username: "fixture",
+        password: "disposable",
+      }),
+    ).rejects.toBe(failure);
   });
 });
 
