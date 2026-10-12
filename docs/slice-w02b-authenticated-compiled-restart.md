@@ -52,3 +52,24 @@ First prove the same-session local checkpoint can recover once, without replayin
 its effect. Then run the native Ubuntu/RunWisp drill through Lantern's production
 binding, audit and budget path. W02 closes only after those integrated invariants
 pass; the next-wave denominator remains eight targets.
+
+## Accepted diagnostic source and validation
+
+Accepted code: `0b6e7e89cf8791f7df4857991331eb3ed9d40ba1`.
+Configured OCR completed original coverage and reviewed the auth corrections
+cleanly. Refusal classification requires Eve's actual `ClientError` with status
+401; an unrelated error carrying that status is not accepted. Development auth
+is explicitly selected only when credentials are absent and `EVE_DEV=1`.
+
+The full serialized rerun passed production build, quality (including lint,
+typechecks and coverage), 512 PostgreSQL tests, 4,027 main tests, and 23 strict
+VCR tests. Main tests retain 92 expected skips; PostgreSQL and VCR have none.
+The private report records `acceptance: true`:
+`.lantern-dev/validation-suite-1a7c1af0-2870-4568-b85a-f7afc69fc9bc/report.json`.
+It links the earlier formatting failure rather than hiding it.
+
+Final-code compiled control and ordinary continuity passed. The final-code
+restart still timed out with one effect. This certificate accepts diagnostic
+code, not native recovery or live readiness. Delivery remains 1/8 targets closed
+and production gates remain 0/6 certified. This documentation-only closeout does
+not extend the code certificate to untested runtime changes.
