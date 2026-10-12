@@ -17,6 +17,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
+import { databaseUrlForTests } from "../test-support/database-url.ts";
+import postgres from "postgres";
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixture = join(repository, "apps/eve-host-fixture");
@@ -96,6 +98,19 @@ export async function assertFixtureAuthorization(host, credentials) {
   }
 }
 
+async function persistentRunState(databaseUrl, sessionId) {
+  const sql = postgres(databaseUrl, { max: 1, connect_timeout: 5 });
+  try {
+    const rows =
+      await sql`select id, status from workflow.workflow_runs where id = ${sessionId}`;
+    if (rows.length !== 1 || rows[0].id !== sessionId)
+      throw new Error("Original session is missing from the PostgreSQL world");
+    return rows[0];
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
+
 async function availablePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
@@ -170,6 +185,22 @@ export async function finalizeDrill({
     }
   }
   report.level = report.status === "passed" ? "info" : "error";
+  if (report.worldMode) {
+    try {
+      const hostLog = await readFile(join(directory, "host.log"), "utf8");
+      if (
+        /eve: (?:runtime|sandbox) shutdown timed out|eve: (?:workflow|sandbox) shutdown failed/.test(
+          hostLog,
+        )
+      )
+        throw new Error("Runtime shutdown did not drain cleanly");
+    } catch (error) {
+      finalizationError ??= error;
+      report.status = "failed";
+      report.error ??= "Runtime shutdown evidence failed";
+      report.level = "error";
+    }
+  }
   try {
     await writeFile(
       join(directory, "report.json"),
@@ -187,16 +218,18 @@ export async function finalizeDrill({
   if (finalizationError && !hadFailure) throw finalizationError;
 }
 
-async function stop(child) {
+async function stop(child, graceMilliseconds = 2_000) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
     return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   if (!signalFixtureGroup(child.pid, "SIGTERM")) return;
-  await Promise.race([exited, pause(2_000)]);
+  await Promise.race([exited, pause(graceMilliseconds)]);
   if (child.exitCode === null && child.signalCode === null) {
     if (!signalFixtureGroup(child.pid, "SIGKILL")) return;
     await exited;
+    return "forced";
   }
+  return "terminated";
 }
 
 export async function runRestartDrill(
@@ -205,13 +238,18 @@ export async function runRestartDrill(
 ) {
   if (!["restart", "control"].includes(mode))
     throw new Error("Unknown drill mode");
-  if (!["development", "compiled"].includes(worldMode))
+  if (!["development", "compiled", "postgres"].includes(worldMode))
     throw new Error("Unknown world mode");
+  const databaseUrl =
+    worldMode === "postgres"
+      ? databaseUrlForTests({ ...process.env, LANTERN_INTEGRATION_TESTS: "1" })
+      : undefined;
   if (process.platform === "win32")
     throw new Error("Unix process groups required");
   const directory = await mkdtemp(join(tmpdir(), "lantern-eve-restart-"));
   const applicationId = randomUUID();
   const credentials = { username: "lantern-fixture", password: randomUUID() };
+  const stopGraceMilliseconds = worldMode === "postgres" ? 15_000 : 2_000;
   await cp(join(fixture, "agent"), join(directory, "agent"), {
     recursive: true,
   });
@@ -226,6 +264,9 @@ export async function runRestartDrill(
     ...(process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}),
     ...(process.env.TMPDIR !== undefined ? { TMPDIR: process.env.TMPDIR } : {}),
     ...(worldMode === "development" ? { EVE_DEV: "1" } : {}),
+    ...(worldMode === "postgres"
+      ? { LANTERN_EVE_FIXTURE_WORLD: "postgres" }
+      : {}),
     WORKFLOW_LOCAL_DATA_DIR: join(directory, ".eve/.workflow-data"),
     LANTERN_EVE_RESTART_FIXTURE_DIR: directory,
     LANTERN_EVE_RESTART_APPLICATION_ID: applicationId,
@@ -236,9 +277,9 @@ export async function runRestartDrill(
     logError = error;
   });
   let launchError;
-  const launch = (args) => {
+  const launch = (args, executable = eve) => {
     launchError = undefined;
-    const child = spawn(eve, args, {
+    const child = spawn(executable, args, {
       cwd: directory,
       env,
       detached: true,
@@ -262,6 +303,7 @@ export async function runRestartDrill(
     w02Closed: false,
     mode,
     worldMode,
+    stopGraceMilliseconds,
     directory,
     applicationId,
     status: "failed",
@@ -286,7 +328,36 @@ export async function runRestartDrill(
     env.LANTERN_EVE_FIXTURE_PASSWORD = credentials.password;
     // Queue delivery must use this host, not auto-discover another local listener.
     env.WORKFLOW_LOCAL_BASE_URL = baseUrl;
+    if (worldMode === "postgres") {
+      env.WORKFLOW_POSTGRES_URL = databaseUrl;
+      // srvx must outlive Graphile's five-second delivery-abort/unlock window.
+      env.SERVER_SHUTDOWN_TIMEOUT = "10";
+      report.serverShutdownSeconds = 10;
+      env.WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "10";
+      env.WORKFLOW_POSTGRES_JOB_PREFIX = `lantern_fixture_${applicationId.replaceAll("-", "")}`;
+      const bootstrap = launch(
+        [join(fixture, "node_modules/@workflow/world-postgres/bin/setup.js")],
+        process.execPath,
+      );
+      child = bootstrap;
+      const code = await withTimeout(
+        new Promise((resolve, reject) => {
+          bootstrap.once("error", reject);
+          bootstrap.once("exit", resolve);
+        }),
+        60_000,
+        "fixture PostgreSQL bootstrap",
+      );
+      if (code !== 0)
+        throw new Error(
+          "Fixture PostgreSQL bootstrap failed; inspect retained host.log",
+        );
+    }
     const start = async () => {
+      env.HOST = "127.0.0.1";
+      env.PORT = String(port);
+      env.NITRO_HOST = "127.0.0.1";
+      env.NITRO_PORT = String(port);
       child = launch(["start", "--host", "127.0.0.1", "--port", String(port)]);
       await boundedWait(async () => {
         if (launchError) throw launchError;
@@ -304,7 +375,7 @@ export async function runRestartDrill(
       }, "fixture health");
     };
     await start();
-    if (worldMode === "compiled") {
+    if (worldMode !== "development") {
       await assertFixtureAuthorization(baseUrl, credentials);
       report.authenticationChecked = true;
     }
@@ -335,11 +406,12 @@ export async function runRestartDrill(
         return false;
       }
     }, "checkpoint followed by blocked model step");
-    if (mode === "restart") await stop(child);
+    if (mode === "restart")
+      report.restartStopOutcome = await stop(child, stopGraceMilliseconds);
     await writeFile(join(directory, "release"), "release original turn");
     if (mode === "restart") {
       await start();
-      if (worldMode === "compiled")
+      if (worldMode !== "development")
         await assertFixtureAuthorization(baseUrl, credentials);
     }
     // Reattach only: never send a replacement user turn, retry a tool or unlock a queue.
@@ -372,6 +444,8 @@ export async function runRestartDrill(
     );
     report.effectCount = effects.length;
     assertRestartEvidence({ applicationId, sessionId, effects, events });
+    if (worldMode === "postgres")
+      report.persistentRun = await persistentRunState(databaseUrl, sessionId);
     report.status = "passed";
     report.sessionId = sessionId;
     report.effectCount = effects.length;
@@ -382,7 +456,7 @@ export async function runRestartDrill(
     await finalizeDrill({
       directory,
       report,
-      stopHost: () => stop(child),
+      stopHost: () => stop(child, stopGraceMilliseconds),
       closeLog: async () => {
         if (!log.destroyed)
           await new Promise((resolve, reject) => {
@@ -401,18 +475,27 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const arguments_ = process.argv.slice(2);
   if (
     arguments_.some(
-      (argument) => !["--control", "--compiled-world"].includes(argument),
+      (argument) =>
+        !["--control", "--compiled-world", "--postgres-world"].includes(
+          argument,
+        ),
     ) ||
+    (arguments_.includes("--compiled-world") &&
+      arguments_.includes("--postgres-world")) ||
     new Set(arguments_).size !== arguments_.length
   ) {
     process.stderr.write(
-      "Usage: node scripts/eve-restart-drill.mjs [--control] [--compiled-world]\n",
+      "Usage: node scripts/eve-restart-drill.mjs [--control] [--compiled-world | --postgres-world]\n",
     );
     process.exitCode = 64;
   } else
     runRestartDrill(
       arguments_.includes("--control") ? "control" : "restart",
-      arguments_.includes("--compiled-world") ? "compiled" : "development",
+      arguments_.includes("--postgres-world")
+        ? "postgres"
+        : arguments_.includes("--compiled-world")
+          ? "compiled"
+          : "development",
     ).catch((error) => {
       process.stderr.write(`${error.name}: ${error.message}\n`);
       process.exitCode = 1;
