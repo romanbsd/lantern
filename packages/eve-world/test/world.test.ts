@@ -1,6 +1,12 @@
 import { Pool } from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createWorld } from "../src/index.js";
+
+const logger = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }));
+vi.mock("@lantern/observability", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  createLogger: () => logger,
+}));
 
 describe("role world configuration refuses before dispatch", () => {
   it.each(["", "foreign-role", "director;RESET ALL"])(
@@ -23,6 +29,29 @@ describe("role world configuration refuses before dispatch", () => {
       await expect(createWorld({ roleKey: "director", pool })).rejects.toThrow(
         "matching role options",
       );
+    } finally {
+      await pool.end();
+    }
+  });
+  it("retains a wrapped SQLSTATE without logging private provider details", async () => {
+    const pool = new Pool({ options: "-c lantern.workflow_role=director" });
+    const cause = Object.assign(new Error("private database credentials"), {
+      code: "42501",
+    });
+    vi.spyOn(pool, "query").mockRejectedValueOnce(
+      new Error("private provider response", { cause }),
+    );
+    try {
+      await expect(createWorld({ roleKey: "director", pool })).rejects.toThrow(
+        "initialization refused",
+      );
+      const fields = logger.error.mock.lastCall?.[0];
+      expect(fields).toMatchObject({
+        eventType: "eve.world.refused",
+        roleKey: "director",
+        errorCode: "42501",
+      });
+      expect(JSON.stringify(fields)).not.toContain("private");
     } finally {
       await pool.end();
     }

@@ -56,6 +56,9 @@ describe.skipIf(!url)(
           `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA workflow, graphile_worker TO "${user}"`,
         );
         await sql.unsafe(
+          `REVOKE INSERT, UPDATE, DELETE ON workflow.lantern_role_isolation FROM "${user}"`,
+        );
+        await sql.unsafe(
           `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA workflow, graphile_worker TO "${user}"`,
         );
         // Graphile deliberately enables default-deny RLS on private tables. Its
@@ -242,6 +245,27 @@ describe.skipIf(!url)(
           createWorld({ roleKey: "director", pool: director.pool }),
         ).rejects.toThrow("initialization refused");
         await admin.unsafe(`ALTER ROLE "${user}" NOBYPASSRLS`);
+        await sql`alter table workflow.workflow_runs drop constraint workflow_runs_lantern_role_key_check`;
+        await expect(
+          createWorld({ roleKey: "director", pool: director.pool }),
+        ).rejects.toThrow("initialization refused");
+        // Re-preparation restores the canonical constraint on owned state.
+        const maintenance = new URL(target);
+        maintenance.username = new URL(url).username;
+        maintenance.password = new URL(url).password;
+        await prepareEveWorkflow(maintenance.toString(), {
+          roleIsolation: true,
+        });
+        const repaired = await createWorld({
+          roleKey: "director",
+          pool: director.pool,
+        });
+        await repaired.close?.();
+        await sql`alter table workflow.workflow_runs alter column lantern_role_key set default 'researcher'`;
+        await expect(
+          createWorld({ roleKey: "director", pool: director.pool }),
+        ).rejects.toThrow("initialization refused");
+        await sql`alter table workflow.workflow_runs alter column lantern_role_key set default current_setting('lantern.workflow_role', true)`;
         await sql`alter policy lantern_role_scope on workflow.workflow_runs using (true)`;
         await expect(
           createWorld({ roleKey: "director", pool: director.pool }),
