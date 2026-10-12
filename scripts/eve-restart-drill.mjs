@@ -101,14 +101,75 @@ async function boundedWait(check, description) {
   throw new Error(`Timed out: ${description}`);
 }
 
+export function signalFixtureGroup(pid, signal, kill = process.kill) {
+  try {
+    kill(-pid, signal);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+export async function finalizeDrill({
+  directory,
+  report,
+  stopHost,
+  closeLog,
+  emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`),
+}) {
+  const hadFailure = Boolean(report.error);
+  let finalizationError;
+  for (const [stage, operation] of [
+    ["stop_host", stopHost],
+    ["close_log", closeLog],
+  ]) {
+    try {
+      await operation();
+    } catch (error) {
+      finalizationError ??= error;
+      report.status = "failed";
+      report.error ??= `Finalization failed: ${stage}`;
+      (report.cleanupFailures ??= []).push({
+        stage,
+        code: error.code ?? error.name,
+      });
+    }
+  }
+  try {
+    const text = (
+      await readFile(join(directory, "effects.jsonl"), "utf8")
+    ).trim();
+    report.effectCount = text ? text.split("\n").length : 0;
+  } catch (error) {
+    if (error.code === "ENOENT") report.effectCount = 0;
+    else {
+      finalizationError ??= error;
+      report.status = "failed";
+      report.error ??= "Finalization failed: read_effects";
+      report.effectReadError = error.code ?? error.name;
+    }
+  }
+  report.level = report.status === "passed" ? "info" : "error";
+  try {
+    await writeFile(
+      join(directory, "report.json"),
+      JSON.stringify(report, null, 2),
+    );
+  } finally {
+    emit(report);
+  }
+  if (finalizationError && !hadFailure) throw finalizationError;
+}
+
 async function stop(child) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
     return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
-  process.kill(-child.pid, "SIGTERM");
+  if (!signalFixtureGroup(child.pid, "SIGTERM")) return;
   await Promise.race([exited, pause(2_000)]);
   if (child.exitCode === null && child.signalCode === null) {
-    process.kill(-child.pid, "SIGKILL");
+    if (!signalFixtureGroup(child.pid, "SIGKILL")) return;
     await exited;
   }
 }
@@ -131,13 +192,17 @@ export async function runRestartDrill(mode = "restart") {
   const eve = join(fixture, "node_modules/.bin/eve");
   // Explicit allowlist: never pass provider credentials or production world configuration.
   const env = {
-    PATH: process.env.PATH,
-    TMPDIR: process.env.TMPDIR,
+    ...(process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}),
+    ...(process.env.TMPDIR !== undefined ? { TMPDIR: process.env.TMPDIR } : {}),
     EVE_DEV: "1",
     LANTERN_EVE_RESTART_FIXTURE_DIR: directory,
     LANTERN_EVE_RESTART_APPLICATION_ID: applicationId,
   };
   const log = createWriteStream(join(directory, "host.log"));
+  let logError;
+  log.on("error", (error) => {
+    logError = error;
+  });
   let launchError;
   const launch = (args) => {
     launchError = undefined;
@@ -268,24 +333,20 @@ export async function runRestartDrill(mode = "restart") {
     report.error = error.message;
     throw error;
   } finally {
-    await stop(child);
-    log.end();
-    try {
-      report.effectCount = (
-        await readFile(join(directory, "effects.jsonl"), "utf8")
-      )
-        .trim()
-        .split("\n").length;
-    } catch (error) {
-      if (error.code !== "ENOENT")
-        report.effectReadError = error.code ?? error.name;
-      else report.effectCount = 0;
-    }
-    await writeFile(
-      join(directory, "report.json"),
-      JSON.stringify(report, null, 2),
-    );
-    process.stdout.write(`${JSON.stringify(report)}\n`);
+    await finalizeDrill({
+      directory,
+      report,
+      stopHost: () => stop(child),
+      closeLog: async () => {
+        if (!log.destroyed)
+          await new Promise((resolve, reject) => {
+            log.once("finish", resolve);
+            log.once("error", reject);
+            log.end();
+          });
+        if (logError) throw logError;
+      },
+    });
   }
   return report;
 }

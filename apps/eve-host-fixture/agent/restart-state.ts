@@ -12,7 +12,12 @@ function root() {
 
 export async function checkpointFixtureEffect(sessionId: string) {
   const applicationId = process.env.LANTERN_EVE_RESTART_APPLICATION_ID;
-  if (!applicationId || !/^[a-f0-9-]{36}$/.test(applicationId))
+  if (
+    !applicationId ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+      applicationId,
+    )
+  )
     throw new Error("Explicit fixture application scope required");
   await appendFile(
     join(root(), "effects.jsonl"),
