@@ -22,6 +22,7 @@ import postgres from "postgres";
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixture = join(repository, "apps/eve-host-fixture");
+const POSTGRES_SERVER_SHUTDOWN_SECONDS = 10;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function withTimeout(work, milliseconds, description) {
@@ -218,14 +219,29 @@ export async function finalizeDrill({
   if (finalizationError && !hadFailure) throw finalizationError;
 }
 
-async function stop(child, graceMilliseconds = 2_000) {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
-    return;
+export async function stopFixtureHost(
+  child,
+  graceMilliseconds = 2_000,
+  signalGroup = signalFixtureGroup,
+) {
+  if (!child?.pid) return "missing";
+  if (child.exitCode !== null || child.signalCode !== null)
+    return "already-exited";
   const exited = new Promise((resolve) => child.once("exit", resolve));
-  if (!signalFixtureGroup(child.pid, "SIGTERM")) return;
-  await Promise.race([exited, pause(graceMilliseconds)]);
+  if (!signalGroup(child.pid, "SIGTERM")) return "missing";
+  let graceTimer;
+  try {
+    await Promise.race([
+      exited,
+      new Promise((resolve) => {
+        graceTimer = setTimeout(resolve, graceMilliseconds);
+      }),
+    ]);
+  } finally {
+    clearTimeout(graceTimer);
+  }
   if (child.exitCode === null && child.signalCode === null) {
-    if (!signalFixtureGroup(child.pid, "SIGKILL")) return;
+    if (!signalGroup(child.pid, "SIGKILL")) return "missing";
     await exited;
     return "forced";
   }
@@ -331,8 +347,8 @@ export async function runRestartDrill(
     if (worldMode === "postgres") {
       env.WORKFLOW_POSTGRES_URL = databaseUrl;
       // srvx must outlive Graphile's five-second delivery-abort/unlock window.
-      env.SERVER_SHUTDOWN_TIMEOUT = "10";
-      report.serverShutdownSeconds = 10;
+      env.SERVER_SHUTDOWN_TIMEOUT = String(POSTGRES_SERVER_SHUTDOWN_SECONDS);
+      report.serverShutdownSeconds = POSTGRES_SERVER_SHUTDOWN_SECONDS;
       env.WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "10";
       env.WORKFLOW_POSTGRES_JOB_PREFIX = `lantern_fixture_${applicationId.replaceAll("-", "")}`;
       const bootstrap = launch(
@@ -406,8 +422,19 @@ export async function runRestartDrill(
         return false;
       }
     }, "checkpoint followed by blocked model step");
-    if (mode === "restart")
-      report.restartStopOutcome = await stop(child, stopGraceMilliseconds);
+    if (mode === "restart") {
+      report.restartStopOutcome = await stopFixtureHost(
+        child,
+        stopGraceMilliseconds,
+      );
+      if (
+        worldMode === "postgres" &&
+        report.restartStopOutcome !== "terminated"
+      )
+        throw new Error(
+          "Persistent restart requires a graceful host termination",
+        );
+    }
     await writeFile(join(directory, "release"), "release original turn");
     if (mode === "restart") {
       await start();
@@ -456,7 +483,7 @@ export async function runRestartDrill(
     await finalizeDrill({
       directory,
       report,
-      stopHost: () => stop(child, stopGraceMilliseconds),
+      stopHost: () => stopFixtureHost(child, stopGraceMilliseconds),
       closeLog: async () => {
         if (!log.destroyed)
           await new Promise((resolve, reject) => {
@@ -488,16 +515,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       "Usage: node scripts/eve-restart-drill.mjs [--control] [--compiled-world | --postgres-world]\n",
     );
     process.exitCode = 64;
-  } else
+  } else {
+    let worldMode = "development";
+    if (arguments_.includes("--postgres-world")) worldMode = "postgres";
+    else if (arguments_.includes("--compiled-world")) worldMode = "compiled";
     runRestartDrill(
       arguments_.includes("--control") ? "control" : "restart",
-      arguments_.includes("--postgres-world")
-        ? "postgres"
-        : arguments_.includes("--compiled-world")
-          ? "compiled"
-          : "development",
+      worldMode,
     ).catch((error) => {
       process.stderr.write(`${error.name}: ${error.message}\n`);
       process.exitCode = 1;
     }); // Fixture failure is persisted; setup failures are emitted here too.
+  }
 }
