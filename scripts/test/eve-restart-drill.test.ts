@@ -35,6 +35,7 @@ describe("owned process cleanup preserves failure evidence", () => {
       expect.objectContaining({
         status: "failed",
         error: "Finalization failed: persist_report",
+        level: "error",
       }),
     );
   });
