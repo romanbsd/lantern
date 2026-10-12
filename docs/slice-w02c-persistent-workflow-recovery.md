@@ -16,8 +16,11 @@ node scripts/eve-restart-drill.mjs --postgres-world
 
 The existing database guard rejects missing, malformed, non-PostgreSQL and
 non-test URLs before creating the fixture or starting a host. This mode bootstraps
-the official world's tables and Graphile queue additively; it does not reset or
-drop a database. Never aim it at an application deployment or share its queue
+the official world's tables and Graphile queue only after refusing an existing
+`pgboss` schema or `workflow._pgboss_pending_jobs` staging table. Upstream 5.0.3
+otherwise migrates and drops legacy pg-boss state; that must never consume
+Lantern's authoritative queue. The guard runs before fixture creation or bootstrap.
+Never aim it at an application deployment or share its queue
 with a live fleet. Build and runtime environment allowlists remain separate;
 credentials are runtime-only. No provider key is inherited.
 
@@ -60,7 +63,8 @@ remain on Eve 0.77.0 with the pinned patch; production world selection is unchan
 
 ## Adverse cases and next acceptance
 
-Regression tests cover unsafe database refusal, pending asynchronous world closure,
+Regression tests cover unsafe database refusal, real PostgreSQL preservation of
+both legacy queue and staging data, pending asynchronous world closure,
 the real default world accessor, logged closure faults without secret messages,
 and a bounded hung-world timeout. Existing checks still refuse missing/incorrect
 auth, foreign scope, repeated effects, wrong output and incomplete turns.
@@ -70,7 +74,8 @@ restart with one effect and a matching persistent run ID. Paired controls are
 separate evidence; neither this local proof nor code acceptance closes W02.
 
 Next, introduce an explicit production-world configuration and migration seam,
-with role-safe queue routing, common PostgreSQL credentials, graceful resource
+with role-safe queue routing, common PostgreSQL credentials, reviewed migrations
+that cannot migrate/drop Lantern's pg-boss schema, graceful resource
 ordering, protected callback routes and integrated logging. Then exercise the
 native Ubuntu/RunWisp restart through Lantern's actual run binding and accounting,
 including completed provider output, cancellation and ambiguous external effects.

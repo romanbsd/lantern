@@ -112,6 +112,23 @@ async function persistentRunState(databaseUrl, sessionId) {
   }
 }
 
+async function assertPostgresFixtureOwnership(databaseUrl) {
+  const sql = postgres(databaseUrl, { max: 1, connect_timeout: 5 });
+  try {
+    const rows = await sql`
+      select
+        exists(select 1 from pg_catalog.pg_namespace where nspname = 'pgboss') as "pgBossSchema",
+        exists(select 1 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = 'workflow' and c.relname = '_pgboss_pending_jobs') as "legacyStaging"`;
+    if (rows.length !== 1 || rows[0].pgBossSchema || rows[0].legacyStaging)
+      throw new Error(
+        "Refusing PostgreSQL world bootstrap: existing pg-boss schema or legacy staging data",
+      );
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
+
 async function availablePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
@@ -260,6 +277,8 @@ export async function runRestartDrill(
     worldMode === "postgres"
       ? databaseUrlForTests({ ...process.env, LANTERN_INTEGRATION_TESTS: "1" })
       : undefined;
+  if (worldMode === "postgres")
+    await assertPostgresFixtureOwnership(databaseUrl);
   if (process.platform === "win32")
     throw new Error("Unix process groups required");
   const directory = await mkdtemp(join(tmpdir(), "lantern-eve-restart-"));
