@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
+import { Pool } from "pg";
 import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { databaseUrlForTests } from "../../test-support/database-url.js";
@@ -9,12 +10,6 @@ const url = databaseUrlForTests();
 const require = createRequire(
   new URL("../../apps/eve-marketing-team/package.json", import.meta.url),
 );
-const { Pool } = require("pg") as {
-  Pool: new (configuration: { connectionString: string; max: number }) => {
-    query: (sql: string) => Promise<{ rows: unknown[] }>;
-    end: () => Promise<void>;
-  };
-};
 const loaded: unknown = await import(
   require.resolve("@workflow/world-postgres")
 );
