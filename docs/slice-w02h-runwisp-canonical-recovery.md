@@ -121,7 +121,14 @@ have a running Workflow run while the canonical Lantern turn/run is completed.
 Delivery wave remains **1/8 (12.5%)**; production release gates remain **0/6**.
 These are scoped readiness measures, not a whole-project completion estimate.
 
-## Next slice — W02i real queue delivery and native cancellation
+## Follow-on — W02i real queue delivery and native cancellation
+
+The proposal below was split into bounded outcomes. [W02i](slice-w02i-real-queue-recovery.md#accepted-evidence)
+now locally proves real atomic queue admission, separate-worker crash recovery,
+original retry/session identity, nonzero synthetic accounting and pre-dispatch
+cancellation at `7a33beb`. Native late-result cancellation and budget refusal are
+W02j; native unknown-session/foreign-scope permutations follow as W02k. Neither
+this split nor local acceptance closes W02 or enables production persistence.
 
 Build one coherent native worker-lifecycle proof on the existing disposable Ubuntu
 host. Reuse the shared launcher, private bootstrap/nonce guard, authenticated
