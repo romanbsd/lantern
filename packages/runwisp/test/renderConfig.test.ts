@@ -34,6 +34,9 @@ describe("renderEveFleetConfig", () => {
     expect(rendered.workersToml).not.toContain("eve-lifecycle-manager");
     expect(rendered.workersToml).not.toContain("sk-");
     expect(rendered.workersToml).toContain(
+      'run = "exec /opt/lantern/current/scripts/start-eve-worker director 20200"',
+    );
+    expect(rendered.workersToml).toContain(
       'secrets_file = "/etc/lantern/eve-workers/director.env"',
     );
     const hosts = JSON.parse(rendered.agentHostsJson) as Record<string, string>;
