@@ -25,7 +25,7 @@ export class PgBossAgentTransport implements AgentTransport {
   constructor(
     private readonly boss: PgBoss,
     private readonly logger: LanternLogger,
-    private readonly expirationSeconds?: number,
+    private readonly expireInSeconds?: number,
   ) {
     this.boss.on("error", (error) => {
       addTelemetryCounter("lantern_queue_internal_errors_total");
@@ -100,8 +100,8 @@ export class PgBossAgentTransport implements AgentTransport {
     await this.boss.createQueue(AgentRunQueue, {
       policy: "standard",
       retryLimit: 3,
-      ...(this.expirationSeconds !== undefined
-        ? { expireInSeconds: this.expirationSeconds }
+      ...(this.expireInSeconds !== undefined
+        ? { expireInSeconds: this.expireInSeconds }
         : {}),
       retryDelay: 5,
       retryBackoff: true,
