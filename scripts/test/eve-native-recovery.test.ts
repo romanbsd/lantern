@@ -17,6 +17,8 @@ describe("native fixture control boundaries", () => {
       LANTERN_PASSWORD: "private-password",
       OPENAI_API_KEY: "private-key",
       TOKEN: "private-token",
+      AWS_ACCESS_KEY_ID: "private-access-id",
+      PROVIDER_CREDENTIAL: "private-credential",
     });
     expect(plain).toContain('PORT="20200"');
     expect(plain).not.toContain("private");
@@ -35,7 +37,7 @@ describe("native fixture control boundaries", () => {
   });
   const first = { id: "original", status: "running" },
     replacement = { id: "replacement", status: "running" };
-  const stopped = { id: "original", endReason: "stopped", exitCode: 0 };
+  const stopped = { id: "original", endReason: "stopped", exitCode: 143 };
   it("requires a distinct running process and independently graceful original stop", () => {
     expect(() =>
       assertSupervisorReplacement(first, replacement, stopped),
@@ -51,6 +53,8 @@ describe("native fixture control boundaries", () => {
     for (const bad of [
       { ...stopped, id: "other" },
       { ...stopped, exitCode: null },
+      { ...stopped, exitCode: -1 },
+      { ...stopped, exitCode: 0 },
       { ...stopped, endReason: "crashed" },
     ])
       expect(() =>

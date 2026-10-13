@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 # Owned one-shot container only; canonical PostgreSQL and RunWisp/Eve share this host.
-[ "$(id -u)" = 0 ] || exit 1
+[ "$(id -u)" = 0 ] || { echo 'Container fixture setup requires root' >&2; exit 1; }
 pg_ctlcluster 18 main start
 seed=$(runuser -u postgres -- psql -v ON_ERROR_STOP=1 -Atc "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname='lantern_native') OR EXISTS (SELECT FROM pg_database WHERE datname='lantern_native_test')")
 [ "$seed" = f ] || { echo 'Refusing retained native fixture seed' >&2; exit 1; }

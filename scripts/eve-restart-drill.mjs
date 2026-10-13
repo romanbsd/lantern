@@ -28,7 +28,7 @@ const fixture = join(repository, "apps/eve-host-fixture");
 const POSTGRES_SERVER_SHUTDOWN_SECONDS = 10;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function withTimeout(work, milliseconds, description) {
+export async function withTimeout(work, milliseconds, description) {
   let timer;
   try {
     return await Promise.race([
@@ -500,7 +500,9 @@ export async function runRestartDrill(
           clientContext: { applicationId },
           signal: AbortSignal.timeout(60_000),
         });
-    const sessionId = execution?.sessionId ?? response.sessionId;
+    const sessionId = execution?.sessionId ?? response?.sessionId;
+    if (typeof sessionId !== "string" || !sessionId)
+      throw new Error("Session hook omitted its canonical session id");
     report.sessionId = sessionId;
     const initialDrain =
       execution?.initialDrain ??
