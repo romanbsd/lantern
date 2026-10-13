@@ -62,9 +62,10 @@ if (!databaseUrl) {
       await sql`SELECT to_regprocedure('validate_mastodon_invocation_settlement()')::text AS name`,
     ).toEqual([{ name: "validate_mastodon_invocation_settlement()" }]);
 
-    expect(await applyMigrations(sql, directory)).toEqual([
-      "0086_mastodon_settlement_guard_consolidation.sql",
-    ]);
+    const pending = (await readdir(directory))
+      .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/.test(name) && name >= "0086_")
+      .sort();
+    expect(await applyMigrations(sql, directory)).toEqual(pending);
     expect(await applyMigrations(sql, directory)).toEqual([]);
     expect(
       await sql`SELECT filename, sha256 FROM lantern_schema_migrations

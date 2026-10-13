@@ -174,6 +174,7 @@ function binding(overrides: Partial<EveRunBinding> = {}): EveRunBinding {
       costMicros: 0,
     },
     output: null,
+    completedMessage: null,
     error: null,
     createdAt: now,
     updatedAt: now,

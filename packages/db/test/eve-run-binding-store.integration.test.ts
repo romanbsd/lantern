@@ -107,6 +107,44 @@ if (!databaseUrl) {
       streamIndex: 5,
       pendingInputRequests: [],
     });
+    await store.checkpoint(applicationId, runId, {
+      streamIndex: 6,
+      output: { answer: "old" },
+      error: { code: "previous_failure" },
+      completedMessage: "old message",
+    });
+    await expect(
+      store.checkpoint(applicationId, runId, { streamIndex: 6 }),
+    ).resolves.toMatchObject({
+      output: { answer: "old" },
+      error: { code: "previous_failure" },
+      completedMessage: "old message",
+    });
+    await expect(
+      store.checkpoint(applicationId, runId, {
+        streamIndex: 6,
+        output: null,
+        error: null,
+        completedMessage: null,
+      }),
+    ).resolves.toMatchObject({
+      output: null,
+      error: null,
+      completedMessage: null,
+    });
+    await expect(
+      store.checkpoint(applicationId, runId, {
+        streamIndex: 5,
+        output: { answer: "stale" },
+        error: { code: "stale" },
+        completedMessage: "stale",
+      }),
+    ).resolves.toMatchObject({
+      streamIndex: 6,
+      output: null,
+      error: null,
+      completedMessage: null,
+    });
     await expect(
       store.checkpoint(applicationId, runId, {
         streamIndex: 7,
