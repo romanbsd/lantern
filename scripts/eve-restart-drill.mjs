@@ -156,7 +156,7 @@ async function availablePort() {
   return address.port;
 }
 
-async function boundedWait(check, description) {
+export async function boundedWait(check, description) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     if (await check()) return;
@@ -371,6 +371,7 @@ export async function runRestartDrill(
     return child;
   };
   let child;
+  let controller;
   const report = {
     schemaVersion: 1,
     eventType: "eve.restart_drill.completed",
@@ -442,7 +443,26 @@ export async function runRestartDrill(
       env.PORT = String(port);
       env.NITRO_HOST = "127.0.0.1";
       env.NITRO_PORT = String(port);
-      child = launch(["start", "--host", "127.0.0.1", "--port", String(port)]);
+      if (options.hostController) {
+        controller ??= await options.hostController({
+          directory,
+          eve,
+          env,
+          port,
+          roleKey,
+          log,
+        });
+        await controller.start();
+        report.supervisor = controller.evidence;
+      } else {
+        child = launch([
+          "start",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+        ]);
+      }
       await boundedWait(async () => {
         if (launchError) throw launchError;
         try {
@@ -452,7 +472,7 @@ export async function runRestartDrill(
             })
           ).ok;
         } catch (error) {
-          if (child.exitCode !== null)
+          if (!controller && child.exitCode !== null)
             throw new Error("Fixture host exited", { cause: error });
           return false;
         }
@@ -464,23 +484,36 @@ export async function runRestartDrill(
       report.authenticationChecked = true;
     }
     const client = new Client({ host: baseUrl, auth: { basic: credentials } });
-    const { response } = await client.sessions.create({
-      message: "restart-checkpoint",
-      clientContext: { applicationId },
-      signal: AbortSignal.timeout(60_000),
-    });
-    const sessionId = response.sessionId;
+    const execution = options.executeSession
+      ? await options.executeSession({
+          client,
+          baseUrl,
+          credentials,
+          applicationId,
+          directory,
+        })
+      : null;
+    const { response } = execution
+      ? { response: null }
+      : await client.sessions.create({
+          message: "restart-checkpoint",
+          clientContext: { applicationId },
+          signal: AbortSignal.timeout(60_000),
+        });
+    const sessionId = execution?.sessionId ?? response.sessionId;
     report.sessionId = sessionId;
-    const initialDrain = (async () => {
-      try {
-        for await (const _event of response) {
-          /* Drain until the intentional disconnect. */
+    const initialDrain =
+      execution?.initialDrain ??
+      (async () => {
+        try {
+          for await (const _event of response) {
+            /* Drain until the intentional disconnect. */
+          }
+          return "closed";
+        } catch (error) {
+          return `interrupted:${error.name}`;
         }
-        return "closed";
-      } catch (error) {
-        return `interrupted:${error.name}`;
-      }
-    })();
+      })();
     await boundedWait(async () => {
       try {
         await access(join(directory, "blocked"));
@@ -497,10 +530,9 @@ export async function runRestartDrill(
         "role checkpoint barrier",
       );
     if (mode === "restart") {
-      report.restartStopOutcome = await stopFixtureHost(
-        child,
-        stopGraceMilliseconds,
-      );
+      report.restartStopOutcome = controller
+        ? await controller.stop()
+        : await stopFixtureHost(child, stopGraceMilliseconds);
       if (persistent && report.restartStopOutcome !== "terminated")
         throw new Error(
           `Persistent restart requires a graceful host termination; observed ${report.restartStopOutcome}`,
@@ -542,6 +574,13 @@ export async function runRestartDrill(
     );
     report.effectCount = effects.length;
     assertRestartEvidence({ applicationId, sessionId, effects, events });
+    if (options.onCompleted)
+      report.canonical = await options.onCompleted({
+        applicationId,
+        sessionId,
+        directory,
+        events,
+      });
     if (persistent)
       report.persistentRun = await persistentRunState(
         databaseUrl,
@@ -558,7 +597,10 @@ export async function runRestartDrill(
     await finalizeDrill({
       directory,
       report,
-      stopHost: () => stopFixtureHost(child, stopGraceMilliseconds),
+      stopHost: () =>
+        controller
+          ? controller.close()
+          : stopFixtureHost(child, stopGraceMilliseconds),
       closeLog: async () => {
         if (!log.destroyed)
           await new Promise((resolve, reject) => {
