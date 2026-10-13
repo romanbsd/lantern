@@ -139,3 +139,52 @@ including this slice's three cases. This improves available evidence but does
 Preserve completed original coverage; finish remaining immutable-range review
 and separately review the W02e correction range before accepting this slice.
 Authenticated host interruption and native RunWisp accounting remain future work.
+
+### Recovery correction batch — 2026-10-13
+
+Committed source: `7b95acc`. This remains **implemented and focused-tested, not
+accepted**. The persistent-world opt-in remains disabled.
+
+- Original implementation review now has complete 11/11 coverage, seven findings
+  and no failed tool calls. The earlier correction range has complete 3/3
+  coverage with two findings. Complete coverage with findings is not clean review.
+- The new batch drains in-flight startup recovery before closing queue resources
+  and owned pools, refuses startup after closure, and uses the resolved Workflow
+  namespace for recovery topics. Borrowed pools remain caller-owned.
+- Preparation restores the canonical role default, NOT NULL and named enum
+  check, but refuses unexpected role-column types or unknown role-related
+  constraints without replacing the isolation marker. Unrelated vendor checks
+  are outside the role manifest. Shared role-keyed table names remove duplicated
+  schema authoring.
+- Preparation distinguishes `WORKFLOW_ISOLATION_UNAVAILABLE`,
+  `WORKFLOW_ISOLATION_REFUSED` and `WORKFLOW_ISOLATION_FAILED` from upstream
+  bootstrap failure, without exposing raw connection details.
+- The production shell launcher test verifies server-selected role export,
+  arguments, working directory and exec PID preservation using a stub Eve CLI.
+  It is not authenticated Eve-host or native RunWisp proof.
+- Focused validation: 23 unit tests and six real-PostgreSQL cases pass. Workspace
+  ESLint, Knip and the Eve-world TypeScript build pass. A sandbox-denied loopback
+  listener initially caused misleading fixture timeouts; the permitted run passes.
+
+The new batch's OCR run and unchanged native resume both exhausted the configured
+1,000,000-token per-run budget. Each completed 0/3 selected files; neither had
+failed tool calls. Combined reported usage was 2,249,877 tokens (including cache
+reads), so this run did **not** achieve the intended review-efficiency target.
+Provider/model, effort, concurrency and timeout were unchanged. No further
+identical retries or expensive final acceptance gates were run after zero
+progress. Do not interpret empty findings as clean review.
+
+Retained local evidence:
+
+- Original 11/11 review: `.lantern-dev/review-groups-d42d3434-d628-4f3c-83f1-0b65aeb3f314/report.json`.
+- Earlier corrections: `.lantern-dev/review-551d9355-356b-4a35-8a70-a13f30563565/report.json`.
+- Current batch: `.lantern-dev/review-35a20649-713d-4059-b632-0e903ddc5741/report.json`.
+- Unchanged resume: `.lantern-dev/review-33267979-036d-4cc7-a963-558d1dd3ac1a/report.json`.
+- Unit results: `.lantern-dev/w02e-focused-unit-permitted.json`.
+- PostgreSQL results: `.lantern-dev/w02e-focused-pg-repaired.json`.
+
+Next: diagnose the budget-bound review using its retained checkpoints and bounded
+file groups, without overriding the configured provider/model or waiving coverage.
+Then complete correction review and serialized build → PostgreSQL → quality on
+stable source. Only afterward proceed to the two-role authenticated interruption
+drill. W02 stays open; delivery wave remains 1/8 (12.5%), live gates 0/6.
