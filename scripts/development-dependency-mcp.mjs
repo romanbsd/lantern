@@ -120,10 +120,8 @@ export function readDependencySource(input, root = repositoryRoot) {
   inside(packageRoot, target);
   const bytes = boundedFile(target);
   const text = bytes.toString("utf8");
-  const lines =
-    bytes.length === 0
-      ? []
-      : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+  const lineContent = text.endsWith("\n") ? text.slice(0, -1) : text;
+  const lines = bytes.length === 0 ? [] : lineContent.split("\n");
   if (start > lines.length)
     throw refusal("WINDOW_PAST_EOF", "Requested line is past end of file");
   const actualEnd = Math.min(end, lines.length);
@@ -187,15 +185,15 @@ export function dependencyHandlers(root = repositoryRoot) {
           ],
         };
       } catch (error) {
-        const reasonCode =
-          error instanceof z.ZodError
-            ? "INVALID_ARGUMENTS"
-            : error instanceof Error &&
-                "code" in error &&
-                typeof error.code === "string" &&
-                /^[A-Z0-9_]{1,32}$/.test(error.code)
-              ? error.code
-              : "DEPENDENCY_SOURCE_REFUSED";
+        let reasonCode = "DEPENDENCY_SOURCE_REFUSED";
+        if (error instanceof z.ZodError) reasonCode = "INVALID_ARGUMENTS";
+        else if (
+          error instanceof Error &&
+          "code" in error &&
+          typeof error.code === "string" &&
+          /^[A-Z0-9_]{1,32}$/.test(error.code)
+        )
+          reasonCode = error.code;
         process.stderr.write(
           `${JSON.stringify({ eventType: "development.dependency_source.refused", actor: "ocr-reviewer", reasonCode })}\n`,
         );
