@@ -1,6 +1,5 @@
 // Disposable fixture lifecycle, never a production fleet control plane.
 import { spawn } from "node:child_process";
-import { createRequire } from "node:module";
 import { writeFile, mkdir, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,10 +13,6 @@ import { eveFleetServiceName } from "../packages/contracts/dist/index.js";
 import { createLogger } from "../packages/observability/dist/index.js";
 import { boundedWait, stopFixtureHost } from "./eve-restart-drill.mjs";
 
-const require = createRequire(
-  new URL("../packages/runwisp/package.json", import.meta.url),
-);
-const { Agent } = require("undici");
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
 export function splitFixtureEnvironment(env) {
@@ -86,8 +81,7 @@ export function runWispController(sql) {
       `[daemon]\ncheck_updates = false\nshutdown_timeout = "40s"\n${rendered.workersToml}`,
       { mode: 0o600 },
     );
-    const dispatcher = new Agent({ connect: { socketPath } });
-    const client = new RunWispUnixClient({ socketPath, dispatcher });
+    const client = new RunWispUnixClient({ socketPath });
     const logger = createLogger({ service: "eve-native-supervisor" });
     const binary = resolve(
       repository,
@@ -212,7 +206,7 @@ export function runWispController(sql) {
           try {
             if (daemon) await stopFixtureHost(daemon, 45000);
           } finally {
-            await dispatcher.close();
+            await client.close();
           }
         }
       },
