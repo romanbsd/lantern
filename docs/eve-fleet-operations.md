@@ -26,6 +26,12 @@ Roles (ports `20200`–`20207`):
 
 RunWisp service names: `eve-<key>`.
 
+The generated service command execs `scripts/start-eve-worker`, which execs each
+role's built `.output/server/index.mjs` (not the Eve CLI). Build the release before
+starting the fleet; a missing entrypoint is a startup error. Role, loopback host
+and port are supplied explicitly. Expected SIGTERM shutdown exits `143`; a
+`stopped` status alone does not prove a clean drain. Inspect worker logs too.
+
 Compose packaging uses the same model: one `runwisp` service, worker
 `network_mode: service:runwisp` for loopback Eve HTTP, one
 `eve-workflow-data` volume for all role `.eve` state, and `eve-fleet sync`

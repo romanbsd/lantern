@@ -47,3 +47,27 @@ before cleanup. The nonce-bound seed refuses arbitrary test-named databases.
 This is one supervisor process, not per-role systemd or Compose services.
 
 Implementation and acceptance are in progress.
+
+## Verified shutdown seam and review decisions
+
+RunWisp's outer command shell must exec a shell-quoted launcher path. The shared
+production launcher now execs the compiled Eve server, with explicit role and
+loopback/port environment, and refuses a missing build. The fixture uses that
+same launcher and a private role directory mapping, not a surrogate launcher.
+
+Four exploratory runs failed (one missing fixture company, then CLI-tree signal
+exits). A SIGINT experiment also failed and was removed. Direct compiled-server
+supervision passed twice, including the exact shared launcher: original stop
+exit `143`, distinct replacement, authenticated original session, one checkpoint
+effect, completed canonical binding/run, one settled reservation, one result and
+scoped audit. Usage/cost are synthetic zero; this is not real-provider evidence.
+The initial canonical consumer completed across replacement; this does not prove
+production queue redelivery or a Lantern worker-process restart.
+
+Initial OCR completed all five selected files with six findings. Verified fixes
+cover invalid session-hook errors, root diagnostics, decoded entrypoint identity,
+conservative secret classification and literal shell path quoting. The suggestion
+to ignore retained-log timeouts was rejected: shutdown logs are required evidence,
+so unavailable/incomplete log collection must fail the drill. Excluded Docker,
+documentation and tests were inspected locally. Correction review and complete
+stable validation remain required before acceptance.

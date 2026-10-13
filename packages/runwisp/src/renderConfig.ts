@@ -77,7 +77,7 @@ export function renderEveFleetConfig(
       working_dir: agent.workerPath,
       // Replace RunWisp's command shell too; launcher exec alone leaves an
       // intermediary that can finish before the worker drains on SIGTERM.
-      run: `exec ${paths.startWorkerScript} ${agent.key} ${String(agent.port)}`,
+      run: `exec '${paths.startWorkerScript.replaceAll("'", "'\\''")}' ${agent.key} ${String(agent.port)}`,
       env_file: paths.fleetEnvFile,
       secrets_file: `${paths.workerSecretsDir}/${agent.key}.env`,
       autostart: true,
