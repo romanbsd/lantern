@@ -129,6 +129,9 @@ export class PostgresEveRunBindingStore {
       error?: unknown;
     },
   ): Promise<EveRunBinding> {
+    // Explicit null clears interpreted values; undefined preserves them.
+    // The pinned driver binds sql.json(null) as SQL NULL, so COALESCE would
+    // retain stale output/error after a new turn instead of clearing them.
     const rows = await this.sql<BindingRow[]>`
       UPDATE eve_run_bindings
          SET stream_index = GREATEST(stream_index, ${update.streamIndex}),
@@ -140,10 +143,12 @@ export class PostgresEveRunBindingStore {
              cache_write_tokens = COALESCE(${update.usage?.cacheWriteTokens ?? null}, cache_write_tokens),
              cost_micros = COALESCE(${update.usage?.costMicros ?? null}, cost_micros),
              pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : this.sql.json(update.pendingInputRequests as never)}, pending_input_requests),
-             output = COALESCE(${update.output === undefined ? null : this.sql.json(update.output as never)}, output),
+             output = CASE WHEN ${update.output !== undefined}
+               THEN ${update.output === undefined ? null : this.sql.json(update.output as never)} ELSE output END,
              completed_message = CASE WHEN ${update.completedMessage !== undefined}
                THEN ${update.completedMessage ?? null} ELSE completed_message END,
-             error = COALESCE(${update.error === undefined ? null : this.sql.json(update.error as never)}, error),
+             error = CASE WHEN ${update.error !== undefined}
+               THEN ${update.error === undefined ? null : this.sql.json(update.error as never)} ELSE error END,
              updated_at = now()
        WHERE application_id = ${applicationId} AND run_id = ${runId}
          AND stream_index <= ${update.streamIndex}

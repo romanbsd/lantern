@@ -22,6 +22,14 @@ scalar/string results: newer text replaces earlier text but never overrides a
 structured result. A new `turn.started` clears old output
 and failure state. Reuse existing stores and migrations, not a parallel ledger.
 
+Apply migration 0087 through the normal migration runner before starting the
+updated worker. In the pinned PostgreSQL driver, `sql.json(null)` binds SQL
+NULL: `COALESCE` cannot clear old structured output or failure. All three
+interpreted nullable fields use explicit presence checks (`CASE`): omitted
+fields preserve state, explicit null clears it, and stale cursors cannot
+resurrect old values. The upgrade regression retains the historical 0085→0086
+boundary while deriving the full later pending migration list from disk.
+
 ## Adverse-case matrix
 
 | Case                                                   | Required result                                                         |
