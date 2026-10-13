@@ -1,6 +1,7 @@
 # Delivery and operational readiness
 
-Reconciled 2026-10-13 through accepted D11 tooling source `c5e7ae6`; the fixed
+Reconciled 2026-10-13 through W02e correction source `7b95acc` (not accepted)
+and accepted D11 tooling source `c5e7ae6`; the fixed
 delivery wave still derives from baseline `9edd240` and M13-S03a.
 The former **83% overall completion estimate is withdrawn**: it had no fixed
 denominator, mixed future company scope with current marketing delivery, and
@@ -36,7 +37,7 @@ for slice acceptance separately from a focused-test implementation claim.
 | ID  | Operator outcome / acceptance boundary                                                                | Current status                                                                | Next blocker                                                                                                     |
 | --- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                                   | No spend authority; goal/evidence-based allocation remains future M13 work                                       |
-| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02e implemented/tested but not review-accepted; D11 retrieval accepted | Finish retained W02e review/corrections with D11, then authenticated host and native run/audit/side-effect proof |
+| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02e corrections focused-tested at `7b95acc`; current OCR budget-bound with 0/3 coverage | Recover retained correction review without identical zero-progress retries, run full acceptance, then authenticated host and native run/audit/side-effect proof |
 | W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                                          | Explicitly approved credentialed publish/compensate drill                                                        |
 | W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                                  | Scoped credentials and linked run/artifact/observation evidence                                                  |
 | W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist                  | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient     |
