@@ -45,6 +45,12 @@ export async function withTimeout(work, milliseconds, description) {
   }
 }
 
+export function requireSessionExecution(execution) {
+  if (typeof execution?.sessionId !== "string" || !execution.sessionId)
+    throw new Error("Session hook omitted its canonical session id");
+  return execution;
+}
+
 export function assertRestartEvidence({
   applicationId,
   sessionId,
@@ -485,13 +491,15 @@ export async function runRestartDrill(
     }
     const client = new Client({ host: baseUrl, auth: { basic: credentials } });
     const execution = options.executeSession
-      ? await options.executeSession({
-          client,
-          baseUrl,
-          credentials,
-          applicationId,
-          directory,
-        })
+      ? requireSessionExecution(
+          await options.executeSession({
+            client,
+            baseUrl,
+            credentials,
+            applicationId,
+            directory,
+          }),
+        )
       : null;
     const { response } = execution
       ? { response: null }
