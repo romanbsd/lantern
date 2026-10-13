@@ -21,6 +21,7 @@ WORKDIR /workspace
 # the lockfile flag this image relies on.
 RUN npm install -g --allow-scripts=pnpm pnpm@12.6.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 # pnpm 12.6.0 accepts --frozen-lockfile on install, not on fetch. The install
 # below still refuses a lockfile drift.
 RUN pnpm fetch

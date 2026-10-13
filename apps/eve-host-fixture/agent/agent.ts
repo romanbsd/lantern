@@ -5,7 +5,9 @@ import { waitForFixtureRelease } from "./restart-state.js";
 const agent: DefinedAgent = defineAgent({
   ...(process.env.LANTERN_EVE_FIXTURE_WORLD === "postgres"
     ? { experimental: { workflow: { world: "@workflow/world-postgres" } } }
-    : {}),
+    : process.env.LANTERN_EVE_FIXTURE_WORLD === "role-postgres"
+      ? { experimental: { workflow: { world: "@lantern/eve-world" } } }
+      : {}),
   modelContextWindowTokens: 32_000,
   model: mockModel(
     async ({ lastUserMessage, userMessageCount, toolResults }) => {
