@@ -175,6 +175,8 @@ export async function runRoleRestartDrill() {
     // The fixture administrator may be CREATEDB/CREATEROLE, not superuser.
     // Membership is only in this new owned role, never an existing subsystem.
     const [administrator] = await admin`select current_user as name`;
+    if (typeof administrator?.name !== "string" || !administrator.name)
+      throw new Error("Fixture administrator identity unavailable");
     // PostgreSQL already grants creator administration. Grant only the owned
     // role's SET/inherited ownership, not ADMIN back to its own grantor.
     await admin`GRANT ${admin(user)} TO ${admin(administrator.name)} WITH INHERIT TRUE, SET TRUE`;
@@ -209,7 +211,7 @@ export async function runRoleRestartDrill() {
     report.errorCode = "ROLE_DRILL_FAILED";
     report.failureStage = stage;
     report.causeCode =
-      typeof error.code === "string" && /^[A-Z0-9_]{1,64}$/.test(error.code)
+      typeof error?.code === "string" && /^[A-Z0-9_]{1,64}$/.test(error.code)
         ? error.code
         : "UNEXPECTED_ERROR";
     report.error = "Role host drill failed; inspect retained child reports";
