@@ -2,12 +2,17 @@ import { defineAgent, type DefinedAgent } from "eve";
 import { mockModel } from "eve/evals";
 import { waitForFixtureRelease } from "./restart-state.js";
 
+const fixtureWorlds: Record<string, string> = {
+  postgres: "@workflow/world-postgres",
+  "role-postgres": "@lantern/eve-world",
+};
+const workflowWorld =
+  fixtureWorlds[process.env.LANTERN_EVE_FIXTURE_WORLD ?? ""];
+
 const agent: DefinedAgent = defineAgent({
-  ...(process.env.LANTERN_EVE_FIXTURE_WORLD === "postgres"
-    ? { experimental: { workflow: { world: "@workflow/world-postgres" } } }
-    : process.env.LANTERN_EVE_FIXTURE_WORLD === "role-postgres"
-      ? { experimental: { workflow: { world: "@lantern/eve-world" } } }
-      : {}),
+  ...(workflowWorld
+    ? { experimental: { workflow: { world: workflowWorld } } }
+    : {}),
   modelContextWindowTokens: 32_000,
   model: mockModel(
     async ({ lastUserMessage, userMessageCount, toolResults }) => {

@@ -3,10 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 import {
   assertRolePairEvidence,
   createRoleCheckpointBarrier,
+  summarizeRoleOutcomes,
 } from "../eve-role-restart-drill.mjs";
 import { runRestartDrill } from "../eve-restart-drill.mjs";
 
 describe("role fixture scope", () => {
+  it("never falls through to an ambient database for a role host", async () => {
+    await expect(
+      runRestartDrill("control", "role-postgres", { roleKey: "director" }),
+    ).rejects.toThrow("Explicit disposable role database");
+  });
   it.each([undefined, "", "foreign", "director;RESET ALL"])(
     "refuses invalid role %s before connecting",
     async (roleKey) => {
@@ -130,6 +136,51 @@ describe("role pair terminal evidence", () => {
   it("accepts matched independent restart and control records", () => {
     expect(() => assertRolePairEvidence(reports())).not.toThrow();
   });
+  it("retains verified partial effects without reporting an unknown total as zero", () => {
+    const [first] = reports();
+    const summary = summarizeRoleOutcomes([
+      { status: "fulfilled", value: first },
+      { status: "rejected", reason: new Error("private failure") },
+    ]);
+    expect(summary).toMatchObject({
+      verifiedEffectCount: 1,
+      effectCount: null,
+      effectCountComplete: false,
+    });
+    expect(summary.roles).toHaveLength(1);
+    expect(JSON.stringify(summary)).not.toContain("private failure");
+    expect(summarizeRoleOutcomes([])).toMatchObject({
+      verifiedEffectCount: 0,
+      effectCount: null,
+      effectCountComplete: false,
+    });
+  });
+  it("counts complete child evidence and refuses malformed counts", () => {
+    expect(
+      summarizeRoleOutcomes(
+        reports().map((value) => ({ status: "fulfilled", value })),
+      ),
+    ).toMatchObject({
+      effectCount: 2,
+      verifiedEffectCount: 2,
+      effectCountComplete: true,
+    });
+    expect(() =>
+      summarizeRoleOutcomes([
+        { status: "fulfilled", value: { effectCount: NaN } },
+      ]),
+    ).toThrow("Invalid child effect count");
+  });
+  it.each(["applicationId", "sessionId"])(
+    "refuses missing %s even when the peer has an identity",
+    (key) => {
+      const pair = reports();
+      Object.assign(pair[0]!, { [key]: undefined });
+      if (key === "sessionId")
+        Object.assign(pair[0]!.persistentRun, { id: undefined });
+      expect(() => assertRolePairEvidence(pair)).toThrow("Incomplete");
+    },
+  );
   it.each([
     "status",
     "authenticationChecked",
