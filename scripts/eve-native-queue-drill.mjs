@@ -19,7 +19,7 @@ import {
 import { companySchemaDocument } from "../packages/company-model/dist/src/index.js";
 import { nativeQueueTransport } from "./eve-native-queue-worker.mjs";
 import {
-  prepareNativeRecoveryDatabase,
+  prepareNativeFixtureDatabase,
   assertCanonicalRecovery,
   recordNativeFailure,
 } from "./eve-native-recovery-drill.mjs";
@@ -141,7 +141,7 @@ export async function runNativeQueueDrill() {
     killed,
     primary;
   try {
-    await prepareNativeRecoveryDatabase(sql, url);
+    await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
       bindings = new PostgresEveRunBindingStore(sql);
     const coordinator = new AgentRunCoordinator(runs, producer);
@@ -300,7 +300,12 @@ export async function runNativeQueueDrill() {
       },
     });
   } catch (error) {
-    primary = recordNativeFailure(logger, error);
+    primary =
+      error instanceof Error
+        ? error
+        : new Error("Native queue proof threw a non-Error value", {
+            cause: error,
+          });
     throw primary;
   } finally {
     const failures = [];
@@ -329,6 +334,10 @@ export async function runNativeQueueDrill() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  runNativeQueueDrill().catch(() => {
+  runNativeQueueDrill().catch((error) => {
+    recordNativeFailure(
+      createLogger({ service: "eve-native-queue-drill" }),
+      error,
+    );
     process.exitCode = 1;
   });
