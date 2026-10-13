@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+ARG UBUNTU_IMAGE=ubuntu:latest
+ARG RELEASE_IMAGE=lantern-w02h-release:local
+FROM node:26-trixie-slim AS node-runtime
+FROM ${RELEASE_IMAGE} AS release
+FROM ${UBUNTU_IMAGE}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates libatomic1 postgresql-18 postgresql-18-pgvector util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home --shell /usr/sbin/nologin lantern
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=release /workspace /workspace
+COPY scripts/eve-native-recovery-drill.mjs scripts/eve-runwisp-controller.mjs scripts/eve-restart-drill.mjs /workspace/scripts/
+COPY --chmod=755 scripts/eve-native-recovery-ubuntu.sh /usr/local/bin/eve-native-recovery-ubuntu
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/eve-native-recovery-ubuntu"]
