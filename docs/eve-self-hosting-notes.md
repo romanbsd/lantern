@@ -70,7 +70,13 @@ now proves same-session local recovery with one checkpoint effect. Production
 world selection is unchanged; native RunWisp/binding/accounting proof remains
 required. The graceful persistent proof is not the interrupted local-world test.
 
-`scripts/start-eve-worker` uses `exec` so SIGTERM reaches Eve.
+`scripts/start-eve-worker` execs the built `.output/server/index.mjs` directly,
+with explicit loopback/port and role environment. It refuses a missing build.
+RunWisp must supervise the actual server, not `eve start`'s CLI/child tree:
+the W02h native experiments repeatedly observed stopped exit `-1` and truncated
+drains through that tree. The direct server recorded expected SIGTERM exit `143`
+and clean retained logs. This is disposable Ubuntu proof, not production recovery
+certification; see [W02h](slice-w02h-runwisp-canonical-recovery.md).
 
 [W02d](slice-w02d-workflow-queue-ownership.md) provides an explicit, serialized
 preparation command using the common database and a pinned queue-ownership patch.

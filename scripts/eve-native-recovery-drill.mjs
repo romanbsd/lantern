@@ -2,6 +2,7 @@
 // Disposable native-process proof. Not production enablement or real-provider evidence.
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
 import {
@@ -23,7 +24,11 @@ import {
   createEveCapabilityHandler,
 } from "../packages/agent-runtime/dist/index.js";
 import { prepareEveWorkflow } from "./prepare-eve-workflow.mjs";
-import { boundedWait, runRestartDrill } from "./eve-restart-drill.mjs";
+import {
+  boundedWait,
+  runRestartDrill,
+  withTimeout,
+} from "./eve-restart-drill.mjs";
 import { runWispController } from "./eve-runwisp-controller.mjs";
 
 export function assertCanonicalRecovery({
@@ -253,10 +258,27 @@ export async function runNativeRecoveryDrill() {
     );
     throw error;
   } finally {
-    await sql.end({ timeout: 5 });
+    try {
+      // The host has already been stopped by runRestartDrill's finalizer.
+      // Drain its canonical caller before closing the shared database pool.
+      if (firstAttempt)
+        await withTimeout(firstAttempt, 5000, "canonical caller cleanup");
+    } catch (error) {
+      logger.error(
+        {
+          eventType: "eve.native_recovery_drill.cleanup_failed",
+          actor: "fixture",
+          errorCode: error.name,
+        },
+        "Canonical caller cleanup failed",
+      );
+      throw error;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   }
 }
-if (process.argv[1] === new URL(import.meta.url).pathname) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   runNativeRecoveryDrill().catch(() => {
     process.exitCode = 1;
   });

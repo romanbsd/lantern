@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { parse } from "smol-toml";
 import type { EveFleetAgent } from "@lantern/contracts";
 import { eveFleetAgentFixture } from "../../contracts/test/eve-fleet-fixtures.js";
 import {
@@ -34,7 +40,7 @@ describe("renderEveFleetConfig", () => {
     expect(rendered.workersToml).not.toContain("eve-lifecycle-manager");
     expect(rendered.workersToml).not.toContain("sk-");
     expect(rendered.workersToml).toContain(
-      'run = "exec /opt/lantern/current/scripts/start-eve-worker director 20200"',
+      "exec '/opt/lantern/current/scripts/start-eve-worker' director 20200",
     );
     expect(rendered.workersToml).toContain(
       'secrets_file = "/etc/lantern/eve-workers/director.env"',
@@ -56,6 +62,33 @@ describe("renderEveFleetConfig", () => {
         paths,
       ),
     ).toThrow(/Duplicate port/);
+  });
+
+  it("executes a literal launcher path containing spaces and shell metacharacters", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "lantern renderer-"));
+    try {
+      const script = join(directory, "worker's $name.sh");
+      await writeFile(script, '#!/bin/sh\nprintf \'%s\\n\' "$1" "$2"\n', {
+        mode: 0o700,
+      });
+      const config = renderEveFleetConfig(
+        [agent({ key: "director", port: 20200 })],
+        {
+          ...paths,
+          startWorkerScript: script,
+        },
+      );
+      const services = parse(config.workersToml).services as Record<
+        string,
+        { run: string }
+      >;
+      const command = services["eve-director"]!.run;
+      const result = await promisify(execFile)("/bin/sh", ["-c", command]);
+      expect(result.stdout).toBe("director\n20200\n");
+      expect(result.stderr).toBe("");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("is byte-stable for the same inputs", () => {

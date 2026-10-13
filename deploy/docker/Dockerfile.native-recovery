@@ -11,7 +11,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --create-home --shell /usr/sbin/nologin lantern
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=release /workspace /workspace
+COPY packages/runwisp/src /workspace/packages/runwisp/src
+RUN /workspace/node_modules/.bin/tsc --incremental -p /workspace/packages/runwisp/tsconfig.json
 COPY scripts/eve-native-recovery-drill.mjs scripts/eve-runwisp-controller.mjs scripts/eve-restart-drill.mjs /workspace/scripts/
+COPY --chmod=755 scripts/start-eve-worker /workspace/scripts/start-eve-worker
 COPY --chmod=755 scripts/eve-native-recovery-ubuntu.sh /usr/local/bin/eve-native-recovery-ubuntu
 WORKDIR /workspace
 ENTRYPOINT ["/usr/local/bin/eve-native-recovery-ubuntu"]

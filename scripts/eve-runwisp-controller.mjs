@@ -1,7 +1,7 @@
 // Disposable fixture lifecycle, never a production fleet control plane.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { writeFile } from "node:fs/promises";
+import { writeFile, mkdir, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   RunWispUnixClient,
@@ -28,7 +28,7 @@ export function splitFixtureEnvironment(env) {
       /[\u0000-\u001f\u007f]/.test(value)
     )
       throw new Error("Invalid fixture environment");
-    (/PASSWORD|TOKEN|SECRET|API_KEY|DATABASE_URL|POSTGRES_URL/.test(key)
+    (/PASS|TOKEN|SECRET|KEY|CREDENTIAL|DATABASE_URL|POSTGRES_URL/.test(key)
       ? secrets
       : plain
     ).push(`${key}=${JSON.stringify(value)}`);
@@ -45,31 +45,30 @@ export function assertSupervisorReplacement(first, replacement, stopped) {
     replacement.status !== "running" ||
     stopped?.id !== first.id ||
     stopped.endReason !== "stopped" ||
-    stopped.exitCode !== 0
+    stopped.exitCode !== 143
   )
     throw new Error("RunWisp replacement evidence incomplete");
 }
 
 export function runWispController(sql) {
-  return async ({ directory, eve, env, port, roleKey, log }) => {
-    if (roleKey !== "director" || !eve.startsWith("/") || eve.includes("'"))
+  return async ({ directory, env, port, roleKey, log }) => {
+    if (roleKey !== "director" || !directory.startsWith("/"))
       throw new Error("Explicit fixture role/path required");
     const socketPath = join(directory, "wisp.sock");
     if (Buffer.byteLength(socketPath) >= 104)
       throw new Error("Fixture control socket path too long");
-    const script = join(directory, "start-worker.sh");
-    await writeFile(
-      script,
-      `#!/bin/sh\nset -eu\nexec '${eve}' start --host 127.0.0.1 --port "$2"\n`,
-      { mode: 0o700 },
-    );
+    const script = resolve("scripts/start-eve-worker");
+    const hostRoot = join(directory, "host-root");
+    const roles = join(hostRoot, "apps/eve-marketing-team/agents");
+    await mkdir(roles, { recursive: true });
+    await symlink(directory, join(roles, roleKey), "dir");
     // This database is disposable and owned by the drill. No production fleet mutations.
     await sql`UPDATE eve_fleet_agents SET enabled = false WHERE key <> 'director'`;
     await sql`UPDATE eve_fleet_agents SET enabled = true, worker_path = ${directory}, port = ${port} WHERE key = 'director'`;
     const agents = await new PostgresEveFleetStore(sql).list();
     const envFile = join(directory, "fleet.env"),
       secretDir = directory;
-    const values = splitFixtureEnvironment(env);
+    const values = splitFixtureEnvironment({ ...env, LANTERN_ROOT: hostRoot });
     await writeFile(envFile, values.plain, { mode: 0o600 });
     await writeFile(join(secretDir, "director.env"), values.secrets, {
       mode: 0o600,
