@@ -20,6 +20,7 @@ import { companySchemaDocument } from "../packages/company-model/dist/src/index.
 import {
   nativeQueueTransport,
   NativeResultLeaseSeconds,
+  NativeDefaultLeaseSeconds,
 } from "./eve-native-queue-worker.mjs";
 import {
   prepareNativeFixtureDatabase,
@@ -166,7 +167,9 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       url,
       logger,
       false,
-      scenario === "cancellation" ? NativeResultLeaseSeconds : undefined,
+      scenario === "cancellation"
+        ? NativeResultLeaseSeconds
+        : NativeDefaultLeaseSeconds,
     );
     await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
