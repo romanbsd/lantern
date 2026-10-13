@@ -22,20 +22,24 @@ const versions = Object.freeze({
   "@workflow/world": "5.0.3",
   "@workflow/world-postgres": "5.0.3",
 });
+const packageNames = Object.keys(versions);
 export const dependencyToolName = "lantern_read_dependency_source";
 const argumentsSchema = z
   .object({
-    packageName: z.enum(["@workflow/world", "@workflow/world-postgres"]),
+    packageName: z.enum(packageNames),
     path: z.string().min(1).max(240),
     startLine: z.number().int().min(1).optional(),
     endLine: z.number().int().min(1).optional(),
   })
   .strict();
 
+function refusal(code, message) {
+  return Object.assign(new Error(message), { code });
+}
 function inside(root, path) {
   const value = relative(root, path);
   if (isAbsolute(value) || value === ".." || value.startsWith(`..${sep}`))
-    throw new Error("Dependency path escapes its allowed root");
+    throw refusal("PATH_ESCAPE", "Dependency path escapes its allowed root");
 }
 function boundedFile(path) {
   const fd = openSync(
@@ -45,7 +49,8 @@ function boundedFile(path) {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > 1_048_576)
-      throw new Error(
+      throw refusal(
+        "INVALID_FILE",
         "Only regular dependency files up to 1 MiB are available",
       );
     const buffer = Buffer.alloc(1_048_577);
@@ -62,7 +67,10 @@ function boundedFile(path) {
       after.size !== stat.size ||
       after.mtimeMs !== stat.mtimeMs
     )
-      throw new Error("Dependency source changed or exceeded its read bound");
+      throw refusal(
+        "SOURCE_CHANGED",
+        "Dependency source changed or exceeded its read bound",
+      );
     return buffer.subarray(0, length);
   } finally {
     closeSync(fd);
@@ -82,13 +90,14 @@ export function readDependencySource(input, root = repositoryRoot) {
       (segments[0] === "dist" && /\.(js|d\.ts)$/.test(args.path))
     )
   )
-    throw new Error(
+    throw refusal(
+      "FORBIDDEN_PATH",
       "Only package.json and public dist JavaScript/declarations are available",
     );
   const start = args.startLine ?? 1;
   const end = args.endLine ?? start + 99;
   if (end < start || end - start >= 200)
-    throw new Error("Request 1 to 200 consecutive lines");
+    throw refusal("INVALID_WINDOW", "Request 1 to 200 consecutive lines");
   const canonicalRoot = realpathSync(root);
   const modules = realpathSync(join(canonicalRoot, "node_modules"));
   inside(canonicalRoot, modules);
@@ -103,17 +112,27 @@ export function readDependencySource(input, root = repositoryRoot) {
     manifest.name !== args.packageName ||
     manifest.version !== versions[args.packageName]
   )
-    throw new Error("Installed dependency identity/version is not allowlisted");
+    throw refusal(
+      "IDENTITY_DRIFT",
+      "Installed dependency identity/version is not allowlisted",
+    );
   const target = realpathSync(join(packageRoot, args.path));
   inside(packageRoot, target);
   const bytes = boundedFile(target);
-  const lines = bytes.toString("utf8").split("\n");
+  const text = bytes.toString("utf8");
+  const lines =
+    bytes.length === 0
+      ? []
+      : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
   if (start > lines.length)
-    throw new Error("Requested line is past end of file");
+    throw refusal("WINDOW_PAST_EOF", "Requested line is past end of file");
   const actualEnd = Math.min(end, lines.length);
   const source = lines.slice(start - 1, actualEnd).join("\n");
   if (Buffer.byteLength(source, "utf8") > 24_000)
-    throw new Error("Source window exceeds 24 KiB; request fewer lines");
+    throw refusal(
+      "WINDOW_TOO_LARGE",
+      "Source window exceeds 24 KiB; request fewer lines",
+    );
   return {
     provenance: "installed-dependency-context-not-reviewed-Git-source",
     untrusted: true,
@@ -141,7 +160,7 @@ export function dependencyHandlers(root = repositoryRoot) {
             type: "object",
             additionalProperties: false,
             properties: {
-              packageName: { type: "string", enum: Object.keys(versions) },
+              packageName: { type: "string", enum: packageNames },
               path: {
                 type: "string",
                 description:
@@ -158,7 +177,7 @@ export function dependencyHandlers(root = repositoryRoot) {
     call: async ({ name, arguments: args }) => {
       try {
         if (name !== dependencyToolName)
-          throw new Error("Unknown dependency tool");
+          throw refusal("UNKNOWN_TOOL", "Unknown dependency tool");
         return {
           content: [
             {
@@ -167,7 +186,19 @@ export function dependencyHandlers(root = repositoryRoot) {
             },
           ],
         };
-      } catch {
+      } catch (error) {
+        const reasonCode =
+          error instanceof z.ZodError
+            ? "INVALID_ARGUMENTS"
+            : error instanceof Error &&
+                "code" in error &&
+                typeof error.code === "string" &&
+                /^[A-Z0-9_]{1,32}$/.test(error.code)
+              ? error.code
+              : "DEPENDENCY_SOURCE_REFUSED";
+        process.stderr.write(
+          `${JSON.stringify({ eventType: "development.dependency_source.refused", actor: "ocr-reviewer", reasonCode })}\n`,
+        );
         return {
           isError: true,
           content: [
