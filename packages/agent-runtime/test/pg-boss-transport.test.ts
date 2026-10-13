@@ -7,6 +7,20 @@ import {
 } from "../src/pg-boss-transport.js";
 
 describe("PgBossAgentTransport recovery", () => {
+  it("only applies an explicit queue lease override, leaving production defaults to pg-boss", async () => {
+    const boss = { on: vi.fn(), start: vi.fn(), createQueue: vi.fn() };
+    const logger = createLogger({ service: "test", level: "silent" });
+    await new PgBossAgentTransport(boss as never, logger).start();
+    expect(boss.createQueue.mock.calls[1]?.[1]).not.toHaveProperty(
+      "expireInSeconds",
+    );
+    boss.createQueue.mockClear();
+    await new PgBossAgentTransport(boss as never, logger, 10).start();
+    expect(boss.createQueue.mock.calls[1]?.[1]).toHaveProperty(
+      "expireInSeconds",
+      10,
+    );
+  });
   it("replays a failed job through the caller's transaction", async () => {
     const boss = {
       on: vi.fn(),
