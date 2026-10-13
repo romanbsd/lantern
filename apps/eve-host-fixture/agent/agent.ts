@@ -6,8 +6,10 @@ const fixtureWorlds: Record<string, string> = {
   postgres: "@workflow/world-postgres",
   "role-postgres": "@lantern/eve-world",
 };
-const workflowWorld =
-  fixtureWorlds[process.env.LANTERN_EVE_FIXTURE_WORLD ?? ""];
+const fixtureWorldName = process.env.LANTERN_EVE_FIXTURE_WORLD ?? "";
+const workflowWorld = Object.hasOwn(fixtureWorlds, fixtureWorldName)
+  ? fixtureWorlds[fixtureWorldName]
+  : undefined;
 
 const agent: DefinedAgent = defineAgent({
   ...(workflowWorld
