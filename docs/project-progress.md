@@ -1,6 +1,7 @@
 # Delivery and operational readiness
 
-Reconciled 2026-10-12 against baseline `9edd240` and the M13-S03a working slice.
+Reconciled 2026-10-13 through accepted D11 tooling source `c5e7ae6`; the fixed
+delivery wave still derives from baseline `9edd240` and M13-S03a.
 The former **83% overall completion estimate is withdrawn**: it had no fixed
 denominator, mixed future company scope with current marketing delivery, and
 did not distinguish code from an operationally proven loop. Do not reuse it.
@@ -32,16 +33,16 @@ record the old and new scope. A target closes only at its stated exit; preserve
 the accepted commit and sanitized evidence. A full build/test report is required
 for slice acceptance separately from a focused-test implementation claim.
 
-| ID  | Operator outcome / acceptance boundary                                                                | Current status                                                           | Next blocker                                                                                                 |
-| --- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                              | No spend authority; goal/evidence-based allocation remains future M13 work                                   |
-| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02e role isolation implemented and focused-tested, review blocked | Finish W02e review/acceptance, then authenticated two-role host and native run/audit/side-effect proof       |
-| W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                                     | Explicitly approved credentialed publish/compensate drill                                                    |
-| W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                             | Scoped credentials and linked run/artifact/observation evidence                                              |
-| W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist             | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient |
-| W06 | Activate and automatically stop a tiny approved paid-acquisition canary                               | Partial; read/draft/preview work exists                                  | Official provider execution/readback, reconciled spend and stop proof                                        |
-| W07 | Explain app-level revenue, acquisition cost and unit economics from authoritative sources             | Open                                                                     | Bounded finance source/contracts and reconciliation; no private cross-app fact leakage                       |
-| W08 | Independently review/test a sandboxed patch, then govern its real release and rollback                | Partial; sandbox/artifacts/CI gates/release state machine exist          | Governed repository/PR and provider release execution connected end-to-end                                   |
+| ID  | Operator outcome / acceptance boundary                                                                | Current status                                                                | Next blocker                                                                                                     |
+| --- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                                   | No spend authority; goal/evidence-based allocation remains future M13 work                                       |
+| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02e implemented/tested but not review-accepted; D11 retrieval accepted | Finish retained W02e review/corrections with D11, then authenticated host and native run/audit/side-effect proof |
+| W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                                          | Explicitly approved credentialed publish/compensate drill                                                        |
+| W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                                  | Scoped credentials and linked run/artifact/observation evidence                                                  |
+| W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist                  | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient     |
+| W06 | Activate and automatically stop a tiny approved paid-acquisition canary                               | Partial; read/draft/preview work exists                                       | Official provider execution/readback, reconciled spend and stop proof                                            |
+| W07 | Explain app-level revenue, acquisition cost and unit economics from authoritative sources             | Open                                                                          | Bounded finance source/contracts and reconciliation; no private cross-app fact leakage                           |
+| W08 | Independently review/test a sandboxed patch, then govern its real release and rollback                | Partial; sandbox/artifacts/CI gates/release state machine exist               | Governed repository/PR and provider release execution connected end-to-end                                       |
 
 W02–W04 close the immediate G2 operational gap; they should take precedence over
 another series of diagnostic micro-slices when authority and credentials exist.

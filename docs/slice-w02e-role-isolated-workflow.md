@@ -128,3 +128,14 @@ They describe the original committed range, not clean evidence for the fixes.
 Resolve dependency retrieval in OCR before correction review and full serialized
 acceptance. Do not restart identical failed reviews, waive missing coverage, or
 enable this world in production on the strength of focused checks.
+
+### Dependency retrieval follow-up — 2026-10-13
+
+[D11's installed-source reader](development-dependency-review.md) is accepted at
+`c5e7ae6`. OCR exercised it successfully twice, with no tool failures in D11's
+completed review. All 519 current PostgreSQL tests passed during D11 acceptance,
+including this slice's three cases. This improves available evidence but does
+**not** retrospectively clean W02e's incomplete reports or review its fixes.
+Preserve completed original coverage; finish remaining immutable-range review
+and separately review the W02e correction range before accepting this slice.
+Authenticated host interruption and native RunWisp accounting remain future work.
