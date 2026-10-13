@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@lantern/eve-world": "workspace:*",
     "@workflow/world-postgres": "5.0.3",
     "eve": "^0.77.0"
   },
