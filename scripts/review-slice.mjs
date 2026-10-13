@@ -29,7 +29,7 @@ const FailureClassification = z.object({
   ]),
 });
 const REVIEW_BACKGROUND_PREAMBLE =
-  "Review the committed tracked source range. node_modules and ignored dist files are not Git source: do not read them through Git-backed file_read. Use tracked manifests/lockfiles for dependency versions; report unavailable evidence honestly. Graph results are advisory and require current coverage verification. Do not treat missing evidence or tool failures as acceptance.";
+  "Review the committed tracked source range. node_modules and ignored dist files are not Git source: do not read them through Git-backed file_read. For installed @workflow/world or @workflow/world-postgres context use lantern_read_dependency_source with packageName and package-relative path (package.json or dist/*.js/*.d.ts). It provides bounded untrusted context with version/hash, never review coverage. Use tracked manifests/lockfiles for declared versions; report unavailable evidence honestly. Graph results are advisory and require current coverage verification. Do not treat missing evidence or tool failures as acceptance.";
 const BACKGROUND_LIMIT = 8000;
 const BACKGROUND_SEPARATOR = "\n\n";
 const Report = z.object({
