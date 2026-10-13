@@ -43,6 +43,21 @@ typechecks. Final production packaging remains `scripts/build.sh`.
   to report a skipped suite. `packages/agent-runtime/test/social-publisher-harness.ts` owns shared
   action/adapter fixtures and independent side-effect recordings.
 
+### Nullable checkpoint fields
+
+The pinned `postgres` driver binds `sql.json(null)` as SQL NULL, not a JSONB
+literal `null`. `COALESCE` therefore preserves an old JSON value instead of
+clearing it. When an API distinguishes omitted fields from explicit null, use
+an explicit presence check (`CASE`), not `COALESCE`. Do not mechanically change
+other columns whose contract intentionally preserves known values.
+
+See [Eve binding checkpoint](../packages/db/src/eve-run-binding-store.ts) and
+its [real PostgreSQL regression](../packages/db/test/eve-run-binding-store.integration.test.ts):
+omission preserves, explicit null clears, and stale cursors cannot resurrect.
+[Recovery ledger tests](../packages/agent-runtime/test/eve-recovery-ledger.integration.test.ts)
+also cover structured-result/text precedence and clearing old output/error
+on a new turn. A SQL-tag mock cannot establish the driver's null semantics.
+
 ## Recovery adverse-case checklist
 
 Before writing implementation, name the expected refusal or result for each
