@@ -51,4 +51,37 @@ Production/native recovery still requires the separately governed Ubuntu
 RunWisp interruption, application/run context, cancellation and ambiguous
 external-effect proof. Delivery wave remains 1/8; live certificates remain 0/6.
 
-Implementation and acceptance are in progress.
+## Accepted local evidence
+
+Locally accepted source: `5e696cc` (initial `8333a85`, reviewed corrections
+`5e696cc`). Initial unit regressions reproduced four failures. Real PostgreSQL
+null-clearing regressions then reproduced two failures before the correction.
+All 62 final focused tests passed, including nine canonical recovery scenarios.
+
+Initial configured OCR completed all five selected files after two unchanged
+budget resumes, with zero tool failures and four findings. All were verified
+and addressed: explicit JSON-null clearing, documenting omitted/null semantics,
+complete typed server fixtures, and the historical migration expectation.
+Tests/docs were inspected locally. Clean correction-range OCR:
+`.lantern-dev/review-81a5694f-46bc-4389-8129-0a6dc2f11ece/report.json`.
+No provider/model overrides or coverage waivers.
+
+The stable serialized acceptance report has `status: passed` and
+`acceptance: true`, with that clean review attached:
+`.lantern-dev/validation-suite-1dbec958-de51-4c54-a3de-3f98acc3283b/report.json`.
+
+- Production build: passed (88.1 seconds).
+- PostgreSQL: 531 tests in 77 suites, no skips/failures (130.7 seconds).
+- Quality: 4,123 passed, 103 expected skips, plus 23 VCR tests (291.5 seconds).
+- Coverage: 86.85% statements, 80.91% branches, 85.31% functions, 88.04% lines.
+
+The caller path uses real canonical run/binding/budget/audit stores and fresh
+host/worker instances. The queue and Eve stream remain deterministic ports;
+this is not an OS-process interruption or native-host certificate. The output
+and ledger assertions do not establish replay safety for real external tools.
+
+Next gate: exercise the governed native RunWisp/Ubuntu host with the canonical
+application/run context and accounting/audit path, original-session recovery,
+cancellation/late results, and refusal of ambiguous external-effect replay.
+Keep production persistent world disabled until that gate passes. W02 stays
+open; the fixed wave remains 1/8 (12.5%) and live certificates remain 0/6.
