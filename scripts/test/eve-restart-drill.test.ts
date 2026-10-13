@@ -80,6 +80,25 @@ describe("compiled fixture authorization proof", () => {
 });
 
 const directories: string[] = [];
+
+it("preserves independently collected aggregate effects during finalization", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "lantern-restart-finalize-test-"),
+  );
+  directories.push(directory);
+  const report = { status: "passed", effectCount: 2 };
+  await finalizeDrill({
+    directory,
+    report,
+    collectEffects: false,
+    stopHost: async () => undefined,
+    closeLog: async () => undefined,
+    emit: vi.fn(),
+  });
+  expect(
+    JSON.parse(await readFile(join(directory, "report.json"), "utf8")),
+  ).toMatchObject({ status: "passed", effectCount: 2 });
+});
 afterEach(() => vi.unstubAllEnvs());
 afterEach(async () => {
   for (const directory of directories.splice(0))
