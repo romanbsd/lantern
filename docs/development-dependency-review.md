@@ -66,6 +66,10 @@ identity drift, path/window/file refusals and filesystem failures. Raw errors,
 paths and source content are not logged. A terminal newline does not invent an
 extra source line; empty files refuse a line request explicitly.
 
+The FIFO regression uses the OS-provided POSIX `mkfifo` command on native Linux
+or macOS. Root-workspace Knip configuration declares it as an external test
+binary; no application dependency or unused-package check is disabled.
+
 Review wrappers direct Workflow dependency reads to this tool. They still require
 exact committed coverage, terminal completion, zero findings and zero failed
 tools. The [upstream OCR MCP documentation](https://github.com/alibaba/open-code-review/blob/main/pages/src/content/docs/en/mcp.md)
