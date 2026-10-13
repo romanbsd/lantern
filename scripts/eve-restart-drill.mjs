@@ -107,9 +107,9 @@ async function persistentRunState(databaseUrl, sessionId, roleKey) {
   try {
     if (roleKey)
       await sql`select set_config('lantern.workflow_role', ${roleKey}, false)`;
-    const rows = roleKey
-      ? await sql`select id, status, lantern_role_key as "roleKey" from workflow.workflow_runs where id = ${sessionId}`
-      : await sql`select id, status from workflow.workflow_runs where id = ${sessionId}`;
+    const ownership = roleKey ? sql`, lantern_role_key as "roleKey"` : sql``;
+    const rows =
+      await sql`select id, status ${ownership} from workflow.workflow_runs where id = ${sessionId}`;
     if (rows.length !== 1 || rows[0].id !== sessionId)
       throw new Error("Original session is missing from the PostgreSQL world");
     if (roleKey && rows[0].roleKey !== roleKey)
@@ -299,6 +299,11 @@ export async function runRestartDrill(
     !MARKETING_EVE_FLEET_ROLES.includes(roleKey)
   )
     throw new Error("Explicit canonical fixture role required");
+  if (
+    worldMode === "role-postgres" &&
+    (typeof options.databaseUrl !== "string" || !options.databaseUrl.trim())
+  )
+    throw new Error("Explicit disposable role database required");
   const databaseUrl = persistent
     ? databaseUrlForTests({
         ...process.env,
@@ -323,13 +328,16 @@ export async function runRestartDrill(
   // Share pinned dependencies, not writable compiler caches. Each owned host
   // needs its own .cache/.nitro directories, including under a non-root UID.
   await mkdir(join(directory, "node_modules"));
-  for (const name of await readdir(join(fixture, "node_modules"))) {
-    if (name.startsWith(".") && name !== ".bin") continue;
-    await symlink(
-      join(fixture, "node_modules", name),
-      join(directory, "node_modules", name),
-    );
-  }
+  await Promise.all(
+    (await readdir(join(fixture, "node_modules")))
+      .filter((name) => !name.startsWith(".") || name === ".bin")
+      .map((name) =>
+        symlink(
+          join(fixture, "node_modules", name),
+          join(directory, "node_modules", name),
+        ),
+      ),
+  );
   const eve = join(fixture, "node_modules/.bin/eve");
   // Explicit allowlist: never pass provider credentials or production world configuration.
   const env = {

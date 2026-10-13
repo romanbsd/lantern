@@ -44,6 +44,14 @@ keys. Child and aggregate reports/logs are retained in owned temporary
 directories; the owned database and role are dropped only after host cleanup.
 Failed child proofs are not silently accepted by the aggregate.
 
+The Ubuntu administrator has CREATEDB/CREATEROLE, not superuser, and a generated
+password. It receives ownership membership only in the new fixture role; the
+hosts still receive only that role's non-superuser credentials. Seeding refuses
+existing state: use a fresh container, never adopt a retained or unknown seed.
+Failed aggregate reports retain verified fulfilled-child counts; an incomplete
+total is `null`, not observed zero. Failures include safe stage/cause codes,
+never SQL text or credentials.
+
 ## Exercise one Ubuntu host
 
 The fixture Dockerfile uses `ubuntu:latest`, refreshed with `--pull`. PostgreSQL
