@@ -14,6 +14,10 @@ The [paired runner](../scripts/eve-role-restart-drill.mjs) creates an owned test
 database and a generated non-superuser/non-BYPASSRLS owner. Both hosts use its
 same credentials, with fixed `director` and `researcher` role context.
 
+Role context is a trusted host partition, not application authorization or a
+defense against arbitrary SQL/host compromise. Application/run binding and
+canonical policy enforcement remain the native integration gate.
+
 Both original turns checkpoint one effect and block before release. A bounded
 barrier positively observes each host's own `message.received` trace and checks
 the peer's session. Eve's finite snapshot API can return an empty event stream
@@ -92,7 +96,8 @@ Removing those patches to make packaging succeed is not an alternative.
 
 ## Verification status
 
-Implementation is awaiting review/full acceptance. The macOS diagnostic pair passes; the first
+Implemented and locally exercised at `ff9c012` (initial implementation
+`6afdac3`, correction batches `bdf4a82` and `ff9c012`). The macOS diagnostic pair passes; the first
 status-only foreign-read probe failed and was replaced with independently tested
 snapshot-content semantics. The initial Linux build refused because patches
 were unavailable before fetch; the normal Dockerfile now supplies them. The
@@ -102,9 +107,45 @@ effects. Failed attempts exposed an existing UID 1000 and unwritable shared
 compiler caches. Use a system account and private per-host cache directories,
 not writable shared dependencies.
 
-Retained local evidence: `.lantern-dev/w02f-ubuntu-host-private.log` and the
-referenced aggregate/child reports copied from the owned stopped container.
-Configured OCR and stable full acceptance remain pending. Neither diagnostic
-evidence nor a healthy container closes those gates.
+The final Ubuntu rerun also passed with a CREATEDB/CREATEROLE administrator,
+explicit environment preservation, fail-closed seed probe, own-property world
+lookup and safe unusual-error handling. Reports preserve original session IDs
+and persisted role owners; the researcher remains uninterrupted. Independent
+effect files each contain exactly one matching application/session record.
+
+Retained local evidence (ignored, never production credentials):
+
+- `.lantern-dev/w02f-ubuntu-host-final.log`,
+  `.lantern-dev/w02f-ubuntu-final-pair/report.json`, and final director/researcher
+  reports and independently counted effect files.
+- Initial OCR reached complete 7/7 coverage after resume. The first correction
+  review timed out; its resume covered all four files but a filename incorrectly
+  supplied to a graph symbol lookup caused one tool failure. Neither is clean
+  evidence. Verified findings were fixed; the proposed removal of the outcome
+  length check was declined because it independently detects malformed/excess
+  outcomes.
+- Final configured OCR:
+  `.lantern-dev/review-02e87257-8982-4fb2-8682-5d3f0d952cb2/report.json`:
+  four files, zero findings, zero tool failures, complete coverage. No
+  provider/model overrides. Tests/docs were inspected locally.
+- Serialized build/PostgreSQL/quality:
+  `.lantern-dev/validation-suite-7f946524-2256-4468-9bf2-10fd960d016c/report.json`:
+  build passed; 522 PostgreSQL tests in 76 suites; 4,119 quality tests passed,
+  102 expected skips, plus 23 VCR tests. Coverage: 86.85% statements, 80.89%
+  branches, 85.31% functions, 88.04% lines. Focused checks: 53 tests.
+
+The test pass started while OCR ran on frozen source. Its wrapper's
+`acceptance` is therefore **false** (`review: not_supplied`), not a combined
+acceptance certificate. A separate post-run check using `reviewEvidence`,
+`fingerprint`, `testCounts` and `testFileCounts` verified clean raw review
+coverage, all passing phase logs, identical range `6afdac3..ff9c012` and input
+SHA-256 `46ae35b0d2c2793fcabd80a5e32fddbab6d75c619a4e2a9a451b0970cb23be86`.
+This records matching independent evidence honestly without rewriting the
+original reports or repeating expensive unchanged checks just to attach a field.
+
+Next coherent gate: recover the governed native RunWisp host while preserving
+Lantern application/run binding, budget settlement, audit and completed output.
+Include cancellation/late-result and ambiguous external-effect refusal proofs.
+Do not switch on the production persistent world before those gates pass.
 
 Delivery wave remains 1/8 (12.5%); live gates remain 0/6 certified.
