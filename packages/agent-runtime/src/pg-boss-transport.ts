@@ -25,6 +25,7 @@ export class PgBossAgentTransport implements AgentTransport {
   constructor(
     private readonly boss: PgBoss,
     private readonly logger: LanternLogger,
+    private readonly expirationSeconds?: number,
   ) {
     this.boss.on("error", (error) => {
       addTelemetryCounter("lantern_queue_internal_errors_total");
@@ -57,7 +58,13 @@ export class PgBossAgentTransport implements AgentTransport {
   static fromConnectionString(
     connectionString: string,
     logger: LanternLogger,
-    options: { migrate?: boolean; supervise?: boolean } = {},
+    options: {
+      migrate?: boolean;
+      supervise?: boolean;
+      expireInSeconds?: number;
+      superviseIntervalSeconds?: number;
+      pollingIntervalSeconds?: number;
+    } = {},
   ): PgBossAgentTransport {
     return new PgBossAgentTransport(
       new PgBoss({
@@ -65,6 +72,12 @@ export class PgBossAgentTransport implements AgentTransport {
         application_name: "lantern-agent-runtime",
         migrate: options.migrate ?? true,
         supervise: options.supervise ?? true,
+        ...(options.superviseIntervalSeconds !== undefined
+          ? { superviseIntervalSeconds: options.superviseIntervalSeconds }
+          : {}),
+        ...(options.pollingIntervalSeconds !== undefined
+          ? { pollingIntervalSeconds: options.pollingIntervalSeconds }
+          : {}),
         monitorIntervalSeconds: 60,
         persistWarnings: true,
         warningRetentionDays: 30,
@@ -73,6 +86,7 @@ export class PgBossAgentTransport implements AgentTransport {
         warningQueueSize: 1_000,
       }),
       logger,
+      options.expireInSeconds,
     );
   }
 
@@ -86,6 +100,9 @@ export class PgBossAgentTransport implements AgentTransport {
     await this.boss.createQueue(AgentRunQueue, {
       policy: "standard",
       retryLimit: 3,
+      ...(this.expirationSeconds !== undefined
+        ? { expireInSeconds: this.expirationSeconds }
+        : {}),
       retryDelay: 5,
       retryBackoff: true,
       deadLetter: AgentRunDeadLetterQueue,

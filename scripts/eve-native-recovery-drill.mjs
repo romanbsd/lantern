@@ -148,6 +148,29 @@ export function assertCanonicalRecovery({
     throw new Error("Canonical recovery evidence incomplete");
 }
 
+export async function prepareNativeRecoveryDatabase(sql, url) {
+  const [identity] =
+    await sql`select current_database() as database, current_user as owner`;
+  if (
+    identity.database !== "lantern_native_test" ||
+    identity.owner !== "lantern_native" ||
+    !process.env.LANTERN_NATIVE_FIXTURE_NONCE
+  )
+    throw new Error("Explicit native fixture seed required");
+  const guard = await sql`SELECT nonce::text FROM lantern_native_fixture_guard`;
+  if (
+    guard.length !== 1 ||
+    guard[0].nonce !== process.env.LANTERN_NATIVE_FIXTURE_NONCE
+  )
+    throw new Error("Native fixture seed mismatch");
+  const [occupied] =
+    await sql`select to_regclass('public.agent_runs') is not null as occupied`;
+  if (occupied.occupied)
+    throw new Error("Native fixture requires a fresh disposable database");
+  await applyMigrations(sql, resolve(repository, "packages/db/migrations"));
+  await prepareEveWorkflow(url, { roleIsolation: true });
+}
+
 export async function runNativeRecoveryDrill() {
   if (process.platform !== "linux")
     throw new Error("Native proof requires disposable Ubuntu Linux host");
@@ -159,28 +182,7 @@ export async function runNativeRecoveryDrill() {
   const logger = createLogger({ service: "eve-native-drill" });
   let firstAttempt, firstOutcome, run, sessionId, canonical, primaryError;
   try {
-    const [identity] =
-      await sql`select current_database() as database, current_user as owner`;
-    if (
-      identity.database !== "lantern_native_test" ||
-      identity.owner !== "lantern_native" ||
-      !process.env.LANTERN_NATIVE_FIXTURE_NONCE
-    )
-      throw new Error("Explicit native fixture seed required");
-    const guard =
-      await sql`SELECT nonce::text FROM lantern_native_fixture_guard`;
-    if (
-      guard.length !== 1 ||
-      guard[0].nonce !== process.env.LANTERN_NATIVE_FIXTURE_NONCE
-    )
-      throw new Error("Native fixture seed mismatch");
-    // Only the owned container seed may be used; never adopt a retained database.
-    const [occupied] =
-      await sql`select to_regclass('public.agent_runs') is not null as occupied`;
-    if (occupied.occupied)
-      throw new Error("Native fixture requires a fresh disposable database");
-    await applyMigrations(sql, resolve(repository, "packages/db/migrations"));
-    await prepareEveWorkflow(url, { roleIsolation: true });
+    await prepareNativeRecoveryDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
       bindings = new PostgresEveRunBindingStore(sql);
     const deliver = async (baseUrl, credentials, retryCount) => {
