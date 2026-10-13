@@ -15,14 +15,16 @@ describe("role world configuration refuses before dispatch", () => {
       await expect(createWorld({ roleKey })).rejects.toThrow("known Eve role");
     },
   );
-  it.each(["", "https://invalid.test/db", "postgres://localhost/"])(
-    "refuses DB %s",
-    async (databaseUrl) => {
-      await expect(
-        createWorld({ roleKey: "director", databaseUrl }),
-      ).rejects.toThrow("PostgreSQL DATABASE_URL");
-    },
-  );
+  it.each([
+    "",
+    "https://invalid.test/db",
+    "postgres://localhost/",
+    "postgres:///lantern_test",
+  ])("refuses DB %s", async (databaseUrl) => {
+    await expect(
+      createWorld({ roleKey: "director", databaseUrl }),
+    ).rejects.toThrow("PostgreSQL DATABASE_URL");
+  });
   it("does not adopt a shared pool configured for another role", async () => {
     const pool = new Pool({ options: "-c lantern.workflow_role=researcher" });
     try {
