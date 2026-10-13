@@ -31,6 +31,48 @@ import {
 } from "./eve-restart-drill.mjs";
 import { runWispController } from "./eve-runwisp-controller.mjs";
 
+const repository = fileURLToPath(new URL("../", import.meta.url));
+
+export async function finishNativeRecovery({
+  firstAttempt,
+  sql,
+  logger,
+  primaryError,
+}) {
+  const failures = [];
+  for (const [stage, operation] of [
+    [
+      "caller",
+      async () => {
+        if (firstAttempt)
+          await withTimeout(firstAttempt, 5000, "canonical caller cleanup");
+      },
+    ],
+    ["database", () => sql.end({ timeout: 5 })],
+  ]) {
+    try {
+      await operation();
+    } catch (error) {
+      failures.push(error);
+      logger.error(
+        {
+          eventType: "eve.native_recovery_drill.cleanup_failed",
+          actor: "fixture",
+          stage,
+          errorCode: error.name,
+        },
+        "Native fixture cleanup failed",
+      );
+    }
+  }
+  if (failures.length)
+    throw new AggregateError(
+      [...(primaryError ? [primaryError] : []), ...failures],
+      "Native recovery cleanup failed",
+      { cause: primaryError ?? failures[0] },
+    );
+}
+
 export function assertCanonicalRecovery({
   run,
   binding,
@@ -75,7 +117,7 @@ export async function runNativeRecoveryDrill() {
   });
   const sql = postgres(url, { max: 1, prepare: false });
   const logger = createLogger({ service: "eve-native-drill" });
-  let firstAttempt, firstOutcome, run, sessionId, canonical;
+  let firstAttempt, firstOutcome, run, sessionId, canonical, primaryError;
   try {
     const [identity] =
       await sql`select current_database() as database, current_user as owner`;
@@ -97,7 +139,7 @@ export async function runNativeRecoveryDrill() {
       await sql`select to_regclass('public.agent_runs') is not null as occupied`;
     if (occupied.occupied)
       throw new Error("Native fixture requires a fresh disposable database");
-    await applyMigrations(sql, resolve("packages/db/migrations"));
+    await applyMigrations(sql, resolve(repository, "packages/db/migrations"));
     await prepareEveWorkflow(url, { roleIsolation: true });
     const runs = new PostgresRunStore(sql),
       bindings = new PostgresEveRunBindingStore(sql);
@@ -248,6 +290,7 @@ export async function runNativeRecoveryDrill() {
     });
     return report;
   } catch (error) {
+    primaryError = error;
     logger.error(
       {
         eventType: "eve.native_recovery_drill.failed",
@@ -258,24 +301,9 @@ export async function runNativeRecoveryDrill() {
     );
     throw error;
   } finally {
-    try {
-      // The host has already been stopped by runRestartDrill's finalizer.
-      // Drain its canonical caller before closing the shared database pool.
-      if (firstAttempt)
-        await withTimeout(firstAttempt, 5000, "canonical caller cleanup");
-    } catch (error) {
-      logger.error(
-        {
-          eventType: "eve.native_recovery_drill.cleanup_failed",
-          actor: "fixture",
-          errorCode: error.name,
-        },
-        "Canonical caller cleanup failed",
-      );
-      throw error;
-    } finally {
-      await sql.end({ timeout: 5 });
-    }
+    // Host finalization already ran. Drain its caller before closing the pool;
+    // preserve both primary and cleanup failures, never replace the former.
+    await finishNativeRecovery({ firstAttempt, sql, logger, primaryError });
   }
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

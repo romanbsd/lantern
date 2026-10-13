@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   assertSupervisorReplacement,
   splitFixtureEnvironment,
@@ -6,6 +6,7 @@ import {
 import {
   assertCanonicalRecovery,
   runNativeRecoveryDrill,
+  finishNativeRecovery,
 } from "../eve-native-recovery-drill.mjs";
 
 describe("native fixture control boundaries", () => {
@@ -122,5 +123,62 @@ describe("canonical recovery evidence", () => {
     expect(() => assertCanonicalRecovery(unsettled)).toThrow(
       "evidence incomplete",
     );
+  });
+});
+
+describe("native caller and database cleanup", () => {
+  it("drains the caller before closing the pool", async () => {
+    const order: string[] = [];
+    const logger = { error: vi.fn() };
+    const sql = {
+      end: vi.fn(async () => {
+        order.push("database");
+      }),
+    };
+    await finishNativeRecovery({
+      firstAttempt: Promise.resolve().then(() => {
+        order.push("caller");
+      }),
+      sql,
+      logger,
+    });
+    expect(order).toEqual(["caller", "database"]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+  it("preserves primary and cleanup errors while attempting both cleanup stages", async () => {
+    const primary = new Error("proof failed"),
+      caller = new Error("caller failed"),
+      database = new Error("database failed");
+    const logger = {
+        error: vi.fn<(fields: { stage: string }, message: string) => void>(),
+      },
+      sql = { end: vi.fn().mockRejectedValue(database) };
+    await expect(
+      finishNativeRecovery({
+        firstAttempt: Promise.reject(caller),
+        sql,
+        logger,
+        primaryError: primary,
+      }),
+    ).rejects.toMatchObject({
+      cause: primary,
+      errors: [primary, caller, database],
+    });
+    expect(sql.end).toHaveBeenCalledOnce();
+    expect(logger.error).toHaveBeenCalledTimes(2);
+    expect(logger.error.mock.calls.map(([fields]) => fields.stage)).toEqual([
+      "caller",
+      "database",
+    ]);
+  });
+  it("fails cleanup without a primary error rather than swallowing a pool failure", async () => {
+    const database = new Error("database failed"),
+      logger = { error: vi.fn() };
+    await expect(
+      finishNativeRecovery({
+        sql: { end: vi.fn().mockRejectedValue(database) },
+        logger,
+      }),
+    ).rejects.toMatchObject({ cause: database, errors: [database] });
   });
 });
