@@ -2,8 +2,9 @@ import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { RunWispUnixClient } from "../src/client.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Agent } from "undici";
+import { RunWispUnixClient, type RunWispClientOptions } from "../src/client.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -16,6 +17,24 @@ afterEach(async () => {
 });
 
 describe("RunWispUnixClient", () => {
+  it("does not close an injected connection pool owned by its caller", async () => {
+    const dispatcher = new Agent();
+    const close = vi.spyOn(dispatcher, "close");
+    try {
+      const options: RunWispClientOptions = {
+        socketPath: "/tmp/lantern-borrowed.sock",
+        dispatcher,
+      };
+      const client = new RunWispUnixClient(options);
+      await client.close();
+      delete options.dispatcher;
+      await client.close();
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      await dispatcher.close();
+      close.mockRestore();
+    }
+  });
   it("lists tasks over a Unix socket without password auth", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-runwisp-sock-"));
     temporaryDirectories.push(directory);
@@ -41,13 +60,16 @@ describe("RunWispUnixClient", () => {
       server.listen(socketPath, () => resolve());
       server.on("error", reject);
     });
+    const client = new RunWispUnixClient({ socketPath });
     try {
-      const client = new RunWispUnixClient({ socketPath });
       const tasks = await client.listTasks();
       expect(tasks).toHaveLength(1);
       expect(tasks[0]?.instances).toBe(1);
       expect(client.processStateFor(tasks[0]!)).toBe("running");
+      await client.close();
+      await expect(client.listTasks()).rejects.toThrow(/unreachable/i);
     } finally {
+      await client.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

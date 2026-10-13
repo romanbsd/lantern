@@ -201,12 +201,21 @@ export type RunWispClientOptions = {
 export class RunWispUnixClient {
   private readonly dispatcher: Dispatcher;
   private readonly fetchImpl: typeof undiciFetch;
+  private readonly ownsDispatcher: boolean;
+  private closePromise: Promise<void> | undefined;
 
   constructor(private readonly options: RunWispClientOptions) {
+    this.ownsDispatcher = options.dispatcher === undefined;
     this.dispatcher =
       options.dispatcher ??
       new Agent({ connect: { socketPath: options.socketPath } });
     this.fetchImpl = options.fetchImpl ?? undiciFetch;
+  }
+
+  /** Dispose only the connection pool this client created, never a borrowed one. */
+  close(): Promise<void> {
+    if (!this.ownsDispatcher) return Promise.resolve();
+    return (this.closePromise ??= this.dispatcher.close());
   }
 
   async listTasks(): Promise<readonly RunWispTaskSnapshot[]> {
