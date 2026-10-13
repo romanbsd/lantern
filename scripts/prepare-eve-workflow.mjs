@@ -30,7 +30,6 @@ const fingerprints = {
     "7da1117d95a01052882f3f33bf9dfc768cbc469db4e701ae5c3bc3bb81ece450",
 };
 
-// Fail before any database connection if an install lost the ownership patch.
 /** @param {() => Promise<{ WORKFLOW_ROLE_ISOLATION_SQL?: unknown }>} importModule */
 export async function loadWorkflowIsolationSql(
   importModule = () => import("../packages/eve-world/dist/index.js"),
@@ -49,6 +48,7 @@ export async function loadWorkflowIsolationSql(
   }
 }
 
+// Fail before any database connection if an install lost the ownership patch.
 export async function assertPatchedWorkflowPackage(packageDirectory) {
   let manifest;
   try {
