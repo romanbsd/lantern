@@ -148,7 +148,7 @@ export function assertCanonicalRecovery({
     throw new Error("Canonical recovery evidence incomplete");
 }
 
-export async function prepareNativeRecoveryDatabase(sql, url) {
+export async function prepareNativeFixtureDatabase(sql, url) {
   const [identity] =
     await sql`select current_database() as database, current_user as owner`;
   if (
@@ -163,6 +163,7 @@ export async function prepareNativeRecoveryDatabase(sql, url) {
     guard[0].nonce !== process.env.LANTERN_NATIVE_FIXTURE_NONCE
   )
     throw new Error("Native fixture seed mismatch");
+  // Only the owned container seed may be used; never adopt a retained database.
   const [occupied] =
     await sql`select to_regclass('public.agent_runs') is not null as occupied`;
   if (occupied.occupied)
@@ -182,7 +183,7 @@ export async function runNativeRecoveryDrill() {
   const logger = createLogger({ service: "eve-native-drill" });
   let firstAttempt, firstOutcome, run, sessionId, canonical, primaryError;
   try {
-    await prepareNativeRecoveryDatabase(sql, url);
+    await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
       bindings = new PostgresEveRunBindingStore(sql);
     const deliver = async (baseUrl, credentials, retryCount) => {
