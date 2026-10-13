@@ -75,10 +75,12 @@ required. The graceful persistent proof is not the interrupted local-world test.
 [W02d](slice-w02d-workflow-queue-ownership.md) provides an explicit, serialized
 preparation command using the common database and a pinned queue-ownership patch.
 It prevents upstream bootstrap/startup from adopting or deleting Lantern's
-pg-boss jobs. Fleet world selection remains unchanged pending role isolation.
+pg-boss jobs. Fleet world selection remains unchanged pending authenticated
+interruption and native fleet/accounting proof.
 
 [W02e](slice-w02e-role-isolated-workflow.md) adds opt-in role storage policies,
-an SDK-loadable adapter and fail-closed recovery. Its PostgreSQL/instance proof
+an SDK-loadable adapter and fail-closed recovery, locally accepted at `065fdc6`.
+Its PostgreSQL/instance proof
 does not yet certify interrupted Eve HTTP sessions or the native fleet.
 
 Graceful stop on generated services is `15s`. That does not by itself guarantee
