@@ -29,7 +29,7 @@ import { AgentRunIdSchema } from "../packages/contracts/dist/index.js";
 // terminal, never an invitation to re-arm a completed/settled handler.
 export const NativeResultHoldMilliseconds = 15000;
 export const NativeResultLeaseSeconds = 60;
-const NativeDefaultLeaseSeconds = 10;
+export const NativeDefaultLeaseSeconds = 10;
 
 export async function holdNativeCompletedResult(
   runId,
