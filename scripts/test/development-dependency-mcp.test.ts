@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
@@ -20,6 +20,7 @@ import {
 
 const temporary: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const root of temporary.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
@@ -48,6 +49,31 @@ const request = {
 };
 
 describe("bounded dependency source reader", () => {
+  it.each(["\n", "\n\n"])(
+    "counts real lines without a phantom trailing newline: %j",
+    (suffix) => {
+      const f = fixture();
+      writeFileSync(join(f.packageRoot, request.path), f.source + suffix);
+      const expectedLines = suffix === "\n" ? 3 : 4;
+      const result = readDependencySource(
+        { ...request, endLine: expectedLines },
+        f.root,
+      );
+      expect(result.totalLines).toBe(expectedLines);
+      expect(result.hasMore).toBe(false);
+      expect(() =>
+        readDependencySource(
+          { ...request, startLine: expectedLines + 1 },
+          f.root,
+        ),
+      ).toThrow("past end");
+    },
+  );
+  it("refuses an empty file rather than inventing a source line", () => {
+    const f = fixture();
+    writeFileSync(join(f.packageRoot, request.path), "");
+    expect(() => readDependencySource(request, f.root)).toThrow("past end");
+  });
   it("returns an exact window with immutable full-file provenance, not Git coverage", () => {
     const f = fixture();
     expect(
@@ -149,6 +175,7 @@ describe("bounded dependency source reader", () => {
     expect(() => readDependencySource(request, f.root)).toThrow("regular");
   });
   it("lists one read-only tool and sanitizes refusals without leaking paths", async () => {
+    const diagnostics = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const f = fixture();
     const handlers = dependencyHandlers(f.root);
     expect((await handlers.list()).tools.map((x) => x.name)).toEqual([
@@ -160,9 +187,17 @@ describe("bounded dependency source reader", () => {
     });
     expect(refusal.isError).toBe(true);
     expect(JSON.stringify(refusal)).not.toContain(f.root);
+    expect(JSON.parse(String(diagnostics.mock.calls[0][0]))).toMatchObject({
+      eventType: "development.dependency_source.refused",
+      reasonCode: "ENOENT",
+    });
+    expect(String(diagnostics.mock.calls[0][0])).not.toContain(f.root);
     expect(
       await handlers.call({ name: "file_read", arguments: request }),
     ).toEqual(refusal);
+    expect(JSON.parse(String(diagnostics.mock.lastCall?.[0]))).toMatchObject({
+      reasonCode: "UNKNOWN_TOOL",
+    });
   });
   it("refuses a FIFO without blocking for a writer", () => {
     const f = fixture();

@@ -60,6 +60,12 @@ installation-to-commit certificate or hostile-local-filesystem isolation here.
   credentials, arbitrary commands, network fetches or filesystem writes are
   exposed by the tool. Like every tool error, a refusal is not clean acceptance.
 
+Refusals also emit `development.dependency_source.refused` JSON diagnostics on
+stderr, never protocol stdout. Stable reason codes distinguish invalid arguments,
+identity drift, path/window/file refusals and filesystem failures. Raw errors,
+paths and source content are not logged. A terminal newline does not invent an
+extra source line; empty files refuse a line request explicitly.
+
 Review wrappers direct Workflow dependency reads to this tool. They still require
 exact committed coverage, terminal completion, zero findings and zero failed
 tools. The [upstream OCR MCP documentation](https://github.com/alibaba/open-code-review/blob/main/pages/src/content/docs/en/mcp.md)
