@@ -50,18 +50,20 @@ function nativeLogFailures(logger, error, eventType, message, stage) {
   }
 }
 
-export function recordNativeFailure(logger, error) {
+export function recordNativeFailure(
+  logger,
+  error,
+  {
+    eventType = "eve.native_recovery_drill.failed",
+    message = "Native recovery drill failed; inspect retained fixture reports",
+  } = {},
+) {
   // Make even falsy thrown values a durable primary failure for finalization.
   const primary =
     error instanceof Error
       ? error
       : new Error("Native recovery threw a non-Error value", { cause: error });
-  const loggingFailures = nativeLogFailures(
-    logger,
-    error,
-    "eve.native_recovery_drill.failed",
-    "Native recovery drill failed; inspect retained fixture reports",
-  );
+  const loggingFailures = nativeLogFailures(logger, error, eventType, message);
   if (loggingFailures.length) {
     return new AggregateError(
       [primary, ...loggingFailures],
