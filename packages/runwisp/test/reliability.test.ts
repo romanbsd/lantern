@@ -113,23 +113,22 @@ describe("dummy process fleet supervision", () => {
       ),
     );
     expect(source).toMatch(/\bexec\b/);
-    expect(source).toMatch(/"\$eve" start|--agent/);
+    expect(source).toContain('exec node "$entry"');
     expect(source).toContain('export LANTERN_EVE_ROLE="$role"');
   });
   it("binds the server-selected role and replaces the launcher process", async () => {
     const root = await mkdtemp(join(tmpdir(), "lantern-launcher-test-"));
     temporaryDirectories.push(root);
     const directory = join(root, "apps/eve-marketing-team/agents/researcher");
-    const binary = join(root, "apps/eve-marketing-team/node_modules/.bin/eve");
-    await mkdir(directory, { recursive: true });
-    await mkdir(join(root, "apps/eve-marketing-team/node_modules/.bin"), {
+    const binary = join(directory, ".output/server/index.mjs");
+    await mkdir(join(directory, ".output/server"), {
       recursive: true,
     });
-    // Stub only the Eve CLI; execute the production launcher and observe its
+    // Stub only the compiled server; execute the production launcher and observe its
     // envelope and PID. This is not an authenticated Eve-host interruption proof.
     await writeFile(
       binary,
-      "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({role:process.env.LANTERN_EVE_ROLE,args:process.argv.slice(2),cwd:process.cwd(),pid:process.pid}));\n",
+      "process.stdout.write(JSON.stringify({role:process.env.LANTERN_EVE_ROLE,args:process.argv.slice(2),host:process.env.NITRO_HOST,port:process.env.NITRO_PORT,cwd:process.cwd(),pid:process.pid}));\n",
       { mode: 0o755 },
     );
     const child = spawn(
@@ -165,15 +164,9 @@ describe("dummy process fleet supervision", () => {
     expect(exit, errors).toBe(0);
     expect(JSON.parse(output)).toEqual({
       role: "researcher",
-      args: [
-        "start",
-        "--agent",
-        "researcher",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "20201",
-      ],
+      args: [],
+      host: "127.0.0.1",
+      port: "20201",
       cwd: await realpath(directory),
       pid: child.pid,
     });

@@ -1,13 +1,15 @@
 #!/bin/sh
 set -eu
 
-# Exec Eve so RunWisp SIGTERM reaches the worker process directly.
+# Supervise the built Eve server itself, not the CLI's child process tree.
 role=${1:?role required}
 export LANTERN_EVE_ROLE="$role"
 port=${2:?port required}
 root=${LANTERN_ROOT:-/opt/lantern/current}
 agent_dir="$root/apps/eve-marketing-team/agents/$role"
-eve="$root/apps/eve-marketing-team/node_modules/.bin/eve"
+entry="$agent_dir/.output/server/index.mjs"
+[ -f "$entry" ] || { echo 'Built Eve worker entrypoint missing; build the release first' >&2; exit 1; }
 
 cd "$agent_dir"
-exec "$eve" start --agent "$role" --host 127.0.0.1 --port "$port"
+export HOST=127.0.0.1 NITRO_HOST=127.0.0.1 PORT="$port" NITRO_PORT="$port"
+exec node "$entry"
