@@ -166,7 +166,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       url,
       logger,
       false,
-      scenario === "cancellation" ? NativeResultLeaseSeconds : 10,
+      scenario === "cancellation" ? NativeResultLeaseSeconds : undefined,
     );
     await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),

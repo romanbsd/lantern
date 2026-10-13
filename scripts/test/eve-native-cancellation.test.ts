@@ -1,11 +1,41 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { holdNativeCompletedResult } from "../eve-native-queue-worker.mjs";
+import {
+  holdNativeCompletedResult,
+  validateNativeQueueWorkerConfig,
+  NativeResultHoldMilliseconds,
+  NativeResultLeaseSeconds,
+} from "../eve-native-queue-worker.mjs";
 import { assertNativeLateCancellation } from "../eve-native-queue-drill.mjs";
 import { assertRestartEvidence } from "../eve-restart-drill.mjs";
 import { isNonRetryableAgentError } from "../../packages/agent-runtime/dist/index.js";
 
 describe("native result-release barrier", () => {
+  it("validates the exact private run identity and keeps hold shorter than lease", () => {
+    const config = {
+      baseUrl: "http://127.0.0.1:20200",
+      credentials: { username: "fixture", password: "private" },
+    };
+    const env = {
+      DATABASE_URL:
+        "postgres://lantern_native:fixture@127.0.0.1/lantern_native_test",
+      LANTERN_NATIVE_FIXTURE_NONCE: "owned",
+    };
+    expect(() =>
+      validateNativeQueueWorkerConfig(
+        { ...config, holdResultRunId: "11111111-1111-4111-8111-111111111111" },
+        env,
+      ),
+    ).not.toThrow();
+    for (const holdResultRunId of ["", "not-a-uuid", 42, null])
+      expect(() =>
+        validateNativeQueueWorkerConfig({ ...config, holdResultRunId }, env),
+      ).toThrow("Invalid private native worker configuration");
+    expect(NativeResultHoldMilliseconds).toBeGreaterThan(0);
+    expect(NativeResultHoldMilliseconds).toBeLessThan(
+      NativeResultLeaseSeconds * 1000,
+    );
+  });
   it("refuses empty, whitespace-only, malformed and foreign effects after denial", () => {
     const events = [
       { type: "session.waiting" },
