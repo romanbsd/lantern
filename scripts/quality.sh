@@ -5,6 +5,7 @@ repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 cd "$repository_root"
 ./node_modules/.bin/prettier --check .
+node scripts/render-eve-fleet-seed.mjs --check
 ./node_modules/.bin/eslint .
 ./scripts/typecheck.sh
 ./node_modules/.bin/knip
