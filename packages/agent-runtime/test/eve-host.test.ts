@@ -37,6 +37,7 @@ class MemoryBindings implements EveRunBindingStore {
       pendingInputRequests: [],
       usage: emptyUsage(),
       output: null,
+      completedMessage: null,
       error: null,
       createdAt: now,
       updatedAt: now,
@@ -68,6 +69,7 @@ class MemoryBindings implements EveRunBindingStore {
       usage?: EveUsage;
       pendingInputRequests?: readonly unknown[];
       output?: unknown;
+      completedMessage?: string | null;
       error?: unknown;
     },
   ) {
@@ -81,6 +83,9 @@ class MemoryBindings implements EveRunBindingStore {
         ? {}
         : { pendingInputRequests: [...update.pendingInputRequests] }),
       ...(update.output === undefined ? {} : { output: update.output }),
+      ...(update.completedMessage === undefined
+        ? {}
+        : { completedMessage: update.completedMessage }),
       ...(update.error === undefined ? {} : { error: update.error }),
     });
   }
@@ -396,6 +401,123 @@ describe("EveHost", () => {
     expect(replay).toMatchObject({
       status: "waiting",
       inputRequests: [request],
+    });
+  });
+
+  it.each(["result.completed", "message.completed"])(
+    "retains %s across a cursor checkpoint and interrupted stream",
+    async (type) => {
+      const bindings = new MemoryBindings();
+      const interrupted = new FakeEveClient();
+      const expected =
+        type === "result.completed" ? { answer: "retained" } : "retained";
+      interrupted.startEvents = [
+        turnStarted("turn-1"),
+        stepCompleted("turn-1"),
+        {
+          type,
+          data:
+            type === "result.completed"
+              ? { result: expected }
+              : { message: expected },
+        },
+        { type: "session.waiting" },
+      ];
+      interrupted.startFailureAfter = 3;
+      const budget = new FakeBudget();
+      await expect(
+        host(interrupted, bindings, budget).invoke(invocation()),
+      ).rejects.toThrow("stream disconnected");
+      expect(bindings.binding).toMatchObject({
+        streamIndex: 3,
+        status: "active",
+        output: type === "result.completed" ? expected : null,
+        completedMessage: type === "message.completed" ? expected : null,
+      });
+      expect(budget.settlements).toEqual([]);
+      const restarted = new FakeEveClient();
+      restarted.continueEvents = [{ type: "session.waiting" }];
+      const result = await host(restarted, bindings, budget).invoke(
+        invocation(),
+      );
+      expect(result.output).toEqual(expected);
+      expect(result.usage.costMicros).toBe(1250);
+      expect(restarted.starts).toBe(0);
+      expect(restarted.resumes).toBe(0);
+      expect(restarted.continueIndexes).toEqual([3]);
+      expect(budget.settlements).toHaveLength(1);
+    },
+  );
+
+  it("retains a checkpointed session failure instead of treating its boundary as success", async () => {
+    const bindings = new MemoryBindings();
+    const interrupted = new FakeEveClient();
+    interrupted.startEvents = [
+      turnStarted("turn-1"),
+      stepCompleted("turn-1"),
+      { type: "session.failed", data: { code: "fixture_failure" } },
+      { type: "session.waiting" },
+    ];
+    const checkpoint = bindings.checkpoint.bind(bindings);
+    let acknowledgementLost = false;
+    bindings.checkpoint = async (...args) => {
+      const saved = await checkpoint(...args);
+      if (
+        args[2].error &&
+        args[2].status === "active" &&
+        !acknowledgementLost
+      ) {
+        acknowledgementLost = true;
+        throw new Error("checkpoint acknowledgement lost");
+      }
+      return saved;
+    };
+    const budget = new FakeBudget();
+    await expect(
+      host(interrupted, bindings, budget).invoke(invocation()),
+    ).rejects.toThrow("checkpoint acknowledgement lost");
+    expect(bindings.binding?.error).toEqual({ code: "fixture_failure" });
+    const restarted = new FakeEveClient();
+    restarted.continueEvents = [{ type: "session.waiting" }];
+    await expect(
+      host(restarted, bindings, budget).invoke(invocation()),
+    ).rejects.toThrow("Eve session failed");
+    expect(bindings.binding).toMatchObject({
+      status: "failed",
+      usage: { costMicros: 1250 },
+    });
+    expect(budget.settlements).toHaveLength(1);
+  });
+
+  it("clears prior checkpoint output and error when a new turn starts", async () => {
+    const bindings = new MemoryBindings();
+    const interrupted = new FakeEveClient();
+    interrupted.startEvents = [
+      turnStarted("turn-1"),
+      resultCompleted("turn-1", "old"),
+      { type: "session.waiting" },
+    ];
+    interrupted.startFailureAfter = 2;
+    await expect(
+      host(interrupted, bindings).invoke(invocation()),
+    ).rejects.toThrow("stream disconnected");
+    await bindings.checkpoint(applicationId, runId, {
+      streamIndex: 2,
+      error: { code: "old_failure" },
+    });
+    const restarted = new FakeEveClient();
+    restarted.continueEvents = [
+      turnStarted("turn-2"),
+      { type: "session.waiting" },
+    ];
+    expect(await host(restarted, bindings).invoke(invocation())).toMatchObject({
+      output: null,
+      status: "completed",
+    });
+    expect(bindings.binding).toMatchObject({
+      output: null,
+      error: null,
+      turnId: "turn-2",
     });
   });
 
