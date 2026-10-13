@@ -98,3 +98,23 @@ Use `scripts/review-slice.sh`; inspect its summary and raw findings. Partial,
 budget-exhausted, missing-field, failed-tool and skipped reports are unreviewed,
 even with zero findings. Resume the exact unfinished input; review verified fixes
 as a new range. Local inspection covers tests/docs excluded by OCR defaults.
+
+## Supervised Eve shutdown and generated fleet artifacts
+
+RunWisp must exec the shell-quoted launcher, and the launcher must exec the built
+Eve server itself. The CLI starts a child server: native W02h experiments produced
+exit `-1` and truncated drains through that tree. Direct supervision produced the
+expected SIGTERM exit `143`; inspect retained worker logs as well as supervisor
+state. Reject missing builds and role-key traversal. Connection cleanup closes
+only pools owned by the client, never injected pools or caller-mutated ownership.
+
+Rebuild changed RunWisp exports, explicitly regenerate with
+`node scripts/render-eve-fleet-seed.mjs`, then commit all changed artifacts before
+OCR. Build and quality use `--check` and fail on drift/missing files without
+rewriting source. The first W02h build invalidated its snapshot by silently
+regenerating a tracked seed; never reuse that report as acceptance.
+
+Examples and regressions: `packages/runwisp/test/client.test.ts`,
+`packages/runwisp/test/renderConfig.test.ts`, `packages/runwisp/test/reliability.test.ts`,
+`scripts/test/render-eve-fleet-seed.test.ts` and
+[W02h actual-host evidence](slice-w02h-runwisp-canonical-recovery.md#accepted-local-evidence).
