@@ -205,16 +205,20 @@ describe.skipIf(!url)(
               databaseUrl: target.toString(),
             });
             worlds.push(owned);
-          let enter!: () => void;
-          let release!: () => void;
-          const entered = new Promise<void>((resolve) => { enter = resolve; });
-          const gate = new Promise<void>((resolve) => { release = resolve; });
+            let enter!: () => void;
+            let release!: () => void;
+            const entered = new Promise<void>((resolve) => {
+              enter = resolve;
+            });
+            const gate = new Promise<void>((resolve) => {
+              release = resolve;
+            });
             const list = owned.runs.list.bind(owned.runs);
             const scan = vi
               .spyOn(owned.runs, "list")
               .mockImplementationOnce(async (options) => {
-              enter();
-              await gate;
+                enter();
+                await gate;
                 return list(options);
               });
             const outcome = owned.start().then(
@@ -222,7 +226,7 @@ describe.skipIf(!url)(
               () => "refused",
             );
             try {
-            await entered;
+              await entered;
               const shutdown = owned.close!();
               expect(owned.close!()).toBe(shutdown);
               let closed = false;
@@ -231,7 +235,7 @@ describe.skipIf(!url)(
               });
               await new Promise<void>((resolve) => setImmediate(resolve));
               expect(closed).toBe(false);
-            release();
+              release();
               expect(await outcome).toBe(fails ? "refused" : "recovered");
               await completed;
               const scans = scan.mock.calls.length;
@@ -244,7 +248,7 @@ describe.skipIf(!url)(
                 },
               });
             } finally {
-            release();
+              release();
               scan.mockRestore();
             }
           };
