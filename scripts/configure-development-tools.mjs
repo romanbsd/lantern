@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fail, isMain, repositoryRoot } from "./development-lib.mjs";
 import { graphReadTools } from "./development-graph-mcp.mjs";
+import { dependencyToolName } from "./development-dependency-mcp.mjs";
 
 export function configuredDevelopmentTools(
   hindsight,
@@ -44,6 +45,11 @@ export function configuredDevelopmentTools(
       ...ocr,
       mcp_servers: {
         ...ocr.mcp_servers,
+        lantern_dependencies: {
+          command: process.execPath,
+          args: [join(root, "scripts/development-dependency-mcp.mjs")],
+          tools: [dependencyToolName],
+        },
         lantern_graph: {
           command: process.execPath,
           args: [join(root, "scripts/development-graph-mcp.mjs")],

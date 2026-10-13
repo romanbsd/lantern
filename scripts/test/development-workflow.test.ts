@@ -646,6 +646,11 @@ describe("repository-scoped graph and tooling configuration", () => {
     expect(result.ocr.mcp_servers.lantern_graph.tools).not.toContain(
       "index_repository",
     );
+    expect(result.ocr.mcp_servers.lantern_dependencies).toEqual({
+      command: process.execPath,
+      args: ["/repo/scripts/development-dependency-mcp.mjs"],
+      tools: ["lantern_read_dependency_source"],
+    });
   });
   it("dry-runs without writes; applying is idempotent with owner-only recoverable backups", () => {
     const home = temporary();
