@@ -33,24 +33,43 @@ import { runWispController } from "./eve-runwisp-controller.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
-export function recordNativeFailure(logger, error) {
+function nativeLogFailures(logger, error, eventType, message, stage) {
   try {
     logger.error(
       {
-        eventType: "eve.native_recovery_drill.failed",
+        eventType,
         actor: "fixture",
-        errorCode: error.name,
+        errorCode: error instanceof Error ? error.name : typeof error,
+        ...(stage ? { stage } : {}),
       },
-      "Native recovery drill failed; inspect retained fixture reports",
+      message,
     );
-    return error;
+    return [];
   } catch (loggingError) {
+    return [loggingError];
+  }
+}
+
+export function recordNativeFailure(logger, error) {
+  // Make even falsy thrown values a durable primary failure for finalization.
+  const primary =
+    error instanceof Error
+      ? error
+      : new Error("Native recovery threw a non-Error value", { cause: error });
+  const loggingFailures = nativeLogFailures(
+    logger,
+    error,
+    "eve.native_recovery_drill.failed",
+    "Native recovery drill failed; inspect retained fixture reports",
+  );
+  if (loggingFailures.length) {
     return new AggregateError(
-      [error, loggingError],
+      [primary, ...loggingFailures],
       "Native recovery failure logging failed",
-      { cause: error },
+      { cause: primary },
     );
   }
+  return primary;
 }
 
 export async function finishNativeRecovery({
@@ -74,20 +93,16 @@ export async function finishNativeRecovery({
       await operation();
     } catch (error) {
       failures.push(error);
-      try {
-        logger.error(
-          {
-            eventType: "eve.native_recovery_drill.cleanup_failed",
-            actor: "fixture",
-            stage,
-            errorCode: error.name,
-          },
+      // Keep sink failures observable without preventing pool cleanup.
+      failures.push(
+        ...nativeLogFailures(
+          logger,
+          error,
+          "eve.native_recovery_drill.cleanup_failed",
           "Native fixture cleanup failed",
-        );
-      } catch (loggingError) {
-        // Keep the sink failure observable without preventing pool cleanup.
-        failures.push(loggingError);
-      }
+          stage,
+        ),
+      );
     }
   }
   if (failures.length)
