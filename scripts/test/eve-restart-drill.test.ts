@@ -12,6 +12,7 @@ import {
   signalFixtureGroup,
   runRestartDrill,
   stopFixtureHost,
+  requireSessionExecution,
 } from "../eve-restart-drill.mjs";
 
 const createSession = vi.hoisted(() => vi.fn());
@@ -21,6 +22,24 @@ vi.mock("eve/client", async (importOriginal) => ({
     sessions = { create: createSession };
   },
 }));
+
+describe("canonical session hook refusal", () => {
+  it.each([null, undefined, {}, { sessionId: "" }, { sessionId: 42 }])(
+    "refuses missing canonical identity before a fresh SDK creation can be selected: %s",
+    (execution) => {
+      expect(() => {
+        requireSessionExecution(execution);
+      }).toThrow("Session hook omitted");
+    },
+  );
+  it("preserves the bound session and original drain promise", () => {
+    const execution = {
+      sessionId: "bound-session",
+      initialDrain: Promise.resolve("completed"),
+    };
+    expect(requireSessionExecution(execution)).toBe(execution);
+  });
+});
 
 describe("compiled fixture authorization proof", () => {
   it("requires both anonymous and wrong-password attempts to be refused", async () => {
