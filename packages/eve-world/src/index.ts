@@ -1,7 +1,7 @@
 import { MARKETING_EVE_FLEET_ROLES } from "@lantern/contracts";
 import { createLogger, normalizeError } from "@lantern/observability";
 import { createWorld as createPostgresWorld } from "@workflow/world-postgres";
-import { getQueueTopicPrefix } from "@workflow/world";
+import { getQueueTopicPrefix, resolveQueueNamespace } from "@workflow/world";
 import { Pool } from "pg";
 import { WORKFLOW_POLICY_MANIFEST_QUERY } from "./isolation.js";
 export { WORKFLOW_ROLE_ISOLATION_SQL } from "./isolation.js";
@@ -47,6 +47,7 @@ export async function createWorld(
     }
     if (
       !["postgres:", "postgresql:"].includes(parsed.protocol) ||
+      !parsed.hostname ||
       parsed.pathname.length < 2
     )
       throw new WorkflowIsolationError(
@@ -86,8 +87,11 @@ export async function createWorld(
       throw new WorkflowIsolationError(
         "Workflow role policy is absent or changed",
       );
+    const namespace = resolveQueueNamespace();
+    const queuePrefix = getQueueTopicPrefix("workflow", namespace);
     const world = createPostgresWorld({
       pool,
+      ...(namespace !== undefined ? { namespace } : {}),
       jobPrefix: `lantern_eve_${roleKey}_`,
       queueConcurrency: 2,
       applicationManagedShutdown: true,
@@ -95,8 +99,23 @@ export async function createWorld(
     // Upstream reenqueueActiveRuns catches per-run queue failures. Startup must
     // instead fail closed, while the underlying queue still initializes itself.
     let starting: Promise<void> | undefined;
-    world.start = () =>
-      (starting ??= (async () => {
+    let closing: Promise<void> | undefined;
+    world.start = () => {
+      if (closing) {
+        logger.warn(
+          {
+            eventType: "eve.world.start_refused",
+            actor: "eve-world",
+            roleKey,
+            errorCode: "WORLD_CLOSING",
+          },
+          "World is closing or closed",
+        );
+        return Promise.reject(
+          new WorkflowIsolationError("World is closing or closed"),
+        );
+      }
+      return (starting ??= (async () => {
         let cursor: string | undefined;
         let count = 0;
         try {
@@ -108,7 +127,7 @@ export async function createWorld(
             });
             for (const run of page.data) {
               await world.queue(
-                `${getQueueTopicPrefix("workflow")}${run.workflowName}`,
+                `${queuePrefix}${run.workflowName}`,
                 { runId: run.runId },
                 { idempotencyKey: `lantern-recover:${roleKey}:${run.runId}` },
               );
@@ -147,13 +166,16 @@ export async function createWorld(
           throw new WorkflowIsolationError("Role recovery refused");
         }
       })());
+    };
     if (!world.close)
       throw new WorkflowIsolationError("World closure is unavailable");
     const closeWorld = world.close.bind(world);
-    let closing: Promise<void> | undefined;
     world.close = () =>
       (closing ??= (async () => {
         try {
+          // A failed recovery already emitted its safe diagnostic. Drain its
+          // settled outcome before closing queue resources and the owned pool.
+          await starting?.catch(() => undefined);
           await closeWorld();
         } finally {
           if (!configuration.pool) await pool.end();

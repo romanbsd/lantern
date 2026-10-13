@@ -133,11 +133,6 @@ export async function prepareEveWorkflow(
             maxBuffer: 256 * 1024,
           },
         );
-        if (roleIsolation) {
-          const { WORKFLOW_ROLE_ISOLATION_SQL } =
-            await import("../packages/eve-world/dist/index.js");
-          await transaction.unsafe(WORKFLOW_ROLE_ISOLATION_SQL);
-        }
       } catch {
         // Child output may include connection details. Keep it out of errors/logs.
         throw new PreparationError(
@@ -146,6 +141,31 @@ export async function prepareEveWorkflow(
         );
       } finally {
         await rm(directory, { recursive: true, force: true });
+      }
+      if (roleIsolation) {
+        let isolationSql;
+        try {
+          ({ WORKFLOW_ROLE_ISOLATION_SQL: isolationSql } =
+            await import("../packages/eve-world/dist/index.js"));
+        } catch {
+          throw new PreparationError(
+            "WORKFLOW_ISOLATION_UNAVAILABLE",
+            "Build the Eve world package before role isolation preparation",
+          );
+        }
+        try {
+          await transaction.unsafe(isolationSql);
+        } catch (error) {
+          if (error?.code === "P0001")
+            throw new PreparationError(
+              "WORKFLOW_ISOLATION_REFUSED",
+              "Workflow role isolation refused; inspect existing state, policies and isolation version",
+            );
+          throw new PreparationError(
+            "WORKFLOW_ISOLATION_FAILED",
+            "Workflow role isolation failed; inspect database permissions and schema",
+          );
+        }
       }
     });
     return {
