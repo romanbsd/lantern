@@ -128,6 +128,38 @@ describe("canonical recovery evidence", () => {
 });
 
 describe("native caller and database cleanup", () => {
+  it.each([null, undefined, "untrusted text", 42, {}])(
+    "records primitive thrown values without dereferencing or logging their content: %s",
+    (error) => {
+      const logger = { error: vi.fn() };
+      expect(recordNativeFailure(logger, error)).toMatchObject({
+        cause: error,
+        message: "Native recovery threw a non-Error value",
+      });
+      expect(logger.error).toHaveBeenCalledWith(
+        {
+          eventType: "eve.native_recovery_drill.failed",
+          actor: "fixture",
+          errorCode: typeof error,
+        },
+        expect.any(String),
+      );
+    },
+  );
+  it("retains even an undefined thrown by a failed sink", () => {
+    const body = new Error("proof failed");
+    expect(
+      recordNativeFailure(
+        {
+          error: vi.fn(() => {
+            // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberate adversarial sink value
+            throw undefined;
+          }),
+        },
+        body,
+      ),
+    ).toMatchObject({ cause: body, errors: [body, undefined] });
+  });
   it("preserves the body failure when its operational logger is unavailable", () => {
     const body = new Error("proof failed"),
       sink = new Error("sink failed");
