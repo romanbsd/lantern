@@ -502,7 +502,7 @@ export async function runRestartDrill(
         });
     const sessionId = execution?.sessionId ?? response?.sessionId;
     if (typeof sessionId !== "string" || !sessionId)
-      throw new Error("Session hook omitted its canonical session id");
+      throw new Error("Session creation omitted its canonical session id");
     report.sessionId = sessionId;
     const initialDrain =
       execution?.initialDrain ??

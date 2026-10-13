@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { writeFile, mkdir, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   RunWispUnixClient,
   RunWispClientError,
@@ -17,6 +18,7 @@ const require = createRequire(
   new URL("../packages/runwisp/package.json", import.meta.url),
 );
 const { Agent } = require("undici");
+const repository = fileURLToPath(new URL("../", import.meta.url));
 
 export function splitFixtureEnvironment(env) {
   const plain = [],
@@ -57,7 +59,7 @@ export function runWispController(sql) {
     const socketPath = join(directory, "wisp.sock");
     if (Buffer.byteLength(socketPath) >= 104)
       throw new Error("Fixture control socket path too long");
-    const script = resolve("scripts/start-eve-worker");
+    const script = resolve(repository, "scripts/start-eve-worker");
     const hostRoot = join(directory, "host-root");
     const roles = join(hostRoot, "apps/eve-marketing-team/agents");
     await mkdir(roles, { recursive: true });
@@ -87,7 +89,10 @@ export function runWispController(sql) {
     const dispatcher = new Agent({ connect: { socketPath } });
     const client = new RunWispUnixClient({ socketPath, dispatcher });
     const logger = createLogger({ service: "eve-native-supervisor" });
-    const binary = resolve("packages/runwisp/node_modules/.bin/runwisp");
+    const binary = resolve(
+      repository,
+      "packages/runwisp/node_modules/.bin/runwisp",
+    );
     let daemon,
       starts = 0;
     const evidence = {
