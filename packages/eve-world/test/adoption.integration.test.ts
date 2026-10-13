@@ -6,7 +6,12 @@ import { prepareEveWorkflow } from "../../../scripts/prepare-eve-workflow.mjs";
 
 const url = databaseUrlForTests();
 describe.skipIf(!url)("Workflow isolation adoption", () => {
-  it.each(["unowned-state", "unknown-policy"])(
+  it.each([
+    "unowned-state",
+    "unknown-policy",
+    "unknown-role-check",
+    "unexpected-role-type",
+  ])(
     "refuses %s atomically",
     async (kind) => {
       if (!url) throw new Error("Guarded database required");
@@ -18,24 +23,51 @@ describe.skipIf(!url)("Workflow isolation adoption", () => {
       const sql = postgres(target.toString(), { max: 1, prepare: false });
       try {
         await prepareEveWorkflow(target.toString());
+        const installed =
+          kind === "unknown-role-check" || kind === "unexpected-role-type";
+        if (installed)
+          await prepareEveWorkflow(target.toString(), { roleIsolation: true });
+        const before =
+          await sql`select to_regclass('workflow.lantern_role_isolation') as marker`;
+        const manifest = installed
+          ? await sql`select manifest from workflow.lantern_role_isolation`
+          : [];
         if (kind === "unowned-state")
           await sql`insert into workflow.workflow_runs (id, deployment_id, status, name) values ('unowned-legacy-state','legacy','pending','workflow//legacy')`;
-        else
+        else if (kind === "unknown-policy")
           await sql`create policy foreign_policy on workflow.workflow_runs using (true)`;
+        else if (kind === "unknown-role-check")
+          await sql`alter table workflow.workflow_runs add constraint foreign_role_check check (lantern_role_key <> 'director')`;
+        else {
+          await sql`drop policy lantern_role_scope on workflow.workflow_runs`;
+          await sql`alter table workflow.workflow_runs alter column lantern_role_key type varchar`;
+        }
         await expect(
           prepareEveWorkflow(target.toString(), { roleIsolation: true }),
-        ).rejects.toThrow("bootstrap failed");
+        ).rejects.toMatchObject({ code: "WORKFLOW_ISOLATION_REFUSED" });
         expect(
           await sql`select to_regclass('workflow.lantern_role_isolation') as marker`,
-        ).toEqual([{ marker: null }]);
+        ).toEqual(before);
+        if (installed)
+          expect(
+            await sql`select manifest from workflow.lantern_role_isolation`,
+          ).toEqual(manifest);
         if (kind === "unowned-state")
           expect(await sql`select id from workflow.workflow_runs`).toEqual([
             { id: "unowned-legacy-state" },
           ]);
-        else
+        else if (kind === "unknown-policy")
           expect(
             await sql`select policyname from pg_policies where schemaname='workflow'`,
           ).toEqual([{ policyname: "foreign_policy" }]);
+        else if (kind === "unknown-role-check")
+          expect(
+            await sql`select conname from pg_constraint where conrelid='workflow.workflow_runs'::regclass and conname='foreign_role_check'`,
+          ).toEqual([{ conname: "foreign_role_check" }]);
+        else
+          expect(
+            await sql`select format_type(atttypid, atttypmod) as type from pg_attribute where attrelid='workflow.workflow_runs'::regclass and attname='lantern_role_key'`,
+          ).toEqual([{ type: "character varying" }]);
       } finally {
         await sql.end({ timeout: 5 });
         await admin.unsafe(`DROP DATABASE "${name}"`);

@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,18 +76,26 @@ describe("dummy process fleet supervision", () => {
     ]);
     try {
       const [healthA, healthB] = await Promise.all([
-        fetch(`http://127.0.0.1:${String(portA)}/`),
-        fetch(`http://127.0.0.1:${String(portB)}/`),
+        fetch(`http://127.0.0.1:${String(portA)}/`, {
+          headers: { connection: "close" },
+        }),
+        fetch(`http://127.0.0.1:${String(portB)}/`, {
+          headers: { connection: "close" },
+        }),
       ]);
       expect(await healthA.text()).toBe("ok-a");
       expect(await healthB.text()).toBe("ok-b");
-      serverA.close();
+      await new Promise<void>((resolve) => serverA.close(() => resolve()));
       const failed = await fetch(`http://127.0.0.1:${String(portA)}/`).catch(
         (error: unknown) => error,
       );
       expect(failed).toBeInstanceOf(Error);
       expect(
-        await (await fetch(`http://127.0.0.1:${String(portB)}/`)).text(),
+        await (
+          await fetch(`http://127.0.0.1:${String(portB)}/`, {
+            headers: { connection: "close" },
+          })
+        ).text(),
       ).toBe("ok-b");
     } finally {
       await Promise.all([
@@ -104,6 +114,69 @@ describe("dummy process fleet supervision", () => {
     );
     expect(source).toMatch(/\bexec\b/);
     expect(source).toMatch(/"\$eve" start|--agent/);
+    expect(source).toContain('export LANTERN_EVE_ROLE="$role"');
+  });
+  it("binds the server-selected role and replaces the launcher process", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lantern-launcher-test-"));
+    temporaryDirectories.push(root);
+    const directory = join(root, "apps/eve-marketing-team/agents/researcher");
+    const binary = join(root, "apps/eve-marketing-team/node_modules/.bin/eve");
+    await mkdir(directory, { recursive: true });
+    await mkdir(join(root, "apps/eve-marketing-team/node_modules/.bin"), {
+      recursive: true,
+    });
+    // Stub only the Eve CLI; execute the production launcher and observe its
+    // envelope and PID. This is not an authenticated Eve-host interruption proof.
+    await writeFile(
+      binary,
+      "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({role:process.env.LANTERN_EVE_ROLE,args:process.argv.slice(2),cwd:process.cwd(),pid:process.pid}));\n",
+      { mode: 0o755 },
+    );
+    const child = spawn(
+      "sh",
+      [
+        fileURLToPath(
+          new URL("../../../scripts/start-eve-worker", import.meta.url),
+        ),
+        "researcher",
+        "20201",
+      ],
+      {
+        env: {
+          PATH: process.env.PATH ?? "",
+          LANTERN_ROOT: root,
+          LANTERN_EVE_ROLE: "director",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let output = "",
+      errors = "";
+    child.stdout.on("data", (chunk) => {
+      output += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      errors += String(chunk);
+    });
+    const exit = await new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    expect(exit, errors).toBe(0);
+    expect(JSON.parse(output)).toEqual({
+      role: "researcher",
+      args: [
+        "start",
+        "--agent",
+        "researcher",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "20201",
+      ],
+      cwd: await realpath(directory),
+      pid: child.pid,
+    });
   });
 });
 
