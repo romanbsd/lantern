@@ -37,7 +37,7 @@ done
   --types node
 chmod 755 vendor/app-market-mcp/dist/index.js
 
-node "$repository_root/scripts/render-eve-fleet-seed.mjs"
+node "$repository_root/scripts/render-eve-fleet-seed.mjs" --check
 
 "$repository_root/scripts/eve-marketing-team.sh" build
 
