@@ -5,6 +5,7 @@ set -eu
 fixture_scenario=recovery
 case "${1:-recovery}" in
   recovery) fixture_script=/workspace/scripts/eve-native-recovery-drill.mjs ;;
+  # The queue drill's baseline scenario token is recovery, not queue.
   queue) fixture_script=/workspace/scripts/eve-native-queue-drill.mjs ;;
   cancellation) fixture_script=/workspace/scripts/eve-native-queue-drill.mjs; fixture_scenario=cancellation ;;
   *) echo 'usage: native recovery container [recovery|queue|cancellation]' >&2; exit 64 ;;

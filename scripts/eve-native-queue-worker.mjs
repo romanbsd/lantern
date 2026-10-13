@@ -19,14 +19,21 @@ import {
   EveAgentRegistry,
   createPostgresEveBudgetPort,
   createEveCapabilityHandler,
+  NonRetryableAgentError,
 } from "../packages/agent-runtime/dist/index.js";
 import { recordNativeFailure } from "./eve-native-recovery-drill.mjs";
 import { withTimeout } from "./eve-restart-drill.mjs";
+import { AgentRunIdSchema } from "../packages/contracts/dist/index.js";
+
+// Keep the proof barrier strictly shorter than the queue lease: failure is
+// terminal, never an invitation to re-arm a completed/settled handler.
+export const NativeResultHoldMilliseconds = 15000;
+export const NativeResultLeaseSeconds = 60;
 
 export async function holdNativeCompletedResult(
   runId,
   channel,
-  timeout = 15000,
+  timeout = NativeResultHoldMilliseconds,
 ) {
   if (typeof runId !== "string" || !runId)
     throw new Error("Explicit barrier run required");
@@ -41,6 +48,10 @@ export async function holdNativeCompletedResult(
   try {
     channel.send({ resultReady: runId });
     await withTimeout(released, timeout, "native completed-result release");
+  } catch (cause) {
+    throw new NonRetryableAgentError("Native completed-result release failed", {
+      cause,
+    });
   } finally {
     channel.off("message", listener);
   }
@@ -72,8 +83,8 @@ export function validateNativeQueueWorkerConfig(config, env) {
     host.search ||
     host.hash ||
     !config?.credentials ||
-    (config.holdResult !== undefined &&
-      typeof config.holdResult !== "boolean") ||
+    (config.holdResultRunId !== undefined &&
+      !AgentRunIdSchema.safeParse(config.holdResultRunId).success) ||
     !["username", "password"].every(
       (key) =>
         typeof config.credentials[key] === "string" &&
@@ -165,7 +176,7 @@ export async function startNativeQueueWorker(config) {
         process.env.DATABASE_URL,
         logger,
         true,
-        config.holdResult ? 60 : 10,
+        config.holdResultRunId ? NativeResultLeaseSeconds : 10,
       ),
       logger,
       createAuditRecorder({
@@ -180,7 +191,7 @@ export async function startNativeQueueWorker(config) {
     );
     runtime.register("marketing.fixture", async (context) => {
       const output = await execute(context);
-      if (config.holdResult)
+      if (config.holdResultRunId === context.run.id)
         await holdNativeCompletedResult(context.run.id, process);
       return output;
     });
