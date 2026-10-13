@@ -1,5 +1,7 @@
 import { MARKETING_EVE_FLEET_ROLES } from "@lantern/contracts";
 
+const ROLE_KEYED_TABLES = ["workflow_runs", "workflow_stream_chunks"] as const;
+
 const WORKFLOW_ROLE_TABLES = [
   "workflow_runs",
   "workflow_events",
@@ -15,6 +17,7 @@ const WORKFLOW_ROLE_TABLES = [
 // Trusted static identifiers only; never interpolate user configuration here.
 const tables = WORKFLOW_ROLE_TABLES.map((name) => `'${name}'`).join(",");
 const roles = MARKETING_EVE_FLEET_ROLES.map((name) => `'${name}'`).join(",");
+const keyedTables = ROLE_KEYED_TABLES.map((name) => `'${name}'`).join(",");
 export const WORKFLOW_POLICY_MANIFEST_QUERY = `
 SELECT jsonb_agg(jsonb_build_object('table', c.relname, 'enabled', c.relrowsecurity,
   'forced', c.relforcerowsecurity, 'policy', p.polname, 'command', p.polcmd,
@@ -29,7 +32,9 @@ SELECT jsonb_agg(jsonb_build_object('table', c.relname, 'enabled', c.relrowsecur
       WHERE a.attrelid = c.oid AND a.attname = 'lantern_role_key' AND NOT a.attisdropped),
     'roleChecks', (SELECT jsonb_agg(jsonb_build_object('name', k.conname,
       'definition', pg_get_constraintdef(k.oid), 'validated', k.convalidated) ORDER BY k.conname)
-      FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'c'))
+      FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid
+        AND a.attname = 'lantern_role_key' AND a.attnum = ANY(k.conkey)
+      WHERE k.conrelid = c.oid AND k.contype = 'c'))
     ORDER BY c.relname, p.polname) AS manifest
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_policy p ON p.polrelid = c.oid
@@ -48,21 +53,34 @@ BEGIN
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM workflow.%I LIMIT 1)', t) INTO populated;
       IF populated THEN RAISE EXCEPTION 'Refusing unowned existing Workflow state'; END IF;
     END LOOP;
-    ALTER TABLE workflow.workflow_runs ADD COLUMN lantern_role_key text NOT NULL
-      DEFAULT current_setting('lantern.workflow_role', true)
-      CHECK (lantern_role_key IN (${roles}));
-    ALTER TABLE workflow.workflow_stream_chunks ADD COLUMN lantern_role_key text NOT NULL
-      DEFAULT current_setting('lantern.workflow_role', true)
-      CHECK (lantern_role_key IN (${roles}));
+    FOREACH t IN ARRAY ARRAY[${keyedTables}] LOOP
+      EXECUTE format($column$ALTER TABLE workflow.%I ADD COLUMN lantern_role_key text NOT NULL
+        DEFAULT current_setting('lantern.workflow_role', true)$column$, t);
+    END LOOP;
     CREATE TABLE workflow.lantern_role_isolation (
       id integer PRIMARY KEY CHECK (id = 1), version integer NOT NULL, manifest jsonb NOT NULL);
   ELSE
     SELECT version INTO recorded_version FROM workflow.lantern_role_isolation WHERE id = 1;
     IF recorded_version IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'Unknown Workflow isolation version'; END IF;
   END IF;
-  FOREACH t IN ARRAY ARRAY['workflow_runs', 'workflow_stream_chunks'] LOOP
+  FOREACH t IN ARRAY ARRAY[${keyedTables}] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'workflow'
+      AND c.relname = t AND a.attname = 'lantern_role_key' AND NOT a.attisdropped
+      AND a.atttypid = 'text'::regtype AND a.attgenerated = '' AND a.attidentity = '') THEN
+      RAISE EXCEPTION 'Unexpected Workflow role column';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
+      AND a.attname = 'lantern_role_key' AND a.attnum = ANY(k.conkey)
+      WHERE n.nspname = 'workflow' AND c.relname = t AND k.contype = 'c'
+      AND k.conname <> t || '_lantern_role_key_check') THEN
+      RAISE EXCEPTION 'Unknown Workflow role constraint';
+    END IF;
+    EXECUTE format($column$ALTER TABLE workflow.%I ALTER COLUMN lantern_role_key
+      SET DEFAULT current_setting('lantern.workflow_role', true), ALTER COLUMN lantern_role_key SET NOT NULL$column$, t);
     EXECUTE format('ALTER TABLE workflow.%I DROP CONSTRAINT IF EXISTS %I', t, t || '_lantern_role_key_check');
-    EXECUTE format('ALTER TABLE workflow.%I ADD CONSTRAINT %I CHECK (lantern_role_key IN (${roles.replaceAll("'", "''")}))', t, t || '_lantern_role_key_check');
+    EXECUTE format($check$ALTER TABLE workflow.%I ADD CONSTRAINT %I CHECK (lantern_role_key IN (${roles}))$check$, t, t || '_lantern_role_key_check');
   END LOOP;
   FOREACH t IN ARRAY ARRAY[${tables}] LOOP
     EXECUTE format('ALTER TABLE workflow.%I ENABLE ROW LEVEL SECURITY', t);
