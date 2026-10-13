@@ -20,6 +20,61 @@ import {
   createPostgresEveBudgetPort,
   createEveCapabilityHandler,
 } from "../packages/agent-runtime/dist/index.js";
+import { recordNativeFailure } from "./eve-native-recovery-drill.mjs";
+
+export function validateNativeQueueWorkerConfig(config, env) {
+  if (!env.DATABASE_URL || !env.LANTERN_NATIVE_FIXTURE_NONCE)
+    throw new Error("Explicit native worker database and nonce required");
+  const database = new URL(env.DATABASE_URL);
+  const host = new URL(config?.baseUrl);
+  if (
+    !["postgres:", "postgresql:"].includes(database.protocol) ||
+    database.hostname !== "127.0.0.1" ||
+    database.username !== "lantern_native" ||
+    database.pathname !== "/lantern_native_test" ||
+    database.search ||
+    database.hash ||
+    host.protocol !== "http:" ||
+    host.hostname !== "127.0.0.1" ||
+    !host.port ||
+    host.username ||
+    host.password ||
+    host.pathname !== "/" ||
+    host.search ||
+    host.hash ||
+    !config?.credentials ||
+    !["username", "password"].every(
+      (key) =>
+        typeof config.credentials[key] === "string" &&
+        config.credentials[key].length > 0 &&
+        !/[\u0000-\u001f\u007f]/.test(config.credentials[key]),
+    )
+  )
+    throw new Error("Invalid private native worker configuration");
+}
+
+export async function finishNativeQueueWorker(runtime, sql, primaryError) {
+  const failures = [];
+  for (const operation of [
+    async () => {
+      if (runtime) await runtime.stop();
+    },
+    () => sql.end({ timeout: 5 }),
+  ]) {
+    try {
+      await operation();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length)
+    throw new AggregateError(
+      [...(primaryError ? [primaryError] : []), ...failures],
+      "Native queue worker cleanup failed",
+      { cause: primaryError ?? failures[0] },
+    );
+  if (primaryError) throw primaryError;
+}
 
 export function nativeQueueTransport(url, logger, supervise = true) {
   return PgBossAgentTransport.fromConnectionString(url, logger, {
@@ -33,6 +88,7 @@ export function nativeQueueTransport(url, logger, supervise = true) {
 export async function startNativeQueueWorker(config) {
   if (process.platform !== "linux" || !process.env.LANTERN_NATIVE_FIXTURE_NONCE)
     throw new Error("Owned native fixture required");
+  validateNativeQueueWorkerConfig(config, process.env);
   const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
   const logger = createLogger({ service: "eve-native-queue-worker" });
   let runtime;
@@ -82,27 +138,10 @@ export async function startNativeQueueWorker(config) {
       createEveCapabilityHandler(host, () => "restart-checkpoint"),
     );
     await runtime.start();
-    return async () => {
-      try {
-        await runtime.stop();
-      } finally {
-        await sql.end({ timeout: 5 });
-      }
-    };
+    return () => finishNativeQueueWorker(runtime, sql);
   } catch (error) {
-    logger.error(
-      {
-        eventType: "eve.native_queue_worker.start_failed",
-        errorCode: error instanceof Error ? error.name : typeof error,
-      },
-      "Native queue worker failed to start",
-    );
-    try {
-      if (runtime) await runtime.stop();
-    } finally {
-      await sql.end({ timeout: 5 });
-    }
-    throw error;
+    const primary = recordNativeFailure(logger, error);
+    return finishNativeQueueWorker(runtime, sql, primary);
   }
 }
 
