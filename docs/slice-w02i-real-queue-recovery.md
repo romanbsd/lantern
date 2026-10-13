@@ -108,6 +108,10 @@ the validation database were removed after retaining evidence.
 
 ## Next slice — W02j native late-result cancellation and budget refusal
 
+This follow-on is now [locally accepted at `ce7b999`](slice-w02j-native-cancellation.md#accepted-evidence).
+The historical proposal below is retained for traceability; the current next
+slice is W02k in that document. W02 and production enablement remain open/gated.
+
 1. Reuse the owned Ubuntu bootstrap, real atomic queue admission and separate
    worker. Add a fixture-only barrier after Eve has durably completed/settled its
    output but before the handler returns to `AgentWorkerRuntime`. Do not duplicate

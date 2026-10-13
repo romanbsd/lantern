@@ -142,3 +142,25 @@ failure recording must preserve the caller's component/event identity. Examples:
 [native queue worker](../scripts/eve-native-queue-worker.mjs),
 [regressions](../scripts/test/eve-native-queue.test.ts) and
 [accepted proof](slice-w02i-real-queue-recovery.md#accepted-evidence).
+
+## Native cancellation and refusal recipe
+
+Hold only the intended canonical run after the real Eve handler has persisted
+output and settled budget, before returning to `AgentWorkerRuntime`. Validate the
+private run UUID before pool/readiness. Cancel through `AgentRunCoordinator`, then
+release that same run. Wait for the durable cancellation-result audit marker,
+not merely non-null output: result/message/audit persistence has separate steps.
+The barrier timeout must be below the explicit queue lease and fail non-retryably;
+never re-arm completed work after a fixture control failure.
+
+Typed `BudgetExceededError` is a deterministic non-retryable refusal, not a
+transport failure. Keep generic persistence/network errors retryable and do not
+trust forged names/flags. The canonical run can be `dead_letter` while pg-boss
+reports its handling `completed`; inspect both plus refusal reason, attempt count,
+reservation absence and backend state. An unbound intent is not provider dispatch.
+
+One Eve session may own multiple underlying Workflow rows. Require the original
+session and compare role-scoped IDs before/after a no-dispatch case rather than
+assuming one row. Rehydrate JSON effect evidence with the scoped validator after
+refusal; whitespace line counts are not evidence. See
+[W02j evidence and remaining boundary](slice-w02j-native-cancellation.md).
