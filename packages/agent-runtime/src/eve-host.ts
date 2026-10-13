@@ -98,6 +98,7 @@ export interface EveRunBindingStore {
       usage?: EveUsage;
       pendingInputRequests?: readonly unknown[];
       output?: unknown;
+      completedMessage?: string | null;
       error?: unknown;
     },
   ): Promise<EveRunBinding>;
@@ -271,6 +272,7 @@ export class EveHost {
             abort,
             reservation.binding.usage,
             reservation.binding.pendingInputRequests,
+            reservation.binding,
           ),
         );
       }
@@ -428,13 +430,18 @@ export class EveHost {
     existingAbort?: AbortController,
     initialUsage?: EveUsage,
     initialPendingInputRequests: readonly unknown[] = [],
+    initialCheckpoint?: Pick<
+      EveRunBinding,
+      "output" | "completedMessage" | "error" | "turnId"
+    >,
   ): Promise<EveInvocationResult> {
     const abort = existingAbort ?? cancellationSignal();
     let stopped = false;
-    let turnId: string | null = null;
-    let output: unknown = null;
-    let message: string | undefined;
-    let error: unknown = null;
+    let turnId: string | null = initialCheckpoint?.turnId ?? null;
+    let output: unknown = initialCheckpoint?.output ?? null;
+    let message: string | undefined =
+      initialCheckpoint?.completedMessage ?? undefined;
+    let error: unknown = initialCheckpoint?.error ?? null;
     let sawCancellation = false;
     let authorizationRequired = false;
     let reachedBoundary = false;
@@ -464,6 +471,9 @@ export class EveHost {
         const eventTurnId = stringField(event.data, "turnId");
         if (eventTurnId) turnId = eventTurnId;
         if (event.type === "turn.started") {
+          output = null;
+          message = undefined;
+          error = null;
           inputRequests.clear();
           authorizationRequired = false;
         }
@@ -518,6 +528,11 @@ export class EveHost {
           status: "active",
           usage,
           pendingInputRequests: [...inputRequests.values()],
+          // Cursor and interpreted result must commit together. Continuing
+          // after this event will not replay its output/failure payload.
+          output,
+          completedMessage: message ?? null,
+          error,
         });
         const inputWait =
           event.type === "turn.waiting" && event.data?.on === "input";

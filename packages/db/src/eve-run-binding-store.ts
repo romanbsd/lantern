@@ -27,6 +27,7 @@ type BindingRow = {
   cache_write_tokens: number | string;
   cost_micros: number | string;
   output: unknown;
+  completed_message: string | null;
   error: unknown;
   created_at: Date;
   updated_at: Date;
@@ -124,6 +125,7 @@ export class PostgresEveRunBindingStore {
       usage?: EveUsage;
       pendingInputRequests?: readonly unknown[];
       output?: unknown;
+      completedMessage?: string | null;
       error?: unknown;
     },
   ): Promise<EveRunBinding> {
@@ -139,6 +141,8 @@ export class PostgresEveRunBindingStore {
              cost_micros = COALESCE(${update.usage?.costMicros ?? null}, cost_micros),
              pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : this.sql.json(update.pendingInputRequests as never)}, pending_input_requests),
              output = COALESCE(${update.output === undefined ? null : this.sql.json(update.output as never)}, output),
+             completed_message = CASE WHEN ${update.completedMessage !== undefined}
+               THEN ${update.completedMessage ?? null} ELSE completed_message END,
              error = COALESCE(${update.error === undefined ? null : this.sql.json(update.error as never)}, error),
              updated_at = now()
        WHERE application_id = ${applicationId} AND run_id = ${runId}
@@ -185,6 +189,7 @@ function mapBinding(row: BindingRow): EveRunBinding {
       costMicros: Number(row.cost_micros),
     },
     output: row.output ?? null,
+    completedMessage: row.completed_message ?? null,
     error: row.error ?? null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),

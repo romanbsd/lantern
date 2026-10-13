@@ -38,6 +38,7 @@ export const EveRunBindingSchema = z
     pendingInputRequests: z.array(z.unknown()),
     usage: EveUsageSchema,
     output: z.unknown().nullable(),
+    completedMessage: z.string().nullable().default(null),
     error: z.unknown().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
