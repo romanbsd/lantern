@@ -31,6 +31,24 @@ const fingerprints = {
 };
 
 // Fail before any database connection if an install lost the ownership patch.
+/** @param {() => Promise<{ WORKFLOW_ROLE_ISOLATION_SQL?: unknown }>} importModule */
+export async function loadWorkflowIsolationSql(
+  importModule = () => import("../packages/eve-world/dist/index.js"),
+) {
+  try {
+    const { WORKFLOW_ROLE_ISOLATION_SQL: sql } = await importModule();
+    if (typeof sql !== "string" || !sql.trim())
+      throw new Error("Invalid export");
+    return sql;
+  } catch {
+    // Import failures may contain paths or connection details; never expose them.
+    throw new PreparationError(
+      "WORKFLOW_ISOLATION_UNAVAILABLE",
+      "Build the Eve world package before role isolation preparation",
+    );
+  }
+}
+
 export async function assertPatchedWorkflowPackage(packageDirectory) {
   let manifest;
   try {
@@ -143,16 +161,7 @@ export async function prepareEveWorkflow(
         await rm(directory, { recursive: true, force: true });
       }
       if (roleIsolation) {
-        let isolationSql;
-        try {
-          ({ WORKFLOW_ROLE_ISOLATION_SQL: isolationSql } =
-            await import("../packages/eve-world/dist/index.js"));
-        } catch {
-          throw new PreparationError(
-            "WORKFLOW_ISOLATION_UNAVAILABLE",
-            "Build the Eve world package before role isolation preparation",
-          );
-        }
+        const isolationSql = await loadWorkflowIsolationSql();
         try {
           await transaction.unsafe(isolationSql);
         } catch (error) {
