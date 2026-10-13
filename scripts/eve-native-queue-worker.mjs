@@ -25,8 +25,13 @@ import { recordNativeFailure } from "./eve-native-recovery-drill.mjs";
 export function validateNativeQueueWorkerConfig(config, env) {
   if (!env.DATABASE_URL || !env.LANTERN_NATIVE_FIXTURE_NONCE)
     throw new Error("Explicit native worker database and nonce required");
-  const database = new URL(env.DATABASE_URL);
-  const host = new URL(config?.baseUrl);
+  let database, host;
+  try {
+    database = new URL(env.DATABASE_URL);
+    host = new URL(config?.baseUrl);
+  } catch (cause) {
+    throw new Error("Invalid private native worker configuration", { cause });
+  }
   if (
     !["postgres:", "postgresql:"].includes(database.protocol) ||
     database.hostname !== "127.0.0.1" ||
@@ -140,7 +145,10 @@ export async function startNativeQueueWorker(config) {
     await runtime.start();
     return () => finishNativeQueueWorker(runtime, sql);
   } catch (error) {
-    const primary = recordNativeFailure(logger, error);
+    const primary = recordNativeFailure(logger, error, {
+      eventType: "eve.native_queue_worker.start_failed",
+      message: "Native queue worker failed to start",
+    });
     return finishNativeQueueWorker(runtime, sql, primary);
   }
 }

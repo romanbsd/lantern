@@ -66,6 +66,15 @@ describe("native worker private configuration and cleanup", () => {
   };
   it("refuses missing database or malformed IPC before opening a pool", () => {
     expect(() => validateNativeQueueWorkerConfig(config, env)).not.toThrow();
+    expect(() => validateNativeQueueWorkerConfig({}, env)).toThrow(
+      "Invalid private native worker configuration",
+    );
+    expect(() =>
+      validateNativeQueueWorkerConfig(config, {
+        ...env,
+        DATABASE_URL: "unparseable",
+      }),
+    ).toThrow("Invalid private native worker configuration");
     for (const database of [
       undefined,
       "",
