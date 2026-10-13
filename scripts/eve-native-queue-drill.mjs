@@ -2,8 +2,7 @@
 // Owned Ubuntu host only. Never unlock jobs, resubmit turns, or enable production persistence.
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { open } from "node:fs/promises";
-import { readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
@@ -18,7 +17,10 @@ import {
   schemaHash,
 } from "../packages/agent-runtime/dist/index.js";
 import { companySchemaDocument } from "../packages/company-model/dist/src/index.js";
-import { nativeQueueTransport } from "./eve-native-queue-worker.mjs";
+import {
+  nativeQueueTransport,
+  NativeResultLeaseSeconds,
+} from "./eve-native-queue-worker.mjs";
 import {
   prepareNativeFixtureDatabase,
   assertCanonicalRecovery,
@@ -28,6 +30,7 @@ import {
   runRestartDrill,
   boundedWait,
   withTimeout,
+  assertRestartEvidence,
 } from "./eve-restart-drill.mjs";
 import { runWispController } from "./eve-runwisp-controller.mjs";
 
@@ -163,7 +166,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       url,
       logger,
       false,
-      scenario === "cancellation" ? 60 : 10,
+      scenario === "cancellation" ? NativeResultLeaseSeconds : 10,
     );
     await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
@@ -183,7 +186,6 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         connection = {
           baseUrl,
           credentials,
-          holdResult: scenario === "cancellation",
         };
         const companyId = randomUUID();
         await sql`INSERT INTO companies (id, slug, name, status) VALUES (${companyId}, ${`native-${companyId}`}, 'Native queue fixture', 'active')`;
@@ -212,6 +214,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           idempotencyKey: randomUUID(),
         };
         run = await coordinator.create(runRequest);
+        if (scenario === "cancellation") connection.holdResultRunId = run.id;
         const replay = await coordinator.create(runRequest);
         if (replay.id !== run.id)
           throw new Error("Queue admission retry lost identity");
@@ -257,7 +260,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         killed = await worker.stop("SIGKILL");
         worker = null;
       },
-      async onCompleted({ directory }) {
+      async onCompleted({ directory, events }) {
         if (scenario === "cancellation") {
           await worker.waitForResult(run.id);
           const before = await runs.get(run.applicationId, run.id);
@@ -353,9 +356,15 @@ export async function runNativeQueueDrill(scenario = "recovery") {
             await readFile(join(directory, "effects.jsonl"), "utf8")
           )
             .trim()
-            .split("\n");
-          if (effects.length !== 1)
-            throw new Error("Refused work produced another effect");
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line));
+          assertRestartEvidence({
+            applicationId: run.applicationId,
+            sessionId,
+            effects,
+            events,
+          });
           // Independently inspect the owned role's actual Workflow sessions,
           // not merely the canonical binding's missing session pointer.
           await sql`SELECT set_config('lantern.workflow_role', 'director', false)`;
