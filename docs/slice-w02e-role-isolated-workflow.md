@@ -5,6 +5,10 @@ closure**. Do not switch active sessions between worlds. The next gate is a
 two-role authenticated Eve-host interruption drill, then native Ubuntu/RunWisp
 run binding, accounting and side-effect proof.
 
+**Locally accepted at source `065fdc6` on 2026-10-13.** The earlier incomplete
+verification sections below are historical; the final acceptance section
+supersedes them. Production persistent-world selection remains disabled.
+
 ## Prepare an empty Workflow installation
 
 Use Lantern's common PostgreSQL database. Stop Eve workers, back up state, install
@@ -102,7 +106,7 @@ established by the pinned-package tests, not inferred from documentation.
 
 Progress remains delivery wave **1/8 closed (12.5%)** and live gates **0/6 certified**.
 
-## Verification status — 2026-10-13
+## Original verification status — before recovery closeout (2026-10-13)
 
 Implementation commit: `d44bd15`. This slice is **not accepted** yet.
 
@@ -188,3 +192,43 @@ file groups, without overriding the configured provider/model or waiving coverag
 Then complete correction review and serialized build → PostgreSQL → quality on
 stable source. Only afterward proceed to the two-role authenticated interruption
 drill. W02 stays open; delivery wave remains 1/8 (12.5%), live gates 0/6.
+
+### Final local acceptance — 2026-10-13
+
+Accepted source: `065fdc6`. Recovery used the existing single-file grouping mode
+on the unchanged `7b95acc` checkout, not a provider/model override. The retained
+factory review was reused; only the timed-out SQL group needed a native resume.
+The resulting review covered all 3/3 correction files with three findings and
+zero failed tools:
+`.lantern-dev/review-groups-cecf0cff-c126-47b3-9296-c38699319748/report.json`.
+
+All verified findings were addressed at `dba24cf`: derive the complete table set
+from its role-keyed subset, document refusal versus repair, and validate that the
+built module exports a nonblank SQL string before dispatch. Missing, invalid or
+rejected imports are sanitized `WORKFLOW_ISOLATION_UNAVAILABLE` failures, not
+database failures. Regression tests exercise this loader, which is used by the
+production preparation path; its production import location is fixed.
+
+The correction review covered 2/2 files with one documentation finding. That
+comment was relocated and inherited test/document formatting corrected at
+`065fdc6`; the final review covered 1/1 production file cleanly, with no failed
+tools. Retained reports:
+
+- `.lantern-dev/review-ac91ab2e-dd5c-40cd-a35f-eb3b50c0cae3/report.json`.
+- `.lantern-dev/review-1503129d-e980-471c-bfe7-175cd838dfeb/report.json`.
+- `.lantern-dev/validation-suite-2e95906f-4feb-4d53-92f6-07515589878f/report.json`.
+
+The stable serialized report records `acceptance: true` for source `065fdc6`:
+production build passed; 522 PostgreSQL tests across 76 suites passed without
+skips; quality passed with 4,095 unit tests (102 tests skipped in that process)
+and all 23 isolated VCR tests. PostgreSQL cases are run
+separately, not waived. Workspace formatting, lint, typechecks, Knip and shell
+checks passed. Coverage: statements 86.85%, branches 80.89%, functions 85.31%,
+lines 88.04%. Phase times: build 85.8s, PostgreSQL 152.3s, quality 325.2s.
+
+This closes the local adapter acceptance blocker, not W02 or production
+enablement. Recovery completed coverage but did not demonstrate the proposed
+review-efficiency savings; the failed attempts remain retained evidence. Next
+is a two-role authenticated host interruption drill using an isolated fixture,
+followed by native Ubuntu/RunWisp application binding, accounting and side-effect
+proof. Never auto-unlock or replay ambiguous external work to pass that drill.
