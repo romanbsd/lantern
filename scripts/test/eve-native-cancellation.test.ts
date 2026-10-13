@@ -2,8 +2,38 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { holdNativeCompletedResult } from "../eve-native-queue-worker.mjs";
 import { assertNativeLateCancellation } from "../eve-native-queue-drill.mjs";
+import { assertRestartEvidence } from "../eve-restart-drill.mjs";
+import { isNonRetryableAgentError } from "../../packages/agent-runtime/dist/index.js";
 
 describe("native result-release barrier", () => {
+  it("refuses empty, whitespace-only, malformed and foreign effects after denial", () => {
+    const events = [
+      { type: "session.waiting" },
+      {
+        type: "message.completed",
+        data: { message: "Lantern restart fixture completed" },
+      },
+    ];
+    for (const text of [
+      "",
+      " \n\t",
+      "{}",
+      JSON.stringify({ applicationId: "foreign", sessionId: "original" }),
+    ]) {
+      expect(() =>
+        assertRestartEvidence({
+          applicationId: "owned",
+          sessionId: "original",
+          events,
+          effects: text
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line): unknown => JSON.parse(line) as unknown),
+        }),
+      ).toThrow();
+    }
+  });
   it("only releases the original run and removes its listener", async () => {
     const channel = Object.assign(new EventEmitter(), { send: vi.fn() });
     const waiting = holdNativeCompletedResult("owned", channel);
@@ -21,16 +51,22 @@ describe("native result-release barrier", () => {
   });
   it("fails timeout/send errors with listener cleanup", async () => {
     const channel = Object.assign(new EventEmitter(), { send: vi.fn() });
-    await expect(
-      holdNativeCompletedResult("owned", channel, 5),
-    ).rejects.toThrow("Timed out");
+    const timeout = await holdNativeCompletedResult("owned", channel, 5).catch(
+      (error: unknown) => error,
+    );
+    expect(isNonRetryableAgentError(timeout)).toBe(true);
+    expect(timeout).toMatchObject({
+      cause: { message: expect.stringContaining("Timed out") },
+    });
     expect(channel.listenerCount("message")).toBe(0);
     channel.send.mockImplementation(() => {
       throw new Error("IPC failed");
     });
-    await expect(holdNativeCompletedResult("owned", channel)).rejects.toThrow(
-      "IPC failed",
+    const failure = await holdNativeCompletedResult("owned", channel).catch(
+      (error: unknown) => error,
     );
+    expect(isNonRetryableAgentError(failure)).toBe(true);
+    expect(failure).toMatchObject({ cause: { message: "IPC failed" } });
     expect(channel.listenerCount("message")).toBe(0);
     await expect(holdNativeCompletedResult("", channel)).rejects.toThrow(
       "Explicit barrier run",
