@@ -125,15 +125,8 @@ export async function launchNativeQueueWorker(config, directory) {
 }
 
 export async function runNativeQueueDrill() {
-  if (process.platform !== "linux")
-    throw new Error("Native proof requires disposable Ubuntu Linux host");
-  const url = databaseUrlForTests({
-    ...process.env,
-    LANTERN_INTEGRATION_TESTS: "1",
-  });
-  const sql = postgres(url, { max: 1, prepare: false });
   const logger = createLogger({ service: "eve-native-queue-drill" });
-  const producer = nativeQueueTransport(url, logger, false);
+  let sql, producer;
   let producerStarted = false,
     worker,
     original,
@@ -141,6 +134,14 @@ export async function runNativeQueueDrill() {
     killed,
     primary;
   try {
+    if (process.platform !== "linux")
+      throw new Error("Native proof requires disposable Ubuntu Linux host");
+    const url = databaseUrlForTests({
+      ...process.env,
+      LANTERN_INTEGRATION_TESTS: "1",
+    });
+    sql = postgres(url, { max: 1, prepare: false });
+    producer = nativeQueueTransport(url, logger, false);
     await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
       bindings = new PostgresEveRunBindingStore(sql);
@@ -300,12 +301,10 @@ export async function runNativeQueueDrill() {
       },
     });
   } catch (error) {
-    primary =
-      error instanceof Error
-        ? error
-        : new Error("Native queue proof threw a non-Error value", {
-            cause: error,
-          });
+    primary = recordNativeFailure(logger, error, {
+      eventType: "eve.native_queue_drill.failed",
+      message: "Native queue proof failed; inspect retained fixture reports",
+    });
     throw primary;
   } finally {
     const failures = [];
@@ -316,7 +315,7 @@ export async function runNativeQueueDrill() {
       async () => {
         if (producerStarted) await producer.stop();
       },
-      () => sql.end({ timeout: 5 }),
+      () => sql?.end({ timeout: 5 }),
     ]) {
       try {
         await operation();
@@ -334,10 +333,6 @@ export async function runNativeQueueDrill() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  runNativeQueueDrill().catch((error) => {
-    recordNativeFailure(
-      createLogger({ service: "eve-native-queue-drill" }),
-      error,
-    );
+  runNativeQueueDrill().catch(() => {
     process.exitCode = 1;
   });

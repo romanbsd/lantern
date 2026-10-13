@@ -128,6 +128,24 @@ describe("canonical recovery evidence", () => {
 });
 
 describe("native caller and database cleanup", () => {
+  it("uses the caller's component identity while retaining safe failure metadata", () => {
+    const logger = { error: vi.fn() },
+      error = new Error("private text");
+    expect(
+      recordNativeFailure(logger, error, {
+        eventType: "eve.native_queue_worker.start_failed",
+        message: "Worker startup failed",
+      }),
+    ).toBe(error);
+    expect(logger.error).toHaveBeenCalledWith(
+      {
+        eventType: "eve.native_queue_worker.start_failed",
+        actor: "fixture",
+        errorCode: "Error",
+      },
+      "Worker startup failed",
+    );
+  });
   it.each([null, undefined, "untrusted text", 42, {}])(
     "records primitive thrown values without dereferencing or logging their content: %s",
     (error) => {
