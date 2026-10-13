@@ -118,3 +118,27 @@ Examples and regressions: `packages/runwisp/test/client.test.ts`,
 `packages/runwisp/test/renderConfig.test.ts`, `packages/runwisp/test/reliability.test.ts`,
 `scripts/test/render-eve-fleet-seed.test.ts` and
 [W02h actual-host evidence](slice-w02h-runwisp-canonical-recovery.md#accepted-local-evidence).
+
+## Native queue proof recipe
+
+Bootstrap the fresh owned Workflow world before creating Lantern's pg-boss schema:
+the shared restart harness intentionally refuses existing pg-boss/legacy staging
+data rather than allowing world migration to adopt another subsystem's queue.
+W02i starts its queue producer only after that ownership check. Keep world and
+Lantern transports separate.
+
+Use `AgentRunCoordinator.create`, never direct SQL `agent_runs` admission, for a
+real queue proof. A killed worker is recovered by lease expiry and pg-boss's normal
+retry path; never manually unlock or change terminal state. A short lease/polling
+override is fixture-only; production defaults stay unchanged. Compare original
+job/session, retry count, separate PIDs, effect, reservation, result and audit
+independently. Installed pg-boss SQL uses `retry_count`, while its API maps that
+column to `retryCount`; verify installed schema before accepting review claims.
+
+Private worker IPC/database URLs must be validated before constructing a pool or
+advertising readiness. Validate shell mode before seeding a fixture. Attempt both
+runtime and pool cleanup, aggregating failures with the primary fault. Shared
+failure recording must preserve the caller's component/event identity. Examples:
+[native queue worker](../scripts/eve-native-queue-worker.mjs),
+[regressions](../scripts/test/eve-native-queue.test.ts) and
+[accepted proof](slice-w02i-real-queue-recovery.md#accepted-evidence).
