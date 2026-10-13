@@ -83,3 +83,36 @@ Review the current fixed range with the new context tool, inspect corrections an
 excluded tests/docs, then run serialized build/PostgreSQL/quality acceptance.
 If the reviewer repeats the same failed Git dependency read, stop and report it;
 do not silently waive tool failures or repeat a zero-progress loop.
+
+## Accepted D11 evidence — 2026-10-13
+
+Accepted source: `c5e7ae6`. Implementation `6a097db`; verified corrections
+`aa0d5de`, `e35b16b` and `c5e7ae6`. This accepts the tooling slice, **not W02e**.
+
+The original review required one unchanged timeout resume; its completed report
+covered all four selected source files with no failed tools. OCR made two
+successful `lantern_read_dependency_source` calls. Findings about a duplicated
+allowlist, terminal-newline accounting, safe diagnostics and readability were
+fixed. The suggestion to share runtime log identifiers with test expectations
+was rejected: those expectations intentionally check the emitted schema
+independently; each identifier occurs once in runtime emission.
+
+Private review chain:
+
+- Completed original: `.lantern-dev/review-2398bc3e-c8ef-4e55-af2b-ccc1d23bd8be/report.json`.
+- Clean source correction: `.lantern-dev/review-64361089-328e-472e-a363-10c7401f8a44/report.json`.
+- Clean Knip correction: `.lantern-dev/review-27ffec1b-20d8-4d1a-8a28-c722af480ad6/report.json`.
+
+Final serialized certificate:
+`.lantern-dev/validation-suite-a50d71ec-5c60-4a85-a13c-eaefad1a4ec7/report.json`
+records `acceptance: true`: build passed; all 519 PostgreSQL tests across 76 suites
+passed; quality passed 4,085 unit tests (99 explicitly skipped) and 23 VCR tests.
+Coverage: statements 86.84%, branches 80.89%, functions 85.31%, lines 88.04%.
+Build/PostgreSQL/quality took about 74/109/231 seconds. The previous run was not
+accepted because Knip required the OS FIFO binary declaration; the final run
+links that failure and executes every gate again rather than reusing phases.
+
+Process lesson: after adding an external executable to a test, run workspace
+Knip as well as lint before OCR. Passing lint alone does not declare a binary.
+No provider/model overrides, review waivers, production world enablement or live
+service certification were introduced. Delivery wave remains 1/8; live gates 0/6.
