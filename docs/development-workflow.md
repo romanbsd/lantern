@@ -109,6 +109,10 @@ provide a resumable session. Original reports are never overwritten on resume.
 The wrapper prepends compact source-only retrieval guidance to review context:
 ignored `node_modules`/`dist` files are unavailable through Git-backed file reads.
 This guidance does not guarantee reviewer compliance or waive tool failures.
+For pinned Workflow dependency context, the configured read-only
+[`lantern_read_dependency_source` tool](development-dependency-review.md) supplies
+bounded installed-source windows with version/hash provenance. It is not Git
+review coverage and cannot close an incomplete report by itself.
 The combined supplied brief and guidance must fit the 8000-character limit.
 
 Acceptance requires terminal completion, exact selected item identities and

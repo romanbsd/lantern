@@ -352,7 +352,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
         ),
       );
     const background =
-      "Review the selected committed diff independently, including cross-file invariants. Other paths are separate review groups, not waived; use related tracked source as context when needed. Ignored node_modules/dist are not Git source. Graph evidence is advisory and requires coverage verification.";
+      "Review the selected committed diff independently, including cross-file invariants. Other paths are separate review groups, not waived; use related tracked source as context when needed. Ignored node_modules/dist are not Git source: never use Git file_read for them. Use lantern_read_dependency_source for pinned @workflow/world or @workflow/world-postgres context with packageName and package-relative package.json or dist source path; version/hash-labelled context is not review coverage. Graph evidence is advisory and requires coverage verification.";
     const groupPhase = await runner(
       "review",
       "ocr",
