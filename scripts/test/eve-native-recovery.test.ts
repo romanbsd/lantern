@@ -7,6 +7,7 @@ import {
   assertCanonicalRecovery,
   runNativeRecoveryDrill,
   finishNativeRecovery,
+  recordNativeFailure,
 } from "../eve-native-recovery-drill.mjs";
 
 describe("native fixture control boundaries", () => {
@@ -127,6 +128,44 @@ describe("canonical recovery evidence", () => {
 });
 
 describe("native caller and database cleanup", () => {
+  it("preserves the body failure when its operational logger is unavailable", () => {
+    const body = new Error("proof failed"),
+      sink = new Error("sink failed");
+    expect(
+      recordNativeFailure(
+        {
+          error: vi.fn(() => {
+            throw sink;
+          }),
+        },
+        body,
+      ),
+    ).toMatchObject({ cause: body, errors: [body, sink] });
+    expect(recordNativeFailure({ error: vi.fn() }, body)).toBe(body);
+  });
+  it("still closes the pool when recording a cleanup failure itself throws", async () => {
+    const primary = new Error("proof failed"),
+      caller = new Error("caller failed"),
+      sink = new Error("sink failed");
+    const sql = { end: vi.fn().mockResolvedValue(undefined) };
+    const logger = {
+      error: vi.fn(() => {
+        throw sink;
+      }),
+    };
+    await expect(
+      finishNativeRecovery({
+        firstAttempt: Promise.reject(caller),
+        sql,
+        logger,
+        primaryError: primary,
+      }),
+    ).rejects.toMatchObject({
+      cause: primary,
+      errors: [primary, caller, sink],
+    });
+    expect(sql.end).toHaveBeenCalledOnce();
+  });
   it("drains the caller before closing the pool", async () => {
     const order: string[] = [];
     const logger = { error: vi.fn() };

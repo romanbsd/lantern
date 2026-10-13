@@ -33,6 +33,26 @@ import { runWispController } from "./eve-runwisp-controller.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
+export function recordNativeFailure(logger, error) {
+  try {
+    logger.error(
+      {
+        eventType: "eve.native_recovery_drill.failed",
+        actor: "fixture",
+        errorCode: error.name,
+      },
+      "Native recovery drill failed; inspect retained fixture reports",
+    );
+    return error;
+  } catch (loggingError) {
+    return new AggregateError(
+      [error, loggingError],
+      "Native recovery failure logging failed",
+      { cause: error },
+    );
+  }
+}
+
 export async function finishNativeRecovery({
   firstAttempt,
   sql,
@@ -54,15 +74,20 @@ export async function finishNativeRecovery({
       await operation();
     } catch (error) {
       failures.push(error);
-      logger.error(
-        {
-          eventType: "eve.native_recovery_drill.cleanup_failed",
-          actor: "fixture",
-          stage,
-          errorCode: error.name,
-        },
-        "Native fixture cleanup failed",
-      );
+      try {
+        logger.error(
+          {
+            eventType: "eve.native_recovery_drill.cleanup_failed",
+            actor: "fixture",
+            stage,
+            errorCode: error.name,
+          },
+          "Native fixture cleanup failed",
+        );
+      } catch (loggingError) {
+        // Keep the sink failure observable without preventing pool cleanup.
+        failures.push(loggingError);
+      }
     }
   }
   if (failures.length)
@@ -290,16 +315,8 @@ export async function runNativeRecoveryDrill() {
     });
     return report;
   } catch (error) {
-    primaryError = error;
-    logger.error(
-      {
-        eventType: "eve.native_recovery_drill.failed",
-        actor: "fixture",
-        errorCode: error.name,
-      },
-      "Native recovery drill failed; inspect retained fixture reports",
-    );
-    throw error;
+    primaryError = recordNativeFailure(logger, error);
+    throw primaryError;
   } finally {
     // Host finalization already ran. Drain its caller before closing the pool;
     // preserve both primary and cleanup failures, never replace the former.
