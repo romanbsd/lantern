@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +42,54 @@ function agent(key: string, port: number): EveFleetAgent {
 }
 
 describe("dummy process fleet supervision", () => {
+  it("refuses missing compiled output before starting a worker", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lantern-missing-build-"));
+    temporaryDirectories.push(root);
+    await expect(
+      promisify(execFile)(
+        "sh",
+        [
+          fileURLToPath(
+            new URL("../../../scripts/start-eve-worker", import.meta.url),
+          ),
+          "director",
+          "20200",
+        ],
+        {
+          env: { PATH: process.env.PATH ?? "", LANTERN_ROOT: root },
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: "Built Eve worker entrypoint missing; build the release first\n",
+      stdout: "",
+    });
+  });
+
+  it.each([
+    "../director",
+    "director/other",
+    "Director",
+    "-director",
+    "director;echo",
+  ])(
+    "refuses invalid role keys before composing a server path: %s",
+    async (role) => {
+      await expect(
+        promisify(execFile)("sh", [
+          fileURLToPath(
+            new URL("../../../scripts/start-eve-worker", import.meta.url),
+          ),
+          role,
+          "20200",
+        ]),
+      ).rejects.toMatchObject({
+        code: 64,
+        stderr: "Invalid Eve role key\n",
+        stdout: "",
+      });
+    },
+  );
   it("renders isolated services and serves independent HTTP health", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-dummy-fleet-"));
     temporaryDirectories.push(directory);

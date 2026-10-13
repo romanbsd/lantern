@@ -3,6 +3,11 @@ set -eu
 
 # Supervise the built Eve server itself, not the CLI's child process tree.
 role=${1:?role required}
+# Match the canonical fleet key grammar; dynamic configured roles remain valid.
+case "$role" in
+  [!abcdefghijklmnopqrstuvwxyz]*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*)
+    echo 'Invalid Eve role key' >&2; exit 64 ;;
+esac
 export LANTERN_EVE_ROLE="$role"
 port=${2:?port required}
 root=${LANTERN_ROOT:-/opt/lantern/current}
