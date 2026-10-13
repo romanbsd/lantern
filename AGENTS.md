@@ -142,6 +142,9 @@ not required unless requested.
   quality. Record rerun reasons; partial runs are never slice acceptance.
 - Build changed workspace packages before validation; package imports resolve
   `dist`. Keep source and shared artifacts stable until each full run finishes.
+- Fleet-renderer changes also require `node scripts/render-eve-fleet-seed.mjs`
+  after rebuilding its exports, before review. Commit changed tracked seeds;
+  otherwise the full build regenerates them and invalidates acceptance evidence.
 - Dependency updates/reconciliation require workspace-wide lint before OCR and
   expensive final gates; a frozen install is not type-compatibility evidence.
 - PostgreSQL suites that each install extensions can race when run in parallel.
