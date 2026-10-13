@@ -315,6 +315,12 @@ if (!databaseUrl) {
         nextTurn: true,
         expected: null,
       },
+      {
+        name: "new turn clears structured result and prior failure",
+        initialResult: "obsolete result",
+        nextTurn: true,
+        expected: null,
+      },
     ])(
       "preserves $name through a durable checkpoint",
       async ({ initialResult, nextTurn, expected }) => {
@@ -344,6 +350,14 @@ if (!databaseUrl) {
           completedMessage: "earlier message",
           output: initialResult ?? null,
         });
+        if (nextTurn) {
+          const bindings = new PostgresEveRunBindingStore(sql);
+          const checkpoint = (await bindings.get(run.applicationId, run.id))!;
+          await bindings.checkpoint(run.applicationId, run.id, {
+            streamIndex: checkpoint.streamIndex,
+            error: { code: "previous_turn_failure" },
+          });
+        }
         const second = new ScriptedClient(
           first.sessionId,
           nextTurn
@@ -370,6 +384,7 @@ if (!databaseUrl) {
         ).toMatchObject({
           completedMessage: nextTurn ? null : "later message",
           output: expected,
+          error: null,
         });
         expect(await ledger(run)).toHaveLength(1);
       },
