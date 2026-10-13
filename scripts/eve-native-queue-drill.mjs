@@ -3,6 +3,7 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
@@ -93,8 +94,11 @@ export async function launchNativeQueueWorker(config, directory) {
     });
   });
   let ready;
+  const completedResults = new Set();
   child.on("message", (message) => {
     if (message?.ready === true && message.pid === child.pid) ready = true;
+    if (typeof message?.resultReady === "string")
+      completedResults.add(message.resultReady);
   });
   try {
     child.send(config);
@@ -110,6 +114,18 @@ export async function launchNativeQueueWorker(config, directory) {
   return {
     pid: child.pid,
     exited,
+    async waitForResult(runId) {
+      await boundedWait(async () => {
+        if (outcome)
+          throw new Error("Worker exited before completed-result barrier");
+        return completedResults.has(runId);
+      }, "native completed-result barrier");
+    },
+    releaseResult(runId) {
+      if (!completedResults.delete(runId))
+        throw new Error("Unknown or released native barrier");
+      child.send({ releaseResult: runId });
+    },
     async stop(signal = "SIGTERM") {
       if (!outcome) child.kill(signal);
       const stopped = await withTimeout(
@@ -124,7 +140,7 @@ export async function launchNativeQueueWorker(config, directory) {
   };
 }
 
-export async function runNativeQueueDrill() {
+export async function runNativeQueueDrill(scenario = "recovery") {
   const logger = createLogger({ service: "eve-native-queue-drill" });
   let sql, producer;
   let producerStarted = false,
@@ -134,6 +150,8 @@ export async function runNativeQueueDrill() {
     killed,
     primary;
   try {
+    if (!["recovery", "cancellation"].includes(scenario))
+      throw new Error("Unknown native queue scenario");
     if (process.platform !== "linux")
       throw new Error("Native proof requires disposable Ubuntu Linux host");
     const url = databaseUrlForTests({
@@ -141,13 +159,19 @@ export async function runNativeQueueDrill() {
       LANTERN_INTEGRATION_TESTS: "1",
     });
     sql = postgres(url, { max: 1, prepare: false });
-    producer = nativeQueueTransport(url, logger, false);
+    producer = nativeQueueTransport(
+      url,
+      logger,
+      false,
+      scenario === "cancellation" ? 60 : 10,
+    );
     await prepareNativeFixtureDatabase(sql, url);
     const runs = new PostgresRunStore(sql),
       bindings = new PostgresEveRunBindingStore(sql);
     const coordinator = new AgentRunCoordinator(runs, producer);
     let run, sessionId, connection, cancelled;
-    return await runRestartDrill("restart", "role-postgres", {
+    const mode = scenario === "cancellation" ? "control" : "restart";
+    return await runRestartDrill(mode, "role-postgres", {
       roleKey: "director",
       databaseUrl: url,
       hostController: runWispController(sql),
@@ -156,7 +180,11 @@ export async function runNativeQueueDrill() {
         // separate pg-boss schema. Never let the world adopt an existing queue.
         producerStarted = true;
         await producer.start();
-        connection = { baseUrl, credentials };
+        connection = {
+          baseUrl,
+          credentials,
+          holdResult: scenario === "cancellation",
+        };
         const companyId = randomUUID();
         await sql`INSERT INTO companies (id, slug, name, status) VALUES (${companyId}, ${`native-${companyId}`}, 'Native queue fixture', 'active')`;
         await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros) VALUES (${applicationId}, ${companyId}, ${`native-${applicationId}`}, 'Native queue fixture', 'active', 1000000)`;
@@ -208,9 +236,16 @@ export async function runNativeQueueDrill() {
           (await producer.recover(cancelled.id)) !== "cancelled"
         )
           throw new Error("Pre-dispatch cancellation was not enforced");
-        return { sessionId, initialDrain: original.exited };
+        return {
+          sessionId,
+          initialDrain:
+            scenario === "cancellation"
+              ? Promise.resolve("completed-result barrier")
+              : original.exited,
+        };
       },
       async onCheckpoint() {
+        if (scenario === "cancellation") return;
         const job = await producer.recover(run.id);
         if (
           job !== "active" ||
@@ -223,6 +258,128 @@ export async function runNativeQueueDrill() {
         worker = null;
       },
       async onCompleted({ directory }) {
+        if (scenario === "cancellation") {
+          await worker.waitForResult(run.id);
+          const before = await runs.get(run.applicationId, run.id);
+          const binding = await bindings.get(run.applicationId, run.id);
+          const [settled] =
+            await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${run.applicationId} AND agent_run_id = ${run.id} AND status = 'settled'`;
+          if (
+            before.status !== "running" ||
+            binding.status !== "completed" ||
+            binding.sessionId !== sessionId ||
+            settled.count !== 1
+          )
+            throw new Error(
+              "Cancellation barrier preceded durable provider completion",
+            );
+          await coordinator.cancel(
+            run.applicationId,
+            run.id,
+            "fixture-operator",
+          );
+          worker.releaseResult(run.id);
+          await boundedWait(
+            async () =>
+              (
+                await sql`SELECT id FROM audit_events WHERE run_id = ${run.id} AND application_id = ${run.applicationId} AND event_type = 'run.cancelled_after_execution'`
+              ).length === 1,
+            "cancelled output retention",
+          );
+          const retained = await runs.get(run.applicationId, run.id);
+          const results =
+            await sql`SELECT payload FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} AND kind = 'result'`;
+          const reservations =
+            await sql`SELECT status, actual_cost_micros::text FROM budget_reservations WHERE application_id = ${run.applicationId}`;
+          const audits =
+            await sql`SELECT event_type FROM audit_events WHERE run_id = ${run.id} AND application_id = ${run.applicationId}`;
+          assertNativeLateCancellation({
+            run: retained,
+            binding,
+            results,
+            reservations,
+            audits,
+            sessionId,
+            queueState: await producer.recover(run.id),
+          });
+          const budgetApplicationId = randomUUID();
+          await sql`SELECT set_config('lantern.workflow_role', 'director', false)`;
+          const beforeWorkflows =
+            await sql`SELECT id::text FROM workflow.workflow_runs WHERE lantern_role_key = 'director' ORDER BY id`;
+          if (!beforeWorkflows.some((row) => row.id === sessionId))
+            throw new Error(
+              "Original native session absent before budget refusal",
+            );
+          await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros) VALUES (${budgetApplicationId}, ${run.companyId}, ${`budget-${budgetApplicationId}`}, 'Budget refusal fixture', 'active', 0)`;
+          const refused = await coordinator.create({
+            companyId: run.companyId,
+            applicationId: budgetApplicationId,
+            role: "director",
+            capability: "marketing.fixture",
+            input: {},
+            requestedBy: { kind: "human", id: "fixture-operator" },
+            recipient: "director",
+            idempotencyKey: randomUUID(),
+            schemaRef: "company.schema.json#/$defs/Run",
+            schemaHash: schemaHash(companySchemaDocument()),
+          });
+          await boundedWait(
+            async () =>
+              (await runs.get(budgetApplicationId, refused.id))?.status ===
+                "dead_letter" &&
+              (await producer.recover(refused.id)) === "completed",
+            "terminal budget refusal",
+          );
+          const [attempt] =
+            await sql`SELECT attempt_count FROM agent_runs WHERE application_id = ${budgetApplicationId} AND id = ${refused.id}`;
+          const deniedBinding = await bindings.get(
+            budgetApplicationId,
+            refused.id,
+          );
+          const [ledger] =
+            await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${budgetApplicationId}`;
+          const failures =
+            await sql`SELECT payload FROM agent_messages WHERE application_id = ${budgetApplicationId} AND run_id = ${refused.id} AND kind = 'failure'`;
+          if (
+            attempt.attempt_count !== 1 ||
+            deniedBinding?.sessionId ||
+            ledger.count !== 0 ||
+            failures.length !== 1 ||
+            failures[0].payload.retryable !== false ||
+            !failures[0].payload.message.startsWith("Budget exceeded for ")
+          )
+            throw new Error("Budget refusal dispatched or retried");
+          const effects = (
+            await readFile(join(directory, "effects.jsonl"), "utf8")
+          )
+            .trim()
+            .split("\n");
+          if (effects.length !== 1)
+            throw new Error("Refused work produced another effect");
+          // Independently inspect the owned role's actual Workflow sessions,
+          // not merely the canonical binding's missing session pointer.
+          await sql`SELECT set_config('lantern.workflow_role', 'director', false)`;
+          const sessions =
+            await sql`SELECT id::text FROM workflow.workflow_runs WHERE lantern_role_key = 'director' ORDER BY id`;
+          if (
+            JSON.stringify(sessions.map((row) => row.id)) !==
+            JSON.stringify(beforeWorkflows.map((row) => row.id))
+          )
+            throw new Error("Refused work created another native session");
+          return {
+            runId: run.id,
+            sessionId,
+            queueTransport: "pg-boss",
+            cancelledAfterExecution: true,
+            budgetRefusal: true,
+            budgetRunId: refused.id,
+            budgetAttempts: attempt.attempt_count,
+            unchangedWorkflowRunCount: sessions.length,
+            settledCostMicros: reservations[0].actual_cost_micros,
+            syntheticModel: true,
+            productionEnabled: false,
+          };
+        }
         worker = replacement = await launchNativeQueueWorker(
           connection,
           directory,
@@ -333,6 +490,39 @@ export async function runNativeQueueDrill() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  runNativeQueueDrill().catch(() => {
+  runNativeQueueDrill(process.argv[2] ?? "recovery").catch(() => {
     process.exitCode = 1;
   });
+
+export function assertNativeLateCancellation({
+  run,
+  binding,
+  results,
+  reservations,
+  audits,
+  sessionId,
+  queueState,
+}) {
+  if (
+    run?.status !== "cancelled" ||
+    run.output?.output !== "Lantern restart fixture completed" ||
+    run.output?.sessionId !== sessionId ||
+    binding?.status !== "completed" ||
+    binding.sessionId !== sessionId ||
+    binding.runId !== run.id ||
+    binding.applicationId !== run.applicationId ||
+    queueState !== "cancelled" ||
+    results.length !== 1 ||
+    results[0].payload?.cancelledAfterExecution !== true ||
+    results[0].payload?.output?.sessionId !== sessionId ||
+    results[0].payload.output.output !== run.output.output ||
+    reservations.length !== 1 ||
+    reservations[0].status !== "settled" ||
+    !Number.isSafeInteger(Number(reservations[0].actual_cost_micros)) ||
+    !(Number(reservations[0].actual_cost_micros) > 0) ||
+    Number(reservations[0].actual_cost_micros) !==
+      binding.usage.inputTokens + binding.usage.outputTokens ||
+    !audits.some((row) => row.event_type === "run.cancelled_after_execution")
+  )
+    throw new Error("Native late cancellation evidence incomplete");
+}

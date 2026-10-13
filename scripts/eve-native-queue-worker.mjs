@@ -21,6 +21,30 @@ import {
   createEveCapabilityHandler,
 } from "../packages/agent-runtime/dist/index.js";
 import { recordNativeFailure } from "./eve-native-recovery-drill.mjs";
+import { withTimeout } from "./eve-restart-drill.mjs";
+
+export async function holdNativeCompletedResult(
+  runId,
+  channel,
+  timeout = 15000,
+) {
+  if (typeof runId !== "string" || !runId)
+    throw new Error("Explicit barrier run required");
+  let release;
+  const listener = (message) => {
+    if (message?.releaseResult === runId) release();
+  };
+  const released = new Promise((resolve) => {
+    release = resolve;
+  });
+  channel.on("message", listener);
+  try {
+    channel.send({ resultReady: runId });
+    await withTimeout(released, timeout, "native completed-result release");
+  } finally {
+    channel.off("message", listener);
+  }
+}
 
 export function validateNativeQueueWorkerConfig(config, env) {
   if (!env.DATABASE_URL || !env.LANTERN_NATIVE_FIXTURE_NONCE)
@@ -48,6 +72,8 @@ export function validateNativeQueueWorkerConfig(config, env) {
     host.search ||
     host.hash ||
     !config?.credentials ||
+    (config.holdResult !== undefined &&
+      typeof config.holdResult !== "boolean") ||
     !["username", "password"].every(
       (key) =>
         typeof config.credentials[key] === "string" &&
@@ -81,10 +107,15 @@ export async function finishNativeQueueWorker(runtime, sql, primaryError) {
   if (primaryError) throw primaryError;
 }
 
-export function nativeQueueTransport(url, logger, supervise = true) {
+export function nativeQueueTransport(
+  url,
+  logger,
+  supervise = true,
+  expireInSeconds = 10,
+) {
   return PgBossAgentTransport.fromConnectionString(url, logger, {
     supervise,
-    expireInSeconds: 10,
+    expireInSeconds,
     superviseIntervalSeconds: 1,
     pollingIntervalSeconds: 0.5,
   });
@@ -130,7 +161,12 @@ export async function startNativeQueueWorker(config) {
     );
     runtime = new AgentWorkerRuntime(
       new PostgresRunStore(sql),
-      nativeQueueTransport(process.env.DATABASE_URL, logger),
+      nativeQueueTransport(
+        process.env.DATABASE_URL,
+        logger,
+        true,
+        config.holdResult ? 60 : 10,
+      ),
       logger,
       createAuditRecorder({
         audit: new PostgresAuditStore(sql),
@@ -138,10 +174,16 @@ export async function startNativeQueueWorker(config) {
         service: "eve-native-queue-worker",
       }),
     );
-    runtime.register(
-      "marketing.fixture",
-      createEveCapabilityHandler(host, () => "restart-checkpoint"),
+    const execute = createEveCapabilityHandler(
+      host,
+      () => "restart-checkpoint",
     );
+    runtime.register("marketing.fixture", async (context) => {
+      const output = await execute(context);
+      if (config.holdResult)
+        await holdNativeCompletedResult(context.run.id, process);
+      return output;
+    });
     await runtime.start();
     return () => finishNativeQueueWorker(runtime, sql);
   } catch (error) {
