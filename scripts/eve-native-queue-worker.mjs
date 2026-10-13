@@ -29,6 +29,7 @@ import { AgentRunIdSchema } from "../packages/contracts/dist/index.js";
 // terminal, never an invitation to re-arm a completed/settled handler.
 export const NativeResultHoldMilliseconds = 15000;
 export const NativeResultLeaseSeconds = 60;
+const NativeDefaultLeaseSeconds = 10;
 
 export async function holdNativeCompletedResult(
   runId,
@@ -122,7 +123,7 @@ export function nativeQueueTransport(
   url,
   logger,
   supervise = true,
-  expireInSeconds = 10,
+  expireInSeconds = NativeDefaultLeaseSeconds,
 ) {
   return PgBossAgentTransport.fromConnectionString(url, logger, {
     supervise,
@@ -176,7 +177,9 @@ export async function startNativeQueueWorker(config) {
         process.env.DATABASE_URL,
         logger,
         true,
-        config.holdResultRunId ? NativeResultLeaseSeconds : 10,
+        config.holdResultRunId
+          ? NativeResultLeaseSeconds
+          : NativeDefaultLeaseSeconds,
       ),
       logger,
       createAuditRecorder({
