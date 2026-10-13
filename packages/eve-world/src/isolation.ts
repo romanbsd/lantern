@@ -3,7 +3,7 @@ import { MARKETING_EVE_FLEET_ROLES } from "@lantern/contracts";
 const ROLE_KEYED_TABLES = ["workflow_runs", "workflow_stream_chunks"] as const;
 
 const WORKFLOW_ROLE_TABLES = [
-  "workflow_runs",
+  ...ROLE_KEYED_TABLES,
   "workflow_events",
   "workflow_event_slots",
   "workflow_steps",
@@ -11,7 +11,6 @@ const WORKFLOW_ROLE_TABLES = [
   "workflow_waits",
   "workflow_invocations",
   "workflow_snapshots",
-  "workflow_stream_chunks",
 ] as const;
 
 // Trusted static identifiers only; never interpolate user configuration here.
@@ -64,6 +63,8 @@ BEGIN
     IF recorded_version IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'Unknown Workflow isolation version'; END IF;
   END IF;
   FOREACH t IN ARRAY ARRAY[${keyedTables}] LOOP
+    -- Repair owned defaults/nullability/checks, never attest an unknown column
+    -- shape or a foreign role constraint as canonical isolation.
     IF NOT EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'workflow'
       AND c.relname = t AND a.attname = 'lantern_role_key' AND NOT a.attisdropped
