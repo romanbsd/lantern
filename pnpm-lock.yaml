@@ -295,6 +295,9 @@ importers:
 
   apps/eve-host-fixture:
     dependencies:
+      '@lantern/eve-world':
+        specifier: workspace:*
+        version: link:../../packages/eve-world
       '@workflow/world-postgres':
         specifier: 5.0.3
         version: 5.0.3(patch_hash=e8888fef135eda5800b0c5a49b136960259182c19c9c54ee2b4c84cec1926705)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.6)(postgres@3.4.9)(supports-color@7.2.0)(typescript@6.0.3)

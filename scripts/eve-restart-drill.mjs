@@ -7,6 +7,8 @@ import {
   copyFile,
   cp,
   mkdtemp,
+  mkdir,
+  readdir,
   readFile,
   symlink,
   writeFile,
@@ -19,6 +21,7 @@ import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
 import postgres from "postgres";
+import { MARKETING_EVE_FLEET_ROLES } from "../packages/contracts/dist/index.js";
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixture = join(repository, "apps/eve-host-fixture");
@@ -99,13 +102,18 @@ export async function assertFixtureAuthorization(host, credentials) {
   }
 }
 
-async function persistentRunState(databaseUrl, sessionId) {
+async function persistentRunState(databaseUrl, sessionId, roleKey) {
   const sql = postgres(databaseUrl, { max: 1, connect_timeout: 5 });
   try {
-    const rows =
-      await sql`select id, status from workflow.workflow_runs where id = ${sessionId}`;
+    if (roleKey)
+      await sql`select set_config('lantern.workflow_role', ${roleKey}, false)`;
+    const rows = roleKey
+      ? await sql`select id, status, lantern_role_key as "roleKey" from workflow.workflow_runs where id = ${sessionId}`
+      : await sql`select id, status from workflow.workflow_runs where id = ${sessionId}`;
     if (rows.length !== 1 || rows[0].id !== sessionId)
       throw new Error("Original session is missing from the PostgreSQL world");
+    if (roleKey && rows[0].roleKey !== roleKey)
+      throw new Error("Original session role ownership changed");
     return rows[0];
   } finally {
     await sql.end({ timeout: 5 });
@@ -172,6 +180,7 @@ export async function finalizeDrill({
   report,
   stopHost,
   closeLog,
+  collectEffects = true,
   emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`),
 }) {
   const hadFailure = Boolean(report.error);
@@ -192,20 +201,21 @@ export async function finalizeDrill({
       });
     }
   }
-  try {
-    const text = (
-      await readFile(join(directory, "effects.jsonl"), "utf8")
-    ).trim();
-    report.effectCount = text ? text.split("\n").length : 0;
-  } catch (error) {
-    if (error.code === "ENOENT") report.effectCount = 0;
-    else {
-      finalizationError ??= error;
-      report.status = "failed";
-      report.error ??= "Finalization failed: read_effects";
-      report.effectReadError = error.code ?? error.name;
+  if (collectEffects)
+    try {
+      const text = (
+        await readFile(join(directory, "effects.jsonl"), "utf8")
+      ).trim();
+      report.effectCount = text ? text.split("\n").length : 0;
+    } catch (error) {
+      if (error.code === "ENOENT") report.effectCount = 0;
+      else {
+        finalizationError ??= error;
+        report.status = "failed";
+        report.error ??= "Finalization failed: read_effects";
+        report.effectReadError = error.code ?? error.name;
+      }
     }
-  }
   report.level = report.status === "passed" ? "info" : "error";
   if (report.worldMode) {
     try {
@@ -272,23 +282,37 @@ export async function stopFixtureHost(
 export async function runRestartDrill(
   mode = "restart",
   worldMode = "development",
+  options = {},
 ) {
   if (!["restart", "control"].includes(mode))
     throw new Error("Unknown drill mode");
-  if (!["development", "compiled", "postgres"].includes(worldMode))
+  if (
+    !["development", "compiled", "postgres", "role-postgres"].includes(
+      worldMode,
+    )
+  )
     throw new Error("Unknown world mode");
-  const databaseUrl =
-    worldMode === "postgres"
-      ? databaseUrlForTests({ ...process.env, LANTERN_INTEGRATION_TESTS: "1" })
-      : undefined;
-  if (worldMode === "postgres")
-    await assertPostgresFixtureOwnership(databaseUrl);
+  const persistent = ["postgres", "role-postgres"].includes(worldMode);
+  const roleKey = worldMode === "role-postgres" ? options.roleKey : undefined;
+  if (
+    worldMode === "role-postgres" &&
+    !MARKETING_EVE_FLEET_ROLES.includes(roleKey)
+  )
+    throw new Error("Explicit canonical fixture role required");
+  const databaseUrl = persistent
+    ? databaseUrlForTests({
+        ...process.env,
+        DATABASE_URL: options.databaseUrl ?? process.env.DATABASE_URL,
+        LANTERN_INTEGRATION_TESTS: "1",
+      })
+    : undefined;
+  if (persistent) await assertPostgresFixtureOwnership(databaseUrl);
   if (process.platform === "win32")
     throw new Error("Unix process groups required");
   const directory = await mkdtemp(join(tmpdir(), "lantern-eve-restart-"));
   const applicationId = randomUUID();
   const credentials = { username: "lantern-fixture", password: randomUUID() };
-  const stopGraceMilliseconds = worldMode === "postgres" ? 15_000 : 2_000;
+  const stopGraceMilliseconds = persistent ? 15_000 : 2_000;
   await cp(join(fixture, "agent"), join(directory, "agent"), {
     recursive: true,
   });
@@ -296,16 +320,23 @@ export async function runRestartDrill(
     join(fixture, "package.json"),
     join(directory, "package.json"),
   );
-  await symlink(join(fixture, "node_modules"), join(directory, "node_modules"));
+  // Share pinned dependencies, not writable compiler caches. Each owned host
+  // needs its own .cache/.nitro directories, including under a non-root UID.
+  await mkdir(join(directory, "node_modules"));
+  for (const name of await readdir(join(fixture, "node_modules"))) {
+    if (name.startsWith(".") && name !== ".bin") continue;
+    await symlink(
+      join(fixture, "node_modules", name),
+      join(directory, "node_modules", name),
+    );
+  }
   const eve = join(fixture, "node_modules/.bin/eve");
   // Explicit allowlist: never pass provider credentials or production world configuration.
   const env = {
     ...(process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}),
     ...(process.env.TMPDIR !== undefined ? { TMPDIR: process.env.TMPDIR } : {}),
     ...(worldMode === "development" ? { EVE_DEV: "1" } : {}),
-    ...(worldMode === "postgres"
-      ? { LANTERN_EVE_FIXTURE_WORLD: "postgres" }
-      : {}),
+    ...(persistent ? { LANTERN_EVE_FIXTURE_WORLD: worldMode } : {}),
     WORKFLOW_LOCAL_DATA_DIR: join(directory, ".eve/.workflow-data"),
     LANTERN_EVE_RESTART_FIXTURE_DIR: directory,
     LANTERN_EVE_RESTART_APPLICATION_ID: applicationId,
@@ -342,6 +373,7 @@ export async function runRestartDrill(
     w02Closed: false,
     mode,
     worldMode,
+    ...(roleKey ? { roleKey } : {}),
     stopGraceMilliseconds,
     directory,
     applicationId,
@@ -367,30 +399,35 @@ export async function runRestartDrill(
     env.LANTERN_EVE_FIXTURE_PASSWORD = credentials.password;
     // Queue delivery must use this host, not auto-discover another local listener.
     env.WORKFLOW_LOCAL_BASE_URL = baseUrl;
-    if (worldMode === "postgres") {
+    if (persistent) {
       env.WORKFLOW_POSTGRES_URL = databaseUrl;
       // srvx must outlive Graphile's five-second delivery-abort/unlock window.
       env.SERVER_SHUTDOWN_TIMEOUT = String(POSTGRES_SERVER_SHUTDOWN_SECONDS);
       report.serverShutdownSeconds = POSTGRES_SERVER_SHUTDOWN_SECONDS;
       env.WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "10";
       env.WORKFLOW_POSTGRES_JOB_PREFIX = `lantern_fixture_${applicationId.replaceAll("-", "")}`;
-      const bootstrap = launch(
-        [join(fixture, "node_modules/@workflow/world-postgres/bin/setup.js")],
-        process.execPath,
-      );
-      child = bootstrap;
-      const code = await withTimeout(
-        new Promise((resolve, reject) => {
-          bootstrap.once("error", reject);
-          bootstrap.once("exit", resolve);
-        }),
-        60_000,
-        "fixture PostgreSQL bootstrap",
-      );
-      if (code !== 0)
-        throw new Error(
-          "Fixture PostgreSQL bootstrap failed; inspect retained host.log",
+      if (worldMode === "role-postgres") {
+        env.DATABASE_URL = databaseUrl;
+        env.LANTERN_EVE_ROLE = roleKey;
+      } else {
+        const bootstrap = launch(
+          [join(fixture, "node_modules/@workflow/world-postgres/bin/setup.js")],
+          process.execPath,
         );
+        child = bootstrap;
+        const code = await withTimeout(
+          new Promise((resolve, reject) => {
+            bootstrap.once("error", reject);
+            bootstrap.once("exit", resolve);
+          }),
+          60_000,
+          "fixture PostgreSQL bootstrap",
+        );
+        if (code !== 0)
+          throw new Error(
+            "Fixture PostgreSQL bootstrap failed; inspect retained host.log",
+          );
+      }
     }
     const start = async () => {
       env.HOST = "127.0.0.1";
@@ -445,15 +482,18 @@ export async function runRestartDrill(
         return false;
       }
     }, "checkpoint followed by blocked model step");
+    if (options.onCheckpoint)
+      await withTimeout(
+        options.onCheckpoint({ roleKey, applicationId, sessionId, client }),
+        45_000,
+        "role checkpoint barrier",
+      );
     if (mode === "restart") {
       report.restartStopOutcome = await stopFixtureHost(
         child,
         stopGraceMilliseconds,
       );
-      if (
-        worldMode === "postgres" &&
-        report.restartStopOutcome !== "terminated"
-      )
+      if (persistent && report.restartStopOutcome !== "terminated")
         throw new Error(
           `Persistent restart requires a graceful host termination; observed ${report.restartStopOutcome}`,
         );
@@ -494,8 +534,12 @@ export async function runRestartDrill(
     );
     report.effectCount = effects.length;
     assertRestartEvidence({ applicationId, sessionId, effects, events });
-    if (worldMode === "postgres")
-      report.persistentRun = await persistentRunState(databaseUrl, sessionId);
+    if (persistent)
+      report.persistentRun = await persistentRunState(
+        databaseUrl,
+        sessionId,
+        roleKey,
+      );
     report.status = "passed";
     report.sessionId = sessionId;
     report.effectCount = effects.length;

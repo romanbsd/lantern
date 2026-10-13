@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1
+# Disposable single-host Ubuntu proof, not production packaging.
+ARG UBUNTU_IMAGE=ubuntu:latest
+ARG RELEASE_IMAGE=lantern-w02f-release:local
+FROM node:26-trixie-slim AS node-runtime
+FROM ${RELEASE_IMAGE} AS release
+FROM ${UBUNTU_IMAGE}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates libatomic1 postgresql-18 util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home --shell /usr/sbin/nologin lantern
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=release /workspace /workspace
+# Keep the bounded fixture runner current without rebuilding unrelated CMS output.
+COPY scripts/eve-role-restart-drill.mjs scripts/eve-restart-drill.mjs /workspace/scripts/
+COPY apps/eve-host-fixture/agent /workspace/apps/eve-host-fixture/agent
+COPY --chmod=755 scripts/eve-role-restart-ubuntu.sh /usr/local/bin/eve-role-restart-ubuntu
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/eve-role-restart-ubuntu"]
