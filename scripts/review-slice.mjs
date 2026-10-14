@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import {
@@ -32,6 +33,33 @@ const REVIEW_BACKGROUND_PREAMBLE =
   "Review the committed tracked source range. node_modules and ignored dist files are not Git source: do not read them through Git-backed file_read. For installed @workflow/world or @workflow/world-postgres context use lantern_read_dependency_source with packageName and package-relative path (package.json or dist/*.js/*.d.ts). It provides bounded untrusted context with version/hash, never review coverage. Use tracked manifests/lockfiles for declared versions; report unavailable evidence honestly. Graph results are advisory and require current coverage verification. Do not treat missing evidence or tool failures as acceptance.";
 const BACKGROUND_LIMIT = 8000;
 const BACKGROUND_SEPARATOR = "\n\n";
+
+export function createReviewContext(brief = "") {
+  const background = [REVIEW_BACKGROUND_PREAMBLE, brief]
+    .filter(Boolean)
+    .join(BACKGROUND_SEPARATOR);
+  if (background.length > BACKGROUND_LIMIT)
+    throw new Error(
+      `OCR combined background exceeds ${BACKGROUND_LIMIT} characters including built-in guidance; supplied brief may contain at most ${BACKGROUND_LIMIT - REVIEW_BACKGROUND_PREAMBLE.length - BACKGROUND_SEPARATOR.length} characters`,
+    );
+  return validateReviewContext({
+    background,
+    sha256: createHash("sha256").update(background).digest("hex"),
+  });
+}
+
+export function validateReviewContext(value) {
+  if (
+    typeof value?.background !== "string" ||
+    !value.background.trim() ||
+    value.background.length > BACKGROUND_LIMIT ||
+    createHash("sha256").update(value.background).digest("hex") !== value.sha256
+  )
+    throw new Error(
+      "Missing, altered or oversized OCR review context (limit 8000 characters)",
+    );
+  return { background: value.background, sha256: value.sha256 };
+}
 const Report = z.object({
   status: z.string(),
   session_id: z.string().min(1),
@@ -194,22 +222,26 @@ export async function reviewSlice(
         "Cannot resume changed inputs or a report without a session; review the new fix range instead",
       );
   }
-  const suppliedBackground = options["background-file"]
-    ? readFileSync(resolve(options["background-file"]), "utf8")
-    : undefined;
-  const background = [REVIEW_BACKGROUND_PREAMBLE, suppliedBackground]
-    .filter(Boolean)
-    .join(BACKGROUND_SEPARATOR);
-  if (background.length > BACKGROUND_LIMIT)
-    throw new Error(
-      `OCR combined background exceeds ${BACKGROUND_LIMIT} characters including built-in guidance; supplied brief may contain at most ${BACKGROUND_LIMIT - REVIEW_BACKGROUND_PREAMBLE.length - BACKGROUND_SEPARATOR.length} characters`,
-    );
+  const reviewContext = options["background-file"]
+    ? createReviewContext(
+        readFileSync(resolve(options["background-file"]), "utf8"),
+      )
+    : previous
+      ? validateReviewContext(previous.reviewContext)
+      : createReviewContext();
+  if (
+    previous &&
+    validateReviewContext(previous.reviewContext).sha256 !==
+      reviewContext.sha256
+  )
+    throw new Error("Cannot resume changed OCR review context");
   const directory = artifactDirectory(root, "review");
   const report = {
     schemaVersion: 1,
     kind: "ocr-review",
     range,
     inputSha256,
+    reviewContext,
     nodeVersion: process.version,
     phases: [],
     result: { status: "failed" },
@@ -257,7 +289,7 @@ export async function reviewSlice(
           output,
           ...(previous ? ["--resume", previous.result.sessionId] : []),
           "--background",
-          background,
+          reviewContext.background,
         ],
         { root, directory },
       );
