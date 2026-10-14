@@ -22,4 +22,5 @@ var/tools/
 .worktrees/
 .lantern-dev/
 /kanban/
+/var/development-backups/
 .turbo/
