@@ -17,6 +17,27 @@ describe("Payload mutation receipt contract", () => {
   it("accepts confirmed metadata without delivery or authority fields", () => {
     expect(PayloadMutationReceiptSchema.parse(receipt)).toEqual(receipt);
   });
+  it("shares the 500-character provider bounds with other Payload contracts", () => {
+    expect(
+      PayloadMutationReceiptSchema.safeParse({
+        ...receipt,
+        providerDocumentId: "x".repeat(500),
+        remoteRevision: "x".repeat(500),
+      }).success,
+    ).toBe(true);
+    expect(
+      PayloadMutationReceiptSchema.safeParse({
+        ...receipt,
+        providerDocumentId: "x".repeat(501),
+      }).success,
+    ).toBe(false);
+    expect(
+      PayloadMutationReceiptSchema.safeParse({
+        ...receipt,
+        remoteRevision: "x".repeat(501),
+      }).success,
+    ).toBe(false);
+  });
   it.each([
     { status: "succeeded" },
     { status: "published" },
