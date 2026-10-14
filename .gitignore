@@ -21,4 +21,5 @@ var/tools/
 .codex/
 .worktrees/
 .lantern-dev/
+/kanban/
 .turbo/

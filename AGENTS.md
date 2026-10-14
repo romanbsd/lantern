@@ -86,6 +86,31 @@ not required unless requested.
   idempotency, retry/reconciliation, rate limits, policy hooks, and failure
   behavior.
 
+## Shared local task board
+
+- Development status/ownership lives in `/path/to/lantern/kanban`.
+  Always pass `--dir` explicitly, including from worktrees; never initialize a
+  second live board. Read [the task-board protocol](docs/local-task-board.md).
+- Installed 0.39.0 allowed two simultaneous picks to claim one task. Wrap **all
+  mutations** with `/usr/bin/lockf -k -t 10 /path/to/lantern/kanban/.lantern-cli.lock kanban-md`.
+  Keep the lock file; do not delete it. TUI is for observation during agent work;
+  manual edits use the same locked CLI path. A lock timeout means no mutation ran.
+- Before edits, read the task/spec and claim with a unique session name:
+  `lockf -k -t 10 /path/to/lantern/kanban/.lantern-cli.lock kanban-md pick --dir /path/to/lantern/kanban --claim <session> --status todo --move in-progress`.
+  Existing assigned/review work: `edit <id> --claim <session>`; stop on refusal.
+- Renew the one-hour lease with `edit <id> --claim <session>` at checkpoints
+  (at least every 30 minutes). If expired/reassigned, stop edits and re-establish
+  ownership; leases are cooperative, not authorization or permission to overwrite.
+- Record scope, base commit, worktree/branch, validation/OCR references, blockers
+  and next action. Use `handoff <id> --claim <session> --note <handoff> --release`
+  before yielding unfinished work. Never log secrets/provider content on the board.
+- Only `todo` is approved/ready for implementation; backlog needs a bounded spec.
+  Done requires that task's evidence and integration exit. Closing a slice never
+  automatically closes an outcome or production gate. Reconcile merges, not counts.
+- Board files are local/Git-ignored so progress updates do not invalidate source
+  gates. Do not stage them; back them up locally. Docs hold specs, Hindsight holds
+  rationale, and the graph holds code structure; do not duplicate mutable task status.
+
 ## Implementation and testing
 
 - Use [development workflow](docs/development-workflow.md) and
