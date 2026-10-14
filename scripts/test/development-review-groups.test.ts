@@ -291,11 +291,20 @@ describe("bounded group execution", () => {
     const path = join(f.root, ".lantern-dev", "brief.md");
     writeFileSync(path, "Legacy adoption: scope and accounting.");
     const result = await reviewGroupStep(
-      { repo: f.root, seed: f.seed, "background-file": path },
+      { repo: f.root, seed: f.seed, "background-file": path, groupSize: 1 },
       { runner: fakeRunner(f, calls) },
     );
     expect(result.reviewContext.background).toContain(
       "Legacy adoption: scope and accounting.",
+    );
+    const resumed = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: result.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(resumed.result).toMatchObject({ status: "clean", covered: 2 });
+    expect(resumed.reviewContext).toEqual(result.reviewContext);
+    expect(readGroupArtifact(f.root, f.seed)).not.toHaveProperty(
+      "reviewContext",
     );
   });
   it.each([
