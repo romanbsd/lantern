@@ -151,7 +151,7 @@ async function assertPostgresFixtureOwnership(databaseUrl) {
   }
 }
 
-async function availablePort() {
+export async function availablePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);

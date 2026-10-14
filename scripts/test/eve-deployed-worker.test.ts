@@ -3,7 +3,8 @@ import {
   assertDeployedWorkerRecovery,
   deployedFixtureResult,
 } from "../eve-deployed-worker.mjs";
-import { assertRestartEvidence } from "../eve-restart-drill.mjs";
+import { availablePort, assertRestartEvidence } from "../eve-restart-drill.mjs";
+import { createServer } from "node:net";
 
 function proof() {
   return {
@@ -42,6 +43,42 @@ function proof() {
     sessionId: "session",
   };
 }
+
+it.each([
+  undefined,
+  {},
+  { inputTokens: -1, outputTokens: 4 },
+  { inputTokens: 1.5, outputTokens: 4 },
+  { inputTokens: 10, outputTokens: "4" },
+  { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 4 },
+])("refuses malformed token usage with an explicit diagnostic", (usage) => {
+  expect(() =>
+    assertDeployedWorkerRecovery({
+      ...proof(),
+      binding: { ...proof().binding, usage },
+    }),
+  ).toThrow("token usage evidence missing or invalid");
+});
+
+it("selects an available IPv4 health port instead of reusing a stale listener", async () => {
+  const occupied = createServer();
+  await new Promise<void>((resolve, reject) => {
+    occupied.once("error", reject);
+    occupied.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const address = occupied.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing listener");
+    const port = await availablePort();
+    expect(Number.isSafeInteger(port)).toBe(true);
+    expect(port).not.toBe(address.port);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      occupied.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
 
 it("requires normal capability, normalized consumed result, one settlement and scoped audit", () => {
   expect(() => {

@@ -1,7 +1,8 @@
 # W02l — actual deployed-worker bootstrap
 
-Status: implemented; acceptance blocked by incomplete configured OCR. Base:
-`4f6a16d`. Shared board task 16. Do not merge or enable production from this status.
+Status: implemented; integration verification in progress after D12. Current base:
+`f3bc98d`; original implementation base `4f6a16d`. Shared board task 16.
+Do not enable production or close W02 from a local proof.
 
 Use the normal `packages/agent-runtime/dist/worker.js` process, normal marketing
 registration/result processing and owned same-host Ubuntu/PostgreSQL/RunWisp/Eve.
@@ -105,8 +106,9 @@ open until configured review covers the initial selection and all corrections.
 ## Retained evidence — 2026-10-14
 
 Runtime source: `28ea1cc`, branch `task/16-deployed-worker-bootstrap`, isolated
-worktree `.worktrees/task-16-w02l`. Master remains `4f6a16d`; nothing is pushed or
-integrated. The following validates that runtime source, not later documentation.
+worktree `.worktrees/task-16-w02l`. At that earlier snapshot master was `4f6a16d`
+and W02l was not integrated. The following validates that runtime source, not
+the later D12 reconciliation or correction batch.
 
 - Focused: 46 tests across three files passed.
 - Corrected native Ubuntu image: `925429c98407765b90db9860211a04ceb18d8b9466a72d35a9e2d3d265cf8c74`.
@@ -145,3 +147,26 @@ After acceptance, prioritize W02's operational systemd/live-provider exit rather
 than another fixture-only diagnostic permutation. Readiness remains 1/8 delivery
 targets (12.5%) and 0/6 certified production gates; local runtime progress is not
 another closed target.
+
+## D12 reconciliation and correction batch
+
+The integrated first review covered 2/8 files before its aggregate budget was
+exhausted. It is incomplete, not clean evidence. Its four findings were verified
+and batched: refuse whitespace-only passwords while preserving exact nonblank
+secrets; diagnose malformed token usage explicitly; use a per-launch health port;
+name fixture pricing and discard-host configuration. Independent settlement
+arithmetic still expects exactly one micro per token rather than deriving success
+from the same configuration used by the child.
+
+A real image inspection also found private `.lantern-dev` artifacts in the local
+release image. Docker context now excludes developer state, local worktrees,
+task-board/runtime state, and nested environment files. The opt-in regression
+exports a real scratch-image COPY context and checks private sentinels are absent
+while public source remains:
+
+```sh
+LANTERN_DOCKER_CONTEXT_CONFORMANCE=1 ./node_modules/.bin/vitest run scripts/test/docker-context.test.ts
+```
+
+Verify the corrected release image independently before native acceptance.
+Earlier images remain local only and are retained as non-accepted evidence.
