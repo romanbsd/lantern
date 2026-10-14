@@ -1,5 +1,5 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   PostgresCreativeVariantStore,
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
+  PayloadPublicationAdapter,
   buildPayloadDraftActionRequest,
   buildPayloadPublicationActionRequest,
 } from "../src/index.js";
@@ -272,6 +273,139 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${action.id}
     `;
     expect(evidence[0]?.source).toBe("payload:publication_observation");
+  });
+
+  it("does not persist outage-as-removal and reconciles without a second PATCH", async () => {
+    // The preceding repository-only publication fixture leaves finalization to
+    // the runtime. Model that successful transition before admitting compensation.
+    const finalized =
+      await sql`UPDATE external_actions SET status = 'succeeded', completed_at = now()
+      WHERE application_id = ${applicationId} AND id = '70999999-9999-4999-8999-999999999999' RETURNING id`;
+    expect(finalized).toHaveLength(1);
+    const publications = new PostgresPayloadPublicationRepository(sql);
+    const context = await publications.context(applicationId, assetId, "en-US");
+    if (!context) throw new Error("Expected publication context");
+    const id = randomUUID();
+    const request = buildPayloadPublicationActionRequest({
+      applicationId,
+      applicationSlug: "payload-app",
+      publicBaseUrl: "https://content.example.test",
+      context,
+      mutation: {
+        operation: "unpublish",
+        assetId,
+        locale: "en-US",
+        expectedRemoteRevision: context.draft.remoteRevision,
+        idempotencyKey: id,
+        scheduledFor: null,
+        compensatesActionId: "70999999-9999-4999-8999-999999999999",
+        reason: "Withdraw copy",
+      },
+    });
+    const action: ExternalAction = {
+      id,
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: new Date().toISOString(),
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: id,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      runId: null,
+      capability: "payload_content_publication",
+      riskClass: 2,
+      status: "approved",
+      request,
+      requestSha256: canonicalSha256(request),
+      idempotencyKey: id,
+      approvalId: null,
+      providerReference: "payload-doc-1",
+    };
+    await sql`INSERT INTO external_actions (application_id, id, company_id, action_type, risk_class, request, idempotency_key, request_sha256,
+      status, approved_request_sha256, created_at, next_attempt_at, trace_id)
+      VALUES (${applicationId}, ${id}, ${companyId}, ${action.capability}, 2, ${sql.json(request)}, ${id}, ${action.requestSha256}, 'approved', ${action.requestSha256}, ${action.createdAt}, ${action.createdAt}, ${id})`;
+    let status = 503,
+      patches = 0;
+    let remote = {
+      id: "payload-doc-1",
+      updatedAt: context.draft.remoteRevision,
+      applicationSlug: "payload-app",
+      sourceApplicationId: applicationId,
+      sourceAssetId: assetId,
+      locale: "en-US",
+      slug: context.draft.content.slug,
+      lanternDocumentKey: request.documentKey,
+      lanternContentSha256: request.targetContentSha256,
+      lanternLastActionKey: "old-publish-key",
+      _status: "published",
+    };
+    const adapter = new PayloadPublicationAdapter(
+      "http://127.0.0.1:3211",
+      "https://content.example.test",
+      "fixture-key",
+      publications,
+      undefined,
+      async (input, init) => {
+        if (new URL(String(input)).origin === "https://content.example.test")
+          return new Response("Unavailable", { status });
+        if ((init?.method ?? "GET") === "GET")
+          return Response.json({ docs: [remote] });
+        patches += 1;
+        remote = {
+          ...remote,
+          updatedAt: "revision-3",
+          lanternLastActionKey: id,
+          _status: "draft",
+        };
+        return Response.json({ doc: remote });
+      },
+    );
+    const execution = {
+      action,
+      idempotencyKey: id,
+      signal: AbortSignal.timeout(10_000),
+    };
+    await expect(adapter.execute(execution)).rejects.toMatchObject({
+      code: "unpublish_not_delivered",
+    });
+    expect(patches).toBe(1);
+    expect(await publications.getByAction(applicationId, id)).toBeNull();
+    expect(
+      await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND id = ${id}`,
+    ).toHaveLength(0);
+    expect(
+      (await publications.context(applicationId, assetId, "en-US"))
+        ?.currentStatus,
+    ).toBe("published");
+    status = 404;
+    await expect(adapter.execute(execution)).resolves.toMatchObject({
+      status: "draft",
+      reconciled: true,
+      delivery: { httpStatus: 404 },
+    });
+    expect(patches).toBe(1);
+    expect(await publications.getByAction(applicationId, id)).toMatchObject({
+      status: "draft",
+      compensatesActionId: "70999999-9999-4999-8999-999999999999",
+    });
+    const evidence =
+      await sql`SELECT content FROM evidence_records WHERE application_id = ${applicationId} AND id = ${id}`;
+    expect(evidence).toHaveLength(1);
+    expect(evidence[0]?.content).toMatchObject({
+      operation: "unpublish",
+      delivery: { httpStatus: 404, indexable: false },
+    });
+    expect(await publications.getByAction(otherApplicationId, id)).toBeNull();
+    await adapter.execute(execution);
+    expect(patches).toBe(1);
+    expect(
+      (await publications.list(applicationId)).filter(
+        (record) => record.actionId === id,
+      ),
+    ).toHaveLength(1);
   });
 
   it("reviews only current localized revisions and stales them after source edits", async () => {
