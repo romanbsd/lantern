@@ -93,7 +93,10 @@ const EnvironmentSchema = z
         .string()
         .min(1)
         .max(4096)
-        .refine(hasNoControlCharacters, "invalid Basic password")
+        .refine(
+          (value) => value.trim().length > 0 && hasNoControlCharacters(value),
+          "invalid Basic password",
+        )
         .optional(),
     ),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),

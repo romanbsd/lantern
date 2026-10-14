@@ -3,6 +3,16 @@
 .github
 .codegraph
 .serena
+.lantern-dev
+.worktrees
+.turbo
+.claude
+.codex
+.aws
+kanban
+var
+**/.lantern-dev
+**/.worktrees
 vendor/*
 !vendor/mcp-factory
 !vendor/mcp-factory/**
@@ -21,6 +31,8 @@ vendor/*
 coverage
 .env
 .env.*
+**/.env
+**/.env.*
 *.log
 *.tsbuildinfo
 .DS_Store
