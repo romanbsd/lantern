@@ -134,6 +134,11 @@ integrated. The following validates that runtime source, not later documentation
 
 Next action: resolve configured OCR completion without silently changing its
 provider/model, weakening coverage or repeating zero-progress budget loops.
+Use [the compact review brief](review-brief-w02l-deployed-worker-bootstrap.md)
+for new OCR invocations; this full evidence document exceeds the wrapper's brief
+limit. Old reports apply only to their exact recorded commits/fingerprints, not
+the later documentation closeout. Resume on that unchanged source or start a
+fresh range explicitly after input changes; never relabel stale evidence.
 Any limit/preset policy change needs explicit agreement. Review all uncovered
 source and corrections before integration; current gates do not grant acceptance.
 After acceptance, prioritize W02's operational systemd/live-provider exit rather
