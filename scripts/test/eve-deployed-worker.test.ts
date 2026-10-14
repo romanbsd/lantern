@@ -53,6 +53,7 @@ it("requires normal capability, normalized consumed result, one settlement and s
     { binding: { ...proof().binding, applicationId: "foreign" } },
     { results: [] },
     { progress: [] },
+    { progress: [{ payload: { stage: "model_completed" } }] },
     { audits: [] },
     { reservations: [{ ...proof().reservations[0], status: "reserved" }] },
     { reservations: [{ ...proof().reservations[0], actual_cost_micros: "0" }] },
@@ -60,7 +61,7 @@ it("requires normal capability, normalized consumed result, one settlement and s
   ])
     expect(() => {
       assertDeployedWorkerRecovery({ ...proof(), ...mutation });
-    }).toThrow();
+    }).toThrow("Deployed worker recovery evidence incomplete");
 });
 
 it("requires independently expected structured result instead of a successful raw message", () => {

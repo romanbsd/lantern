@@ -9,6 +9,10 @@ import { MARKETING_EVE_FLEET_ROLES } from "../packages/contracts/dist/index.js";
 import { boundedWait, withTimeout } from "./eve-restart-drill.mjs";
 import { validateNativeQueueWorkerConfig } from "./eve-native-queue-worker.mjs";
 
+// Each drill owns a separate disposable host; no published host port is used.
+const healthHost = "127.0.0.1",
+  healthPort = "3212";
+
 export const deployedFixtureResult = {
   summary: "Lantern restart fixture completed",
   artifacts: [],
@@ -69,7 +73,6 @@ export async function launchDeployedWorker(
           ...(!missingPassword
             ? { LANTERN_EVE_HTTP_PASSWORD_FILE: passwordFile }
             : {}),
-          LANTERN_AGENT_QUEUE_LEASE_SECONDS: "10",
           LANTERN_OPENAI_MODEL: "fixture-mock",
           LANTERN_OPENAI_LARGE_MODEL: "fixture-mock",
           LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: "1000000",
@@ -78,8 +81,8 @@ export async function launchDeployedWorker(
           LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS: "1000000",
           LANTERN_MNEMON_EMBED_PROTOCOL: "",
           OTEL_SDK_DISABLED: "true",
-          LANTERN_WORKER_HEALTH_HOST: "127.0.0.1",
-          LANTERN_WORKER_HEALTH_PORT: "3212",
+          LANTERN_WORKER_HEALTH_HOST: healthHost,
+          LANTERN_WORKER_HEALTH_PORT: healthPort,
         },
       },
     );
@@ -118,9 +121,12 @@ export async function launchDeployedWorker(
     await boundedWait(async () => {
       if (outcome) throw new Error("Deployed worker exited before readiness");
       try {
-        const response = await fetch("http://127.0.0.1:3212/healthz", {
-          signal: AbortSignal.timeout(1000),
-        });
+        const response = await fetch(
+          `http://${healthHost}:${healthPort}/healthz`,
+          {
+            signal: AbortSignal.timeout(1000),
+          },
+        );
         if (!response.ok) return false;
         const health = await response.json();
         return (
@@ -192,7 +198,8 @@ export function assertDeployedWorkerRecovery({
     ) ||
     !progress.some(
       (row) =>
-        row.payload.stage === "model_completed" &&
+        row.payload?.stage === "model_completed" &&
+        typeof row.payload.responseId === "string" &&
         row.payload.responseId.startsWith(`eve:${sessionId}:`) &&
         row.payload.materializedObservations === 0 &&
         row.payload.proposedActions === 0,

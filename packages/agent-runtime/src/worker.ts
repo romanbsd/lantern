@@ -184,12 +184,7 @@ async function main(): Promise<void> {
   const transport = PgBossAgentTransport.fromConnectionString(
     config.databaseUrl,
     logger.child({ component: "pg-boss" }),
-    {
-      migrate: false,
-      ...(config.queueLeaseSeconds !== undefined
-        ? { expireInSeconds: config.queueLeaseSeconds }
-        : {}),
-    },
+    { migrate: false },
   );
   const runStore = new PostgresRunStore(database.sql);
   const runCoordinator = new AgentRunCoordinator(runStore, transport);
