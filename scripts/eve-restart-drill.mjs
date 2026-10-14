@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
 import postgres from "postgres";
 import { MARKETING_EVE_FLEET_ROLES } from "../packages/contracts/dist/index.js";
@@ -56,6 +57,7 @@ export function assertRestartEvidence({
   sessionId,
   effects,
   events,
+  expectedResult,
 }) {
   if (
     !applicationId ||
@@ -80,10 +82,12 @@ export function assertRestartEvidence({
   )
     throw new Error("Original session failed after restart");
   if (
-    !events.some(
-      (event) =>
-        event.type === "message.completed" &&
-        event.data?.message === "Lantern restart fixture completed",
+    !events.some((event) =>
+      expectedResult === undefined
+        ? event.type === "message.completed" &&
+          event.data?.message === "Lantern restart fixture completed"
+        : event.type === "result.completed" &&
+          isDeepStrictEqual(event.data?.result, expectedResult),
     )
   )
     throw new Error("Expected original fixture output after restart");
@@ -162,8 +166,10 @@ async function availablePort() {
   return address.port;
 }
 
-export async function boundedWait(check, description) {
-  const deadline = Date.now() + 60_000;
+export async function boundedWait(check, description, timeoutMs = 60_000) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000)
+    throw new Error("Invalid bounded wait timeout");
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await check()) return;
     await pause(100);
@@ -355,6 +361,8 @@ export async function runRestartDrill(
     LANTERN_EVE_RESTART_FIXTURE_DIR: directory,
     LANTERN_EVE_RESTART_APPLICATION_ID: applicationId,
   };
+  if (options.expectedResult !== undefined)
+    env.LANTERN_EVE_FIXTURE_STRUCTURED_RESULT = "1";
   const log = createWriteStream(join(directory, "host.log"));
   let logError;
   log.on("error", (error) => {
@@ -583,7 +591,13 @@ export async function runRestartDrill(
       "original stream closure",
     );
     report.effectCount = effects.length;
-    assertRestartEvidence({ applicationId, sessionId, effects, events });
+    assertRestartEvidence({
+      applicationId,
+      sessionId,
+      effects,
+      events,
+      expectedResult: options.expectedResult,
+    });
     if (options.onCompleted)
       report.canonical = await options.onCompleted({
         applicationId,
