@@ -28,6 +28,10 @@ Use the latest section rather than its historical opening warning.
 
 ## Fixed next delivery wave v1
 
+W03d [mutation receipt inspection](slice-w03d-mutation-receipt-inspection.md)
+adds read-only scoped provider-write visibility in the operator workspace. Task
+#24 tracks local acceptance; it does not close W03's independent live drill.
+
 W03c [confirmed mutation receipts](slice-w03c-mutation-receipts.md) retains known
 provider effects even when delivery fails. Task #23 tracks local acceptance;
 receipts neither imply publication success nor close the independent live drill.

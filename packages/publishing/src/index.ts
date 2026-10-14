@@ -8,4 +8,5 @@ export * from "./payload-draft-service.js";
 export * from "./payload-publication-adapter.js";
 export * from "./payload-publication-repository.js";
 export * from "./publications.js";
+export * from "./payload-action-read-service.js";
 export * from "./postgres-repository.js";
