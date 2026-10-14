@@ -222,11 +222,12 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
         readFileSync(resolve(options["background-file"]), "utf8"),
       )
     : null;
-  const reviewContext = seed.reviewContext
-    ? validateReviewContext(seed.reviewContext)
-    : previous
-      ? validateReviewContext(previous.reviewContext)
-      : suppliedContext;
+  let reviewContext;
+  if (seed.reviewContext)
+    reviewContext = validateReviewContext(seed.reviewContext);
+  else if (previous)
+    reviewContext = validateReviewContext(previous.reviewContext);
+  else reviewContext = suppliedContext;
   if (!reviewContext)
     throw new Error(
       "Legacy seed has no review context; supply --background-file explicitly",
