@@ -418,7 +418,7 @@ async function readMutationReceipt(
   const rows = await sql<
     Array<{ content: unknown }>
   >`SELECT content FROM evidence_records
-    WHERE application_id = ${applicationId} AND id = ${id} AND source = 'payload:mutation_receipt'`;
+    WHERE application_id = ${applicationId.toLowerCase()} AND id = ${id} AND source = 'payload:mutation_receipt'`;
   if (!rows[0]) return null;
   const receipt = PayloadMutationReceiptSchema.parse(rows[0].content);
   if (
