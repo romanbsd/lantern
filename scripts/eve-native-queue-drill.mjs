@@ -168,7 +168,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       url,
       logger,
       false,
-      scenario !== "recovery"
+      scenario === "cancellation"
         ? NativeResultLeaseSeconds
         : NativeDefaultLeaseSeconds,
     );
