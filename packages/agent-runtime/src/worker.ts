@@ -135,6 +135,8 @@ let shuttingDown = false;
 async function main(): Promise<void> {
   const environment = materializeSecretEnvironment(process.env, [
     { name: "DATABASE_URL" },
+    { name: "LANTERN_EVE_HTTP_USERNAME", required: false },
+    { name: "LANTERN_EVE_HTTP_PASSWORD", required: false },
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
     { name: "LANTERN_APPTWEAK_API_KEY", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
@@ -182,7 +184,12 @@ async function main(): Promise<void> {
   const transport = PgBossAgentTransport.fromConnectionString(
     config.databaseUrl,
     logger.child({ component: "pg-boss" }),
-    { migrate: false },
+    {
+      migrate: false,
+      ...(config.queueLeaseSeconds !== undefined
+        ? { expireInSeconds: config.queueLeaseSeconds }
+        : {}),
+    },
   );
   const runStore = new PostgresRunStore(database.sql);
   const runCoordinator = new AgentRunCoordinator(runStore, transport);
@@ -429,6 +436,9 @@ async function main(): Promise<void> {
   const marketingHost = new EveHost(
     new EveHttpClientPort((agentId) => ({
       host: config.eveAgentHosts[agentId as keyof typeof config.eveAgentHosts],
+      ...(config.eveHttpBasicAuth
+        ? { auth: { basic: config.eveHttpBasicAuth } }
+        : {}),
     })),
     new PostgresEveRunBindingStore(database.sql),
     new EveAgentRegistry(createMarketingEveRegistrations(marketingConfig)),

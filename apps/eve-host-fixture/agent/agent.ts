@@ -18,6 +18,34 @@ const agent: DefinedAgent = defineAgent({
   modelContextWindowTokens: 32_000,
   model: mockModel(
     async ({ lastUserMessage, userMessageCount, toolResults }) => {
+      if (process.env.LANTERN_EVE_FIXTURE_STRUCTURED_RESULT === "1") {
+        if (toolResults.length === 0)
+          return { toolCalls: [{ name: "memory_recall", input: {} }] };
+        await waitForFixtureRelease();
+        // Native structured-output protocol uses a framework reply tool,
+        // not a JSON string in an assistant message.
+        return {
+          toolCalls: [
+            {
+              name: "eve__reply",
+              input: {
+                summary: "Lantern restart fixture completed",
+                artifacts: [],
+                proposedActions: [],
+                delegationCandidates: [],
+                memoryCitations: [],
+                memoryCandidates: [],
+                lifecycleCandidates: {
+                  observations: [],
+                  opportunities: [],
+                  hypotheses: [],
+                },
+                contentReviewCritique: null,
+              },
+            },
+          ],
+        };
+      }
       if (lastUserMessage === "restart-checkpoint") {
         if (toolResults.length === 0)
           return { toolCalls: [{ name: "restart_checkpoint", input: {} }] };
