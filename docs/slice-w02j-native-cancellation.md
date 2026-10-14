@@ -102,6 +102,10 @@ this is not a full deployed-worker, systemd or live-provider certificate.
 
 ## Next slice — W02k native ambiguous creation and foreign scope refusal
 
+This scope is now [locally accepted in W02k](slice-w02k-native-ambiguity.md#accepted-evidence).
+The current next slice is [W02l deployed-worker bootstrap](slice-w02k-native-ambiguity.md#next-slice--w02l-deployed-worker-bootstrap).
+The numbered scope below records the original W02k plan, not remaining work.
+
 1. Reuse the owned Ubuntu host, actual queue admission, native Eve and canonical
    stores. Introduce a fixture-only loopback response-loss boundary around a real
    session-creation request: the backend accepts it, but the canonical caller
