@@ -101,3 +101,42 @@ Other findings verified against source rather than applied mechanically:
 Full build/PostgreSQL/quality validation without complete OCR is useful test
 evidence, but must report `acceptance: false`. Keep master unchanged and task 16
 open until configured review covers the initial selection and all corrections.
+
+## Retained evidence — 2026-10-14
+
+Runtime source: `28ea1cc`, branch `task/16-deployed-worker-bootstrap`, isolated
+worktree `.worktrees/task-16-w02l`. Master remains `4f6a16d`; nothing is pushed or
+integrated. The following validates that runtime source, not later documentation.
+
+- Focused: 46 tests across three files passed.
+- Corrected native Ubuntu image: `925429c98407765b90db9860211a04ceb18d8b9466a72d35a9e2d3d265cf8c74`.
+  Owned container `lantern-w02l-native-5` exited zero. Original job/session survived
+  SIGKILL and one retry into a distinct worker: one effect, one canonical result,
+  one positive synthetic settlement (1,166 micros). Auth, incomplete-auth startup
+  refusal, pre-dispatch cancellation and foreign-scope refusal passed. No provider
+  spending or production enablement occurred.
+- Private native artifacts in the canonical checkout:
+  `.lantern-dev/w02l-corrected-proof/lantern-eve-restart-64ilpE/report.json`.
+  The stopped owned container retains its PostgreSQL state for investigation.
+- Stable test report in the task worktree:
+  `.lantern-dev/validation-suite-6182256a-9b37-44dc-af62-b700cf591778/report.json`.
+  Build passed (120s), PostgreSQL passed (150s: 531 tests, 77 suites, no skips),
+  quality passed (272s: 4,188 tests, 103 expected database-gated skips; separately
+  23 strict replay tests). Coverage: 86.86% statements, 80.93% branches, 85.33%
+  functions, 88.05% lines. Status passed, **acceptance false**; review not supplied.
+- Initial OCR latest report:
+  `.lantern-dev/review-ff7bc9c9-9056-459f-ace9-722d069a5e95/report.json` (6/8 covered).
+  Single-file recovery:
+  `.lantern-dev/review-groups-2f9afd96-23ff-4fc3-8e55-8f0580121ed5/report.json` (failed).
+  Correction range:
+  `.lantern-dev/review-6c84c99b-2675-49c5-b641-53588cf1d8ec/report.json` (2/4 covered,
+  no reported findings, incomplete). All earlier attempts and raw sessions remain.
+
+Next action: resolve configured OCR completion without silently changing its
+provider/model, weakening coverage or repeating zero-progress budget loops.
+Any limit/preset policy change needs explicit agreement. Review all uncovered
+source and corrections before integration; current gates do not grant acceptance.
+After acceptance, prioritize W02's operational systemd/live-provider exit rather
+than another fixture-only diagnostic permutation. Readiness remains 1/8 delivery
+targets (12.5%) and 0/6 certified production gates; local runtime progress is not
+another closed target.
