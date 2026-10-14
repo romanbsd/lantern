@@ -34,6 +34,7 @@ import {
   assertRestartEvidence,
 } from "./eve-restart-drill.mjs";
 import { runWispController } from "./eve-runwisp-controller.mjs";
+import { exerciseNativeAmbiguity } from "./eve-native-ambiguity.mjs";
 
 export function assertNativeQueueRecovery({
   job,
@@ -154,7 +155,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
     killed,
     primary;
   try {
-    if (!["recovery", "cancellation"].includes(scenario))
+    if (!["recovery", "cancellation", "ambiguity"].includes(scenario))
       throw new Error("Unknown native queue scenario");
     if (process.platform !== "linux")
       throw new Error("Native proof requires disposable Ubuntu Linux host");
@@ -167,7 +168,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       url,
       logger,
       false,
-      scenario === "cancellation"
+      scenario !== "recovery"
         ? NativeResultLeaseSeconds
         : NativeDefaultLeaseSeconds,
     );
@@ -176,7 +177,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       bindings = new PostgresEveRunBindingStore(sql);
     const coordinator = new AgentRunCoordinator(runs, producer);
     let run, sessionId, connection, cancelled;
-    const mode = scenario === "cancellation" ? "control" : "restart";
+    const mode = scenario !== "recovery" ? "control" : "restart";
     return await runRestartDrill(mode, "role-postgres", {
       roleKey: "director",
       databaseUrl: url,
@@ -245,13 +246,13 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         return {
           sessionId,
           initialDrain:
-            scenario === "cancellation"
+            scenario !== "recovery"
               ? Promise.resolve("completed-result barrier")
               : original.exited,
         };
       },
       async onCheckpoint() {
-        if (scenario === "cancellation") return;
+        if (scenario !== "recovery") return;
         const job = await producer.recover(run.id);
         if (
           job !== "active" ||
@@ -264,6 +265,28 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         worker = null;
       },
       async onCompleted({ directory, events }) {
+        if (scenario === "ambiguity") {
+          await boundedWait(
+            async () =>
+              (await runs.get(run.applicationId, run.id))?.status ===
+                "completed" && (await producer.recover(run.id)) === "completed",
+            "control run completion",
+          );
+          await worker.stop();
+          worker = null;
+          return exerciseNativeAmbiguity({
+            sql,
+            runs,
+            bindings,
+            coordinator,
+            producer,
+            launchWorker: launchNativeQueueWorker,
+            connection,
+            directory,
+            originalRun: run,
+            originalSessionId: sessionId,
+          });
+        }
         if (scenario === "cancellation") {
           await worker.waitForResult(run.id);
           const before = await runs.get(run.applicationId, run.id);

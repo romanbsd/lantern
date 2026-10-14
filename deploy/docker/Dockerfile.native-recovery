@@ -17,6 +17,7 @@ COPY packages/agent-runtime/src /workspace/packages/agent-runtime/src
 RUN /workspace/node_modules/.bin/tsc --incremental -p /workspace/packages/agent-runtime/tsconfig.json
 COPY scripts/eve-native-recovery-drill.mjs scripts/eve-runwisp-controller.mjs scripts/eve-restart-drill.mjs /workspace/scripts/
 COPY scripts/eve-native-queue-drill.mjs scripts/eve-native-queue-worker.mjs /workspace/scripts/
+COPY scripts/eve-native-ambiguity.mjs /workspace/scripts/
 COPY --chmod=755 scripts/start-eve-worker /workspace/scripts/start-eve-worker
 COPY --chmod=755 scripts/eve-native-recovery-ubuntu.sh /usr/local/bin/eve-native-recovery-ubuntu
 WORKDIR /workspace
