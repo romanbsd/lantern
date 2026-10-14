@@ -425,9 +425,9 @@ async function observeDelivery(
     );
   }
   if (targetStatus === "draft") {
-    if (response.ok) {
+    if (![404, 410].includes(response.status)) {
       throw new PayloadPublicationAdapterError(
-        "Unpublished page remains publicly reachable",
+        `Public removal is not confirmed (HTTP ${String(response.status)})`,
         "unpublish_not_delivered",
         true,
       );
