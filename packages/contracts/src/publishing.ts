@@ -304,8 +304,8 @@ export const PayloadMutationReceiptSchema = z
         !url.password
       );
     }, "Receipt URL must be credential-free HTTP or HTTPS"),
-    providerDocumentId: z.string().min(1).max(512),
-    remoteRevision: z.string().min(1).max(512),
+    providerDocumentId: z.string().min(1).max(500),
+    remoteRevision: z.string().min(1).max(500),
     status: z.enum(["draft", "published"]),
     observedAt: IsoDateTimeSchema,
   })

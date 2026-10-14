@@ -25,7 +25,7 @@ if (!databaseUrl) {
   const schema = `lantern_payload_draft_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const applicationId = "71111111-1111-4111-8111-111111111111";
+  const applicationId = "7abcdef1-abcd-4abc-8abc-abcdefabcdef";
   const otherApplicationId = "72222222-2222-4222-8222-222222222222";
   const hypothesisId = "73333333-3333-4333-8333-333333333333";
   const otherHypothesisId = "74444444-4444-4444-8444-444444444444";
