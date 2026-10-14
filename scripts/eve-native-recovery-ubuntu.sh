@@ -9,7 +9,8 @@ case "${1:-recovery}" in
   queue) fixture_script=/workspace/scripts/eve-native-queue-drill.mjs ;;
   cancellation) fixture_script=/workspace/scripts/eve-native-queue-drill.mjs; fixture_scenario=cancellation ;;
   ambiguity) fixture_script=/workspace/scripts/eve-native-queue-drill.mjs; fixture_scenario=ambiguity ;;
-  *) echo 'usage: native recovery container [recovery|queue|cancellation|ambiguity]' >&2; exit 64 ;;
+  deployed) fixture_script=/workspace/scripts/eve-native-queue-drill.mjs; fixture_scenario=deployed ;;
+  *) echo 'usage: native recovery container [recovery|queue|cancellation|ambiguity|deployed]' >&2; exit 64 ;;
 esac
 pg_ctlcluster 18 main start
 seed=$(runuser -u postgres -- psql -v ON_ERROR_STOP=1 -Atc "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname='lantern_native') OR EXISTS (SELECT FROM pg_database WHERE datname='lantern_native_test')")

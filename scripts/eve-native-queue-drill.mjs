@@ -10,6 +10,7 @@ import { databaseUrlForTests } from "../test-support/database-url.ts";
 import {
   PostgresRunStore,
   PostgresEveRunBindingStore,
+  RunNotFoundError,
 } from "../packages/db/dist/index.js";
 import { createLogger } from "../packages/observability/dist/index.js";
 import {
@@ -35,6 +36,11 @@ import {
 } from "./eve-restart-drill.mjs";
 import { runWispController } from "./eve-runwisp-controller.mjs";
 import { exerciseNativeAmbiguity } from "./eve-native-ambiguity.mjs";
+import {
+  launchDeployedWorker,
+  deployedFixtureResult,
+  assertDeployedWorkerRecovery,
+} from "./eve-deployed-worker.mjs";
 
 export function assertNativeQueueRecovery({
   job,
@@ -155,7 +161,9 @@ export async function runNativeQueueDrill(scenario = "recovery") {
     killed,
     primary;
   try {
-    if (!["recovery", "cancellation", "ambiguity"].includes(scenario))
+    if (
+      !["recovery", "cancellation", "ambiguity", "deployed"].includes(scenario)
+    )
       throw new Error("Unknown native queue scenario");
     if (process.platform !== "linux")
       throw new Error("Native proof requires disposable Ubuntu Linux host");
@@ -177,11 +185,16 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       bindings = new PostgresEveRunBindingStore(sql);
     const coordinator = new AgentRunCoordinator(runs, producer);
     let run, sessionId, connection, cancelled;
-    const mode = scenario !== "recovery" ? "control" : "restart";
+    const deployed = scenario === "deployed";
+    const launch = deployed ? launchDeployedWorker : launchNativeQueueWorker;
+    const mode = ["cancellation", "ambiguity"].includes(scenario)
+      ? "control"
+      : "restart";
     return await runRestartDrill(mode, "role-postgres", {
       roleKey: "director",
       databaseUrl: url,
       hostController: runWispController(sql),
+      ...(deployed ? { expectedResult: deployedFixtureResult } : {}),
       async executeSession({ baseUrl, credentials, applicationId, directory }) {
         // World bootstrap must verify ownership before Lantern creates its
         // separate pg-boss schema. Never let the world adopt an existing queue.
@@ -198,8 +211,8 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           companyId,
           applicationId,
           role: "director",
-          capability: "marketing.fixture",
-          input: {},
+          capability: deployed ? "marketing.strategy" : "marketing.fixture",
+          input: deployed ? { fixtureCheckpoint: true } : {},
           requestedBy: { kind: "human", id: "fixture-operator" },
           recipient: "director",
           idempotencyKey: randomUUID(),
@@ -222,10 +235,15 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         const replay = await coordinator.create(runRequest);
         if (replay.id !== run.id)
           throw new Error("Queue admission retry lost identity");
-        worker = original = await launchNativeQueueWorker(
-          connection,
-          directory,
-        );
+        if (deployed) {
+          await launchDeployedWorker(connection, directory, true);
+          if (
+            (await bindings.get(applicationId, run.id)) ||
+            (await runs.get(applicationId, run.id))?.status !== "queued"
+          )
+            throw new Error("Incomplete authentication dispatched a run");
+        }
+        worker = original = await launch(connection, directory);
         await boundedWait(async () => {
           const binding = await bindings.get(applicationId, run.id);
           if (binding?.sessionId) {
@@ -245,14 +263,13 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           throw new Error("Pre-dispatch cancellation was not enforced");
         return {
           sessionId,
-          initialDrain:
-            scenario !== "recovery"
-              ? Promise.resolve("completed-result barrier")
-              : original.exited,
+          initialDrain: ["cancellation", "ambiguity"].includes(scenario)
+            ? Promise.resolve("completed-result barrier")
+            : original.exited,
         };
       },
       async onCheckpoint() {
-        if (scenario !== "recovery") return;
+        if (["cancellation", "ambiguity"].includes(scenario)) return;
         const job = await producer.recover(run.id);
         if (
           job !== "active" ||
@@ -415,19 +432,20 @@ export async function runNativeQueueDrill(scenario = "recovery") {
             productionEnabled: false,
           };
         }
-        worker = replacement = await launchNativeQueueWorker(
-          connection,
-          directory,
+        worker = replacement = await launch(connection, directory);
+        await boundedWait(
+          async () => {
+            const current = await runs.get(run.applicationId, run.id);
+            if (current?.status === "dead_letter")
+              throw new Error("Original queue job failed recovery");
+            return (
+              current?.status === "completed" &&
+              (await producer.recover(run.id)) === "completed"
+            );
+          },
+          "original pg-boss job completion",
+          deployed ? 150_000 : 60_000,
         );
-        await boundedWait(async () => {
-          const current = await runs.get(run.applicationId, run.id);
-          if (current?.status === "dead_letter")
-            throw new Error("Original queue job failed recovery");
-          return (
-            current?.status === "completed" &&
-            (await producer.recover(run.id)) === "completed"
-          );
-        }, "original pg-boss job completion");
         const completed = await runs.get(run.applicationId, run.id);
         const binding = await bindings.get(run.applicationId, run.id);
         const reservations =
@@ -436,14 +454,47 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           await sql`SELECT payload FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} AND kind = 'result'`;
         const audits =
           await sql`SELECT event_type, application_id::text, run_id::text FROM audit_events WHERE application_id = ${run.applicationId} AND run_id = ${run.id}`;
-        assertCanonicalRecovery({
+        const proof = {
           run: completed,
           binding,
           reservations,
           results,
           audits,
           sessionId,
-        });
+        };
+        if (deployed) {
+          const progress =
+            await sql`SELECT payload FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} AND kind = 'progress'`;
+          assertDeployedWorkerRecovery({ ...proof, progress });
+          const foreignId = randomUUID();
+          await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros) VALUES (${foreignId}, ${run.companyId}, ${`foreign-${foreignId}`}, 'Foreign deployed refusal fixture', 'active', 1000000)`;
+          const snapshot = async () =>
+            JSON.stringify({
+              run: await runs.get(run.applicationId, run.id),
+              binding: await bindings.get(run.applicationId, run.id),
+              reservations:
+                await sql`SELECT * FROM budget_reservations WHERE application_id = ${run.applicationId} AND agent_run_id = ${run.id}`,
+              messages:
+                await sql`SELECT * FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} ORDER BY id`,
+              job: await sql`SELECT j.* FROM pgboss.job j JOIN agent_runs r ON r.id = j.id WHERE r.id = ${run.id} AND r.application_id = ${run.applicationId}`,
+            });
+          const before = await snapshot();
+          if ((await coordinator.get(foreignId, run.id)) !== null)
+            throw new Error("Deployed run disclosed to foreign app");
+          let refused = false;
+          try {
+            await coordinator.cancel(foreignId, run.id, "foreign-fixture");
+          } catch (error) {
+            if (!(error instanceof RunNotFoundError)) throw error;
+            refused = true;
+          }
+          if (
+            !refused ||
+            (await snapshot()) !== before ||
+            (await producer.recover(run.id)) !== "completed"
+          )
+            throw new Error("Foreign request changed deployed run");
+        } else assertCanonicalRecovery(proof);
         // Fixture pricing is exactly one micro per token, independent of the
         // production price calculator. Check arithmetic, not just two copied costs.
         if (
@@ -459,11 +510,11 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         )
           throw new Error("Cancelled queue job dispatched during recovery");
         const [job] =
-          await sql`SELECT id::text, state, data, retry_count FROM pgboss.job WHERE id = ${run.id}`;
+          await sql`SELECT j.id::text, j.state, j.data, j.retry_count FROM pgboss.job j JOIN agent_runs r ON r.id = j.id WHERE r.id = ${run.id} AND r.application_id = ${run.applicationId}`;
         const [counts] =
-          await sql`SELECT count(*)::int AS commands FROM agent_messages WHERE run_id = ${run.id} AND kind = 'command'`;
+          await sql`SELECT count(*)::int AS commands FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} AND kind = 'command'`;
         const [attempt] =
-          await sql`SELECT attempt_count FROM agent_runs WHERE id = ${run.id}`;
+          await sql`SELECT attempt_count FROM agent_runs WHERE application_id = ${run.applicationId} AND id = ${run.id}`;
         assertNativeQueueRecovery({
           job,
           runId: run.id,
@@ -489,6 +540,15 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           preDispatchCancellation: true,
           syntheticModel: true,
           productionEnabled: false,
+          ...(deployed
+            ? {
+                deployedWorkerEntrypoint: true,
+                normalizedResultConsumed: true,
+                authenticatedHost: true,
+                incompleteAuthRefused: true,
+                foreignScopeRefused: true,
+              }
+            : {}),
         };
       },
     });
