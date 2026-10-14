@@ -81,6 +81,8 @@ export class PayloadPublicationAdapter {
       throw new Error("Payload public URL must use HTTP or HTTPS");
     }
     if (!apiToken.trim()) throw new Error("Payload API token is required");
+    if (this.publicBaseUrl.username || this.publicBaseUrl.password)
+      throw new Error("Payload public URL must not contain credentials");
   }
 
   async execute(context: {
@@ -221,6 +223,25 @@ export class PayloadPublicationAdapter {
       }
     }
 
+    try {
+      await this.repository.recordMutationReceipt({
+        action,
+        request,
+        providerDocumentId: applied.id,
+        remoteRevision: applied.updatedAt,
+        status: request.targetStatus,
+        observedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      // A confirmed external effect must not be replayed because its audit failed.
+      throw new PayloadPublicationAdapterError(
+        "Confirmed mutation receipt persistence failed",
+        "mutation_receipt_persistence_failed",
+        false,
+        true,
+        { cause: error },
+      );
+    }
     const observation = await this.observe(request, context.signal);
     const occurredAt = new Date().toISOString();
     const stored = await this.repository.record({
