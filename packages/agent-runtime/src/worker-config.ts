@@ -23,6 +23,14 @@ const PositiveBigIntSchema = z
   .transform(BigInt)
   .refine((value) => value > 0n, "must be a positive integer");
 
+function hasNoControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 31 || code === 127) return false;
+  }
+  return true;
+}
+
 const AllowedHostListSchema = z
   .string()
   .default("")
@@ -64,6 +72,31 @@ const EnvironmentSchema = z
       .max(100_000)
       .default(4_000),
     LANTERN_EVE_AGENT_HOSTS_JSON: z.string().trim().optional(),
+    LANTERN_AGENT_QUEUE_LEASE_SECONDS: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.coerce.number().int().min(10).max(86400).optional(),
+    ),
+    LANTERN_EVE_HTTP_USERNAME: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .refine(
+          (value) => hasNoControlCharacters(value) && !value.includes(":"),
+          "invalid Basic username",
+        )
+        .optional(),
+    ),
+    LANTERN_EVE_HTTP_PASSWORD: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z
+        .string()
+        .min(1)
+        .max(4096)
+        .refine(hasNoControlCharacters, "invalid Basic password")
+        .optional(),
+    ),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
     LANTERN_METRICS_HOST: z.string().trim().min(1).default("127.0.0.1"),
     LANTERN_WORKER_METRICS_PORT: z.coerce
@@ -358,7 +391,17 @@ const EnvironmentSchema = z
       .max(100)
       .default(25),
   })
-  .loose();
+  .loose()
+  .superRefine((value, context) => {
+    if (
+      (value.LANTERN_EVE_HTTP_USERNAME === undefined) !==
+      (value.LANTERN_EVE_HTTP_PASSWORD === undefined)
+    )
+      context.addIssue({
+        code: "custom",
+        message: "Eve HTTP username and password must be configured together",
+      });
+  });
 
 export type WorkerConfig = {
   nodeEnv: "development" | "test" | "production";
@@ -371,6 +414,8 @@ export type WorkerConfig = {
   largeOutputPrice: bigint;
   maxOutputTokens: number;
   eveAgentHosts: Readonly<Record<MarketingRoleId, string>>;
+  eveHttpBasicAuth?: { username: string; password: string };
+  queueLeaseSeconds?: number;
   logLevel: LanternLogLevel;
   metricsHost: string;
   metricsPort: number;
@@ -440,6 +485,20 @@ export function loadWorkerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): WorkerConfig {
   const value = EnvironmentSchema.parse(environment);
+  const eveAgentHosts = loadEveAgentHosts(environment);
+  if (
+    value.LANTERN_EVE_HTTP_USERNAME !== undefined &&
+    Object.values(eveAgentHosts).some((host) => {
+      const url = new URL(host);
+      return (
+        url.protocol !== "https:" &&
+        !["127.0.0.1", "[::1]"].includes(url.hostname)
+      );
+    })
+  )
+    throw new Error(
+      "Eve Basic authentication requires HTTPS or literal loopback hosts",
+    );
   return {
     nodeEnv: value.NODE_ENV,
     databaseUrl: value.DATABASE_URL,
@@ -451,7 +510,19 @@ export function loadWorkerConfig(
     largeOutputPrice:
       value.LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS,
     maxOutputTokens: value.LANTERN_OPENAI_MAX_OUTPUT_TOKENS,
-    eveAgentHosts: loadEveAgentHosts(environment),
+    eveAgentHosts,
+    ...(value.LANTERN_AGENT_QUEUE_LEASE_SECONDS !== undefined
+      ? { queueLeaseSeconds: value.LANTERN_AGENT_QUEUE_LEASE_SECONDS }
+      : {}),
+    ...(value.LANTERN_EVE_HTTP_USERNAME !== undefined &&
+    value.LANTERN_EVE_HTTP_PASSWORD !== undefined
+      ? {
+          eveHttpBasicAuth: {
+            username: value.LANTERN_EVE_HTTP_USERNAME,
+            password: value.LANTERN_EVE_HTTP_PASSWORD,
+          },
+        }
+      : {}),
     logLevel: value.LANTERN_LOG_LEVEL,
     metricsHost: value.LANTERN_METRICS_HOST,
     metricsPort: value.LANTERN_WORKER_METRICS_PORT,
