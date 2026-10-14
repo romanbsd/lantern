@@ -18,7 +18,10 @@ import type {
   RecordPayloadPublicationInput,
   RecordPayloadMutationInput,
 } from "./publications.js";
-import { assertLocalizedVariantPublishable } from "./publications.js";
+import {
+  assertLocalizedVariantPublishable,
+  payloadPublicationCapability,
+} from "./publications.js";
 
 type ContextRow = {
   draft: PayloadContentDraft;
@@ -69,7 +72,7 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
     const request = PayloadPublicationActionRequestSchema.parse(input.request);
     const { action } = input;
     if (
-      action.capability !== "payload_content_publication" ||
+      action.capability !== payloadPublicationCapability ||
       request.applicationId !== action.applicationId ||
       request.mutation.idempotencyKey !== action.idempotencyKey ||
       canonicalSha256(request) !== action.requestSha256 ||
@@ -444,7 +447,7 @@ async function readMutationReceipt(
     receipt.companyId !== rows[0].evidence_company_id ||
     receipt.companyId !== rows[0].action_company_id ||
     receipt.companyId !== rows[0].app_company_id ||
-    rows[0].action_type !== "payload_content_publication" ||
+    rows[0].action_type !== payloadPublicationCapability ||
     receipt.requestSha256 !== rows[0].request_sha256 ||
     receipt.requestSha256 !== rows[0].approved_request_sha256 ||
     receipt.requestSha256 !== canonicalSha256(rows[0].request)
