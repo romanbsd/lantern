@@ -288,6 +288,41 @@ export type PayloadPublicationActionRequest = z.infer<
   typeof PayloadPublicationActionRequestSchema
 >;
 
+export const PayloadMutationReceiptSchema = z
+  .object({
+    evidenceId: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    companyId: z.uuid(),
+    actionId: z.uuid(),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    operation: z.enum(["publish", "unpublish", "restore"]),
+    canonicalUrl: z.url().refine((value) => {
+      const url = new URL(value);
+      return (
+        ["http:", "https:"].includes(url.protocol) &&
+        !url.username &&
+        !url.password
+      );
+    }, "Receipt URL must be credential-free HTTP or HTTPS"),
+    providerDocumentId: z.string().min(1).max(512),
+    remoteRevision: z.string().min(1).max(512),
+    status: z.enum(["draft", "published"]),
+    observedAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.status ===
+      (value.operation === "unpublish" ? "draft" : "published"),
+    {
+      message: "Receipt operation and provider status disagree",
+      path: ["status"],
+    },
+  );
+export type PayloadMutationReceipt = z.infer<
+  typeof PayloadMutationReceiptSchema
+>;
+
 export const PayloadDeliveryObservationSchema = z
   .object({
     observedAt: IsoDateTimeSchema,

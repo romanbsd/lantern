@@ -342,26 +342,27 @@ if (!databaseUrl) {
       lanternLastActionKey: "old-publish-key",
       _status: "published",
     };
+    const fetcher: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).origin === "https://content.example.test")
+        return new Response("Unavailable", { status });
+      if ((init?.method ?? "GET") === "GET")
+        return Response.json({ docs: [remote] });
+      patches += 1;
+      remote = {
+        ...remote,
+        updatedAt: "revision-3",
+        lanternLastActionKey: id,
+        _status: "draft",
+      };
+      return Response.json({ doc: remote });
+    };
     const adapter = new PayloadPublicationAdapter(
       "http://127.0.0.1:3211",
       "https://content.example.test",
       "fixture-key",
       publications,
       undefined,
-      async (input, init) => {
-        if (new URL(String(input)).origin === "https://content.example.test")
-          return new Response("Unavailable", { status });
-        if ((init?.method ?? "GET") === "GET")
-          return Response.json({ docs: [remote] });
-        patches += 1;
-        remote = {
-          ...remote,
-          updatedAt: "revision-3",
-          lanternLastActionKey: id,
-          _status: "draft",
-        };
-        return Response.json({ doc: remote });
-      },
+      fetcher,
     );
     const execution = {
       action,
@@ -373,6 +374,51 @@ if (!databaseUrl) {
     });
     expect(patches).toBe(1);
     expect(await publications.getByAction(applicationId, id)).toBeNull();
+    const firstReceipt = await publications.getMutationReceipt(
+      applicationId,
+      id,
+    );
+    expect(firstReceipt).toMatchObject({
+      actionId: id,
+      requestSha256: action.requestSha256,
+      status: "draft",
+      remoteRevision: "revision-3",
+    });
+    expect(firstReceipt?.evidenceId).not.toBe(id);
+    expect(
+      await publications.getMutationReceipt(
+        applicationId.toUpperCase(),
+        id.toUpperCase(),
+      ),
+    ).toEqual(firstReceipt);
+    expect(
+      await publications.getMutationReceipt(otherApplicationId, id),
+    ).toBeNull();
+    const receiptInput = {
+      action,
+      request,
+      providerDocumentId: remote.id,
+      remoteRevision: remote.updatedAt,
+      status: "draft" as const,
+      observedAt: new Date().toISOString(),
+    };
+    const replayed = await Promise.all([
+      publications.recordMutationReceipt(receiptInput),
+      publications.recordMutationReceipt(receiptInput),
+    ]);
+    expect(replayed).toEqual([firstReceipt, firstReceipt]);
+    await expect(
+      publications.recordMutationReceipt({
+        ...receiptInput,
+        remoteRevision: "conflicting-revision",
+      }),
+    ).rejects.toThrow(/conflicts/);
+    await expect(
+      publications.recordMutationReceipt({
+        ...receiptInput,
+        action: { ...action, companyId: otherApplicationId },
+      }),
+    ).rejects.toThrow(/canonical action/);
     expect(
       await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND id = ${id}`,
     ).toHaveLength(0);
@@ -381,7 +427,16 @@ if (!databaseUrl) {
         ?.currentStatus,
     ).toBe("published");
     status = 404;
-    await expect(adapter.execute(execution)).resolves.toMatchObject({
+    const restartedRepository = new PostgresPayloadPublicationRepository(sql);
+    const restartedAdapter = new PayloadPublicationAdapter(
+      "http://127.0.0.1:3211",
+      "https://content.example.test",
+      "fixture-key",
+      restartedRepository,
+      undefined,
+      fetcher,
+    );
+    await expect(restartedAdapter.execute(execution)).resolves.toMatchObject({
       status: "draft",
       reconciled: true,
       delivery: { httpStatus: 404 },
@@ -398,6 +453,79 @@ if (!databaseUrl) {
       operation: "unpublish",
       delivery: { httpStatus: 404, indexable: false },
     });
+    expect(
+      await restartedRepository.getMutationReceipt(applicationId, id),
+    ).toEqual(firstReceipt);
+    const receiptRows =
+      await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND source = 'payload:mutation_receipt' AND correlation_id = ${id}`;
+    expect(receiptRows).toHaveLength(1);
+    // A late event-write fault must roll back the evidence, not leave an orphan receipt.
+    const rollbackId = randomUUID();
+    const rollbackRequest = {
+      ...request,
+      mutation: { ...request.mutation, idempotencyKey: rollbackId },
+    };
+    const rollbackAction = {
+      ...action,
+      id: rollbackId,
+      traceId: rollbackId,
+      idempotencyKey: rollbackId,
+      request: rollbackRequest,
+      requestSha256: canonicalSha256(rollbackRequest),
+    };
+    await sql`INSERT INTO external_actions (application_id, id, company_id, action_type, request, idempotency_key, request_sha256,
+      approved_request_sha256, status, created_at, next_attempt_at, trace_id)
+      VALUES (${applicationId}, ${rollbackId}, ${companyId}, ${action.capability}, ${sql.json(rollbackRequest)}, ${rollbackId},
+        ${rollbackAction.requestSha256}, ${rollbackAction.requestSha256}, 'succeeded', ${action.createdAt}, ${action.createdAt}, ${rollbackId})`;
+    await sql.unsafe(
+      "CREATE FUNCTION receipt_event_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'receipt-event-failure'; END; $$",
+    );
+    await sql.unsafe(
+      "CREATE TRIGGER receipt_event_fault BEFORE INSERT ON company_events FOR EACH ROW EXECUTE FUNCTION receipt_event_fail()",
+    );
+    try {
+      await expect(
+        publications.recordMutationReceipt({
+          ...receiptInput,
+          action: rollbackAction,
+          request: rollbackRequest,
+        }),
+      ).rejects.toThrow(/receipt-event-failure/);
+      expect(
+        await publications.getMutationReceipt(applicationId, rollbackId),
+      ).toBeNull();
+      expect(
+        await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND correlation_id = ${rollbackId}`,
+      ).toHaveLength(0);
+    } finally {
+      await sql.unsafe("DROP TRIGGER receipt_event_fault ON company_events");
+      await sql.unsafe("DROP FUNCTION receipt_event_fail()");
+    }
+    const secondClient = postgres(databaseUrl, { max: 1, prepare: false });
+    try {
+      await secondClient.unsafe(`SET search_path TO ${quote(schema)}, public`);
+      const input = {
+        ...receiptInput,
+        action: rollbackAction,
+        request: rollbackRequest,
+      };
+      const raced = await Promise.all([
+        publications.recordMutationReceipt(input),
+        new PostgresPayloadPublicationRepository(
+          secondClient,
+        ).recordMutationReceipt(input),
+      ]);
+      expect(raced[0]).toEqual(raced[1]);
+      expect(raced[0].actionId).toBe(rollbackId);
+      expect(
+        await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND correlation_id = ${rollbackId}`,
+      ).toHaveLength(1);
+      expect(
+        await sql`SELECT id FROM company_events WHERE application_id = ${applicationId} AND aggregate_id = ${raced[0].evidenceId}`,
+      ).toHaveLength(1);
+    } finally {
+      await secondClient.end({ timeout: 5 });
+    }
     expect(await publications.getByAction(otherApplicationId, id)).toBeNull();
     await adapter.execute(execution);
     expect(patches).toBe(1);

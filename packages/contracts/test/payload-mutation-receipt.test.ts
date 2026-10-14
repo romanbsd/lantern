@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { PayloadMutationReceiptSchema } from "../src/publishing.js";
+const receipt = {
+  evidenceId: "11111111-1111-4111-8111-111111111111",
+  applicationId: "22222222-2222-4222-8222-222222222222",
+  companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  actionId: "33333333-3333-4333-8333-333333333333",
+  requestSha256: "a".repeat(64),
+  operation: "unpublish",
+  canonicalUrl: "https://app.example/learn/growing",
+  providerDocumentId: "page-1",
+  remoteRevision: "revision-2",
+  status: "draft",
+  observedAt: "2026-10-14T15:00:00Z",
+};
+describe("Payload mutation receipt contract", () => {
+  it("accepts confirmed metadata without delivery or authority fields", () => {
+    expect(PayloadMutationReceiptSchema.parse(receipt)).toEqual(receipt);
+  });
+  it.each([
+    { status: "succeeded" },
+    { status: "published" },
+    { operation: "publish" },
+    { canonicalUrl: "https://user:password@app.example/learn/growing" },
+    { canonicalUrl: "file:///secret" },
+    { requestSha256: "invalid" },
+    { applicationId: "" },
+    { observedAt: "unknown" },
+    { approved: true },
+    { providerDocumentId: "" },
+  ])("refuses inconsistent, credentialed or fabricated fields %j", (patch) => {
+    expect(
+      PayloadMutationReceiptSchema.safeParse({ ...receipt, ...patch }).success,
+    ).toBe(false);
+  });
+});

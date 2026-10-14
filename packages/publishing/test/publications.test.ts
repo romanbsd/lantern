@@ -50,6 +50,10 @@ function repository(
   > = {},
 ): PayloadPublicationRepository {
   return {
+    getMutationReceipt: async () => null,
+    recordMutationReceipt: async () => {
+      throw new Error("not used");
+    },
     context: async () => ({
       draft,
       currentStatus: "draft",
