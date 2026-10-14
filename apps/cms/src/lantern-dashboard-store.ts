@@ -15,6 +15,10 @@ import {
   type DatabaseClient,
 } from "@lantern/db";
 import { resolveSecret } from "@lantern/config";
+import {
+  PayloadActionReadService,
+  PostgresPayloadPublicationRepository,
+} from "@lantern/publishing";
 
 type DashboardResources = {
   database: DatabaseClient;
@@ -31,6 +35,14 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
 
 export function getLanternExternalActionStore() {
   return new PostgresExternalActionStore(getDashboardResources().database.sql);
+}
+
+export function getLanternPayloadActionReadService() {
+  const { database } = getDashboardResources();
+  return new PayloadActionReadService(
+    new PostgresExternalActionStore(database.sql),
+    new PostgresPayloadPublicationRepository(database.sql),
+  );
 }
 
 export function getLanternPaidMediaStores() {

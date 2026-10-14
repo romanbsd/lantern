@@ -416,15 +416,38 @@ async function readMutationReceipt(
 ): Promise<PayloadMutationReceipt | null> {
   const id = mutationReceiptId(applicationId, actionId);
   const rows = await sql<
-    Array<{ content: unknown }>
-  >`SELECT content FROM evidence_records
-    WHERE application_id = ${applicationId.toLowerCase()} AND id = ${id} AND source = 'payload:mutation_receipt'`;
+    Array<{
+      content: unknown;
+      source: string;
+      evidence_company_id: string;
+      action_company_id: string | null;
+      app_company_id: string | null;
+      request_sha256: string | null;
+      approved_request_sha256: string | null;
+      request: unknown;
+      action_type: string | null;
+    }>
+  >`SELECT e.content, e.source, e.company_id AS evidence_company_id,
+      a.company_id AS action_company_id, app.company_id AS app_company_id,
+      a.request_sha256, a.approved_request_sha256, a.request, a.action_type
+    FROM evidence_records e
+    LEFT JOIN external_actions a ON a.application_id=e.application_id AND a.id=${actionId.toLowerCase()}
+    LEFT JOIN applications app ON app.id=e.application_id
+    WHERE e.application_id = ${applicationId.toLowerCase()} AND e.id = ${id}`;
   if (!rows[0]) return null;
   const receipt = PayloadMutationReceiptSchema.parse(rows[0].content);
   if (
+    rows[0].source !== "payload:mutation_receipt" ||
     receipt.applicationId !== applicationId.toLowerCase() ||
     receipt.actionId !== actionId.toLowerCase() ||
-    receipt.evidenceId !== id
+    receipt.evidenceId !== id ||
+    receipt.companyId !== rows[0].evidence_company_id ||
+    receipt.companyId !== rows[0].action_company_id ||
+    receipt.companyId !== rows[0].app_company_id ||
+    rows[0].action_type !== "payload_content_publication" ||
+    receipt.requestSha256 !== rows[0].request_sha256 ||
+    receipt.requestSha256 !== rows[0].approved_request_sha256 ||
+    receipt.requestSha256 !== canonicalSha256(rows[0].request)
   )
     throw new Error("Mutation receipt scope mismatch");
   return receipt;
