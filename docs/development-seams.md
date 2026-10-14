@@ -164,3 +164,21 @@ session and compare role-scoped IDs before/after a no-dispatch case rather than
 assuming one row. Rehydrate JSON effect evidence with the scoped validator after
 refusal; whitespace line counts are not evidence. See
 [W02j evidence and remaining boundary](slice-w02j-native-cancellation.md).
+
+## Native unknown-creation recipe
+
+Use the fixture-only loopback response-loss boundary in
+`scripts/eve-native-ambiguity.mjs`, not a mocked client or a replacement turn.
+Forward one real create, discard identity/response without retaining bodies,
+drain the accepted backend execution, then observe the original queue retry.
+HTTP 2xx is only transport evidence: require one independently observed scoped
+effect and actual Workflow session. An unresolved canonical intent is `creating`,
+not `active`; preserve its positive held reservation and unknown actual cost.
+
+Producer and worker must choose the same lease: baseline 10 seconds, or 60 only
+for the configured late-result cancellation barrier. Require unique database
+rows explicitly; counter/listener/drain faults and primary/cleanup failures make
+the proof incomplete. Test foreign get/cancel through the real coordinator with
+full before/after original state and no foreign state, not forged private runs.
+Behavioral examples: `scripts/test/eve-native-ambiguity.test.ts`;
+[accepted native proof and next bootstrap gap](slice-w02k-native-ambiguity.md).
