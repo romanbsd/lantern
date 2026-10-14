@@ -4,12 +4,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
-import { canonicalSha256 } from "@lantern/db";
+import { canonicalSha256, PostgresExternalActionStore } from "@lantern/db";
 import {
   PostgresCreativeVariantStore,
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
   PayloadPublicationAdapter,
+  PayloadActionReadService,
   buildPayloadDraftActionRequest,
   buildPayloadPublicationActionRequest,
 } from "../src/index.js";
@@ -378,6 +379,16 @@ if (!databaseUrl) {
       applicationId,
       id,
     );
+    const reader = new PayloadActionReadService(
+      new PostgresExternalActionStore(sql),
+      publications,
+    );
+    expect(await reader.get(applicationId, id)).toMatchObject({
+      applicationId,
+      actionId: id,
+      receipt: firstReceipt,
+      publicationRecorded: false,
+    });
     expect(firstReceipt).toMatchObject({
       actionId: id,
       requestSha256: action.requestSha256,
@@ -456,6 +467,20 @@ if (!databaseUrl) {
     expect(
       await restartedRepository.getMutationReceipt(applicationId, id),
     ).toEqual(firstReceipt);
+    expect(await reader.get(applicationId, id)).toMatchObject({
+      receipt: firstReceipt,
+      publicationRecorded: true,
+    });
+    await expect(reader.get(otherApplicationId, id)).rejects.toThrow(
+      /not found/,
+    );
+    // The canonical DB constraint refuses conflicting approval identity at source.
+    await expect(
+      sql`UPDATE external_actions SET approved_request_sha256=${"f".repeat(64)} WHERE application_id=${applicationId} AND id=${id}`,
+    ).rejects.toMatchObject({
+      constraint_name: "external_actions_approval_digest_match",
+    });
+    expect((await reader.get(applicationId, id)).receipt).toEqual(firstReceipt);
     const receiptRows =
       await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND source = 'payload:mutation_receipt' AND correlation_id = ${id}`;
     expect(receiptRows).toHaveLength(1);
