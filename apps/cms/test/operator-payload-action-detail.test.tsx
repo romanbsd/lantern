@@ -89,6 +89,11 @@ describe("read-only Payload action inspector", () => {
       "login_required",
     );
     expect(get).not.toHaveBeenCalled();
+    const unavailable = new Error("storage unavailable");
+    get.mockRejectedValueOnce(unavailable);
+    await expect(page({ actionId: f.detail.actionId })).rejects.toMatchObject({
+      cause: unavailable,
+    });
     get.mockResolvedValueOnce({
       ...f.detail,
       receipt: null,

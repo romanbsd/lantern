@@ -54,21 +54,22 @@ export class PayloadActionReadService {
       this.publications.getMutationReceipt(applicationId, actionId),
       this.publications.getByAction(applicationId, actionId),
     ]);
-    if (
-      receipt &&
-      (receipt.operation !== request.mutation.operation ||
-        receipt.canonicalUrl !== request.canonicalUrl ||
-        receipt.status !== request.targetStatus)
-    )
+    const matchesRequest = (record: {
+      operation: string;
+      canonicalUrl: string;
+      status: string;
+    }) =>
+      record.operation === request.mutation.operation &&
+      record.canonicalUrl === request.canonicalUrl &&
+      record.status === request.targetStatus;
+    if (receipt && !matchesRequest(receipt))
       throw new Error("Payload receipt request mismatch");
     if (publication) {
       const p = PayloadPublicationRecordSchema.parse(publication);
       if (
         p.applicationId.toLowerCase() !== applicationId ||
         p.actionId.toLowerCase() !== actionId ||
-        p.operation !== request.mutation.operation ||
-        p.canonicalUrl !== request.canonicalUrl ||
-        p.status !== request.targetStatus
+        !matchesRequest(p)
       )
         throw new Error("Payload publication identity mismatch");
     }

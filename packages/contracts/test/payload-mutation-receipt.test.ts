@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { PayloadMutationReceiptSchema } from "../src/publishing.js";
+import {
+  PayloadMutationReceiptSchema,
+  PayloadActionDetailSchema,
+} from "../src/publishing.js";
+import companySchema from "../../company-model/schemas/company.schema.json" with { type: "json" };
 const receipt = {
   evidenceId: "11111111-1111-4111-8111-111111111111",
   applicationId: "22222222-2222-4222-8222-222222222222",
@@ -14,6 +18,11 @@ const receipt = {
   observedAt: "2026-10-14T15:00:00Z",
 };
 describe("Payload mutation receipt contract", () => {
+  it("keeps the closed projection status set aligned with the canonical company schema", () => {
+    expect(PayloadActionDetailSchema.shape.currentStatus.options).toEqual(
+      companySchema.$defs.ExternalAction.allOf[1]?.properties?.status.enum,
+    );
+  });
   it("accepts confirmed metadata without delivery or authority fields", () => {
     expect(PayloadMutationReceiptSchema.parse(receipt)).toEqual(receipt);
   });
