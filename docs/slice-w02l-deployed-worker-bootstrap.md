@@ -1,6 +1,7 @@
 # W02l — actual deployed-worker bootstrap
 
-Status: implementation in progress. Base: `4f6a16d`. Shared board task 16.
+Status: implemented; acceptance blocked by incomplete configured OCR. Base:
+`4f6a16d`. Shared board task 16. Do not merge or enable production from this status.
 
 Use the normal `packages/agent-runtime/dist/worker.js` process, normal marketing
 registration/result processing and owned same-host Ubuntu/PostgreSQL/RunWisp/Eve.
@@ -30,9 +31,9 @@ require HTTPS. This configures a trusted fleet service identity on the client,
 not server authentication or application connection credentials. Configure host
 authentication separately; application/run scope and tool grants remain enforced.
 
-`LANTERN_AGENT_QUEUE_LEASE_SECONDS` optionally selects a 10–86400 second lease;
-absence preserves the pg-boss default. A lease must exceed normal work duration.
-The owned proof uses 10 seconds on producer and deployed worker. Production's
+The queue producer owns lease configuration. The owned proof creates a queue with
+a 10-second lease; the actual worker adopts that queue with its normal defaults,
+without an additional production lease knob. Production's
 normal 60-second supervision remains intact; its redelivery observation has an
 explicit 150-second fixture deadline instead of unlocking jobs or accelerating
 production maintenance.
@@ -54,3 +55,49 @@ latest-Ubuntu host, with no published ports or provider credentials. Observe
 actual PostgreSQL/queue/effect/result evidence and exit zero; readiness alone is
 not acceptance. Earlier readiness-route, raw-text structured-output and too-short
 supervision-wait failures are retained, never counted as passing proof.
+
+## Review disposition and outstanding gate
+
+The initial range `4f6a16d..33c0cd4` reached six of eight native-selected files
+after unchanged resumes. The last pair made zero progress at the bounded budget.
+Documented single-file recovery also failed on its first file at approximately
+1.1 million tokens. These are failed/incomplete reports, not clean review.
+Provider/model and prescribed effort/concurrency/timeout remained configured.
+Stop repeating the zero-progress loop; preserve artifacts and resolve the review
+tool/budget problem explicitly before acceptance.
+
+Verified corrections:
+
+- Share the owned health host/port between worker environment and readiness URL;
+  parallel drills own different Docker hosts, so a fixed unpublished port is safe.
+- Guard missing progress response IDs and assert the intended refusal error.
+- Reject whitespace-only usernames; preserve exact nonblank credentials rather
+  than silently changing the configured Basic identity.
+- Explain why the fixture ignores legacy text and uses only `eve__reply`.
+- Remove the unnecessary production worker lease override. The producer creates
+  the fixture queue and the worker adopts it; there is no second lease authority.
+
+Other findings verified against source rather than applied mechanically:
+
+- `validateNativeQueueWorkerConfig` rejects an unset/foreign database before
+  spawn; the coordinator resolves that same required environment URL. An
+  `undefined` child database cannot reach dispatch through this launch path.
+- `AgentRunCoordinator.get` explicitly returns `Promise<Run | null>`; preserve
+  the exact foreign-scope contract instead of accepting any falsy value.
+- Missing/foreign checkpoint effects fail independent harness assertions. A
+  model reply alone cannot pass; do not replace that independent evidence with
+  model-side success reporting.
+- Basic plaintext permits only literal `127.0.0.1`/`[::1]` (URL-normalized).
+  `localhost`/other DNS names require HTTPS. This refusal is intentional.
+- The snapshot contains exactly one run-bound reservation and original job;
+  messages are ordered. Completed-job state is checked before the comparison.
+  Retain the foreign fixture row as private proof until the owned host is removed.
+- The two tiny tool definitions already share `checkpointFixtureEffect`; a
+  second factory for the wrappers would not simplify the checkpoint contract.
+- Legacy restart mode still permits text deliberately. Deployed mode separately
+  requires `marketing.strategy` and the exact canonical result, so omitting an
+  expected payload cannot make a raw surrogate pass deployed-worker acceptance.
+
+Full build/PostgreSQL/quality validation without complete OCR is useful test
+evidence, but must report `acceptance: false`. Keep master unchanged and task 16
+open until configured review covers the initial selection and all corrections.
