@@ -1,9 +1,12 @@
 import { createServer } from "node:http";
+import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import {
   assertNativeAmbiguity,
   createNativeResponseLossBoundary,
   finishNativeAmbiguity,
+  listenNativeBoundary,
+  requireNativeRow,
 } from "../eve-native-ambiguity.mjs";
 
 function proof() {
@@ -86,6 +89,38 @@ it("requires backend execution, unchanged admission and unresolved accounting, n
     expect(() => {
       assertNativeAmbiguity({ ...proof(), ...mutation });
     }).toThrow();
+});
+
+it("rejects missing/nonunique database evidence explicitly", () => {
+  for (const rows of [[], [null], [1], [{}, {}], undefined])
+    expect(() => {
+      requireNativeRow(rows, "original job");
+    }).toThrow("Native evidence missing or nonunique: original job");
+  const row = { id: "owned" };
+  expect(requireNativeRow([row], "original job")).toBe(row);
+});
+
+it("records listener faults after readiness and rejects startup faults without orphan listeners", async () => {
+  const counters = { failures: 0 };
+  const server = Object.assign(new EventEmitter(), {
+    listen(_port: number, _host: string, ready: () => void) {
+      ready();
+    },
+  });
+  await listenNativeBoundary(server, counters);
+  expect(server.listenerCount("error")).toBe(1);
+  server.emit("error", new Error("late failure"));
+  expect(counters.failures).toBe(1);
+  const failed = Object.assign(new EventEmitter(), {
+    listen() {
+      failed.emit("error", new Error("listen failed"));
+    },
+  });
+  await expect(listenNativeBoundary(failed, counters)).rejects.toThrow(
+    "listen failed",
+  );
+  expect(counters.failures).toBe(2);
+  expect(failed.listenerCount("error")).toBe(1);
 });
 
 it("attempts both cleanups and retains primary plus cleanup failures", async () => {
