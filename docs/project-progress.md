@@ -28,6 +28,10 @@ Use the latest section rather than its historical opening warning.
 
 ## Fixed next delivery wave v1
 
+W03b [confirmed public-removal enforcement](slice-w03b-confirm-public-removal.md)
+aligns the publishing adapter with W03a's persisted evidence checks. Local Kanban
+task #22 tracks acceptance; this does not close W03's independent live drill.
+
 W03a [persisted public-delivery checks](slice-w03a-public-delivery-proof.md) are
 implemented. Acceptance evidence is tracked on local Kanban task #21. They
 strengthen the existing read-only proof, not the delivery
