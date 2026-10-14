@@ -425,6 +425,8 @@ async function observeDelivery(
     );
   }
   if (targetStatus === "draft") {
+    // Native fetch blocks redirects above; returned statuses must positively
+    // confirm removal, never merely indicate an outage or access denial.
     if (![404, 410].includes(response.status)) {
       throw new PayloadPublicationAdapterError(
         `Public removal is not confirmed (HTTP ${String(response.status)})`,
