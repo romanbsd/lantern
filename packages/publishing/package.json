@@ -21,7 +21,7 @@
     "cheerio": "^1.2.0",
     "microdiff": "1.6.0",
     "postgres": "^3.4.9",
-    "zod": "^4.6.5"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "typescript": "^6.0.3",
