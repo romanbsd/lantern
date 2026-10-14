@@ -114,6 +114,12 @@ For pinned Workflow dependency context, the configured read-only
 bounded installed-source windows with version/hash provenance. It is not Git
 review coverage and cannot close an incomplete report by itself.
 The combined supplied brief and guidance must fit the 8000-character limit.
+The wrapper records that effective background and its digest. On resume, omitting
+`--background-file` inherits the recorded context; supplying a file must reproduce
+it exactly. Changed or absent context refuses before dispatch, even when source is
+unchanged. Legacy reports without context require explicit grouped recovery rather
+than pretending their native sessions used a newly supplied brief. Keep secrets out
+of briefs: their text is retained in private artifacts.
 
 Acceptance requires terminal completion, exact selected item identities and
 fingerprints covered once by completed/reused items, no failures/waivers/tool
@@ -121,6 +127,9 @@ failures, and no findings. Zero selected files is `not_reviewed`, not clean.
 Excluded tests/docs require local inspection. Unexpected/malformed OCR output,
 nonzero process exit, changed source and missing fields all fail closed. Raw OCR
 artifacts may contain private source; keep them local and owner-only.
+
+See [local OCR repair](ocr-local-repair.md) for the thinking-gateway replay fix,
+upstream contribution, and the distinction between context and total-token limits.
 
 ## Configure memory and reviewer context
 

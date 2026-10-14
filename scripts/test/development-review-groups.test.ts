@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fingerprint } from "../development-lib.mjs";
+import { createReviewContext } from "../review-slice.mjs";
 import {
   combineReviewGroups,
   expectedGroupItems,
@@ -29,6 +30,7 @@ function entry(items = [a]) {
       kind: "ocr-review",
       range,
       inputSha256: hash,
+      reviewContext: createReviewContext("Keep app scope and one settlement."),
       phases: [{ exitCode: 0 }],
       result: { status: "clean" },
     },
@@ -250,6 +252,103 @@ function fakeRunner(
   };
 }
 describe("bounded group execution", () => {
+  it("inherits the exact seed brief through groups and unchanged native resume", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, groupSize: 1 },
+      { runner: fakeRunner(f, calls, true) },
+    );
+    const second = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    const reviews = calls.filter((args) => !args.includes("--preview"));
+    expect(reviews).toHaveLength(2);
+    expect(reviews[1]).toContain("--resume");
+    for (const args of reviews)
+      expect(args[args.indexOf("--background") + 1]).toBe(
+        first.reviewContext.background,
+      );
+    expect(second.reviewContext).toEqual(first.reviewContext);
+    expect(first.reviewContext.background).toContain(
+      "Keep app scope and one settlement.",
+    );
+  });
+  it("requires explicit context for a legacy seed before any OCR call", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const seed = readGroupArtifact(f.root, f.seed);
+    delete seed.reviewContext;
+    writeFileSync(f.seed, JSON.stringify(seed));
+    await expect(
+      reviewGroupStep(
+        { repo: f.root, seed: f.seed },
+        { runner: fakeRunner(f, calls) },
+      ),
+    ).rejects.toThrow("Legacy seed");
+    expect(calls).toEqual([]);
+    const path = join(f.root, ".lantern-dev", "brief.md");
+    writeFileSync(path, "Legacy adoption: scope and accounting.");
+    const result = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, "background-file": path, groupSize: 1 },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(result.reviewContext.background).toContain(
+      "Legacy adoption: scope and accounting.",
+    );
+    const resumed = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: result.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(resumed.result).toMatchObject({ status: "clean", covered: 2 });
+    expect(resumed.reviewContext).toEqual(result.reviewContext);
+    expect(readGroupArtifact(f.root, f.seed)).not.toHaveProperty(
+      "reviewContext",
+    );
+  });
+  it.each([
+    "seed_digest",
+    "supplied_brief",
+    "previous_digest",
+    "native_brief",
+    "completed_brief",
+  ])("refuses %s before provider dispatch", async (kind) => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, groupSize: 1 },
+      { runner: fakeRunner(f, calls, kind !== "completed_brief") },
+    );
+    const options = {
+      repo: f.root,
+      seed: f.seed,
+      resume: first.reportPath,
+      "background-file": undefined as string | undefined,
+    };
+    const target =
+      kind === "seed_digest"
+        ? f.seed
+        : kind === "previous_digest"
+          ? first.reportPath
+          : first.attempts[0];
+    if (kind === "supplied_brief") {
+      const path = join(f.root, ".lantern-dev", "changed.md");
+      writeFileSync(path, "different requirements");
+      options["background-file"] = path;
+    } else {
+      const artifact = readGroupArtifact(f.root, target);
+      artifact.reviewContext = kind.endsWith("digest")
+        ? { ...artifact.reviewContext, sha256: "tampered" }
+        : createReviewContext("different requirements");
+      writeFileSync(target, JSON.stringify(artifact));
+    }
+    calls.length = 0;
+    await expect(
+      reviewGroupStep(options, { runner: fakeRunner(f, calls) }),
+    ).rejects.toThrow(/context|brief/);
+    expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+  });
   it("accepts the CLI flag and rejects duplicate or invalid sizes before OCR", () => {
     const script = join(
       import.meta.dirname,

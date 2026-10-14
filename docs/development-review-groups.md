@@ -27,6 +27,30 @@ group resumes its native session; completed groups are not reviewed again.
 Source changes require a new seed, never a stale resume. Existing OCR defaults
 still exclude tests/docs; inspect those locally.
 
+### Preserve the requirement brief
+
+New seed reports retain the effective `reviewContext.background` and its SHA-256
+digest. Every group inherits that exact background; a native resume cannot silently
+drop or replace the requirements. Group reports retain the same context, and
+acceptance checks it again alongside the existing exact source coverage checks.
+The digest detects inconsistent artifacts; it is not a signature or authorization.
+
+Older seeds did not retain the brief. Supply it explicitly when starting recovery:
+
+```sh
+node scripts/development-review-groups.mjs --seed .lantern-dev/review-SEED/report.json \
+  --background-file docs/review-brief-w02l-deployed-worker-bootstrap.md
+```
+
+Use the actual seed path. This adopts context for **new** groups; it does not prove
+that an old native session used that brief. Grouped reports and unfinished native
+attempts without recorded context cannot be resumed by this version. Keep their
+artifacts and inspect them before an explicit recovery; never label them clean
+merely because the new context is supplied. A mismatched brief, changed digest,
+missing context, or oversized combined background refuses before provider dispatch.
+The combined built-in guidance and brief remains limited to 8000 characters.
+Do not put secrets or credentials in briefs; private artifacts contain their text.
+
 Completed groups with findings retain their coverage while the remaining files
 are reviewed, enabling one correction batch. They never grant clean acceptance.
 Every group has its own exact native preview before provider dispatch; widened
