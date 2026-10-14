@@ -18,35 +18,34 @@ const Resolution = z.object({
 export function createExternalActionsRouter(
   store: Pick<ExternalActionCommandStore, "list" | "pendingApprovals">,
   commands: Pick<ApprovalCommandService, "resolveExternalAction">,
-  details?: Pick<PayloadActionReadService, "get">,
+  details: Pick<PayloadActionReadService, "get">,
 ): Router {
   const router = Router({ mergeParams: true });
-  if (details)
-    router.get<{ applicationId: string; actionId: string }>(
-      "/:actionId",
-      async (request, response) => {
-        response.setHeader("Cache-Control", "no-store");
-        const applicationId = ApplicationIdSchema.parse(
-          request.params.applicationId,
-        ).toLowerCase();
-        const actionId = z.uuid().parse(request.params.actionId).toLowerCase();
-        z.object({}).strict().parse(request.query);
-        try {
-          const detail = PayloadActionDetailSchema.parse(
-            await details.get(applicationId, actionId),
-          );
-          if (
-            detail.applicationId !== applicationId ||
-            detail.actionId !== actionId
-          )
-            throw new Error("Payload action response scope mismatch");
-          response.json(detail);
-        } catch (cause) {
-          if (cause instanceof ExternalActionNotFoundError) throw cause;
-          throw new Error("Payload action detail unavailable", { cause });
-        }
-      },
-    );
+  router.get<{ applicationId: string; actionId: string }>(
+    "/:actionId",
+    async (request, response) => {
+      response.setHeader("Cache-Control", "no-store");
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      ).toLowerCase();
+      const actionId = z.uuid().parse(request.params.actionId).toLowerCase();
+      z.object({}).strict().parse(request.query);
+      try {
+        const detail = PayloadActionDetailSchema.parse(
+          await details.get(applicationId, actionId),
+        );
+        if (
+          detail.applicationId !== applicationId ||
+          detail.actionId !== actionId
+        )
+          throw new Error("Payload action response scope mismatch");
+        response.json(detail);
+      } catch (cause) {
+        if (cause instanceof ExternalActionNotFoundError) throw cause;
+        throw new Error("Payload action detail unavailable", { cause });
+      }
+    },
+  );
   router.get<{ applicationId: string }>("/", async (request, response) => {
     const applicationId = ApplicationIdSchema.parse(
       request.params.applicationId,
