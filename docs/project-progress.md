@@ -1,6 +1,6 @@
 # Delivery and operational readiness
 
-Reconciled 2026-10-14 through locally accepted W02j source `ce7b999`
+Reconciled 2026-10-14 through locally accepted W02k source `c14a14b`
 and accepted D11 tooling source `c5e7ae6`; the fixed
 delivery wave still derives from baseline `9edd240` and M13-S03a.
 The former **83% overall completion estimate is withdrawn**: it had no fixed
@@ -34,16 +34,16 @@ record the old and new scope. A target closes only at its stated exit; preserve
 the accepted commit and sanitized evidence. A full build/test report is required
 for slice acceptance separately from a focused-test implementation claim.
 
-| ID  | Operator outcome / acceptance boundary                                                                | Current status                                                                          | Next blocker                                                                                                                     |
-| --- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                                             | No spend authority; goal/evidence-based allocation remains future M13 work                                                       |
-| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02j native late-result cancellation/budget refusal locally accepted at `ce7b999` | Native ambiguous creation/foreign-scope refusal and deployed-worker/live/systemd proof; no production persistence enablement yet |
-| W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                                                    | Explicitly approved credentialed publish/compensate drill                                                                        |
-| W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                                            | Scoped credentials and linked run/artifact/observation evidence                                                                  |
-| W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist                            | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient                     |
-| W06 | Activate and automatically stop a tiny approved paid-acquisition canary                               | Partial; read/draft/preview work exists                                                 | Official provider execution/readback, reconciled spend and stop proof                                                            |
-| W07 | Explain app-level revenue, acquisition cost and unit economics from authoritative sources             | Open                                                                                    | Bounded finance source/contracts and reconciliation; no private cross-app fact leakage                                           |
-| W08 | Independently review/test a sandboxed patch, then govern its real release and rollback                | Partial; sandbox/artifacts/CI gates/release state machine exist                         | Governed repository/PR and provider release execution connected end-to-end                                                       |
+| ID  | Operator outcome / acceptance boundary                                                                | Current status                                                      | Next blocker                                                                                                 |
+| --- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                         | No spend authority; goal/evidence-based allocation remains future M13 work                                   |
+| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02k native ambiguity/isolation locally accepted at `c14a14b` | Deployed-worker bootstrap (W02l), live-provider and systemd proof; no production persistence enablement yet  |
+| W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                                | Explicitly approved credentialed publish/compensate drill                                                    |
+| W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                        | Scoped credentials and linked run/artifact/observation evidence                                              |
+| W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist        | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient |
+| W06 | Activate and automatically stop a tiny approved paid-acquisition canary                               | Partial; read/draft/preview work exists                             | Official provider execution/readback, reconciled spend and stop proof                                        |
+| W07 | Explain app-level revenue, acquisition cost and unit economics from authoritative sources             | Open                                                                | Bounded finance source/contracts and reconciliation; no private cross-app fact leakage                       |
+| W08 | Independently review/test a sandboxed patch, then govern its real release and rollback                | Partial; sandbox/artifacts/CI gates/release state machine exist     | Governed repository/PR and provider release execution connected end-to-end                                   |
 
 W02–W04 close the immediate G2 operational gap; they should take precedence over
 another series of diagnostic micro-slices when authority and credentials exist.
@@ -86,8 +86,16 @@ cancelled run/job retains completed output, one result/settlement and scoped aud
 a separate zero-budget application is refused in one attempt without new native
 Workflow IDs or effects. Typed budget denials no longer retry into misleading
 unbound-session ambiguity. Complete configured review and full stable acceptance
-passed, with no live spending or production enablement. W02 remains open; the next
-bounded code outcome is [W02k native ambiguity and foreign scope refusal](slice-w02j-native-cancellation.md#next-slice--w02k-native-ambiguous-creation-and-foreign-scope-refusal).
+passed, with no live spending or production enablement.
+
+[W02k](slice-w02k-native-ambiguity.md#accepted-evidence) locally proves accepted
+native creation with response loss, exactly one backend session/effect, one
+original-job retry and terminal ambiguous refusal. Unknown cost stays reserved,
+not settled as zero or released. A separately seeded application's get/cancel
+are refused through the authoritative coordinator without altering the original
+state. Full configured review and stable acceptance passed at `c14a14b`. W02
+remains open; the next bounded code outcome is
+[W02l deployed-worker bootstrap](slice-w02k-native-ambiguity.md#next-slice--w02l-deployed-worker-bootstrap).
 
 ## Engineering map, not a percentage
 
