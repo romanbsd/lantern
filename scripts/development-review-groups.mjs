@@ -3,7 +3,11 @@ import { join, relative, isAbsolute, sep, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
-import { classifyReview } from "./review-slice.mjs";
+import {
+  classifyReview,
+  createReviewContext,
+  validateReviewContext,
+} from "./review-slice.mjs";
 import {
   repositoryRoot,
   git,
@@ -180,6 +184,12 @@ export function groupReviewEvidence(
       "Grouped review is not clean: resolve findings or incomplete coverage",
     );
   const { report: seed, raw: rawSeed } = reportPair(root, value.seed);
+  const context = validateReviewContext(value.reviewContext);
+  if (
+    seed.reviewContext &&
+    validateReviewContext(seed.reviewContext).sha256 !== context.sha256
+  )
+    throw new Error("Grouped context differs from seed review context");
   const items = expectedGroupItems(
     seed,
     rawSeed,
@@ -188,6 +198,9 @@ export function groupReviewEvidence(
     hash,
   );
   const entries = value.groups.map((path) => reportPair(root, path));
+  for (const { report } of entries)
+    if (validateReviewContext(report.reviewContext).sha256 !== context.sha256)
+      throw new Error("Group review context differs from grouped context");
   const result = combineReviewGroups(items, entries, range, hash);
   if (result.status !== "clean")
     throw new Error("Combined review omits required source files");
@@ -201,6 +214,20 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
   const root = resolve(options.repo ?? repositoryRoot);
   const seedPath = resolve(root, options.seed);
   const seed = readGroupArtifact(root, seedPath);
+  const suppliedContext = options["background-file"]
+    ? createReviewContext(
+        readFileSync(resolve(options["background-file"]), "utf8"),
+      )
+    : null;
+  const reviewContext = seed.reviewContext
+    ? validateReviewContext(seed.reviewContext)
+    : suppliedContext;
+  if (!reviewContext)
+    throw new Error(
+      "Legacy seed has no review context; supply --background-file explicitly",
+    );
+  if (suppliedContext && suppliedContext.sha256 !== reviewContext.sha256)
+    throw new Error("Supplied brief differs from seed review context");
   const range = seed.range,
     hash = fingerprint(root);
   if (
@@ -241,6 +268,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     kind: "ocr-review-groups",
     range,
     inputSha256: hash,
+    reviewContext,
     nodeVersion: process.version,
     seed: seedPath,
     preview,
@@ -254,7 +282,9 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     if (
       previous.kind !== report.kind ||
       !matches(previous, range, hash) ||
-      realpathSync(previous.seed) !== realpathSync(seedPath)
+      realpathSync(previous.seed) !== realpathSync(seedPath) ||
+      validateReviewContext(previous.reviewContext).sha256 !==
+        reviewContext.sha256
     )
       throw new Error("Cannot resume changed grouped inputs");
     report.groups = previous.groups;
@@ -267,9 +297,19 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     report.groupSize = groupSize;
   }
   const entries = report.groups.map((path) => reportPair(root, path));
+  for (const { report: group } of entries)
+    if (
+      validateReviewContext(group.reviewContext).sha256 !== reviewContext.sha256
+    )
+      throw new Error("Completed group review context changed");
   const lastAttempt = report.attempts.at(-1);
   if (lastAttempt && !report.groups.includes(lastAttempt)) {
     const entry = reportPair(root, lastAttempt);
+    if (
+      validateReviewContext(entry.report.reviewContext).sha256 !==
+      reviewContext.sha256
+    )
+      throw new Error("Previous group review context changed");
     if (["clean", "findings"].includes(entry.report.result?.status)) {
       entries.push(entry);
       report.groups.push(lastAttempt);
@@ -351,8 +391,13 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
             s.fingerprint === i.fingerprint,
         ),
       );
-    const background =
-      "Review the selected committed diff independently, including cross-file invariants. Other paths are separate review groups, not waived; use related tracked source as context when needed. Ignored node_modules/dist are not Git source: never use Git file_read for them. Use lantern_read_dependency_source for pinned @workflow/world or @workflow/world-postgres context with packageName and package-relative package.json or dist source path; version/hash-labelled context is not review coverage. Graph evidence is advisory and requires coverage verification.";
+    if (
+      sameGroup &&
+      validateReviewContext(previousAttempt.reviewContext).sha256 !==
+        reviewContext.sha256
+    )
+      throw new Error("Cannot resume changed native group review context");
+    const background = reviewContext.background;
     const groupPhase = await runner(
       "review",
       "ocr",
@@ -402,6 +447,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       kind: "ocr-review",
       range,
       inputSha256: hash,
+      reviewContext,
       nodeVersion: process.version,
       plannedGroupSize: next.length,
       phases: [groupPreview, groupPhase],
@@ -446,12 +492,18 @@ if (isMain(import.meta.url)) {
       options = {};
     for (let i = 0; i < args.length; i += 2) {
       if (
-        !["--seed", "--resume", "--repo", "--group-size"].includes(args[i]) ||
+        ![
+          "--seed",
+          "--resume",
+          "--repo",
+          "--group-size",
+          "--background-file",
+        ].includes(args[i]) ||
         !args[i + 1] ||
         args[i + 1].startsWith("--")
       )
         throw new Error(
-          "Use --seed REPORT [--resume GROUP_REPORT] [--repo CHECKOUT] [--group-size 1|2]",
+          "Use --seed REPORT [--resume GROUP_REPORT] [--repo CHECKOUT] [--group-size 1|2] [--background-file FILE]",
         );
       const key = args[i] === "--group-size" ? "groupSize" : args[i].slice(2);
       if (options[key]) throw new Error("Duplicate option");

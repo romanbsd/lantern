@@ -16,6 +16,8 @@ import {
   parseReviewOptions,
   reviewSlice,
   reviewExitCode,
+  createReviewContext,
+  validateReviewContext,
 } from "../review-slice.mjs";
 import { affectedPackages, sliceContext } from "../slice-context.mjs";
 import {
@@ -96,6 +98,17 @@ function evidence(range = { base: "base", head: "head" }) {
   };
 }
 describe("fail-closed OCR evidence", () => {
+  it("validates bounded review context without trusting its digest", () => {
+    const context = createReviewContext("one scoped settlement");
+    expect(validateReviewContext(context)).toEqual(context);
+    for (const bad of [
+      undefined,
+      { ...context, sha256: "changed" },
+      { ...context, background: " " },
+      { ...context, background: "x".repeat(8001) },
+    ])
+      expect(() => validateReviewContext(bad)).toThrow("review context");
+  });
   it("explains reserved guidance space and refuses an oversized combined brief before OCR", async () => {
     const f = fixture();
     const path = join(temporary(), "brief.md");
@@ -169,7 +182,17 @@ describe("fail-closed OCR evidence", () => {
         log: "fixture.log",
       };
     };
-    const options = parseReviewOptions(["--from", f.range.base]);
+    const brief = join(temporary(), "brief.md");
+    writeFileSync(
+      brief,
+      "One app-scoped settlement; completed output survives cancellation.",
+    );
+    const options = parseReviewOptions([
+      "--from",
+      f.range.base,
+      "--background-file",
+      brief,
+    ]);
     const first = await reviewSlice(options, { root: f.root, runner });
     const persisted = JSON.parse(readFileSync(first.reportPath, "utf8"));
     expect(persisted.result).toMatchObject({
@@ -185,12 +208,41 @@ describe("fail-closed OCR evidence", () => {
     );
     failed = false;
     const resumed = await reviewSlice(
-      { ...options, resume: first.reportPath },
+      {
+        from: options.from,
+        to: options.to,
+        budget: options.budget,
+        resume: first.reportPath,
+      },
       { root: f.root, runner },
     );
     expect(resumed.result.status).toBe("clean");
     expect(calls).toHaveLength(3);
     expect(calls[2]).toContain("--resume");
+    expect(calls[2]![calls[2]!.indexOf("--background") + 1]).toBe(
+      persisted.reviewContext.background,
+    );
+    expect(persisted.reviewContext.background).toContain(
+      "completed output survives cancellation",
+    );
+    writeFileSync(brief, "Changed requirements");
+    await expect(
+      reviewSlice(
+        { ...options, resume: first.reportPath },
+        { root: f.root, runner },
+      ),
+    ).rejects.toThrow("Cannot resume changed OCR review context");
+    expect(calls).toHaveLength(3);
+    const legacy = { ...persisted };
+    delete legacy.reviewContext;
+    writeFileSync(first.reportPath, JSON.stringify(legacy));
+    await expect(
+      reviewSlice(
+        { ...options, resume: first.reportPath },
+        { root: f.root, runner },
+      ),
+    ).rejects.toThrow("review context");
+    expect(calls).toHaveLength(3);
     expect(
       JSON.parse(readFileSync(first.reportPath, "utf8")).result.status,
     ).toBe("failed");
