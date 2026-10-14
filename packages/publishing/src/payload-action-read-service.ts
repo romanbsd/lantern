@@ -5,6 +5,7 @@ import {
   PayloadPublicationActionRequestSchema,
   PayloadPublicationRecordSchema,
   type PayloadActionDetail,
+  type PayloadMutationReceipt,
 } from "@lantern/contracts";
 import { canonicalSha256, ExternalActionNotFoundError } from "@lantern/db";
 import { z } from "zod";
@@ -54,11 +55,12 @@ export class PayloadActionReadService {
       this.publications.getMutationReceipt(applicationId, actionId),
       this.publications.getByAction(applicationId, actionId),
     ]);
-    const matchesRequest = (record: {
-      operation: string;
-      canonicalUrl: string;
-      status: string;
-    }) =>
+    const matchesRequest = (
+      record: Pick<
+        PayloadMutationReceipt,
+        "operation" | "canonicalUrl" | "status"
+      >,
+    ) =>
       record.operation === request.mutation.operation &&
       record.canonicalUrl === request.canonicalUrl &&
       record.status === request.targetStatus;
