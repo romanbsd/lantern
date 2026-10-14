@@ -323,6 +323,39 @@ export type PayloadMutationReceipt = z.infer<
   typeof PayloadMutationReceiptSchema
 >;
 
+/** A historical provider receipt grants no authority and implies no delivery. */
+export const PayloadActionDetailSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    companyId: z.uuid(),
+    actionId: z.uuid(),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    currentStatus: z.enum([
+      "proposed",
+      "pending_approval",
+      "approved",
+      "executing",
+      "succeeded",
+      "failed",
+      "reconciling",
+      "rejected",
+      "cancelled",
+    ]),
+    publicationRecorded: z.boolean(),
+    receipt: PayloadMutationReceiptSchema.nullable(),
+  })
+  .strict()
+  .refine(
+    ({ receipt: r, ...a }) =>
+      !r ||
+      (r.applicationId === a.applicationId &&
+        r.companyId === a.companyId &&
+        r.actionId === a.actionId &&
+        r.requestSha256 === a.requestSha256),
+    "Receipt must match the canonical action scope and request digest",
+  );
+export type PayloadActionDetail = z.infer<typeof PayloadActionDetailSchema>;
+
 export const PayloadDeliveryObservationSchema = z
   .object({
     observedAt: IsoDateTimeSchema,
