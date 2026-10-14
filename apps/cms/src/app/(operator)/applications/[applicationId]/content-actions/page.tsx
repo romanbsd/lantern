@@ -42,18 +42,19 @@ export default async function ContentActionsPage({
       )
         throw new Error("Payload detail response scope mismatch");
     } catch (error) {
-      logger[error instanceof ExternalActionNotFoundError ? "warn" : "error"](
-        {
-          eventType: "payload.action_detail_unavailable",
-          applicationId,
-          actionId,
-          actor: operator.id,
-          err: normalizeError(error),
-        },
-        "Payload action detail unavailable",
-      );
-      if (error instanceof ExternalActionNotFoundError) notFound();
-      throw new Error("Payload action detail unavailable");
+      const fields = {
+        eventType: "payload.action_detail_unavailable",
+        applicationId,
+        actionId,
+        actor: operator.id,
+        err: normalizeError(error),
+      };
+      if (error instanceof ExternalActionNotFoundError) {
+        logger.warn(fields, "Payload action detail unavailable");
+        notFound();
+      }
+      logger.error(fields, "Payload action detail unavailable");
+      throw new Error("Payload action detail unavailable", { cause: error });
     }
   }
   return (

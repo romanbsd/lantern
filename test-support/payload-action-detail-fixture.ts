@@ -1,6 +1,6 @@
-import type {
-  ExternalAction,
-  JsonValue,
+import {
+  parseCompanyDefinition,
+  type ExternalAction,
 } from "../packages/company-model/src/index.js";
 import { canonicalSha256 } from "../packages/db/src/canonical-json.js";
 import {
@@ -36,7 +36,7 @@ export function payloadActionDetailFixture() {
       },
     ],
   });
-  const action: ExternalAction = {
+  const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
     id: actionId,
     applicationId,
     companyId,
@@ -52,12 +52,12 @@ export function payloadActionDetailFixture() {
     capability: "payload_content_publication",
     riskClass: 2,
     status: "reconciling",
-    request: request as unknown as JsonValue,
+    request,
     requestSha256: canonicalSha256(request),
     idempotencyKey: request.mutation.idempotencyKey,
     approvalId: actionId,
     providerReference: null,
-  };
+  });
   const detail = PayloadActionDetailSchema.parse({
     applicationId,
     actionId,
