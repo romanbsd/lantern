@@ -6,6 +6,7 @@ import {
   PayloadContentDraftSchema,
   PayloadPublicationRecordSchema,
   type PayloadPublicationRecord,
+  type PayloadMutationReceipt,
 } from "@lantern/contracts";
 import {
   PayloadPublicationAdapter,
@@ -13,6 +14,7 @@ import {
   type PayloadPublicationAdapterError,
   type PayloadPublicationRepository,
   type RecordPayloadPublicationInput,
+  type RecordPayloadMutationInput,
 } from "../src/index.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -53,6 +55,24 @@ class MemoryRepository implements PayloadPublicationRepository {
   status: "draft" | "published" = "draft";
   recordValue: PayloadPublicationRecord | null = null;
   records: RecordPayloadPublicationInput[] = [];
+  receipt: PayloadMutationReceipt | null = null;
+  getMutationReceipt = async () => this.receipt;
+  recordMutationReceipt = async (input: RecordPayloadMutationInput) => {
+    this.receipt ??= {
+      evidenceId: "55555555-5555-4555-8555-555555555555",
+      applicationId,
+      companyId: input.action.companyId,
+      actionId: input.action.id,
+      requestSha256: input.action.requestSha256,
+      operation: input.request.mutation.operation,
+      canonicalUrl: input.request.canonicalUrl,
+      providerDocumentId: input.providerDocumentId,
+      remoteRevision: input.remoteRevision,
+      status: input.status,
+      observedAt: input.observedAt,
+    };
+    return this.receipt;
+  };
   context = async () => ({
     draft,
     currentStatus: this.status,
@@ -120,6 +140,83 @@ async function publicationAction(
 }
 
 describe("PayloadPublicationAdapter", () => {
+  it("does not claim a receipt when a lost mutation response cannot be reconciled", async () => {
+    const repository = new MemoryRepository();
+    const action = await publicationAction(repository);
+    let reads = 0;
+    const adapter = new PayloadPublicationAdapter(
+      "http://localhost:3211",
+      "http://localhost:3211",
+      "key",
+      repository,
+      undefined,
+      async (_input, init) => {
+        if (init?.method === "PATCH") throw new Error("response lost");
+        reads += 1;
+        return Response.json({
+          docs:
+            reads === 1
+              ? [remoteDocument("draft", "revision-1", "old-action")]
+              : [],
+        });
+      },
+    );
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ).rejects.toMatchObject({
+      code: "payload_publication_reconciliation_failed",
+      outcomeUnknown: true,
+    });
+    expect(repository.receipt).toBeNull();
+    expect(repository.records).toHaveLength(0);
+  });
+  it("requires reconciliation when receipt persistence fails after a confirmed mutation", async () => {
+    const repository = new MemoryRepository();
+    const action = await publicationAction(repository);
+    const receipt = vi
+      .spyOn(repository, "recordMutationReceipt")
+      .mockRejectedValue(new Error("database unavailable"));
+    let calls = 0;
+    const adapter = new PayloadPublicationAdapter(
+      "http://localhost:3211",
+      "http://localhost:3211",
+      "key",
+      repository,
+      undefined,
+      async (_input, init) => {
+        calls += 1;
+        return (init?.method ?? "GET") === "GET"
+          ? Response.json({
+              docs: [remoteDocument("draft", "revision-1", "old-action")],
+            })
+          : Response.json({
+              doc: remoteDocument(
+                "published",
+                "revision-2",
+                action.idempotencyKey,
+              ),
+            });
+      },
+    );
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ).rejects.toMatchObject({
+      code: "mutation_receipt_persistence_failed",
+      retryable: false,
+      outcomeUnknown: true,
+    });
+    expect(calls).toBe(2); // No public GET after the failed durable receipt.
+    expect(receipt).toHaveBeenCalledOnce();
+    expect(repository.records).toHaveLength(0);
+  });
   it("blocks a real public redirect without forwarding credentials or repeating the mutation", async () => {
     const repository = new MemoryRepository();
     repository.status = "published";
@@ -258,6 +355,12 @@ describe("PayloadPublicationAdapter", () => {
       expect(remote._status).toBe("draft");
       expect(repository.records).toHaveLength(0);
       expect(repository.status).toBe("published");
+      expect(repository.receipt).toMatchObject({
+        actionId: action.id,
+        status: "draft",
+        remoteRevision: "revision-2",
+      });
+      const firstReceipt = repository.receipt;
       publicStatus = 410;
       const result = await adapter.execute(context);
       expect(result).toMatchObject({
@@ -267,6 +370,7 @@ describe("PayloadPublicationAdapter", () => {
       });
       expect(patches).toBe(1);
       expect(repository.records).toHaveLength(1);
+      expect(repository.receipt).toBe(firstReceipt);
       expect(repository.records[0]?.request.mutation.compensatesActionId).toBe(
         "77777777-7777-4777-8777-777777777777",
       );
@@ -278,6 +382,15 @@ describe("PayloadPublicationAdapter", () => {
   );
   it("fails closed for unsafe configuration and approval identity drift", async () => {
     const repository = new MemoryRepository();
+    expect(
+      () =>
+        new PayloadPublicationAdapter(
+          "http://localhost:3211",
+          "https://user:password@content.example.test",
+          "key",
+          repository,
+        ),
+    ).toThrow(/must not contain credentials/);
     expect(
       () =>
         new PayloadPublicationAdapter(
@@ -349,6 +462,8 @@ describe("PayloadPublicationAdapter", () => {
     ).rejects.toMatchObject({ code: "unsupported_capability" });
 
     const missingRepository = {
+      recordMutationReceipt: repository.recordMutationReceipt,
+      getMutationReceipt: repository.getMutationReceipt,
       context: async () => null,
       getByAction: repository.getByAction,
       validateCompensation: repository.validateCompensation,
@@ -371,6 +486,8 @@ describe("PayloadPublicationAdapter", () => {
     ).rejects.toMatchObject({ code: "publication_draft_missing" });
 
     const staleRepository = {
+      recordMutationReceipt: repository.recordMutationReceipt,
+      getMutationReceipt: repository.getMutationReceipt,
       context: async () => ({
         draft: {
           ...draft,
