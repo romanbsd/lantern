@@ -36,7 +36,7 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters \
   ./scripts/build.sh
 
-FROM rust:1.98-slim-trixie AS google-play-mcp-build
+FROM rust:1.99-slim-trixie AS google-play-mcp-build
 WORKDIR /source
 COPY vendor/mcp-factory ./
 RUN cargo build --locked --release \
