@@ -214,6 +214,9 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
   const root = resolve(options.repo ?? repositoryRoot);
   const seedPath = resolve(root, options.seed);
   const seed = readGroupArtifact(root, seedPath);
+  const previous = options.resume
+    ? readGroupArtifact(root, options.resume)
+    : null;
   const suppliedContext = options["background-file"]
     ? createReviewContext(
         readFileSync(resolve(options["background-file"]), "utf8"),
@@ -221,7 +224,9 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     : null;
   const reviewContext = seed.reviewContext
     ? validateReviewContext(seed.reviewContext)
-    : suppliedContext;
+    : previous
+      ? validateReviewContext(previous.reviewContext)
+      : suppliedContext;
   if (!reviewContext)
     throw new Error(
       "Legacy seed has no review context; supply --background-file explicitly",
@@ -278,7 +283,6 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     result: { status: "incomplete" },
   };
   if (options.resume) {
-    const previous = readGroupArtifact(root, options.resume);
     if (
       previous.kind !== report.kind ||
       !matches(previous, range, hash) ||
