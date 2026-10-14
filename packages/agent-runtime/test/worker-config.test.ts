@@ -10,13 +10,7 @@ const baseEnvironment = {
 };
 
 describe("loadWorkerConfig", () => {
-  it("bounds explicit queue leases and treats empty optional auth as absent", () => {
-    expect(
-      loadWorkerConfig({
-        ...baseEnvironment,
-        LANTERN_AGENT_QUEUE_LEASE_SECONDS: "10",
-      }).queueLeaseSeconds,
-    ).toBe(10);
+  it("treats empty optional auth as absent", () => {
     expect(
       loadWorkerConfig({
         ...baseEnvironment,
@@ -24,13 +18,6 @@ describe("loadWorkerConfig", () => {
         LANTERN_EVE_HTTP_PASSWORD: "",
       }).eveHttpBasicAuth,
     ).toBeUndefined();
-    for (const value of ["0", "9", "10.5", "86401", "invalid"])
-      expect(() =>
-        loadWorkerConfig({
-          ...baseEnvironment,
-          LANTERN_AGENT_QUEUE_LEASE_SECONDS: value,
-        }),
-      ).toThrow();
   });
   it("does not send Basic secrets over non-loopback plaintext HTTP", () => {
     const hosts = Object.fromEntries(
@@ -70,6 +57,7 @@ describe("loadWorkerConfig", () => {
       { LANTERN_EVE_HTTP_USERNAME: "worker" },
       { LANTERN_EVE_HTTP_PASSWORD: "private" },
       { LANTERN_EVE_HTTP_USERNAME: "worker", LANTERN_EVE_HTTP_PASSWORD: "" },
+      { LANTERN_EVE_HTTP_USERNAME: " ", LANTERN_EVE_HTTP_PASSWORD: "private" },
       {
         LANTERN_EVE_HTTP_USERNAME: "worker:other",
         LANTERN_EVE_HTTP_PASSWORD: "private",

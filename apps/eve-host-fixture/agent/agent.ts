@@ -21,6 +21,8 @@ const agent: DefinedAgent = defineAgent({
       if (process.env.LANTERN_EVE_FIXTURE_STRUCTURED_RESULT === "1") {
         if (toolResults.length === 0)
           return { toolCalls: [{ name: "memory_recall", input: {} }] };
+        // Ignore the legacy text: only eve__reply supplies structured output.
+        // The harness independently refuses missing/foreign checkpoint effects.
         await waitForFixtureRelease();
         // Native structured-output protocol uses a framework reply tool,
         // not a JSON string in an assistant message.

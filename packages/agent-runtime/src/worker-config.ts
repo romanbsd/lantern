@@ -72,10 +72,6 @@ const EnvironmentSchema = z
       .max(100_000)
       .default(4_000),
     LANTERN_EVE_AGENT_HOSTS_JSON: z.string().trim().optional(),
-    LANTERN_AGENT_QUEUE_LEASE_SECONDS: z.preprocess(
-      (value) => (value === "" ? undefined : value),
-      z.coerce.number().int().min(10).max(86400).optional(),
-    ),
     LANTERN_EVE_HTTP_USERNAME: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z
@@ -83,7 +79,10 @@ const EnvironmentSchema = z
         .min(1)
         .max(200)
         .refine(
-          (value) => hasNoControlCharacters(value) && !value.includes(":"),
+          (value) =>
+            value.trim().length > 0 &&
+            hasNoControlCharacters(value) &&
+            !value.includes(":"),
           "invalid Basic username",
         )
         .optional(),
@@ -415,7 +414,6 @@ export type WorkerConfig = {
   maxOutputTokens: number;
   eveAgentHosts: Readonly<Record<MarketingRoleId, string>>;
   eveHttpBasicAuth?: { username: string; password: string };
-  queueLeaseSeconds?: number;
   logLevel: LanternLogLevel;
   metricsHost: string;
   metricsPort: number;
@@ -511,9 +509,6 @@ export function loadWorkerConfig(
       value.LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS,
     maxOutputTokens: value.LANTERN_OPENAI_MAX_OUTPUT_TOKENS,
     eveAgentHosts,
-    ...(value.LANTERN_AGENT_QUEUE_LEASE_SECONDS !== undefined
-      ? { queueLeaseSeconds: value.LANTERN_AGENT_QUEUE_LEASE_SECONDS }
-      : {}),
     ...(value.LANTERN_EVE_HTTP_USERNAME !== undefined &&
     value.LANTERN_EVE_HTTP_PASSWORD !== undefined
       ? {
