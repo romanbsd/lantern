@@ -57,6 +57,7 @@ describe("loadWorkerConfig", () => {
       { LANTERN_EVE_HTTP_USERNAME: "worker" },
       { LANTERN_EVE_HTTP_PASSWORD: "private" },
       { LANTERN_EVE_HTTP_USERNAME: "worker", LANTERN_EVE_HTTP_PASSWORD: "" },
+      { LANTERN_EVE_HTTP_USERNAME: "worker", LANTERN_EVE_HTTP_PASSWORD: "   " },
       { LANTERN_EVE_HTTP_USERNAME: " ", LANTERN_EVE_HTTP_PASSWORD: "private" },
       {
         LANTERN_EVE_HTTP_USERNAME: "worker:other",

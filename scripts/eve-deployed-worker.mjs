@@ -6,12 +6,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { MARKETING_EVE_FLEET_ROLES } from "../packages/contracts/dist/index.js";
-import { boundedWait, withTimeout } from "./eve-restart-drill.mjs";
+import {
+  availablePort,
+  boundedWait,
+  withTimeout,
+} from "./eve-restart-drill.mjs";
 import { validateNativeQueueWorkerConfig } from "./eve-native-queue-worker.mjs";
 
 // Each drill owns a separate disposable host; no published host port is used.
-const healthHost = "127.0.0.1",
-  healthPort = "3212";
+const healthHost = "127.0.0.1";
+const fixtureMicrosPerMillionTokens = "1000000";
+const discardHost = "http://127.0.0.1:9";
 
 export const deployedFixtureResult = {
   summary: "Lantern restart fixture completed",
@@ -32,6 +37,7 @@ export async function launchDeployedWorker(
   if (process.platform !== "linux")
     throw new Error("Deployed proof requires disposable Linux host");
   validateNativeQueueWorkerConfig(config, process.env);
+  const healthPort = String(await availablePort());
   const suffix = randomUUID();
   const usernameFile = join(directory, `worker-user-${suffix}`),
     passwordFile = join(directory, `worker-password-${suffix}`);
@@ -65,7 +71,7 @@ export async function launchDeployedWorker(
             Object.fromEntries(
               MARKETING_EVE_FLEET_ROLES.map((role) => [
                 role,
-                role === "director" ? config.baseUrl : "http://127.0.0.1:9",
+                role === "director" ? config.baseUrl : discardHost,
               ]),
             ),
           ),
@@ -75,10 +81,14 @@ export async function launchDeployedWorker(
             : {}),
           LANTERN_OPENAI_MODEL: "fixture-mock",
           LANTERN_OPENAI_LARGE_MODEL: "fixture-mock",
-          LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: "1000000",
-          LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS: "1000000",
-          LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS: "1000000",
-          LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS: "1000000",
+          LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS:
+            fixtureMicrosPerMillionTokens,
+          LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS:
+            fixtureMicrosPerMillionTokens,
+          LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS:
+            fixtureMicrosPerMillionTokens,
+          LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS:
+            fixtureMicrosPerMillionTokens,
           LANTERN_MNEMON_EMBED_PROTOCOL: "",
           OTEL_SDK_DISABLED: "true",
           LANTERN_WORKER_HEALTH_HOST: healthHost,
@@ -173,6 +183,16 @@ export function assertDeployedWorkerRecovery({
   progress,
   sessionId,
 }) {
+  const inputTokens = binding?.usage?.inputTokens;
+  const outputTokens = binding?.usage?.outputTokens;
+  if (
+    !Number.isSafeInteger(inputTokens) ||
+    inputTokens < 0 ||
+    !Number.isSafeInteger(outputTokens) ||
+    outputTokens < 0 ||
+    !Number.isSafeInteger(inputTokens + outputTokens)
+  )
+    throw new Error("Deployed worker token usage evidence missing or invalid");
   if (
     run?.capability !== "marketing.strategy" ||
     run.status !== "completed" ||
@@ -185,8 +205,7 @@ export function assertDeployedWorkerRecovery({
     reservations.length !== 1 ||
     reservations[0].status !== "settled" ||
     reservations[0].agent_run_id !== run.id ||
-    Number(reservations[0].actual_cost_micros) !==
-      binding.usage.inputTokens + binding.usage.outputTokens ||
+    Number(reservations[0].actual_cost_micros) !== inputTokens + outputTokens ||
     Number(reservations[0].actual_cost_micros) <= 0 ||
     results.length !== 1 ||
     !isDeepStrictEqual(results[0].payload, deployedFixtureResult) ||
