@@ -56,7 +56,7 @@ export function validateReviewContext(value) {
     createHash("sha256").update(value.background).digest("hex") !== value.sha256
   )
     throw new Error(
-      "Missing, altered or oversized OCR review context (limit 8000 characters)",
+      `Missing, altered or oversized OCR review context (limit ${BACKGROUND_LIMIT} characters)`,
     );
   return { background: value.background, sha256: value.sha256 };
 }
@@ -222,13 +222,14 @@ export async function reviewSlice(
         "Cannot resume changed inputs or a report without a session; review the new fix range instead",
       );
   }
-  const reviewContext = options["background-file"]
-    ? createReviewContext(
-        readFileSync(resolve(options["background-file"]), "utf8"),
-      )
-    : previous
-      ? validateReviewContext(previous.reviewContext)
-      : createReviewContext();
+  let reviewContext;
+  if (options["background-file"])
+    reviewContext = createReviewContext(
+      readFileSync(resolve(options["background-file"]), "utf8"),
+    );
+  else if (previous)
+    reviewContext = validateReviewContext(previous.reviewContext);
+  else reviewContext = createReviewContext();
   if (
     previous &&
     validateReviewContext(previous.reviewContext).sha256 !==
