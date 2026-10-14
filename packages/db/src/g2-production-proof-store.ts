@@ -296,7 +296,7 @@ function deliveryProven(row: PublicationRow, startedAt: Date): boolean {
     [row.publish_evidence_content, "publish", "published"],
     [row.compensation_evidence_content, "unpublish", "draft"],
   ] as const;
-  const times: number[] = [];
+  let compensationTime = Number.NaN;
   for (const [content, operation, status] of observations) {
     if (!content || typeof content !== "object" || Array.isArray(content))
       return false;
@@ -338,15 +338,9 @@ function deliveryProven(row: PublicationRow, startedAt: Date): boolean {
         return false;
     } else if (![404, 410].includes(delivery.httpStatus) || delivery.indexable)
       return false;
-    times.push(time);
+    if (operation === "unpublish") compensationTime = time;
   }
-  const [publishTime, compensationTime] = times;
-  return (
-    publishTime !== undefined &&
-    compensationTime !== undefined &&
-    compensationTime >= row.publish_occurred_at.getTime() &&
-    compensationTime >= publishTime
-  );
+  return compensationTime >= row.publish_occurred_at.getTime();
 }
 function assessMeasurement(
   row: MeasurementRow | undefined,

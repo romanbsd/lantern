@@ -29,7 +29,8 @@ Use the latest section rather than its historical opening warning.
 ## Fixed next delivery wave v1
 
 W03a [persisted public-delivery checks](slice-w03a-public-delivery-proof.md) are
-under validation. They strengthen the existing read-only proof, not the delivery
+implemented. Acceptance evidence is tracked on local Kanban task #21. They
+strengthen the existing read-only proof, not the delivery
 denominator: W03 still requires approved live publication, independent public
 verification and compensation. W02l remains blocked on incomplete OCR; local
 Kanban tasks #19/#20 distinguish review completion from remaining corrections.
