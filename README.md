@@ -2,6 +2,19 @@
 
 Lantern is a multi-application autonomous growth lab. It starts with Spore and Mycologist, while the control plane supports adding further applications as disabled drafts with their own configuration and monthly spending ceiling.
 
+## Development progress
+
+The shared local development board is managed with `kanban-md`:
+
+```sh
+kanban-md tui --dir /Users/roman/projects/lantern/kanban
+```
+
+Agents use that same directory from every worktree. See the
+[task-board protocol](docs/local-task-board.md) for claims, handoffs, backups and
+evidence-based closure. This is a local development tracker, not Lantern's runtime
+control plane or a production-readiness certificate.
+
 ## Run locally with Docker
 
 Requirements: Docker with Compose v2.
