@@ -24,6 +24,7 @@ import {
   type StoreReportCollectionInput,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
+import { useCollectionSubmission } from "../operator-ui/use-collection-submission";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
 import { EmptyState } from "../operator-ui/empty-state";
@@ -322,6 +323,7 @@ function Ga4CollectionControls({
   const [identityCoverage, setIdentityCoverage] = useState("0.7");
   const [attributionConfidence, setAttributionConfidence] = useState("0.6");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const submitCollection = useCollectionSubmission(setStatus);
 
   async function collect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -356,30 +358,27 @@ function Ga4CollectionControls({
       });
       return;
     }
-    const ok = await executeCommand(
-      {
-        type: "ga4_collection.queue",
-        applicationId: asApplicationId(applicationId),
-        input: {
-          connectionId: asIntegrationConnectionId(connection.id),
-          stream: reportKind,
-          metrics,
-          dimensions,
-          dataStreamIds: commaSeparatedValues(dataStreamIds),
-          conversionEvents: reportKind === "conversions" ? conversions : [],
-          lookbackDays: 28,
-          overlapDays: 3,
-          freshnessHours: 48,
-          rowLimit: 1_000,
-          identityCoverage: coverage,
-          attributionConfidence: attribution,
-          consentCaveat:
-            "GA4 contains only events the application sent under its telemetry consent policy; unobserved users are not represented.",
-          coverageCaveat: `Configured identity coverage estimate: ${identityCoverage}. Cross-device behavior may remain fragmented.`,
-        },
+    const ok = await submitCollection({
+      type: "ga4_collection.queue",
+      applicationId: asApplicationId(applicationId),
+      input: {
+        connectionId: asIntegrationConnectionId(connection.id),
+        stream: reportKind,
+        metrics,
+        dimensions,
+        dataStreamIds: commaSeparatedValues(dataStreamIds),
+        conversionEvents: reportKind === "conversions" ? conversions : [],
+        lookbackDays: 28,
+        overlapDays: 3,
+        freshnessHours: 48,
+        rowLimit: 1_000,
+        identityCoverage: coverage,
+        attributionConfidence: attribution,
+        consentCaveat:
+          "GA4 contains only events the application sent under its telemetry consent policy; unobserved users are not represented.",
+        coverageCaveat: `Configured identity coverage estimate: ${identityCoverage}. Cross-device behavior may remain fragmented.`,
       },
-      setStatus,
-    );
+    });
     if (ok) router.refresh();
   }
 
@@ -393,6 +392,7 @@ function Ga4CollectionControls({
       {formLabel("Report stream", `ga4-report-${connection.id}`)}
       <select
         id={`ga4-report-${connection.id}`}
+        disabled={status.kind === "loading"}
         value={reportKind}
         onChange={(event) =>
           setReportKind(event.target.value as "traffic" | "conversions")
@@ -408,6 +408,7 @@ function Ga4CollectionControls({
       )}
       <input
         id={`ga4-streams-${connection.id}`}
+        disabled={status.kind === "loading"}
         value={dataStreamIds}
         onChange={(event) => setDataStreamIds(event.target.value)}
         placeholder="1234567890"
@@ -421,6 +422,7 @@ function Ga4CollectionControls({
           )}
           <input
             id={`ga4-conversions-${connection.id}`}
+            disabled={status.kind === "loading"}
             value={conversionEvents}
             onChange={(event) => setConversionEvents(event.target.value)}
             placeholder="onboarding_completed,purchase"
@@ -431,6 +433,7 @@ function Ga4CollectionControls({
       {formLabel("Identity coverage estimate", `ga4-coverage-${connection.id}`)}
       <input
         id={`ga4-coverage-${connection.id}`}
+        disabled={status.kind === "loading"}
         type="number"
         min="0"
         max="1"
@@ -443,6 +446,7 @@ function Ga4CollectionControls({
       {formLabel("Attribution confidence", `ga4-attribution-${connection.id}`)}
       <input
         id={`ga4-attribution-${connection.id}`}
+        disabled={status.kind === "loading"}
         type="number"
         min="0"
         max="1"
@@ -478,6 +482,7 @@ function SearchConsoleCollectionControls({
   const [coverageConfidence, setCoverageConfidence] = useState("0.8");
   const [attributionConfidence, setAttributionConfidence] = useState("0.9");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const submitCollection = useCollectionSubmission(setStatus);
 
   async function collect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -501,34 +506,31 @@ function SearchConsoleCollectionControls({
       reportKind === "queries"
         ? ["query", "page", "country", "device"]
         : ["page", "country", "device"];
-    const ok = await executeCommand(
-      {
-        type: "search_console_collection.queue",
-        applicationId: asApplicationId(applicationId),
-        input: {
-          connectionId: asIntegrationConnectionId(connection.id),
-          stream: reportKind,
-          metrics: ["clicks", "impressions", "ctr", "position"],
-          dimensions,
-          searchType,
-          aggregationType: "auto",
-          rowLimit: reportKind === "queries" ? 1_000 : 5_000,
-          expectedSiteUrl: connection.accountIdentity,
-          lookbackDays: 28,
-          overlapDays: 5,
-          reportingLagDays: 3,
-          freshnessHours: 72,
-          coverageConfidence: coverage,
-          attributionConfidence: attribution,
-          privacyCaveat:
-            reportKind === "queries"
-              ? "Search queries may contain sensitive user intent; raw responses are confidential and must remain application-scoped."
-              : "Search Console data is aggregated and must remain application-scoped.",
-          coverageCaveat: `Search Console returns top rows only; this bounded ${reportKind} report requests at most ${reportKind === "queries" ? "1000" : "5000"} rows. Missing rows are unknown, not zero.`,
-        },
+    const ok = await submitCollection({
+      type: "search_console_collection.queue",
+      applicationId: asApplicationId(applicationId),
+      input: {
+        connectionId: asIntegrationConnectionId(connection.id),
+        stream: reportKind,
+        metrics: ["clicks", "impressions", "ctr", "position"],
+        dimensions,
+        searchType,
+        aggregationType: "auto",
+        rowLimit: reportKind === "queries" ? 1_000 : 5_000,
+        expectedSiteUrl: connection.accountIdentity,
+        lookbackDays: 28,
+        overlapDays: 5,
+        reportingLagDays: 3,
+        freshnessHours: 72,
+        coverageConfidence: coverage,
+        attributionConfidence: attribution,
+        privacyCaveat:
+          reportKind === "queries"
+            ? "Search queries may contain sensitive user intent; raw responses are confidential and must remain application-scoped."
+            : "Search Console data is aggregated and must remain application-scoped.",
+        coverageCaveat: `Search Console returns top rows only; this bounded ${reportKind} report requests at most ${reportKind === "queries" ? "1000" : "5000"} rows. Missing rows are unknown, not zero.`,
       },
-      setStatus,
-    );
+    });
     if (ok) router.refresh();
   }
 
@@ -542,6 +544,7 @@ function SearchConsoleCollectionControls({
       {formLabel("Report stream", `search-console-report-${connection.id}`)}
       <select
         id={`search-console-report-${connection.id}`}
+        disabled={status.kind === "loading"}
         value={reportKind}
         onChange={(event) =>
           setReportKind(event.target.value as "pages" | "queries")
@@ -554,6 +557,7 @@ function SearchConsoleCollectionControls({
       {formLabel("Search type", `search-console-type-${connection.id}`)}
       <select
         id={`search-console-type-${connection.id}`}
+        disabled={status.kind === "loading"}
         value={searchType}
         onChange={(event) =>
           setSearchType(
@@ -575,6 +579,7 @@ function SearchConsoleCollectionControls({
       )}
       <input
         id={`search-console-coverage-${connection.id}`}
+        disabled={status.kind === "loading"}
         type="number"
         min="0"
         max="1"
@@ -590,6 +595,7 @@ function SearchConsoleCollectionControls({
       )}
       <input
         id={`search-console-attribution-${connection.id}`}
+        disabled={status.kind === "loading"}
         type="number"
         min="0"
         max="1"

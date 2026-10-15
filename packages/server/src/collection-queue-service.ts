@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Run } from "@lantern/company-model";
 import {
   ApplicationIdSchema,
@@ -7,6 +8,8 @@ import {
   AppTweakKeywordMetricsCollectionInputSchema,
   AsoConnectInspectionInputSchema,
   CustomerVoiceCollectionInputSchema,
+  Ga4CollectionInputSchema,
+  SearchConsoleCollectionInputSchema,
   MarketClaimInputSchema,
   RepositoryBindingIdSchema,
   RepositoryCiCollectionQueueRequestSchema,
@@ -86,6 +89,14 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
 }
 
+// Application and capability namespaces are enforced by the existing run ledger.
+// Actor binding prevents another operator's UUID from replaying this request.
+function measurementQueueKey(actorId: string, requestId: string): string {
+  const id = z.uuid().parse(requestId).toLowerCase();
+  const actor = z.string().min(1).max(200).parse(actorId);
+  return `measurement:${createHash("sha256").update(actor).digest("hex")}:${id}`;
+}
+
 export class CollectionQueueService {
   constructor(
     private readonly applications: ApplicationStore,
@@ -112,7 +123,11 @@ export class CollectionQueueService {
     applicationId: string,
     input: Ga4CollectionInput,
     actorId: string,
+    requestId: string,
   ): Promise<Run> {
+    applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
+    input = Ga4CollectionInputSchema.parse(input);
+    const idempotencyKey = measurementQueueKey(actorId, requestId);
     const { run } = await queueCapabilityRunFromConnection({
       runControl: this.runControl,
       connections: this.connections,
@@ -133,10 +148,11 @@ export class CollectionQueueService {
       role: "analytics-collector",
       capability: "measurement.collect.ga4",
       input,
-      idempotencyKey: `ga4:${input.connectionId}:${input.stream}:${randomUUID()}`,
+      idempotencyKey,
       auditEventType: "measurement.ga4.queued",
       auditMessage: `GA4 ${input.stream} collection queued`,
       auditMetadata: (connection) => ({
+        requestId: requestId.toLowerCase(),
         connectionId: connection.id,
         property: connection.accountIdentity,
         stream: input.stream,
@@ -151,7 +167,11 @@ export class CollectionQueueService {
     applicationId: string,
     input: SearchConsoleCollectionInput,
     actorId: string,
+    requestId: string,
   ): Promise<Run> {
+    applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
+    input = SearchConsoleCollectionInputSchema.parse(input);
+    const idempotencyKey = measurementQueueKey(actorId, requestId);
     const { run } = await queueCapabilityRunFromConnection({
       runControl: this.runControl,
       connections: this.connections,
@@ -176,10 +196,11 @@ export class CollectionQueueService {
       role: "analytics-collector",
       capability: "measurement.collect.search_console",
       input,
-      idempotencyKey: `search-console:${input.connectionId}:${input.stream}:${randomUUID()}`,
+      idempotencyKey,
       auditEventType: "measurement.search_console.queued",
       auditMessage: `Search Console ${input.stream} collection queued`,
       auditMetadata: (connection) => ({
+        requestId: requestId.toLowerCase(),
         connectionId: connection.id,
         property: connection.accountIdentity,
         stream: input.stream,

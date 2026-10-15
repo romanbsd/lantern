@@ -28,6 +28,10 @@ Use the latest section rather than its historical opening warning.
 
 ## Fixed next delivery wave v1
 
+W04a [measurement queue replay](slice-w04a-measurement-queue-replay.md) hardens
+GA4/GSC logical request admission and in-session ambiguous UI retries. Task #26
+tracks local acceptance; it neither collects live data nor closes W04.
+
 W03d [mutation receipt inspection](slice-w03d-mutation-receipt-inspection.md)
 adds read-only scoped provider-write visibility in the operator workspace. Task
 #24 tracks local acceptance; it does not close W03's independent live drill.
