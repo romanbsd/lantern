@@ -22,6 +22,7 @@ import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import {
   ApplicationConfigurationSchema,
   SearchConsoleCollectionInputSchema,
+  searchConsoleCollectionCapability,
   type ApplicationConfiguration,
   type ArtifactBlobStore,
 } from "@lantern/contracts";
@@ -47,8 +48,7 @@ import type {
   AgentWorkerRuntime,
 } from "./worker-runtime.js";
 
-export const searchConsoleCollectionCapability =
-  "measurement.collect.search_console";
+export { searchConsoleCollectionCapability };
 
 export type SearchConsoleReportCollector = {
   collect(request: SearchConsoleReportRequest): Promise<SearchConsoleReport>;

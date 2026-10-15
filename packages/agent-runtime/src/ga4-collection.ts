@@ -11,6 +11,7 @@ import {
 } from "@lantern/adapters";
 import {
   Ga4CollectionInputSchema,
+  ga4CollectionCapability,
   type ArtifactBlobStore,
 } from "@lantern/contracts";
 import {
@@ -45,7 +46,7 @@ import type {
   AgentWorkerRuntime,
 } from "./worker-runtime.js";
 
-export const ga4CollectionCapability = "measurement.collect.ga4";
+export { ga4CollectionCapability };
 
 export type Ga4ReportCollector = {
   collect(request: Ga4ReportRequest): Promise<Ga4Report>;
