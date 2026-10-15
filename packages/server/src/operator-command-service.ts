@@ -349,12 +349,14 @@ function buildOperatorCommandHandlers(
         command.applicationId,
         command.input,
         actorId,
+        command.requestId,
       ),
     "search_console_collection.queue": (command, actorId) =>
       collectionQueues().queueSearchConsoleCollection(
         command.applicationId,
         command.input,
         actorId,
+        command.requestId,
       ),
     "store_report_collection.queue": (command, actorId) =>
       collectionQueues().queueStoreReportCollection(
