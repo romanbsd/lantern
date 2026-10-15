@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const searchConsoleProvider = "google-search-console";
+export const searchConsoleCollectionCapability =
+  "measurement.collect.search_console";
 export const searchConsoleReadOnlyScope =
   "https://www.googleapis.com/auth/webmasters.readonly";
 

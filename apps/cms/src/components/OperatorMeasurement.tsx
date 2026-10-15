@@ -971,9 +971,11 @@ function CustomerVoiceCollectionControls({
 function StatusMessage({ status }: { status: FormStatus }) {
   return (
     <p role="status" aria-live="polite" className="text-sm text-lantern-ink/65">
-      {status.kind === "success" || status.kind === "error"
-        ? status.message
-        : ""}
+      {status.kind === "loading"
+        ? "Submitting request…"
+        : status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
     </p>
   );
 }
