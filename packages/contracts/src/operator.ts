@@ -745,6 +745,7 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("ga4_collection.queue"),
+      requestId: z.uuid(),
       applicationId: ApplicationIdSchema,
       input: Ga4CollectionInputSchema,
     })
@@ -752,6 +753,7 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("search_console_collection.queue"),
+      requestId: z.uuid(),
       applicationId: ApplicationIdSchema,
       input: SearchConsoleCollectionInputSchema,
     })

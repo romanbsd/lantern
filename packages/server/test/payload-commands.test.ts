@@ -714,6 +714,7 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "ga4_collection.queue",
+          requestId: "20202020-2020-4020-8020-202020202020",
           applicationId,
           input,
         },
@@ -756,6 +757,7 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "ga4_collection.queue",
+          requestId: "20202020-2020-4020-8020-202020202020",
           applicationId,
           input,
         },
@@ -805,6 +807,7 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "search_console_collection.queue",
+          requestId: "30303030-3030-4030-8030-303030303030",
           applicationId,
           input,
         },
@@ -839,6 +842,7 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "search_console_collection.queue",
+          requestId: "30303030-3030-4030-8030-303030303030",
           applicationId,
           input: { ...input, expectedSiteUrl: "https://other.example/" },
         },
