@@ -581,16 +581,12 @@ describe("DashboardCommands", () => {
   });
 
   it("queues a bounded GA4 conversion report with explicit coverage caveats", async () => {
-    vi.mocked(submitLanternCommand).mockImplementation(async (command) =>
-      Response.json({
-        result: {
-          id: "20202020-2020-4020-8020-202020202020",
-          applicationId:
-            "applicationId" in command ? command.applicationId : null,
-          capability: "measurement.collect.ga4",
-          input: "input" in command ? command.input : null,
-        },
-      }),
+    let acknowledge!: (response: Response) => void;
+    vi.mocked(submitLanternCommand).mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          acknowledge = resolve;
+        }),
     );
     const { container } = await renderMeasurement(
       measurementForAlpha([
@@ -637,6 +633,31 @@ describe("DashboardCommands", () => {
     );
     await submitForm(form);
     await waitForCommandCall();
+
+    expect(form.textContent).toContain("Submitting request…");
+    expect(
+      Array.from(
+        form.querySelectorAll<
+          HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+        >("input,select,button"),
+      ).every((control) => control.disabled),
+    ).toBe(true);
+    await submitForm(form);
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+    const queued = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    if (queued.type !== "ga4_collection.queue")
+      throw new Error("Unexpected fixture command");
+    acknowledge(
+      Response.json({
+        result: {
+          id: "20202020-2020-4020-8020-202020202020",
+          applicationId: queued.applicationId,
+          capability: "measurement.collect.ga4",
+          input: queued.input,
+        },
+      }),
+    );
+    await waitForNextTick();
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "ga4_collection.queue",
