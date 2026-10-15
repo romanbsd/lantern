@@ -41,6 +41,7 @@ import {
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   ga4Provider,
+  ga4CollectionCapability,
   ga4ReadOnlyScope,
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
@@ -54,6 +55,7 @@ import {
   parseGooglePlayAccountIdentity,
   repositoryCiEvidenceCollectionCapability,
   searchConsoleProvider,
+  searchConsoleCollectionCapability,
   searchConsoleReadOnlyScope,
   storeReportCollectionCapability,
   type AppleStoreListingCollectionInput,
@@ -140,13 +142,13 @@ export class CollectionQueueService {
         connection.scope !== "application" ||
         connection.applicationId !== applicationId ||
         !connection.enabled ||
-        !connection.capabilities.includes("measurement.collect.ga4") ||
+        !connection.capabilities.includes(ga4CollectionCapability) ||
         !connection.grantedScopes.includes(ga4ReadOnlyScope) ||
         !/^properties\/[1-9][0-9]*$/.test(connection.accountIdentity)
           ? "Connection cannot collect application-scoped GA4 data"
           : null,
       role: "analytics-collector",
-      capability: "measurement.collect.ga4",
+      capability: ga4CollectionCapability,
       input,
       idempotencyKey,
       auditEventType: "measurement.ga4.queued",
@@ -184,9 +186,7 @@ export class CollectionQueueService {
         connection.scope !== "application" ||
         connection.applicationId !== applicationId ||
         !connection.enabled ||
-        !connection.capabilities.includes(
-          "measurement.collect.search_console",
-        ) ||
+        !connection.capabilities.includes(searchConsoleCollectionCapability) ||
         !connection.grantedScopes.includes(searchConsoleReadOnlyScope) ||
         !SearchConsoleSiteUrlSchema.safeParse(connection.accountIdentity)
           .success ||
@@ -194,7 +194,7 @@ export class CollectionQueueService {
           ? "Connection cannot collect application-scoped Search Console data"
           : null,
       role: "analytics-collector",
-      capability: "measurement.collect.search_console",
+      capability: searchConsoleCollectionCapability,
       input,
       idempotencyKey,
       auditEventType: "measurement.search_console.queued",
