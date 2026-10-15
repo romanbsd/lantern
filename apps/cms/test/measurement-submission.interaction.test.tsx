@@ -94,6 +94,31 @@ afterEach(() => {
   vi.mocked(submitLanternCommand).mockReset();
 });
 describe("logical measurement queue submission", () => {
+  it.each(intents)(
+    "accepts persisted JSONB key reordering for $type",
+    async (intent) => {
+      vi.mocked(submitLanternCommand).mockImplementation(async (command) => {
+        if (
+          command.type !== "ga4_collection.queue" &&
+          command.type !== "search_console_collection.queue"
+        )
+          throw new Error("Unexpected fixture command");
+        return ack(command, {
+          input: Object.fromEntries(Object.entries(command.input).reverse()),
+        });
+      });
+      render(intent);
+      click();
+      await settle();
+      expect(container.textContent).toContain("request acknowledged");
+      click();
+      await settle();
+      const calls = vi.mocked(submitLanternCommand).mock.calls;
+      expect((calls[1]![0] as Command).requestId).not.toBe(
+        (calls[0]![0] as Command).requestId,
+      );
+    },
+  );
   it("validates settings before retaining an identity or dispatching", async () => {
     const intent = intents[0]!;
     render({ ...intent, input: { ...intent.input, rowLimit: 0 } });

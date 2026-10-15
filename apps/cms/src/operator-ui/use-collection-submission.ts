@@ -3,7 +3,9 @@ import { useRef } from "react";
 import { z } from "zod";
 import {
   Ga4CollectionInputSchema,
+  ga4CollectionCapability,
   SearchConsoleCollectionInputSchema,
+  searchConsoleCollectionCapability,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
@@ -72,8 +74,9 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
         result.applicationId !== command.applicationId ||
         result.capability !==
           (command.type === "ga4_collection.queue"
-            ? "measurement.collect.ga4"
-            : "measurement.collect.search_console") ||
+            ? ga4CollectionCapability
+            : searchConsoleCollectionCapability) ||
+        // Both values have fixed schema key order and normalized arrays, not raw JSONB order.
         JSON.stringify(input) !== JSON.stringify(command.input)
       )
         throw new Error("Collection acknowledgement identity mismatch");
