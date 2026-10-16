@@ -9,7 +9,12 @@ import {
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fail, isMain, repositoryRoot } from "./development-lib.mjs";
+import {
+  fail,
+  isMain,
+  repositoryRoot,
+  ocrConfigurationPath,
+} from "./development-lib.mjs";
 import { graphReadTools } from "./development-graph-mcp.mjs";
 import { dependencyToolName } from "./development-dependency-mcp.mjs";
 
@@ -62,7 +67,7 @@ export function configuredDevelopmentTools(
 export function configureTools(home, apply = false) {
   const paths = {
     hindsight: join(home, ".hindsight/coding-agent.json"),
-    ocr: join(home, ".opencodereview/config.json"),
+    ocr: ocrConfigurationPath(home),
   };
   // Require existing configurations; do not invent credentials/provider settings.
   const before = Object.fromEntries(

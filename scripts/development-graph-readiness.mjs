@@ -1,14 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import {
+  closeGraphClient,
+  graphBridgeUnavailable,
+} from "./development-graph-mcp.mjs";
 import {
   graphProject,
   graphReadTools,
   repositoryRoot,
   isMain,
   fail,
+  errorMessage,
+  ocrConfigurationPath,
 } from "./development-lib.mjs";
 
 const anchor = `${graphProject}.scripts.development-graph-mcp.scopedGraphArguments`;
@@ -16,12 +20,13 @@ const anchorPath = "scripts/development-graph-mcp.mjs";
 const requiredTools = graphReadTools.map((name) => `lantern_${name}`);
 
 export function graphServerConfiguration(config) {
-  const server = config.mcp_servers?.lantern_graph;
+  const server = config?.mcp_servers?.lantern_graph;
   if (
     !server ||
     typeof server.command !== "string" ||
     !Array.isArray(server.args) ||
     !server.args.every((arg) => typeof arg === "string") ||
+    !Array.isArray(server.tools) ||
     !requiredTools.every((name) => server.tools?.includes(name))
   )
     throw new Error(
@@ -44,17 +49,28 @@ function textResult(result, stage) {
 // All probes are read-only and bounded; none starts a provider/model call.
 export async function graphReadiness({
   root = repositoryRoot,
-  configurationPath = join(homedir(), ".opencodereview/config.json"),
+  configurationPath = ocrConfigurationPath(),
   config,
   client = new Client({ name: "lantern-ocr-graph-preflight", version: "1" }),
   transportFactory = (server) => new StdioClientTransport(server),
 } = {}) {
   const startedAt = Date.now();
-  const server = graphServerConfiguration(
-    config ?? JSON.parse(readFileSync(configurationPath, "utf8")),
-  );
+  if (!config) {
+    try {
+      config = JSON.parse(readFileSync(configurationPath, "utf8"));
+    } catch (error) {
+      // JSON parser messages can include credential-bearing source fragments.
+      throw new Error(
+        "Cannot read valid OCR configuration; restore or initialize it, then run configure-development-tools.mjs --apply",
+        { cause: error },
+      );
+    }
+  }
+  const server = graphServerConfiguration(config);
   const signal = globalThis.AbortSignal.timeout(15000);
   const request = { signal, timeout: 5000 };
+  let report, cleanupFailure;
+  let cleanupFailed = false;
   try {
     await client.connect(
       transportFactory({
@@ -122,24 +138,52 @@ export async function graphReadiness({
       throw new Error(
         "Graph readiness coverage did not resolve the anchor path",
       );
-    return {
+    const outline = await call("get_file_outline", { file_path: anchorPath });
+    if (
+      !outline.includes(`file_path: ${anchorPath}\n`) ||
+      !outline.includes(anchor)
+    )
+      throw new Error("Graph readiness outline is missing its anchor");
+    report = {
       status: "ready",
       project: graphProject,
       indexedAt: status.match(/indexed_at:\s*(\S+)/)?.[1] ?? null,
       elapsedMs: Date.now() - startedAt,
-      probes: [
-        "index_status",
-        "search_graph",
-        "trace_path",
-        "get_code_snippet",
-        "check_index_coverage",
-      ],
+      probes: [...graphReadTools],
       // Reachability is not freshness or exhaustive coverage of a review range.
       freshness: "not_certified",
     };
   } finally {
-    await client.close();
+    try {
+      await closeGraphClient(client);
+    } catch (error) {
+      cleanupFailure = error;
+      cleanupFailed = true;
+      process.stderr.write(
+        `Graph readiness cleanup failed: ${errorMessage(error)}\n`,
+      );
+    }
   }
+  if (cleanupFailed) throw cleanupFailure;
+  return report;
+}
+
+export async function requireGraphReadiness(root, probe = graphReadiness) {
+  const report = await probe({ root });
+  if (report.status !== "ready")
+    throw new Error("OCR graph preflight did not establish readiness");
+  return report;
+}
+
+export function assertReviewGraphAvailable(phase) {
+  const log = readFileSync(phase.log, "utf8");
+  if (
+    /failed to start MCP server ["']lantern_graph["']/i.test(log) ||
+    log.includes(graphBridgeUnavailable)
+  )
+    throw new Error(
+      "OCR lost graph access after preflight; inspect its review log",
+    );
 }
 
 if (isMain(import.meta.url))
