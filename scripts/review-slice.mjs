@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { graphReadiness } from "./development-graph-readiness.mjs";
+import {
+  graphReadiness,
+  requireGraphReadiness,
+  assertReviewGraphAvailable,
+} from "./development-graph-readiness.mjs";
 import {
   artifactDirectory,
   fail,
@@ -276,9 +280,7 @@ export async function reviewSlice(
     else {
       // A saved MCP configuration or another agent's live connection is not
       // proof that OCR can connect. Refuse provider spend on startup failure.
-      report.graph = await graphProbe({ root });
-      if (report.graph.status !== "ready")
-        throw new Error("OCR graph preflight did not establish readiness");
+      report.graph = await requireGraphReadiness(root, graphProbe);
       const phase = await runner(
         "review",
         "ocr",
@@ -310,18 +312,7 @@ export async function reviewSlice(
         range,
       );
       // Detect a daemon disappearing between preflight and OCR's own connect.
-      const reviewLog = readFileSync(phase.log, "utf8");
-      if (
-        /failed to start MCP server ["']lantern_graph["']|Lantern graph bridge unavailable:/i.test(
-          reviewLog,
-        )
-      )
-        report.result = {
-          ...report.result,
-          status: "failed",
-          reason:
-            "OCR lost graph access after preflight; inspect its review log",
-        };
+      assertReviewGraphAvailable(phase);
       if (phase.exitCode)
         report.result = {
           ...report.result,
@@ -339,7 +330,11 @@ export async function reviewSlice(
         reason: "Checkout changed during review",
       };
   } catch (error) {
-    report.result = { status: "failed", reason: errorMessage(error) };
+    report.result = {
+      ...report.result,
+      status: "failed",
+      reason: errorMessage(error),
+    };
   }
   writeReport(join(directory, "report.json"), report);
   return { ...report, reportPath: join(directory, "report.json") };
