@@ -8,8 +8,11 @@ import {
   readFileSync,
   existsSync,
   realpathSync,
+  readdirSync,
+  statSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,8 +27,13 @@ import {
   validateSerenaReviewHome,
   prepareSerenaRepository,
   parseReviewConfiguration,
+  closeServerOnInputEnd,
 } from "../review-mcp-server.mjs";
-import { configuredReviewTools } from "../install-ocr-mcp-tools.mjs";
+import {
+  configuredReviewTools,
+  installOcrTools,
+  runtimeSdkVersion,
+} from "../install-ocr-mcp-tools.mjs";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -56,6 +64,68 @@ function repository(parent = temporary()) {
 }
 
 describe("review tool configuration", () => {
+  it("applies the on-disk configuration recoverably and is idempotent", () => {
+    const { root } = repository(),
+      home = temporary();
+    const directory = join(home, ".opencodereview");
+    const sdk = join(
+      directory,
+      "mcp-tools/node_modules/@modelcontextprotocol/sdk",
+    );
+    mkdirSync(sdk, { recursive: true });
+    writeFileSync(
+      join(sdk, "package.json"),
+      JSON.stringify({ version: runtimeSdkVersion }),
+    );
+    const before = {
+      provider: "unchanged",
+      model: "unchanged",
+      max_tokens: 500000,
+      custom_providers: { fixture: { api_key: "fixture-private" } },
+    };
+    const path = join(directory, "config.json");
+    const original = JSON.stringify(before);
+    writeFileSync(path, original);
+    const first = installOcrTools({ home, root, apply: true }) as {
+      changed: boolean;
+      preservedNonMcpSettings: boolean;
+    };
+    expect(first).toMatchObject({
+      changed: true,
+      preservedNonMcpSettings: true,
+    });
+    const written = JSON.parse(readFileSync(path, "utf8")) as typeof before & {
+      mcp_servers: unknown;
+    };
+    expect({ ...written, mcp_servers: undefined }).toEqual({
+      ...before,
+      mcp_servers: undefined,
+    });
+    const backups = readdirSync(directory).filter((name) =>
+      name.startsWith("config.json.before-review-tools-"),
+    );
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(join(directory, backups[0]!), "utf8")).toBe(original);
+    expect(statSync(join(directory, backups[0]!)).mode & 0o077).toBe(0);
+    expect(installOcrTools({ home, root, apply: true }).changed).toBe(false);
+    expect(
+      readdirSync(directory).filter((name) =>
+        name.startsWith("config.json.before-review-tools-"),
+      ),
+    ).toEqual(backups);
+    expect(() => installOcrTools({ home: temporary(), root })).toThrow(
+      "initialize OCR first",
+    );
+  });
+  it("closes the MCP server on stdin EOF so owned backend cleanup runs", async () => {
+    const input = new EventEmitter();
+    const close = vi.fn(async () => {});
+    closeServerOnInputEnd({ close }, input);
+    input.emit("end");
+    input.emit("end");
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
   it.each([
     '{"api_key":"credential-fixture",BROKEN}',
     "[]",
@@ -168,8 +238,8 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
     expect(
       backendConfiguration("graph", identity, canonical.root),
     ).toMatchObject({
-      command: "node",
-      args: [join(canonical.root, "scripts/development-graph-mcp.mjs")],
+      command: "codebase-memory-mcp",
+      args: ["--tool-profile=analysis"],
     });
     for (const kind of ["graph", "dependencies"])
       expect(
@@ -271,6 +341,11 @@ describe("allowlisted read operations", () => {
       foreign = temporary();
     writeFileSync(join(foreign, "secret.ts"), "private");
     symlinkSync(foreign, join(root, "escape"));
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, ".git/config"), "private");
+    writeFileSync(join(root, ".env"), "private");
+    symlinkSync(join(root, ".env"), join(root, "notes.ts"));
+    symlinkSync(join(root, ".git"), join(root, "internal"));
     for (const path of [
       foreign,
       "../foreign.ts",
@@ -278,6 +353,8 @@ describe("allowlisted read operations", () => {
       ".git/config",
       "escape/secret.ts",
       "escape/missing.ts",
+      "notes.ts",
+      "internal/config",
     ])
       expect(() => {
         scopedReviewArguments("serena", { relative_path: path }, root);
