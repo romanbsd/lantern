@@ -161,14 +161,18 @@ export function installOcrTools({
       atomicFile(configPath, `${JSON.stringify(after, null, 2)}\n`, original);
     }
   }
-  const observed = parseReviewConfiguration(readFileSync(configPath, "utf8"));
+  const written = apply && changed;
+  const preservationTarget = written
+    ? parseReviewConfiguration(readFileSync(configPath, "utf8"))
+    : after;
   return {
     eventType: "development.ocr_tools.configured",
     applied: apply,
     changed,
+    preservationCheckedAgainst: written ? "saved_config" : "planned_config",
     preservedNonMcpSettings:
       JSON.stringify({ ...before, mcp_servers: undefined }) ===
-      JSON.stringify({ ...observed, mcp_servers: undefined }),
+      JSON.stringify({ ...preservationTarget, mcp_servers: undefined }),
     tools: Object.fromEntries(
       Object.entries(after.mcp_servers)
         .filter(
