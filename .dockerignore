@@ -20,6 +20,14 @@ vendor/*
 !vendor/app-market-mcp/**
 !vendor/aso-connect
 !vendor/aso-connect/**
+**/.git
+**/.lantern-dev
+**/.worktrees
+**/.aws
+**/.claude
+**/.codex
+**/.turbo
+**/.pnpm-store
 .pnpm-store
 **/node_modules
 **/dist

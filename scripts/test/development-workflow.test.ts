@@ -734,6 +734,7 @@ describe("repository-scoped graph and tooling configuration", () => {
       ],
       tools: ["lantern_read_dependency_source"],
     });
+    expect(result.ocr.mcp_servers.lantern_graph.command).toBe("node");
   });
   it("dry-runs without writes; applying is idempotent with owner-only recoverable backups", () => {
     const home = temporary();
