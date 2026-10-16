@@ -44,6 +44,20 @@ function proof() {
   };
 }
 
+it("keeps the independent fixture contract deeply immutable", () => {
+  const mutable = deployedFixtureResult as unknown as {
+    summary: string;
+    artifacts: unknown[];
+    lifecycleCandidates: { observations: unknown[] };
+  };
+  expect(() => {
+    mutable.summary = "weakened";
+  }).toThrow(TypeError);
+  expect(() => mutable.artifacts.push({})).toThrow(TypeError);
+  expect(() => mutable.lifecycleCandidates.observations.push({})).toThrow(
+    TypeError,
+  );
+});
 it.each([
   undefined,
   {},

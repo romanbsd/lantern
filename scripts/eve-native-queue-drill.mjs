@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import postgres from "postgres";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
 import {
@@ -268,7 +269,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
         };
       },
       async onCheckpoint() {
-        if (["cancellation", "ambiguity"].includes(scenario)) return;
+        if (controlScenario) return;
         const job = await producer.recover(run.id);
         if (
           job !== "active" ||
@@ -467,16 +468,15 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           assertDeployedWorkerRecovery({ ...proof, progress });
           const foreignId = randomUUID();
           await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros) VALUES (${foreignId}, ${run.companyId}, ${`foreign-${foreignId}`}, 'Foreign deployed refusal fixture', 'active', 1000000)`;
-          const snapshot = async () =>
-            JSON.stringify({
-              run: await runs.get(run.applicationId, run.id),
-              binding: await bindings.get(run.applicationId, run.id),
-              reservations:
-                await sql`SELECT * FROM budget_reservations WHERE application_id = ${run.applicationId} AND agent_run_id = ${run.id}`,
-              messages:
-                await sql`SELECT * FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} ORDER BY id`,
-              job: await sql`SELECT j.* FROM pgboss.job j JOIN agent_runs r ON r.id = j.id WHERE r.id = ${run.id} AND r.application_id = ${run.applicationId}`,
-            });
+          const snapshot = async () => ({
+            run: await runs.get(run.applicationId, run.id),
+            binding: await bindings.get(run.applicationId, run.id),
+            reservations:
+              await sql`SELECT * FROM budget_reservations WHERE application_id = ${run.applicationId} AND agent_run_id = ${run.id}`,
+            messages:
+              await sql`SELECT * FROM agent_messages WHERE application_id = ${run.applicationId} AND run_id = ${run.id} ORDER BY id`,
+            job: await sql`SELECT j.* FROM pgboss.job j JOIN agent_runs r ON r.id = j.id WHERE r.id = ${run.id} AND r.application_id = ${run.applicationId}`,
+          });
           const before = await snapshot();
           if ((await coordinator.get(foreignId, run.id)) !== null)
             throw new Error("Deployed run disclosed to foreign app");
@@ -489,7 +489,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           }
           if (
             !refused ||
-            (await snapshot()) !== before ||
+            !isDeepStrictEqual(await snapshot(), before) ||
             (await producer.recover(run.id)) !== "completed"
           )
             throw new Error("Foreign request changed deployed run");

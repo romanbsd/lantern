@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import type * as EveEvals from "eve/evals";
 
 const waitForRelease = vi.hoisted(() =>
   vi.fn(async () => "Lantern restart fixture completed"),
@@ -15,10 +16,13 @@ const model = (
     model: (context: {
       lastUserMessage: string;
       userMessageCount: number;
+      userMessages: readonly string[];
       toolResults: unknown[];
     }) => Promise<unknown>;
   }
 ).model;
+const taskMessage = JSON.stringify({ task: { fixtureCheckpoint: true } });
+const initialMessages = ["Lantern client-context instructions", taskMessage];
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -28,8 +32,9 @@ afterEach(() => {
 it("checkpoints and returns a structured result only for the initial turn", async () => {
   vi.stubEnv("LANTERN_EVE_FIXTURE_STRUCTURED_RESULT", "1");
   const first = {
-    lastUserMessage: "strategy",
-    userMessageCount: 1,
+    lastUserMessage: taskMessage,
+    userMessageCount: 2,
+    userMessages: initialMessages,
     toolResults: [],
   };
   await expect(model(first)).resolves.toEqual({
@@ -55,6 +60,7 @@ it.each([{ toolResults: [] }, { toolResults: [{}] }])(
       model({
         lastUserMessage: "continuity",
         userMessageCount: 2,
+        userMessages: [...initialMessages, "continuity"],
         toolResults,
       }),
     ).resolves.toBe("Lantern fixture turn 2: continuity");
@@ -67,8 +73,9 @@ it("uses the release result as the structured summary", async () => {
   waitForRelease.mockResolvedValueOnce("independent release result");
   await expect(
     model({
-      lastUserMessage: "strategy",
-      userMessageCount: 1,
+      lastUserMessage: taskMessage,
+      userMessageCount: 2,
+      userMessages: initialMessages,
       toolResults: [{}],
     }),
   ).resolves.toMatchObject({
@@ -83,6 +90,7 @@ it("retains the legacy restart checkpoint when structured mode is off", async ()
   const first = {
     lastUserMessage: "restart-checkpoint",
     userMessageCount: 1,
+    userMessages: ["restart-checkpoint"],
     toolResults: [],
   };
   await expect(model(first)).resolves.toEqual({
@@ -91,4 +99,42 @@ it("retains the legacy restart checkpoint when structured mode is off", async ()
   await expect(model({ ...first, toolResults: [{}] })).resolves.toBe(
     "Lantern restart fixture completed",
   );
+});
+
+it("uses real Eve mock normalization with client-context user-role scaffolding", async () => {
+  vi.stubEnv("LANTERN_EVE_FIXTURE_STRUCTURED_RESULT", "1");
+  const { mockModel } = await vi.importActual<typeof EveEvals>("eve/evals");
+  const provider = mockModel(async (request) => {
+    expect(request.userMessageCount).toBe(2);
+    return (await model({
+      ...request,
+      lastUserMessage: request.lastUserMessage ?? "",
+      toolResults: [...request.toolResults],
+    })) as {
+      toolCalls: { name: string; input: object }[];
+    };
+  }) as unknown as { doGenerate(options: unknown): Promise<unknown> };
+  await expect(
+    provider.doGenerate({
+      prompt: initialMessages.map((text) => ({
+        role: "user",
+        content: [{ type: "text", text }],
+      })),
+    }),
+  ).resolves.toMatchObject({
+    content: [{ type: "tool-call", toolName: "memory_recall" }],
+  });
+});
+
+it("does not checkpoint repeated fixture intent in a later turn", async () => {
+  vi.stubEnv("LANTERN_EVE_FIXTURE_STRUCTURED_RESULT", "1");
+  await expect(
+    model({
+      lastUserMessage: taskMessage,
+      userMessageCount: 3,
+      userMessages: [...initialMessages, taskMessage],
+      toolResults: [],
+    }),
+  ).resolves.toBe(`Lantern fixture turn 3: ${taskMessage}`);
+  expect(waitForRelease).not.toHaveBeenCalled();
 });

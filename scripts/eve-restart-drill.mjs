@@ -361,8 +361,6 @@ export async function runRestartDrill(
     LANTERN_EVE_RESTART_FIXTURE_DIR: directory,
     LANTERN_EVE_RESTART_APPLICATION_ID: applicationId,
   };
-  if (options.expectedResult !== undefined)
-    env.LANTERN_EVE_FIXTURE_STRUCTURED_RESULT = "1";
   const log = createWriteStream(join(directory, "host.log"));
   let logError;
   log.on("error", (error) => {
@@ -420,6 +418,8 @@ export async function runRestartDrill(
     // Credentials exist only in runtime env/client, never in the build environment.
     env.LANTERN_EVE_FIXTURE_USERNAME = credentials.username;
     env.LANTERN_EVE_FIXTURE_PASSWORD = credentials.password;
+    if (options.expectedResult !== undefined)
+      env.LANTERN_EVE_FIXTURE_STRUCTURED_RESULT = "1";
     // Queue delivery must use this host, not auto-discover another local listener.
     env.WORKFLOW_LOCAL_BASE_URL = baseUrl;
     if (persistent) {

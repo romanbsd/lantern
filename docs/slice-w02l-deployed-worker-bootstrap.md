@@ -27,13 +27,43 @@ Ubuntu proof, configured committed-range OCR, then stable build → real Postgre
 
 ## Configuration and proof boundaries
 
-The closeout gates structured fixture checkpoints to the initial user turn and
+The closeout gates structured fixture checkpoints to the initial logical task and
 tests subsequent continuity turns independently. It also excludes nested private
 directories even inside allowlisted vendor trees, diagnoses missing run evidence,
 and shares the control-scenario predicate. Docker COPY conformance checks both
 private sentinels and retained public vendor source. OCR MCP launchers use PATH
 resolution so a Homebrew Node upgrade cannot leave a deleted Cellar executable
 in their configuration. None of these changes enables production persistence.
+
+### Closeout review dispositions
+
+The first message-count guard failed the real deployed-worker drill: Eve 0.77
+includes client-context scaffolding among the mock's user-role messages. The
+fixture instead recognizes the explicit checkpoint task and refuses repeated
+task intent; a regression uses the actual installed Eve mock normalization, not
+just a callback surrogate. Runtime-only structured mode is installed after the
+fixture build, alongside runtime credentials.
+
+Verified fixes also reject C1 credential controls, deeply freeze the independent
+expected result, reuse every control-scenario predicate, and remove duplicate
+Docker exclusions while preserving precedence after vendor allowlists. Foreign
+scope checks compare the complete, deterministically ordered snapshot with
+type-aware equality; narrowing it to selected fields would weaken the refusal
+proof. PostgreSQL's default bigint parser returns strings, but the comparison no
+longer relies on JSON serialization either.
+
+Automatic restart on a health-port bind race is deliberately not added: the
+worker may already have dispatched jobs. The owned proof uses an isolated host,
+checks process outcomes and full queue/result evidence, and fails rather than
+blindly launching a replacement. The two checkpoint tools retain separate Eve
+authoring declarations; both already share the effect implementation in
+`checkpointFixtureEffect`. A factory for these tiny declarations is not required
+to fix duplicated business logic.
+
+The one approved 64k OCR context probe progressed from 6/10 to 7/10 files but
+still exhausted the total budget with a tool failure. It did not establish a
+useful improvement. The saved ceiling stays 500k; subsequent reviews use the
+configured settings. Historical partial reports remain incomplete evidence.
 
 The worker accepts `LANTERN_EVE_HTTP_USERNAME` and `LANTERN_EVE_HTTP_PASSWORD`
 together, including their private `_FILE` variants. Empty optional values mean
