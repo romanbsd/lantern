@@ -17,14 +17,14 @@ import {
 } from "./development-lib.mjs";
 import { configuredReviewTools } from "./install-ocr-mcp-tools.mjs";
 import {
-  reviewRepository,
+  canonicalReviewRoot,
   parseReviewConfiguration,
 } from "./review-mcp-server.mjs";
 
 export function configuredDevelopmentTools(
   hindsight,
   ocr,
-  root = repositoryRoot,
+  root = canonicalReviewRoot(repositoryRoot),
   home = homedir(),
 ) {
   const bank = hindsight.banks?.["coding-agent::lantern"] ?? {};
@@ -71,7 +71,7 @@ export function configureTools(home, apply = false) {
   const after = configuredDevelopmentTools(
     before.hindsight,
     before.ocr,
-    dirname(reviewRepository(repositoryRoot).common),
+    canonicalReviewRoot(repositoryRoot),
     home,
   );
   const changed = Object.keys(paths).filter(

@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   reviewTools,
-  reviewRepository,
+  canonicalReviewRoot,
   validateSerenaReviewHome,
   context7Version,
   parseReviewConfiguration,
@@ -142,28 +142,33 @@ export function installOcrTools({
   prepare = false,
 } = {}) {
   const configPath = ocrConfigurationPath(home);
+  if (!existsSync(configPath))
+    throw new Error("OCR configuration is missing; initialize OCR first");
   const original = readFileSync(configPath);
   const before = parseReviewConfiguration(original.toString("utf8"));
-  const common = reviewRepository(root).common;
-  const canonical = dirname(common);
+  const canonical = canonicalReviewRoot(root);
   const after = configuredReviewTools(before, canonical, home);
   const changed = JSON.stringify(before) !== JSON.stringify(after);
   let runtime;
   if (apply || prepare) {
     runtime = installReviewRuntime(home);
     if (apply && changed) {
-      const backup = `${configPath}.before-review-tools-${randomUUID()}`;
-      writeFileSync(backup, original, { flag: "wx", mode: 0o600 });
+      const backup = `${configPath}.before-review-tools-${createHash("sha256").update(original).digest("hex")}`;
+      if (!existsSync(backup))
+        writeFileSync(backup, original, { flag: "wx", mode: 0o600 });
+      else if (!readFileSync(backup).equals(original))
+        throw new Error("Existing review configuration backup is inconsistent");
       atomicFile(configPath, `${JSON.stringify(after, null, 2)}\n`, original);
     }
   }
+  const observed = parseReviewConfiguration(readFileSync(configPath, "utf8"));
   return {
     eventType: "development.ocr_tools.configured",
     applied: apply,
     changed,
     preservedNonMcpSettings:
       JSON.stringify({ ...before, mcp_servers: undefined }) ===
-      JSON.stringify({ ...after, mcp_servers: undefined }),
+      JSON.stringify({ ...observed, mcp_servers: undefined }),
     tools: Object.fromEntries(
       Object.entries(after.mcp_servers)
         .filter(

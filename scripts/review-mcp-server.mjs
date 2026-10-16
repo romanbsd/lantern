@@ -124,6 +124,19 @@ export function reviewRepository(cwd) {
   };
 }
 
+export const canonicalReviewRoot = (root) =>
+  dirname(reviewRepository(root).common);
+
+export function closeServerOnInputEnd(server, input = process.stdin) {
+  input.once("end", () => {
+    void server
+      .close()
+      .catch(() =>
+        process.stderr.write("Review MCP transport cleanup failed\n"),
+      );
+  });
+}
+
 export function scopedReviewArguments(kind, args, root) {
   const result = { ...args };
   for (const key of ["projectPath", "relative_path", "file_path"]) {
@@ -142,14 +155,19 @@ export function scopedReviewArguments(kind, args, root) {
     while (!existsSync(ancestor) && dirname(ancestor) !== ancestor)
       ancestor = dirname(ancestor);
     const target = relative(realpathSync(root), realpathSync(ancestor));
-    if (isAbsolute(target) || target === ".." || target.startsWith(`..${sep}`))
+    if (
+      isAbsolute(target) ||
+      target === ".." ||
+      target.startsWith(`..${sep}`) ||
+      target.split(/[\\/]/).some((p) => p === ".git" || p.startsWith(".env"))
+    )
       throw new Error("Review path resolves outside the repository");
   }
   if (kind === "codegraph") {
     // CodeGraph exposes a project override even when --path was supplied.
     if (
       result.projectPath &&
-      realpathSync(resolve(root, result.projectPath)) !== realpathSync(root)
+      resolve(root, result.projectPath) !== realpathSync(root)
     )
       throw new Error("CodeGraph project switching is disabled during review");
     result.projectPath = root;
@@ -178,13 +196,12 @@ export function backendConfiguration(
   switch (kind) {
     case "graph":
       return {
-        command: "node",
-        args: [join(lanternRoot, "scripts/development-graph-mcp.mjs")],
+        command: "codebase-memory-mcp",
+        args: ["--tool-profile=analysis"],
       };
     case "dependencies":
       return {
-        command: "node",
-        args: [join(lanternRoot, "scripts/development-dependency-mcp.mjs")],
+        module: join(lanternRoot, "scripts/development-dependency-mcp.mjs"),
       };
     case "docs":
       return {
@@ -245,6 +262,28 @@ export function readOnlyHandlers(client, kind, root) {
         .filter((tool) => allowed.includes(tool.name))
         .map((tool) => ({
           ...tool,
+          ...(kind === "codegraph"
+            ? {
+                inputSchema: {
+                  ...tool.inputSchema,
+                  properties: {
+                    ...tool.inputSchema?.properties,
+                    maxFiles: {
+                      type: "integer",
+                      minimum: 1,
+                      maximum: 10,
+                      default: 5,
+                    },
+                    projectPath: {
+                      type: "string",
+                      const: root,
+                      description:
+                        "Bound to the reviewed checkout; omit this field",
+                    },
+                  },
+                },
+              }
+            : {}),
           annotations: {
             ...tool.annotations,
             readOnlyHint: true,
@@ -277,6 +316,9 @@ export async function startReviewServer(kind, lanternRoot) {
     { name: `ocr-readonly-${kind}`, version: "1" },
     { capabilities: { tools: {} } },
   );
+  // The SDK's stdio server does not close itself on EOF. Without this hook,
+  // OCR must terminate the gateway and its backend cleanup never runs.
+  closeServerOnInputEnd(server);
   if (!backend) {
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [],
@@ -293,6 +335,23 @@ export async function startReviewServer(kind, lanternRoot) {
     await server.connect(new StdioServerTransport());
     return;
   }
+  if (backend.module) {
+    const { dependencyHandlers } = await import(
+      pathToFileURL(backend.module).href
+    );
+    const direct = dependencyHandlers();
+    const handlers = readOnlyHandlers(
+      { listTools: direct.list, callTool: direct.call },
+      kind,
+      repository.root,
+    );
+    server.setRequestHandler(ListToolsRequestSchema, handlers.list);
+    server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
+      handlers.call(request.params, extra.signal),
+    );
+    await server.connect(new StdioServerTransport());
+    return;
+  }
   const client = new Client({ name: "ocr-readonly-proxy", version: "1" });
   let closing;
   const close = () => (closing ??= client.close());
@@ -305,7 +364,29 @@ export async function startReviewServer(kind, lanternRoot) {
       }),
       { timeout: 15000 },
     );
-    const handlers = readOnlyHandlers(client, kind, repository.root);
+    let reader = client;
+    if (kind === "graph") {
+      // Reuse Lantern's authoritative scope/normalization seam directly rather
+      // than introducing another stdio child that OCR must shut down in time.
+      const { bridgeHandlers, scopedGraphArguments } = await import(
+        pathToFileURL(join(lanternRoot, "scripts/development-graph-mcp.mjs"))
+          .href
+      );
+      reader = {
+        listTools: (...args) =>
+          bridgeHandlers({ listTools: () => client.listTools(...args) }).list(),
+        callTool: ({ name, arguments: args }, resultSchema, options) =>
+          client.callTool(
+            {
+              name: name.slice(8),
+              arguments: scopedGraphArguments(name.slice(8), args),
+            },
+            resultSchema,
+            options,
+          ),
+      };
+    }
+    const handlers = readOnlyHandlers(reader, kind, repository.root);
     server.setRequestHandler(ListToolsRequestSchema, handlers.list);
     server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
       handlers.call(request.params, extra.signal),
