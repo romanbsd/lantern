@@ -16,6 +16,7 @@
   "dependencies": {
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
+    "@lantern/core": "workspace:*",
     "@lantern/db": "workspace:*",
     "@lantern/observability": "workspace:*",
     "cheerio": "^1.2.0",

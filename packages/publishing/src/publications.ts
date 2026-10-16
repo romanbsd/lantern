@@ -9,6 +9,7 @@ import {
   type PayloadPublicationActionRequest,
   type PayloadPublicationMutationInput,
   type PayloadPublicationRecord,
+  type PayloadMutationReceipt,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/db";
 
@@ -29,6 +30,13 @@ export type PayloadPublicationContext = {
 };
 
 export interface PayloadPublicationRepository {
+  recordMutationReceipt(
+    input: RecordPayloadMutationInput,
+  ): Promise<PayloadMutationReceipt>;
+  getMutationReceipt(
+    applicationId: string,
+    actionId: string,
+  ): Promise<PayloadMutationReceipt | null>;
   context(
     applicationId: string,
     assetId: string,
@@ -59,6 +67,15 @@ export type RecordPayloadPublicationInput = {
   pageSpeed: unknown;
   pageSpeedStatus: "recorded" | "not_configured" | "not_applicable";
 };
+export type RecordPayloadMutationInput = Pick<
+  RecordPayloadPublicationInput,
+  | "action"
+  | "request"
+  | "providerDocumentId"
+  | "remoteRevision"
+  | "status"
+  | "observedAt"
+>;
 
 export interface PayloadPublicationActionStore {
   propose(

@@ -28,6 +28,29 @@ Use the latest section rather than its historical opening warning.
 
 ## Fixed next delivery wave v1
 
+W04a [measurement queue replay](slice-w04a-measurement-queue-replay.md) hardens
+GA4/GSC logical request admission and in-session ambiguous UI retries. Task #26
+tracks local acceptance; it neither collects live data nor closes W04.
+
+W03d [mutation receipt inspection](slice-w03d-mutation-receipt-inspection.md)
+adds read-only scoped provider-write visibility in the operator workspace. Task
+#24 tracks local acceptance; it does not close W03's independent live drill.
+
+W03c [confirmed mutation receipts](slice-w03c-mutation-receipts.md) retains known
+provider effects even when delivery fails. Task #23 tracks local acceptance;
+receipts neither imply publication success nor close the independent live drill.
+
+W03b [confirmed public-removal enforcement](slice-w03b-confirm-public-removal.md)
+aligns the publishing adapter with W03a's persisted evidence checks. Local Kanban
+task #22 tracks acceptance; this does not close W03's independent live drill.
+
+W03a [persisted public-delivery checks](slice-w03a-public-delivery-proof.md) are
+implemented. Acceptance evidence is tracked on local Kanban task #21. They
+strengthen the existing read-only proof, not the delivery
+denominator: W03 still requires approved live publication, independent public
+verification and compensation. W02l remains blocked on incomplete OCR; local
+Kanban tasks #19/#20 distinguish review completion from remaining corrections.
+
 This is an explicitly bounded planning denominator. Adding a micro-slice does
 not add a new target. Change the denominator only through a named version and
 record the old and new scope. A target closes only at its stated exit; preserve

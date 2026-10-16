@@ -288,6 +288,74 @@ export type PayloadPublicationActionRequest = z.infer<
   typeof PayloadPublicationActionRequestSchema
 >;
 
+export const PayloadMutationReceiptSchema = z
+  .object({
+    evidenceId: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    companyId: z.uuid(),
+    actionId: z.uuid(),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    operation: z.enum(["publish", "unpublish", "restore"]),
+    canonicalUrl: z.url().refine((value) => {
+      const url = new URL(value);
+      return (
+        ["http:", "https:"].includes(url.protocol) &&
+        !url.username &&
+        !url.password
+      );
+    }, "Receipt URL must be credential-free HTTP or HTTPS"),
+    providerDocumentId: z.string().min(1).max(500),
+    remoteRevision: z.string().min(1).max(500),
+    status: z.enum(["draft", "published"]),
+    observedAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.status ===
+      (value.operation === "unpublish" ? "draft" : "published"),
+    {
+      message: "Receipt operation and provider status disagree",
+      path: ["status"],
+    },
+  );
+export type PayloadMutationReceipt = z.infer<
+  typeof PayloadMutationReceiptSchema
+>;
+
+/** A historical provider receipt grants no authority and implies no delivery. */
+export const PayloadActionDetailSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    companyId: z.uuid(),
+    actionId: z.uuid(),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    currentStatus: z.enum([
+      "proposed",
+      "pending_approval",
+      "approved",
+      "executing",
+      "succeeded",
+      "failed",
+      "reconciling",
+      "rejected",
+      "cancelled",
+    ]),
+    publicationRecorded: z.boolean(),
+    receipt: PayloadMutationReceiptSchema.nullable(),
+  })
+  .strict()
+  .refine(
+    ({ receipt: r, ...a }) =>
+      !r ||
+      (r.applicationId === a.applicationId &&
+        r.companyId === a.companyId &&
+        r.actionId === a.actionId &&
+        r.requestSha256 === a.requestSha256),
+    "Receipt must match the canonical action scope and request digest",
+  );
+export type PayloadActionDetail = z.infer<typeof PayloadActionDetailSchema>;
+
 export const PayloadDeliveryObservationSchema = z
   .object({
     observedAt: IsoDateTimeSchema,

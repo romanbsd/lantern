@@ -119,6 +119,12 @@ errors remain errors.
 
 ## Gate decision
 
+The [W03a delivery checks](slice-w03a-public-delivery-proof.md) require persisted
+public-page observations tied to the approved canonical URL and provider document.
+Publication must be indexable HTML; compensation must confirm 404 or 410, not an
+outage or access denial. Missing or malformed observations fail closed. These
+adapter observations do not replace the independent public-URL inspection above.
+
 G2 remains open until the report passes and an operator reviews the separate
 real-service/VPS evidence. Record the result as `real-service tested` or
 `end-to-end exercised`; do not call it `production proven` until production

@@ -37,6 +37,11 @@ typechecks. Final production packaging remains `scripts/build.sh`.
   install extensions. Drop only the schema created by that suite.
 - Applied migration checksums are immutable. Add a new migration; never edit an
   already applied one to accommodate a later test.
+- Raw external-action fixtures must set `next_attempt_at >= created_at`
+  explicitly; do not compare a host-created timestamp with PostgreSQL's default
+  clock. Repository-only publication fixtures also need runtime finalization
+  before admitting compensation: the one-open-action-per-document constraint is
+  intentional. See `payload-draft-repository.integration.test.ts`.
 - `social-publisher-admission.integration.test.ts` owns real dispatch/admission
   transactions; it is selected only when integration is explicitly enabled.
   The unit publisher file no longer loads those database/server fixtures merely
