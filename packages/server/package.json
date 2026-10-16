@@ -27,9 +27,9 @@
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
     "@lantern/runwisp": "workspace:*",
-    "better-auth": "^1.7.7",
+    "better-auth": "^1.7.10",
     "express": "^5.3.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
@@ -38,6 +38,6 @@
     "postgres": "^3.4.9",
     "supertest": "^7.3.1",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.3"
+    "vitest": "^5.0.5"
   }
 }

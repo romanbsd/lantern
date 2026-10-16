@@ -30,13 +30,13 @@
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
     "eve": "^0.77.0",
-    "pg-boss": "^12.37.1",
+    "pg-boss": "^12.38.0",
     "postgres": "^3.4.9",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.3"
+    "vitest": "^5.0.5"
   }
 }
