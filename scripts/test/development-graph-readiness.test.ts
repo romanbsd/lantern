@@ -239,6 +239,7 @@ describe("fresh OCR graph readiness", () => {
         await graphReadiness({ configurationPath, client });
       } catch (error) {
         message = (error as Error).message;
+        expect(error).not.toHaveProperty("cause");
       }
       expect(message).toContain("Cannot read valid OCR configuration");
       expect(message).not.toContain("fixture-secret");
