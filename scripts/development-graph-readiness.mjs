@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, openSync, readSync, closeSync } from "node:fs";
+import { Buffer } from "node:buffer";
 import {
   closeGraphClient,
   graphBridgeUnavailable,
@@ -175,11 +176,34 @@ export async function requireGraphReadiness(root, probe = graphReadiness) {
 }
 
 export function assertReviewGraphAvailable(phase) {
-  const log = readFileSync(phase.log, "utf8");
-  if (
-    /failed to start MCP server ["']lantern_graph["']/i.test(log) ||
-    log.includes(graphBridgeUnavailable)
-  )
+  let unavailable = false;
+  try {
+    const descriptor = openSync(phase.log, "r");
+    try {
+      const buffer = Buffer.alloc(65536);
+      let tail = "";
+      let length;
+      while ((length = readSync(descriptor, buffer, 0, buffer.length, null))) {
+        const text = tail + buffer.toString("utf8", 0, length);
+        if (
+          /failed to start MCP server ["']lantern_graph["']/i.test(text) ||
+          text.includes(graphBridgeUnavailable)
+        ) {
+          unavailable = true;
+          break;
+        }
+        // Retain split diagnostic markers without buffering the whole log.
+        tail = text.slice(-256);
+      }
+    } finally {
+      closeSync(descriptor);
+    }
+  } catch {
+    throw new Error(
+      "Cannot verify OCR graph access: review log is missing or unreadable",
+    );
+  }
+  if (unavailable)
     throw new Error(
       "OCR lost graph access after preflight; inspect its review log",
     );

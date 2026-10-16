@@ -7,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import {
   graphReadiness,
   graphServerConfiguration,
+  assertReviewGraphAvailable,
 } from "../development-graph-readiness.mjs";
 import {
   connectGraphBackend,
@@ -64,6 +65,31 @@ function probeClient() {
     }),
   };
 }
+
+describe("review log graph verification", () => {
+  it("fails closed with a useful diagnosis when its log cannot be read", () => {
+    expect(() =>
+      assertReviewGraphAvailable({ log: "/nonexistent/ocr-review.log" }),
+    ).toThrow(
+      "Cannot verify OCR graph access: review log is missing or unreadable",
+    );
+  });
+
+  it("finds graph loss across a chunk boundary after a large prefix", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-graph-log-"));
+    const log = join(root, "review.log");
+    try {
+      writeFileSync(log, "x".repeat(65536 * 3 - 10) + graphBridgeUnavailable);
+      expect(() => assertReviewGraphAvailable({ log })).toThrow(
+        "lost graph access",
+      );
+      writeFileSync(log, "x".repeat(65536 * 3));
+      expect(() => assertReviewGraphAvailable({ log })).not.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("fresh OCR graph readiness", () => {
   it("uses the configured transport and verifies actual graph operations before closing it", async () => {
@@ -211,6 +237,24 @@ describe("fresh OCR graph readiness", () => {
       stderr.mockRestore();
     }
   });
+
+  it.each([undefined, null, false, 0, ""])(
+    "does not lose a falsy cleanup failure (%s)",
+    async (failure) => {
+      const client = probeClient();
+      client.close.mockRejectedValue(failure);
+      const stderr = vi
+        .spyOn(process.stderr, "write")
+        .mockImplementation(() => true);
+      try {
+        await expect(
+          graphReadiness({ config, client, transportFactory: () => ({}) }),
+        ).rejects.toBe(failure);
+      } finally {
+        stderr.mockRestore();
+      }
+    },
+  );
 
   it("bounds cleanup and preserves non-Error backend rejection diagnostics", async () => {
     await expect(
