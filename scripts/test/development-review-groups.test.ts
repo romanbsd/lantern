@@ -14,11 +14,19 @@ import { createReviewContext } from "../review-slice.mjs";
 import {
   combineReviewGroups,
   expectedGroupItems,
-  reviewGroupStep,
+  reviewGroupStep as reviewGroupStepWithGraph,
   groupReviewEvidence,
   readGroupArtifact,
   literalExclude,
 } from "../development-review-groups.mjs";
+const reviewGroupStep: typeof reviewGroupStepWithGraph = (
+  options,
+  dependencies,
+) =>
+  reviewGroupStepWithGraph(options, {
+    graphProbe: async () => ({ status: "ready" }),
+    ...dependencies,
+  });
 
 const range = { base: "base", head: "head" },
   hash = "source";
@@ -243,6 +251,7 @@ function fakeRunner(
       }
       writeFileSync(output, JSON.stringify(e.raw));
     }
+    writeFileSync(join(directory, `${name}.log`), "");
     return {
       name,
       exitCode: 0,
@@ -252,6 +261,56 @@ function fakeRunner(
   };
 }
 describe("bounded group execution", () => {
+  it("refuses paid dispatch when the shared graph preflight fails", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    await expect(
+      reviewGroupStep(
+        { repo: f.root, seed: f.seed },
+        {
+          runner: fakeRunner(f, calls),
+          graphProbe: async () => {
+            throw new Error("graph unavailable");
+          },
+        },
+      ),
+    ).rejects.toThrow("graph unavailable");
+    expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+  });
+
+  it("retains a failed native attempt, not clean aggregate coverage, after late graph loss", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const good = fakeRunner(f, calls);
+    const result = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      {
+        runner: async (
+          name: string,
+          command: string,
+          args: string[],
+          options: { directory: string },
+        ) => {
+          const phase = await good(name, command, args, options);
+          if (name === "review")
+            writeFileSync(
+              phase.log,
+              '[ocr] WARNING: failed to start MCP server "lantern_graph": timeout\n',
+            );
+          return phase;
+        },
+      },
+    );
+    expect(result.result.status).toBe("failed");
+    expect(result.groups).toHaveLength(0);
+    expect(readGroupArtifact(f.root, result.attempts[0])).toMatchObject({
+      result: {
+        status: "failed",
+        sessionId: "a",
+        reason: expect.stringContaining("lost graph access"),
+      },
+    });
+  });
   it("inherits the exact seed brief through groups and unchanged native resume", async () => {
     const f = checkout(),
       calls: string[][] = [];

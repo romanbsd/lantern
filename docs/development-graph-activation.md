@@ -17,13 +17,17 @@ node scripts/development-graph-readiness.mjs
 
 The readiness command reads OCR's actual global configuration and opens a fresh
 connection using that command, arguments and environment. It checks initialization,
-the tool allowlist, the project index, a known symbol, its caller trace, its source
-snippet and its path coverage. Requests have five-second deadlines and a shared
-15-second abort deadline; the owned transport is closed on success or failure.
+the tool allowlist and all six read-only operations: project status, a known
+symbol, its caller trace, its source snippet, file outline and path coverage.
+Requests have five-second deadlines and a shared 15-second abort deadline;
+transport cleanup has its own five-second deadline. Cleanup failures are logged
+without replacing a primary failure; a cleanup failure after successful queries
+still refuses readiness.
 The bridge also bounds backend startup and closes its child if initialization
 fails. Configuration uses `node` on PATH, not a versioned Homebrew Cellar path.
 
-`review-slice.sh` runs this check before paid review, including a resumed review.
+Both `review-slice.sh` and `development-review-groups.mjs` use the shared readiness
+and startup-log guards before paid review, including a resumed review.
 An unavailable graph refuses dispatch. A preview alone is still allowed. If OCR
 reports graph startup failure after preflight, the wrapper refuses a clean result
 even when OCR's native manifest says complete. Provider, model and review limits
