@@ -73,6 +73,14 @@ describe("review log graph verification", () => {
     ).toThrow(
       "Cannot verify OCR graph access: review log is missing or unreadable",
     );
+    try {
+      assertReviewGraphAvailable({ log: "/nonexistent/ocr-review.log" });
+    } catch (error) {
+      expect(error).toMatchObject({
+        message: expect.stringContaining("/nonexistent/ocr-review.log"),
+        cause: { code: "ENOENT" },
+      });
+    }
   });
 
   it("finds graph loss across a chunk boundary after a large prefix", () => {
@@ -85,6 +93,10 @@ describe("review log graph verification", () => {
       );
       writeFileSync(log, "x".repeat(65536 * 3));
       expect(() => assertReviewGraphAvailable({ log })).not.toThrow();
+      writeFileSync(log, "x".repeat(65535) + "🌱" + graphBridgeUnavailable);
+      expect(() => assertReviewGraphAvailable({ log })).toThrow(
+        "lost graph access",
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

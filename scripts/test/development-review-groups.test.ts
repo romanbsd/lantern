@@ -312,6 +312,10 @@ describe("bounded group execution", () => {
           reason: expect.stringContaining("lost graph access"),
         },
       });
+      if (exitCode)
+        expect(
+          readGroupArtifact(f.root, result.attempts[0]).result.reason,
+        ).toMatch(/^OCR process failed \(exit 1\); .*lost graph access/);
     },
   );
   it("inherits the exact seed brief through groups and unchanged native resume", async () => {

@@ -473,7 +473,7 @@ export async function reviewGroupStep(
       group.result = {
         ...group.result,
         status: "failed",
-        reason: `${group.result.reason ? `${group.result.reason}; ` : ""}OCR process failed (exit ${groupPhase.exitCode})`,
+        reason: `OCR process failed (exit ${groupPhase.exitCode}); ${group.result.reason ?? group.result.status}`,
       };
     const target = join(groupDirectory, "report.json");
     writeReport(target, group);
