@@ -33,7 +33,7 @@ Independent effect assertions refuse missing/foreign checkpoints even if a model
 reports success. Legacy text mode remains deliberately supported for older
 restart proofs; deployed mode separately requires exact canonical AgentResult.
 
-The owned host has one unpublished fixed health port, shared between environment
+The owned host has one unpublished dynamically allocated health port, shared between environment
 and probe. The launcher validates its explicit owned database environment before
 spawn; coordinator and child use that same database. Foreign coordinator get's
 contract is exactly `Run | null`, not arbitrary falsy values. Retain synthetic
@@ -43,3 +43,14 @@ application's state.
 Inspect tests/docs/Docker packaging locally: OCR defaults exclude them. Native
 proof and complete build/PostgreSQL/quality are test evidence, not live-provider,
 systemd or production certification. Incomplete OCR is never clean acceptance.
+
+Closeout corrections: structured fixture replies apply only to the first user
+turn; subsequent turns must retain normal continuity behavior. The summary comes
+from the release barrier, while the harness expectation stays independent.
+Private Docker exclusions must win even beneath explicitly included vendor
+trees. Missing run evidence must fail with a diagnostic. Reuse one control-mode
+predicate. OCR MCP launchers resolve `node` through PATH rather than a versioned
+Homebrew Cellar path removed on upgrade; provider/model, budgets and tool
+allowlists remain unchanged. The canonical graph indexes master, not this
+worktree: verify against this committed source and fall back to source reads
+when graph access is unavailable. Do not repeatedly chase absent graph tools.
