@@ -31,11 +31,25 @@ it.skipIf(process.env.LANTERN_DOCKER_CONTEXT_CONFORMANCE !== "1")(
       "nested/.env",
       "nested/.env.local",
       "nested/.lantern-dev/review.json",
+      "nested/.aws/credentials",
+      "nested/.codex/config.json",
+      "nested/.claude/config.json",
+      "nested/.turbo/cache.json",
+      "nested/.pnpm-store/cache.json",
+      "vendor/mcp-factory/.aws/credentials",
+      "vendor/mcp-factory/.git/config",
+      "vendor/mcp-factory/.lantern-dev/review.json",
     ];
     try {
       mkdirSync(context);
       copyFileSync(resolve(".dockerignore"), join(context, ".dockerignore"));
-      for (const path of [...privatePaths, "packages/example/src/index.ts"]) {
+      const publicPaths = [
+        "packages/example/src/index.ts",
+        "vendor/mcp-factory/src/public.ts",
+        "vendor/app-market-mcp/src/public.ts",
+        "vendor/aso-connect/src/public.ts",
+      ];
+      for (const path of [...privatePaths, ...publicPaths]) {
         const target = join(context, path);
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, "fixture-only-data");
@@ -58,9 +72,8 @@ it.skipIf(process.env.LANTERN_DOCKER_CONTEXT_CONFORMANCE !== "1")(
           timeout: 60_000,
         },
       );
-      expect(existsSync(join(output, "packages/example/src/index.ts"))).toBe(
-        true,
-      );
+      for (const path of publicPaths)
+        expect(existsSync(join(output, path)), path).toBe(true);
       for (const path of privatePaths)
         expect(existsSync(join(output, path)), path).toBe(false);
     } finally {
