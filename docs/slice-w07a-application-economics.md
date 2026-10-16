@@ -22,6 +22,8 @@ observational report, not an accounting statement or causal attribution.
   observation/artifact identifiers and freshness. Unknown units, non-daily windows,
   and mixed dimension key sets block aggregation to avoid combining rollups with
   breakdowns. Multiple series defining the same dimension values also block it.
+  Revision ordering retains PostgreSQL microseconds; whole-day boundaries are
+  checked in SQL before JavaScript Date can discard fractional precision.
 - Daily coverage means at least one observation for each date, **not** proof all
   transactions or dimension partitions were collected. Missing days are not zero.
   An observed zero remains zero. Stale observations block the comparison.
@@ -50,6 +52,15 @@ refusal. PostgreSQL tests use actual canonical tables and independent expectatio
 HTTP tests exercise authentication and UI tests assert rendered operator meaning.
 
 ## Acceptance evidence
+
+Open an application's **Economics** tab. Select inclusive from/exclusive to dates,
+store source and currency. For absent proceeds, first use the existing Measurement
+workspace's store-report collection workflow; viewing economics never collects or
+spends. Equivalent authenticated API:
+
+```text
+GET /api/applications/:applicationId/economics?from=2026-10-01&to=2026-10-08&provider=apple-app-store-connect&currency=USD
+```
 
 Focused tests first, configured committed-range OCR with findings verified, then
 stable build, serialized real-PostgreSQL suites, and full quality/coverage. Record

@@ -2,6 +2,8 @@ import {
   ApplicationIdSchema,
   ApplicationEconomicsReportSchema,
   EconomicsQuerySchema,
+  appleAppStoreConnectProvider,
+  googlePlayCloudStorageProvider,
   type ApplicationEconomicsReport,
   type EconomicsQuery,
 } from "@lantern/contracts";
@@ -14,7 +16,8 @@ export type EconomicsObservation = {
   windowEnd: string;
   value: string;
   unit: string;
-  dimensions: Record<string, string>;
+  dimensions: Record<string, unknown>;
+  wholeUtcDay: boolean;
   normalizedAt: string;
   freshUntil: string;
 };
@@ -102,6 +105,7 @@ export function buildApplicationEconomicsReport(input: {
       continue;
     }
     if (
+      !row.wholeUtcDay ||
       row.windowStart !== `${day}T00:00:00.000Z` ||
       Date.parse(row.windowEnd) - Date.parse(row.windowStart) !== 86_400_000 ||
       day < query.from ||
@@ -110,16 +114,16 @@ export function buildApplicationEconomicsReport(input: {
       issues.add("non_daily_or_overlapping_window");
     if (
       row.unit !==
-      (query.provider === "apple-app-store-connect" ? "usd" : "currency")
+      (query.provider === appleAppStoreConnectProvider ? "usd" : "currency")
     )
       issues.add("unexpected_unit");
     const expectedStore =
-      query.provider === "apple-app-store-connect"
+      query.provider === appleAppStoreConnectProvider
         ? "apple_app_store"
         : "google_play";
     if (
       row.dimensions.store !== expectedStore ||
-      (query.provider === "google-play-cloud-storage" &&
+      (query.provider === googlePlayCloudStorageProvider &&
         row.dimensions.currency !== query.currency)
     )
       issues.add("source_currency_or_store_mismatch");
@@ -135,6 +139,10 @@ export function buildApplicationEconomicsReport(input: {
     dimensionKeys.add(JSON.stringify(entries.map(([key]) => key)));
     const signature = JSON.stringify(entries);
     for (const [key, value] of entries) {
+      if (typeof value !== "string") {
+        issues.add("invalid_dimensions");
+        continue;
+      }
       const values = dimensionValues.get(key) ?? new Set<string>();
       values.add(value.trim().toLowerCase());
       dimensionValues.set(key, values);
@@ -188,13 +196,10 @@ export function buildApplicationEconomicsReport(input: {
     else settled += BigInt(cost.actualMicros);
   }
   const blocked = issues.size > 0;
-  const status = blocked
-    ? "blocked"
-    : !observations.length
-      ? "missing"
-      : missingDays.length
-        ? "partial"
-        : "covered";
+  let status: ApplicationEconomicsReport["revenue"]["status"] = "covered";
+  if (blocked) status = "blocked";
+  else if (!observations.length) status = "missing";
+  else if (missingDays.length) status = "partial";
   return ApplicationEconomicsReportSchema.parse({
     applicationId,
     applicationName: input.applicationName,

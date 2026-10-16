@@ -22,17 +22,19 @@ export function createApplicationEconomicsRouter(
       return;
     }
     const result = ApplicationEconomicsReportSchema.safeParse(report);
+    if (!result.success)
+      throw new Error("Economics reader returned an invalid report", {
+        cause: result.error,
+      });
+    if (result.data.applicationId !== applicationId)
+      throw new Error("Economics reader returned foreign application scope");
     if (
-      !result.success ||
-      result.data.applicationId !== applicationId ||
       Object.entries(query).some(
         ([key, value]) =>
           result.data.query[key as keyof typeof query] !== value,
       )
     )
-      throw new Error(
-        "Economics reader returned an invalid or mismatched report",
-      );
+      throw new Error("Economics reader returned a mismatched query");
     response.json(result.data);
   });
   return router;
