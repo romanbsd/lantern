@@ -1,18 +1,8 @@
-.git
-**/.git
 .github
 .codegraph
 .serena
-.lantern-dev
-.worktrees
-.turbo
-.claude
-.codex
-.aws
 kanban
 var
-**/.lantern-dev
-**/.worktrees
 vendor/*
 !vendor/mcp-factory
 !vendor/mcp-factory/**
@@ -28,7 +18,6 @@ vendor/*
 **/.codex
 **/.turbo
 **/.pnpm-store
-.pnpm-store
 **/node_modules
 **/dist
 **/target

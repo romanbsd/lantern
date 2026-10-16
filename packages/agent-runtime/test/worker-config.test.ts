@@ -67,6 +67,14 @@ describe("loadWorkerConfig", () => {
         LANTERN_EVE_HTTP_USERNAME: "worker",
         LANTERN_EVE_HTTP_PASSWORD: "bad\nsecret",
       },
+      {
+        LANTERN_EVE_HTTP_USERNAME: "worker\u0085",
+        LANTERN_EVE_HTTP_PASSWORD: "private",
+      },
+      {
+        LANTERN_EVE_HTTP_USERNAME: "worker",
+        LANTERN_EVE_HTTP_PASSWORD: "private\u009f",
+      },
     ])
       expect(() =>
         loadWorkerConfig({ ...baseEnvironment, ...values }),

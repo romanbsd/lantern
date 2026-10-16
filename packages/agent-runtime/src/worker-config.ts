@@ -26,7 +26,7 @@ const PositiveBigIntSchema = z
 function hasNoControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index++) {
     const code = value.charCodeAt(index);
-    if (code <= 31 || code === 127) return false;
+    if (code <= 31 || (code >= 127 && code <= 159)) return false;
   }
   return true;
 }
