@@ -183,6 +183,7 @@ export function assertDeployedWorkerRecovery({
   progress,
   sessionId,
 }) {
+  if (!run) throw new Error("Deployed worker run evidence missing");
   const inputTokens = binding?.usage?.inputTokens;
   const outputTokens = binding?.usage?.outputTokens;
   if (
@@ -194,7 +195,7 @@ export function assertDeployedWorkerRecovery({
   )
     throw new Error("Deployed worker token usage evidence missing or invalid");
   if (
-    run?.capability !== "marketing.strategy" ||
+    run.capability !== "marketing.strategy" ||
     run.status !== "completed" ||
     !isDeepStrictEqual(run.output, deployedFixtureResult) ||
     binding?.runId !== run.id ||

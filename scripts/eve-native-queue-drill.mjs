@@ -165,6 +165,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
       !["recovery", "cancellation", "ambiguity", "deployed"].includes(scenario)
     )
       throw new Error("Unknown native queue scenario");
+    const controlScenario = ["cancellation", "ambiguity"].includes(scenario);
     if (process.platform !== "linux")
       throw new Error("Native proof requires disposable Ubuntu Linux host");
     const url = databaseUrlForTests({
@@ -187,9 +188,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
     let run, sessionId, connection, cancelled;
     const deployed = scenario === "deployed";
     const launch = deployed ? launchDeployedWorker : launchNativeQueueWorker;
-    const mode = ["cancellation", "ambiguity"].includes(scenario)
-      ? "control"
-      : "restart";
+    const mode = controlScenario ? "control" : "restart";
     return await runRestartDrill(mode, "role-postgres", {
       roleKey: "director",
       databaseUrl: url,
@@ -263,7 +262,7 @@ export async function runNativeQueueDrill(scenario = "recovery") {
           throw new Error("Pre-dispatch cancellation was not enforced");
         return {
           sessionId,
-          initialDrain: ["cancellation", "ambiguity"].includes(scenario)
+          initialDrain: controlScenario
             ? Promise.resolve("completed-result barrier")
             : original.exited,
         };
