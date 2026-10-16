@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import {
   classifyReview,
   parseReviewOptions,
-  reviewSlice,
+  reviewSlice as reviewSliceWithGraph,
   reviewExitCode,
   createReviewContext,
   validateReviewContext,
@@ -39,6 +39,32 @@ import {
 } from "../configure-development-tools.mjs";
 
 const directories: string[] = [];
+// These tests exercise review manifests, not external MCP processes. Graph
+// readiness/refusal is tested independently in development-graph-readiness.
+const reviewSlice = (
+  options: Parameters<typeof reviewSliceWithGraph>[0],
+  dependencies: NonNullable<Parameters<typeof reviewSliceWithGraph>[1]>,
+) =>
+  reviewSliceWithGraph(options, {
+    ...dependencies,
+    graphProbe: async () => ({ status: "ready" }),
+    runner: async (
+      name: string,
+      command: string,
+      args: string[],
+      phaseOptions: Parameters<typeof runPhase>[3],
+    ) => {
+      const phase = await dependencies.runner!(
+        name,
+        command,
+        args,
+        phaseOptions,
+      );
+      const log = join(dependencies.root!, ".lantern-dev", `${name}.log`);
+      writeFileSync(log, "");
+      return { ...phase, log };
+    },
+  });
 afterEach(() => {
   for (const path of directories.splice(0))
     rmSync(path, { recursive: true, force: true });
@@ -699,7 +725,7 @@ describe("repository-scoped graph and tooling configuration", () => {
       "index_repository",
     );
     expect(result.ocr.mcp_servers.lantern_dependencies).toEqual({
-      command: process.execPath,
+      command: "node",
       args: ["/repo/scripts/development-dependency-mcp.mjs"],
       tools: ["lantern_read_dependency_source"],
     });
