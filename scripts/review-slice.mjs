@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { graphReadiness } from "./development-graph-readiness.mjs";
 import {
   artifactDirectory,
   fail,
@@ -198,7 +199,11 @@ export function reviewExitCode(status) {
 }
 export async function reviewSlice(
   options,
-  { root = repositoryRoot, runner = runPhase } = {},
+  {
+    root = repositoryRoot,
+    runner = runPhase,
+    graphProbe = graphReadiness,
+  } = {},
 ) {
   const range = resolveRange(root, options.from, options.to);
   if (git(root, ["rev-parse", "HEAD"]) !== range.head)
@@ -269,6 +274,11 @@ export async function reviewSlice(
     }
     if (options.preview) report.result = { status: "preview_only" };
     else {
+      // A saved MCP configuration or another agent's live connection is not
+      // proof that OCR can connect. Refuse provider spend on startup failure.
+      report.graph = await graphProbe({ root });
+      if (report.graph.status !== "ready")
+        throw new Error("OCR graph preflight did not establish readiness");
       const phase = await runner(
         "review",
         "ocr",
@@ -299,6 +309,19 @@ export async function reviewSlice(
         JSON.parse(readFileSync(output, "utf8")),
         range,
       );
+      // Detect a daemon disappearing between preflight and OCR's own connect.
+      const reviewLog = readFileSync(phase.log, "utf8");
+      if (
+        /failed to start MCP server ["']lantern_graph["']|Lantern graph bridge unavailable:/i.test(
+          reviewLog,
+        )
+      )
+        report.result = {
+          ...report.result,
+          status: "failed",
+          reason:
+            "OCR lost graph access after preflight; inspect its review log",
+        };
       if (phase.exitCode)
         report.result = {
           ...report.result,

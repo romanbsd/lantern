@@ -4,6 +4,62 @@ D07 restores the existing graph rather than adding another memory database or
 symbol server. The graph remains advisory; source and tests establish behavior.
 Never change application-owned Mnemon state to repair coding-agent retrieval.
 
+## Require a fresh OCR connection before review
+
+OCR already has a `lantern_graph` MCP entry backed by
+`scripts/development-graph-mcp.mjs`. It exposes only the six read-only graph
+tools, bound to Lantern. Do not add an unrestricted duplicate graph server.
+
+```sh
+node scripts/configure-development-tools.mjs --check
+node scripts/development-graph-readiness.mjs
+```
+
+The readiness command reads OCR's actual global configuration and opens a fresh
+connection using that command, arguments and environment. It checks initialization,
+the tool allowlist, the project index, a known symbol, its caller trace, its source
+snippet and its path coverage. Requests have five-second deadlines and a shared
+15-second abort deadline; the owned transport is closed on success or failure.
+The bridge also bounds backend startup and closes its child if initialization
+fails. Configuration uses `node` on PATH, not a versioned Homebrew Cellar path.
+
+`review-slice.sh` runs this check before paid review, including a resumed review.
+An unavailable graph refuses dispatch. A preview alone is still allowed. If OCR
+reports graph startup failure after preflight, the wrapper refuses a clean result
+even when OCR's native manifest says complete. Provider, model and review limits
+are unchanged. Logs and graph access do not prove that a reviewer actually used
+the tools or that token consumption improved.
+
+`ready` means the configured bridge can retrieve useful structure now. It is not
+freshness certification for the reviewed range: continue checking every relied-on
+path and reading any stale or incomplete ranges as described below.
+
+### Recover a missing daemon socket
+
+On October 16, existing coding connections worked while fresh OCR connections
+timed out. The shared daemon held established Unix connections but its named
+socket was absent from the filesystem. A fresh CLI reported that an active daemon
+could not accept the client within 30 seconds; `daemon status` misleadingly said
+not running. The process was alive, so deleting locks or starting competitors was
+not a safe remedy. The cause of the socket removal was not established.
+
+Inspect process identity, named socket existence and daemon logs. Do not infer a
+healthy fresh connection from an existing client's success. If the shared daemon
+must restart, obtain approval before interrupting other clients, gracefully stop
+only the verified daemon PID, then use:
+
+```sh
+codebase-memory-mcp daemon start
+codebase-memory-mcp daemon status
+node scripts/development-graph-readiness.mjs
+```
+
+Do not delete indexes, lock files or credential directories, weaken permissions,
+or automatically kill shared clients in a preflight. Existing sessions may need
+to reconnect. The approved restart restored fresh connections; three independent
+readiness runs completed in approximately 2.1–2.7 seconds. This is local retrieval
+evidence, not a token-savings benchmark or an upstream permanent socket repair.
+
 ## Recover without terminating shared clients
 
 The October 3 stale index and earlier coordination refusal were historical
@@ -60,6 +116,7 @@ lands; the `fb242d8` proof must not certify later edits implicitly.
 - Read-only bridge access and useful retrieval do not prove OCR used it or
   reduced token consumption. Benchmark the same task/diff before such claims.
 
-No graph writes are added to the reviewer allowlist. The only code change is
-handoff CLI flag syntax; regressions assert the exact project and repository
-arguments while preserving `not_checked` states and bounded source context.
+No graph writes are added to the reviewer allowlist. Regressions cover CLI flag
+syntax, scoped forwarding, startup cleanup, unavailable/wrong-project/empty graph
+responses, refusal before provider dispatch and post-preflight startup failure.
+They preserve `not_checked` states and bounded source context.

@@ -105,15 +105,35 @@ export function bridgeHandlers(client) {
     },
   };
 }
-export async function startGraphBridge() {
-  const client = new Client({ name: "lantern-graph-reader", version: "1.0.0" });
-  const transport = new StdioClientTransport({
+export async function connectGraphBackend({
+  client = new Client({ name: "lantern-graph-reader", version: "1.0.0" }),
+  transport = new StdioClientTransport({
     command: "codebase-memory-mcp",
     args: ["--tool-profile=analysis"],
     cwd: repositoryRoot,
     stderr: "inherit",
-  });
-  await client.connect(transport);
+  }),
+} = {}) {
+  try {
+    // Fail before OCR's startup deadline and reap our own child on failure.
+    await client.connect(transport, { timeout: 5000 });
+    return client;
+  } catch (error) {
+    await client
+      .close()
+      .catch((cleanupError) =>
+        process.stderr.write(
+          `Graph startup cleanup failed: ${cleanupError.message}\n`,
+        ),
+      );
+    throw new Error(`Graph backend startup failed: ${error.message}`, {
+      cause: error,
+    });
+  }
+}
+
+export async function startGraphBridge() {
+  const client = await connectGraphBackend();
   const server = new Server(
     { name: "lantern-development-graph", version: "1.0.0" },
     { capabilities: { tools: {} } },

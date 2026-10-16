@@ -46,12 +46,12 @@ export function configuredDevelopmentTools(
       mcp_servers: {
         ...ocr.mcp_servers,
         lantern_dependencies: {
-          command: process.execPath,
+          command: "node",
           args: [join(root, "scripts/development-dependency-mcp.mjs")],
           tools: [dependencyToolName],
         },
         lantern_graph: {
-          command: process.execPath,
+          command: "node",
           args: [join(root, "scripts/development-graph-mcp.mjs")],
           tools: graphReadTools.map((name) => `lantern_${name}`),
         },
