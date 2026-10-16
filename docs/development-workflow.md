@@ -140,13 +140,18 @@ node scripts/configure-development-tools.mjs --apply
 
 This is an explicit user-machine operation. It preserves credentials and OCR
 provider/model, creates owner-only recoverable backups, updates only Lantern's
-Hindsight bank and named OCR MCP server, and writes each config atomically.
+Hindsight bank and named OCR MCP servers, and writes each config atomically.
 Existing configured tools are retained. Restart the coding session for Hindsight
 settings to take effect. Lantern uses page retrieval, concise extraction and
 bounded recent full-diff ingestion (50 commits), plus a focused development-recipes
 page. Do not backfill the entire repository or refresh every page on each turn.
 
-The OCR bridge advertises only Lantern-scoped read tools; graph writes, other
+Install and smoke-test the [read-only reviewer toolset](development-review-tools.md)
+before relying on its configured entries. It adds checkout-scoped Serena,
+CodeGraph, documentation and read-only memory retrieval, while Lantern-specific
+graph/dependency tools expose no capabilities outside Lantern's Git identity.
+
+The OCR graph bridge advertises only Lantern-scoped read tools; graph writes, other
 projects, outside paths and foreign qualified symbols are refused. Verify its
 startup and graph coverage before relying on it. A configured MCP entry is not
 proof that the server connected; OCR can otherwise fall back to its file tools.
