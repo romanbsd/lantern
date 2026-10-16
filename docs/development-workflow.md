@@ -133,6 +133,21 @@ upstream contribution, and the distinction between context and total-token limit
 
 ## Configure memory and reviewer context
 
+After a Node upgrade, check the named OCR launchers before a costly review. They
+must resolve `node` through the review process's PATH, not a Homebrew Cellar
+version that an upgrade removes. `--check` reports configuration drift; `--apply`
+repairs only the owned settings with backups. A successful configuration check
+does not prove an MCP server initialized: inspect startup warnings too. If a
+fresh graph client cannot connect, retain that limitation, use tracked-source
+fallback, and do not kill other clients or repeat zero-progress reviews.
+
+Keep blocked acceptance visible: the implementation card is the umbrella and
+review/correction cards are children, not additional delivered features. Record
+the exact report, completed coverage and next recovery action. Batch verified
+corrections in a separate worktree when preserving pinned review input would
+otherwise stop useful work. Review the final integrated range, then run stable
+full gates once; do not claim an incomplete historical review as accepted.
+
 ```sh
 node scripts/configure-development-tools.mjs --check
 node scripts/configure-development-tools.mjs --apply

@@ -1,7 +1,9 @@
 # W02l — actual deployed-worker bootstrap
 
-Status: implemented; integration verification in progress after D12. Current base:
-`f3bc98d`; original implementation base `4f6a16d`. Shared board task 16.
+Status and current acceptance evidence: shared board task 16 (implementation),
+child 19 (review coverage), and child 20 (verified corrections). These track one
+slice, not three delivered outcomes. Original implementation base `4f6a16d`;
+closeout reconciles accepted master `4fd7312` without discarding earlier evidence.
 Do not enable production or close W02 from a local proof.
 
 Use the normal `packages/agent-runtime/dist/worker.js` process, normal marketing
@@ -24,6 +26,14 @@ Ubuntu proof, configured committed-range OCR, then stable build → real Postgre
 → quality. This does not certify actual systemd or live provider operation.
 
 ## Configuration and proof boundaries
+
+The closeout gates structured fixture checkpoints to the initial user turn and
+tests subsequent continuity turns independently. It also excludes nested private
+directories even inside allowlisted vendor trees, diagnoses missing run evidence,
+and shares the control-scenario predicate. Docker COPY conformance checks both
+private sentinels and retained public vendor source. OCR MCP launchers use PATH
+resolution so a Homebrew Node upgrade cannot leave a deleted Cellar executable
+in their configuration. None of these changes enables production persistence.
 
 The worker accepts `LANTERN_EVE_HTTP_USERNAME` and `LANTERN_EVE_HTTP_PASSWORD`
 together, including their private `_FILE` variants. Empty optional values mean
