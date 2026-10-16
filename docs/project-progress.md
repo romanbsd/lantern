@@ -1,7 +1,7 @@
 # Delivery and operational readiness
 
-Reconciled 2026-10-14 through locally accepted W02k source `c14a14b`
-and accepted D11 tooling source `c5e7ae6`; the fixed
+Reconciled 2026-10-16 through W02l integration source `8af70a5`
+and the scoped review-tooling integration; the fixed
 delivery wave still derives from baseline `9edd240` and M13-S03a.
 The former **83% overall completion estimate is withdrawn**: it had no fixed
 denominator, mixed future company scope with current marketing delivery, and
@@ -48,8 +48,10 @@ W03a [persisted public-delivery checks](slice-w03a-public-delivery-proof.md) are
 implemented. Acceptance evidence is tracked on local Kanban task #21. They
 strengthen the existing read-only proof, not the delivery
 denominator: W03 still requires approved live publication, independent public
-verification and compensation. W02l remains blocked on incomplete OCR; local
-Kanban tasks #19/#20 distinguish review completion from remaining corrections.
+verification and compensation. W02l's [actual deployed-worker bootstrap](slice-w02l-deployed-worker-bootstrap.md#current-local-delivery--2026-10-16)
+is locally exercised, including original-job recovery and consumed canonical
+results. Kanban tasks #16/#19/#20 retain review and integration evidence; this
+does not close W02's independent operational exit.
 
 This is an explicitly bounded planning denominator. Adding a micro-slice does
 not add a new target. Change the denominator only through a named version and
@@ -60,7 +62,7 @@ for slice acceptance separately from a focused-test implementation claim.
 | ID  | Operator outcome / acceptance boundary                                                                | Current status                                                      | Next blocker                                                                                                 |
 | --- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | W01 | Enter a planning pot and priorities; obtain a lossless, capped, app-scoped preview without a write    | Closed: M13-S03a, accepted source `ff691a3`                         | No spend authority; goal/evidence-based allocation remains future M13 work                                   |
-| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02k native ambiguity/isolation locally accepted at `c14a14b` | Deployed-worker bootstrap (W02l), live-provider and systemd proof; no production persistence enablement yet  |
+| W02 | Recover an in-flight Eve turn across a native-host/RunWisp restart without duplicate external effects | Open; W02l actual deployed bootstrap locally exercised at `8af70a5` | Explicitly authorized live-provider and systemd proof; no production persistence enablement yet              |
 | W03 | Approve exact owned content, publish, independently verify its public result, then compensate         | Open; fixture-tested publishing path                                | Explicitly approved credentialed publish/compensate drill                                                    |
 | W04 | Collect real GA4/GSC measurement into the canonical ledger for the same loop                          | Open; collectors implemented                                        | Scoped credentials and linked run/artifact/observation evidence                                              |
 | W05 | Safely resolve a missing-result Mastodon publication without another POST                             | Partial; diagnostic reads/attribution/local settlement exist        | Separately verified terminal-writer proof, fresh GET and atomic acceptance; settlement alone is insufficient |

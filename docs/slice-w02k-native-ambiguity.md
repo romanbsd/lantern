@@ -96,6 +96,10 @@ were removed after retaining proof; logs remain private.
 
 ## Next slice — W02l deployed-worker bootstrap
 
+This is the historical implementation plan. See the [W02l local delivery](slice-w02l-deployed-worker-bootstrap.md#current-local-delivery--2026-10-16)
+for actual-worker recovery, final test evidence and the remaining operational
+boundary. Do not treat the plan below as another unimplemented fixture slice.
+
 Replace the fixture-specific queue-worker bootstrap in the acceptance path with
 the actual deployed worker entry point and its normal configuration, capability
 registration, authoritative services, accounting and audit. Keep the owned

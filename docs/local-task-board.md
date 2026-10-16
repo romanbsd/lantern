@@ -17,8 +17,11 @@ kanban-md context --dir /Users/roman/projects/lantern/kanban
 
 The TUI auto-refreshes task changes. Commands can add `--json` for agent-readable
 output. Gates G1–G6 are tasks 1–6; outcomes W01–W08 are tasks 7–14; task 15 is
-accepted W02k; task **16 is W02l, blocked on incomplete OCR**, with separate
-review (#19) and correction (#20) tasks. Task #18 is accepted D12 review-context
+accepted W02k; task **16 is W02l**, with separate review (#19) and integration
+(#20) tasks. Its actual-worker local proof and current review evidence are in
+[the W02l closeout](slice-w02l-deployed-worker-bootstrap.md#current-local-delivery--2026-10-16).
+Do not infer a live-provider/systemd certificate from its local delivery.
+Task #18 is accepted D12 review-context
 tooling; #21 tracks [W03a delivery proof](slice-w03a-public-delivery-proof.md). Backlog
 contains outcomes requiring further implementation planning or operational
 authorization; it is not an unattended execution queue.

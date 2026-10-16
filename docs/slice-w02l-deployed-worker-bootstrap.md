@@ -6,6 +6,64 @@ slice, not three delivered outcomes. Original implementation base `4f6a16d`;
 closeout reconciles accepted master `4fd7312` without discarding earlier evidence.
 Do not enable production or close W02 from a local proof.
 
+## Current local delivery — 2026-10-16
+
+Validated integration source: `8af70a5`, including deployed-worker source
+`e8d0da3`, scoped OCR MCP configuration and diagnostic corrections. The initial
+worker review is complete (10/10 selected files, no tool failures). The final
+diagnostic correction review is also complete (2/2 files; two verified low
+findings, no tool failures). Board tasks #20/#28 retain its dispositions; the
+earlier incomplete reports below are historical, not current coverage.
+
+The actual deployed entry point uses `marketing.strategy`, canonical admission,
+normal result validation/consumption, accounting, audit and projectors. The
+same-host latest-Ubuntu drill passed with real PostgreSQL, pg-boss, RunWisp and
+Eve: the original job/session recovered into a distinct PID after SIGKILL, with
+one effect, one canonical result, one positive synthetic settlement (1,166
+micros), and authentication, cancellation and foreign-scope refusals.
+
+Evidence is local and retained in private artifacts:
+
+| Evidence          | Source and result                                                                                                                                                                                            | Boundary                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker review     | `e8d0da3`, `review-87a5b0ce-372f-48df-a059-d2b8cd2e9254/report.json` in `task-16-w02l-final/.lantern-dev`; 10/10 covered                                                                                     | Six low findings source-verified; dispositions below, not an empty-findings report                                                           |
+| Stable full gates | `8af70a5`, `validation-suite-9bac2c1f-771c-47ad-8c6a-c82ff61a73c2/report.json` in `task-20-w02l-integration/.lantern-dev`; build, 536 PostgreSQL tests/78 files, 4,357 quality tests and 23 VCR tests passed | 105 expected gated skips; coverage 86.75/80.82/85.31/87.94; wrapper `acceptance: false` because no single matching clean review was attached |
+| Native recovery   | Owned container `lantern-w02l-delivery-native`, image `lantern-w02l-delivery-ubuntu:local` labelled `8af70a5`; exit 0                                                                                        | Local-process proof with a synthetic model, not provider spend or a systemd deployment                                                       |
+| Docker privacy    | Actual COPY conformance passed on the integrated source                                                                                                                                                      | Private sentinels excluded; retained public vendor source checked                                                                            |
+
+Final correction aggregate:
+`.worktrees/task-20-w02l-integration/.lantern-dev/review-groups-8445bcc5-d778-4376-a0c0-f517db9e8dc5/report.json`.
+Its two single-file native reports cover `c08be13..8af70a5`; the configured
+two-file attempt is retained as budget-failed evidence, not reused as clean.
+The current regex is fixed-width and safely overestimates its overlap; the
+optional access in the error handler prevents a missing `phase` from masking the
+original failure with a second exception. No current behavior requires the two
+suggested simplifications.
+
+The approved single 64k OCR context probe advanced coverage from 5/10 to 9/10;
+the ordinary configured-ceiling resume completed the last file. The saved
+500k context ceiling, provider/model and total budget were not changed. A
+successful graph preflight proves access, not review completeness or savings.
+
+The six low worker findings do not weaken the independent proof:
+
+- Fixed one-micro-per-token arithmetic is intentionally independent of the child
+  configuration; changing fixture pricing requires changing that expectation.
+- Startup refuses insecure Basic hosts without echoing host URLs/credentials.
+- The partial-auth scenario starts from a freshly admitted canonical run; an
+  absent run still fails the proof, even if its diagnostic is conservative.
+- Keep the complete, ordered snapshot comparison after terminal job checks;
+  narrowing it to selected fields would weaken the foreign-scope refusal proof.
+- A named timeout ceiling and extracted result predicate are optional refactors,
+  not additional safety gates. The actual deployed path exercises the longer
+  deadline and structured result contract independently.
+
+This is not a combined machine-clean review certificate or a live-provider,
+native-systemd, production-persistence or W02 closure certificate. W02 remains
+open; the fixed wave remains 1/8 (12.5%) and certified production gates 0/6.
+Prioritize the separately authorized operational exit rather than another
+fixture-only permutation. Historical attempts and their failures follow.
+
 Use the normal `packages/agent-runtime/dist/worker.js` process, normal marketing
 registration/result processing and owned same-host Ubuntu/PostgreSQL/RunWisp/Eve.
 Only the native model/tool response is synthetic. Do not replace the handler,
