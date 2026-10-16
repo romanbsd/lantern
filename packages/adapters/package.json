@@ -18,7 +18,7 @@
     "typecheck": "tsc --incremental -p tsconfig.json --noEmit --tsBuildInfoFile .turbo/typecheck.tsbuildinfo"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1149.0",
+    "@aws-sdk/client-s3": "^3.1152.0",
     "@daytona/sdk": "^0.223.1",
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
@@ -27,15 +27,15 @@
     "@modelcontextprotocol/client": "^2.3.1",
     "csv-parse": "^7.0.3",
     "fflate": "^0.8.3",
-    "google-auth-library": "^11.2.0",
+    "google-auth-library": "^11.3.0",
     "jose": "^6.2.12",
     "json-canonicalize": "^3.0.1",
-    "undici": "^8.11.2",
-    "zod": "^4.6.6"
+    "undici": "^8.12.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.3"
+    "vitest": "^5.0.5"
   }
 }
