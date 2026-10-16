@@ -117,6 +117,7 @@ import {
 import {
   PayloadDraftService,
   PayloadPublicationService,
+  PayloadActionReadService,
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
   PostgresCreativeVariantStore,
@@ -1263,7 +1264,14 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/external-actions",
-    createExternalActionsRouter(externalActionStore, approvalCommands),
+    createExternalActionsRouter(
+      externalActionStore,
+      approvalCommands,
+      new PayloadActionReadService(
+        new PostgresExternalActionStore(options.database.sql),
+        new PostgresPayloadPublicationRepository(options.database.sql),
+      ),
+    ),
   );
   app.use(
     "/api/applications/:applicationId/social-publications",

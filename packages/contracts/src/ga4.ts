@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const ga4Provider = "google-analytics-data";
+export const ga4CollectionCapability = "measurement.collect.ga4";
 export const ga4ReadOnlyScope =
   "https://www.googleapis.com/auth/analytics.readonly";
 

@@ -69,6 +69,10 @@ function passingSql(queries: string[]): Sql {
           compensation_evidence_present: true,
           publish_occurred_at: new Date("2026-09-07T10:07:00.000Z"),
           compensation_occurred_at: new Date("2026-09-07T10:08:00.000Z"),
+          publish_canonical_url: "https://mycologist.example/learn/growing",
+          publish_document_id: "page-1",
+          publish_evidence_content: publicationEvidence("publish"),
+          compensation_evidence_content: publicationEvidence("unpublish"),
         },
       ];
     }
@@ -87,7 +91,143 @@ function passingSql(queries: string[]): Sql {
   }) as unknown as Sql;
 }
 
+function publicationEvidence(operation: "publish" | "unpublish") {
+  return {
+    kind: "payload_publication_observation",
+    provider: "payload",
+    operation,
+    status: operation === "publish" ? "published" : "draft",
+    providerDocumentId: "page-1",
+    canonicalUrl: "https://mycologist.example/learn/growing",
+    delivery: {
+      observedAt:
+        operation === "publish"
+          ? "2026-09-07T10:06:59.000Z"
+          : "2026-09-07T10:07:59.000Z",
+      httpStatus: operation === "publish" ? 200 : 404,
+      contentType: "text/html; charset=utf-8",
+      bodySha256: "a".repeat(64),
+      canonicalUrl:
+        operation === "publish"
+          ? "https://mycologist.example/learn/growing"
+          : null,
+      robots: null,
+      indexable: operation === "publish",
+    },
+  };
+}
+
+async function deliveryReport(patch: Record<string, unknown>) {
+  const base = passingSql([]);
+  const sql = (async (strings: TemplateStringsArray) => {
+    const rows = await (
+      base as unknown as (
+        strings: TemplateStringsArray,
+      ) => Promise<Record<string, unknown>[]>
+    )(strings);
+    return strings.join("").includes("FROM external_actions publish_action")
+      ? [{ ...rows[0], ...patch }]
+      : rows;
+  }) as unknown as Sql;
+  return new PostgresG2ProductionProofStore(sql).verify(refs);
+}
+
 describe("PostgresG2ProductionProofStore", () => {
+  it.each([
+    null,
+    {},
+    [],
+    { ...publicationEvidence("publish"), delivery: null },
+  ])("rejects absent or malformed public evidence %j", async (content) => {
+    expect(
+      (await deliveryReport({ publish_evidence_content: content })).checks[2]
+        ?.passed,
+    ).toBe(false);
+  });
+  it.each([
+    { providerDocumentId: "foreign-document" },
+    { canonicalUrl: "https://other.example/learn/growing" },
+    { provider: "other" },
+    { operation: "unpublish" },
+    { status: "draft" },
+  ])("rejects mismatched publication identity %j", async (patch) => {
+    expect(
+      (
+        await deliveryReport({
+          publish_evidence_content: {
+            ...publicationEvidence("publish"),
+            ...patch,
+          },
+        })
+      ).passed,
+    ).toBe(false);
+  });
+  it.each([
+    { httpStatus: 500 },
+    { contentType: "application/json" },
+    { contentType: "text/html-invalid" },
+    { indexable: false },
+    { robots: "follow, NOINDEX" },
+    { robots: "NOINDEX\nfollow" },
+    { canonicalUrl: "https://other.example/" },
+    { observedAt: "2026-09-07T09:59:59Z" },
+    { observedAt: "2026-09-07T10:07:01Z" },
+    { bodySha256: "invalid" },
+  ])("rejects invalid published delivery %j", async (patch) => {
+    const content = publicationEvidence("publish");
+    expect(
+      (
+        await deliveryReport({
+          publish_evidence_content: {
+            ...content,
+            delivery: { ...content.delivery, ...patch },
+          },
+        })
+      ).passed,
+    ).toBe(false);
+  });
+  it.each([200, 301, 401, 403, 429, 500, 503])(
+    "does not confuse compensation HTTP %i with removal",
+    async (httpStatus) => {
+      const content = publicationEvidence("unpublish");
+      expect(
+        (
+          await deliveryReport({
+            compensation_evidence_content: {
+              ...content,
+              delivery: { ...content.delivery, httpStatus },
+            },
+          })
+        ).passed,
+      ).toBe(false);
+    },
+  );
+  it("accepts a confirmed 410 removal but rejects a removal observed before publication", async () => {
+    const content = publicationEvidence("unpublish");
+    expect(
+      (
+        await deliveryReport({
+          compensation_evidence_content: {
+            ...content,
+            delivery: { ...content.delivery, httpStatus: 410 },
+          },
+        })
+      ).passed,
+    ).toBe(true);
+    expect(
+      (
+        await deliveryReport({
+          compensation_evidence_content: {
+            ...content,
+            delivery: {
+              ...content.delivery,
+              observedAt: "2026-09-07T10:06:59Z",
+            },
+          },
+        })
+      ).passed,
+    ).toBe(false);
+  });
   it("passes only when all four live-reference lineages are complete", async () => {
     const queries: string[] = [];
     const report = await new PostgresG2ProductionProofStore(

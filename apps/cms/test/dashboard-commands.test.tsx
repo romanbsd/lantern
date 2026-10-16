@@ -581,8 +581,12 @@ describe("DashboardCommands", () => {
   });
 
   it("queues a bounded GA4 conversion report with explicit coverage caveats", async () => {
-    vi.mocked(submitLanternCommand).mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    let acknowledge!: (response: Response) => void;
+    vi.mocked(submitLanternCommand).mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          acknowledge = resolve;
+        }),
     );
     const { container } = await renderMeasurement(
       measurementForAlpha([
@@ -630,8 +634,34 @@ describe("DashboardCommands", () => {
     await submitForm(form);
     await waitForCommandCall();
 
+    expect(form.textContent).toContain("Submitting request…");
+    expect(
+      Array.from(
+        form.querySelectorAll<
+          HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+        >("input,select,button"),
+      ).every((control) => control.disabled),
+    ).toBe(true);
+    await submitForm(form);
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+    const queued = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    if (queued.type !== "ga4_collection.queue")
+      throw new Error("Unexpected fixture command");
+    acknowledge(
+      Response.json({
+        result: {
+          id: "20202020-2020-4020-8020-202020202020",
+          applicationId: queued.applicationId,
+          capability: "measurement.collect.ga4",
+          input: queued.input,
+        },
+      }),
+    );
+    await waitForNextTick();
+
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "ga4_collection.queue",
+      requestId: expect.any(String),
       applicationId: "app-1",
       input: {
         connectionId: "e1111111-1111-4111-8111-111111111111",
@@ -639,7 +669,7 @@ describe("DashboardCommands", () => {
         metrics: ["keyEvents", "totalUsers"],
         dimensions: ["eventName", "streamId"],
         dataStreamIds: ["12345", "67890"],
-        conversionEvents: ["purchase", "onboarding_completed"],
+        conversionEvents: ["onboarding_completed", "purchase"],
         lookbackDays: 28,
         overlapDays: 3,
         freshnessHours: 48,
@@ -656,8 +686,16 @@ describe("DashboardCommands", () => {
   });
 
   it("queues a bounded confidential Search Console query report", async () => {
-    vi.mocked(submitLanternCommand).mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    vi.mocked(submitLanternCommand).mockImplementation(async (command) =>
+      Response.json({
+        result: {
+          id: "30303030-3030-4030-8030-303030303030",
+          applicationId:
+            "applicationId" in command ? command.applicationId : null,
+          capability: "measurement.collect.search_console",
+          input: "input" in command ? command.input : null,
+        },
+      }),
     );
     const connectionId = "e2222222-2222-4222-8222-222222222222";
     const { container } = await renderMeasurement(
@@ -701,12 +739,13 @@ describe("DashboardCommands", () => {
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "search_console_collection.queue",
+      requestId: expect.any(String),
       applicationId: "app-1",
       input: {
         connectionId,
         stream: "queries",
-        metrics: ["clicks", "impressions", "ctr", "position"],
-        dimensions: ["query", "page", "country", "device"],
+        metrics: ["clicks", "ctr", "impressions", "position"],
+        dimensions: ["country", "device", "page", "query"],
         searchType: "image",
         aggregationType: "auto",
         rowLimit: 1_000,
@@ -1084,7 +1123,7 @@ describe("DashboardCommands", () => {
     );
     await waitForCommandCall();
 
-    expect(container.textContent).toContain("Property is unauthorized");
+    expect(container.textContent).toContain("outcome not confirmed");
     expect(refreshMock).not.toHaveBeenCalled();
   });
 
@@ -1111,7 +1150,7 @@ describe("DashboardCommands", () => {
     );
     await waitForNextTick();
     await waitForNextTick();
-    expect(first.container.textContent).toContain("network request failed");
+    expect(first.container.textContent).toContain("outcome not confirmed");
 
     document.body.innerHTML = "";
     vi.mocked(submitLanternCommand).mockReset();
@@ -1125,9 +1164,7 @@ describe("DashboardCommands", () => {
       )!,
     );
     await waitForCommandCall();
-    expect(second.container.textContent).toContain(
-      "Command failed with status 500",
-    );
+    expect(second.container.textContent).toContain("outcome not confirmed");
 
     document.body.innerHTML = "";
     vi.mocked(submitLanternCommand).mockReset();
@@ -1141,7 +1178,7 @@ describe("DashboardCommands", () => {
       )!,
     );
     await waitForCommandCall();
-    expect(third.container.textContent).toContain("queue is paused");
+    expect(third.container.textContent).toContain("outcome not confirmed");
 
     document.body.innerHTML = "";
     vi.mocked(submitLanternCommand).mockReset();
@@ -1155,7 +1192,7 @@ describe("DashboardCommands", () => {
       )!,
     );
     await waitForCommandCall();
-    expect(fourth.container.textContent).toContain("provider unavailable");
+    expect(fourth.container.textContent).toContain("outcome not confirmed");
 
     document.body.innerHTML = "";
     vi.mocked(submitLanternCommand).mockReset();
@@ -1168,9 +1205,7 @@ describe("DashboardCommands", () => {
     );
     await waitForNextTick();
     await waitForNextTick();
-    expect(fifth.container.textContent).toContain(
-      "Failed to submit command. Try again.",
-    );
+    expect(fifth.container.textContent).toContain("outcome not confirmed");
   });
 
   it("checks collector health and can disable the connection", async () => {
@@ -1335,7 +1370,7 @@ describe("DashboardCommands", () => {
       type: "search_console_collection.queue",
       input: {
         stream: "pages",
-        dimensions: ["page", "country", "device"],
+        dimensions: ["country", "device", "page"],
         privacyCaveat: expect.stringContaining("aggregated"),
       },
     });

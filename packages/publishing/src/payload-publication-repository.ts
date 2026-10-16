@@ -2,17 +2,26 @@ import type { Evidence, JsonValue } from "@lantern/company-model";
 import {
   PayloadContentDraftSchema,
   PayloadPublicationRecordSchema,
+  PayloadPublicationActionRequestSchema,
+  PayloadMutationReceiptSchema,
+  type PayloadMutationReceipt,
   type PayloadContentDraft,
   type PayloadPublicationRecord,
 } from "@lantern/contracts";
 import { canonicalSha256, recordEvidenceInTransaction } from "@lantern/db";
+import { deterministicUuid } from "@lantern/core";
+import { createLogger } from "@lantern/observability";
 import type { Sql } from "postgres";
 import type {
   PayloadPublicationContext,
   PayloadPublicationRepository,
   RecordPayloadPublicationInput,
+  RecordPayloadMutationInput,
 } from "./publications.js";
-import { assertLocalizedVariantPublishable } from "./publications.js";
+import {
+  assertLocalizedVariantPublishable,
+  payloadPublicationCapability,
+} from "./publications.js";
 
 type ContextRow = {
   draft: PayloadContentDraft;
@@ -45,7 +54,131 @@ const publicationColumns = `
 `;
 
 export class PostgresPayloadPublicationRepository implements PayloadPublicationRepository {
+  private readonly logger = createLogger({
+    service: "payload-publication-repository",
+  });
   constructor(private readonly sql: Sql) {}
+
+  async getMutationReceipt(
+    applicationId: string,
+    actionId: string,
+  ): Promise<PayloadMutationReceipt | null> {
+    return readMutationReceipt(this.sql, applicationId, actionId);
+  }
+
+  async recordMutationReceipt(
+    input: RecordPayloadMutationInput,
+  ): Promise<PayloadMutationReceipt> {
+    const request = PayloadPublicationActionRequestSchema.parse(input.request);
+    const { action } = input;
+    if (
+      action.capability !== payloadPublicationCapability ||
+      request.applicationId !== action.applicationId ||
+      request.mutation.idempotencyKey !== action.idempotencyKey ||
+      canonicalSha256(request) !== action.requestSha256 ||
+      input.status !== request.targetStatus
+    )
+      throw new Error("Mutation receipt action identity mismatch");
+    const receipt = PayloadMutationReceiptSchema.parse({
+      evidenceId: mutationReceiptId(action.applicationId, action.id),
+      applicationId: action.applicationId.toLowerCase(),
+      companyId: action.companyId.toLowerCase(),
+      actionId: action.id.toLowerCase(),
+      requestSha256: action.requestSha256,
+      operation: request.mutation.operation,
+      canonicalUrl: request.canonicalUrl,
+      providerDocumentId: input.providerDocumentId,
+      remoteRevision: input.remoteRevision,
+      status: input.status,
+      observedAt: input.observedAt,
+    });
+    const result = await this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      // Same lock as canonical evidence insertion; replay read and write are atomic.
+      await transaction`SELECT pg_advisory_xact_lock(hashtextextended(${`${receipt.applicationId}:evidence:${receipt.evidenceId}`}, 0))`;
+      const actions = await transaction<
+        Array<{
+          company_id: string;
+          request_sha256: string;
+          request: unknown;
+          action_type: string;
+          trace_id: string;
+          run_id: string | null;
+          approved_request_sha256: string | null;
+        }>
+      >`
+        SELECT company_id, request_sha256, request, action_type, trace_id, run_id, approved_request_sha256 FROM external_actions
+        WHERE application_id = ${receipt.applicationId} AND id = ${receipt.actionId} FOR SHARE`;
+      const storedAction = actions[0];
+      if (
+        storedAction?.company_id !== receipt.companyId ||
+        storedAction.action_type !== action.capability ||
+        storedAction.trace_id !== action.traceId.toLowerCase() ||
+        storedAction.run_id !== (action.runId?.toLowerCase() ?? null) ||
+        storedAction.approved_request_sha256 !== receipt.requestSha256 ||
+        storedAction.request_sha256 !== receipt.requestSha256 ||
+        canonicalSha256(storedAction.request) !== receipt.requestSha256
+      )
+        throw new Error("Mutation receipt has no matching canonical action");
+      const existing = await readMutationReceipt(
+        transaction,
+        receipt.applicationId,
+        receipt.actionId,
+      );
+      if (existing) {
+        if (
+          canonicalSha256({ ...existing, observedAt: receipt.observedAt }) !==
+          canonicalSha256(receipt)
+        )
+          throw new Error("Mutation receipt conflicts with first confirmation");
+        return { receipt: existing, created: false };
+      }
+      const contentSha256 = canonicalSha256(receipt);
+      await recordEvidenceInTransaction(transaction, {
+        id: receipt.evidenceId,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId: receipt.companyId,
+        applicationId: receipt.applicationId,
+        createdAt: receipt.observedAt,
+        observedAt: receipt.observedAt,
+        createdBy: { kind: "service", id: "payload-publication-adapter" },
+        traceId: action.traceId,
+        causationId: action.runId,
+        correlationId: action.id,
+        provenance: [
+          {
+            kind: "upstream",
+            source: "payload",
+            observedAt: receipt.observedAt,
+            contentSha256,
+            revision: receipt.remoteRevision,
+          },
+        ],
+        source: "payload:mutation_receipt",
+        content: receipt,
+        contentSha256,
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+      });
+      return { receipt, created: true };
+    });
+    if (result.created)
+      this.logger.info(
+        {
+          eventType: "payload.mutation_receipt_recorded",
+          applicationId: action.applicationId,
+          companyId: action.companyId,
+          actionId: action.id,
+          evidenceId: result.receipt.evidenceId,
+          actor: "payload-publication-adapter",
+        },
+        "Confirmed provider mutation receipt recorded",
+      );
+    return result.receipt;
+  }
 
   async context(
     applicationId: string,
@@ -272,6 +405,55 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
       return mapPublication(row);
     });
   }
+}
+
+function mutationReceiptId(applicationId: string, actionId: string): string {
+  return deterministicUuid(
+    `payload:mutation-receipt:${applicationId.toLowerCase()}:${actionId.toLowerCase()}`,
+  );
+}
+async function readMutationReceipt(
+  sql: Sql,
+  applicationId: string,
+  actionId: string,
+): Promise<PayloadMutationReceipt | null> {
+  const id = mutationReceiptId(applicationId, actionId);
+  const rows = await sql<
+    Array<{
+      content: unknown;
+      source: string;
+      evidence_company_id: string;
+      action_company_id: string | null;
+      app_company_id: string | null;
+      request_sha256: string | null;
+      approved_request_sha256: string | null;
+      request: unknown;
+      action_type: string | null;
+    }>
+  >`SELECT e.content, e.source, e.company_id AS evidence_company_id,
+      a.company_id AS action_company_id, app.company_id AS app_company_id,
+      a.request_sha256, a.approved_request_sha256, a.request, a.action_type
+    FROM evidence_records e
+    LEFT JOIN external_actions a ON a.application_id=e.application_id AND a.id=${actionId.toLowerCase()}
+    LEFT JOIN applications app ON app.id=e.application_id
+    WHERE e.application_id = ${applicationId.toLowerCase()} AND e.id = ${id}`;
+  if (!rows[0]) return null;
+  const receipt = PayloadMutationReceiptSchema.parse(rows[0].content);
+  if (
+    rows[0].source !== "payload:mutation_receipt" ||
+    receipt.applicationId !== applicationId.toLowerCase() ||
+    receipt.actionId !== actionId.toLowerCase() ||
+    receipt.evidenceId !== id ||
+    receipt.companyId !== rows[0].evidence_company_id ||
+    receipt.companyId !== rows[0].action_company_id ||
+    receipt.companyId !== rows[0].app_company_id ||
+    rows[0].action_type !== payloadPublicationCapability ||
+    receipt.requestSha256 !== rows[0].request_sha256 ||
+    receipt.requestSha256 !== rows[0].approved_request_sha256 ||
+    receipt.requestSha256 !== canonicalSha256(rows[0].request)
+  )
+    throw new Error("Mutation receipt scope mismatch");
+  return receipt;
 }
 
 async function lockContext(

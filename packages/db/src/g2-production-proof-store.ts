@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import {
   eveFleetServiceName,
   MARKETING_EVE_FLEET_ROLES,
+  PayloadDeliveryObservationSchema,
 } from "@lantern/contracts";
 
 const uuidPattern =
@@ -74,6 +75,10 @@ type PublicationRow = {
   compensation_evidence_present: boolean;
   publish_occurred_at: Date;
   compensation_occurred_at: Date;
+  publish_canonical_url: string;
+  publish_document_id: string;
+  publish_evidence_content: unknown;
+  compensation_evidence_content: unknown;
 };
 type MeasurementRow = {
   capability: string;
@@ -152,9 +157,14 @@ export class PostgresG2ProductionProofStore {
              compensation_event.operation AS compensation_operation, compensation_event.status AS compensation_result_status,
              compensation_event.compensates_action_id::text AS compensation_target_id,
              publish_event.draft_id = compensation_event.draft_id AS same_draft,
-             publish_event.provider_document_id = compensation_event.provider_document_id AS same_provider_document,
+             publish_event.provider_document_id = compensation_event.provider_document_id
+               AND publish_event.canonical_url = compensation_event.canonical_url
+               AND publish_event.canonical_url = publish_action.request->>'canonicalUrl'
+               AND publish_event.canonical_url = compensation_action.request->>'canonicalUrl' AS same_provider_document,
              publish_evidence.id IS NOT NULL AS publish_evidence_present, compensation_evidence.id IS NOT NULL AS compensation_evidence_present,
-             publish_event.occurred_at AS publish_occurred_at, compensation_event.occurred_at AS compensation_occurred_at
+             publish_event.occurred_at AS publish_occurred_at, compensation_event.occurred_at AS compensation_occurred_at,
+             publish_event.canonical_url AS publish_canonical_url, publish_event.provider_document_id AS publish_document_id,
+             publish_evidence.content AS publish_evidence_content, compensation_evidence.content AS compensation_evidence_content
         FROM external_actions publish_action
         JOIN payload_publication_events publish_event ON publish_event.application_id = publish_action.application_id AND publish_event.action_id = publish_action.id
         JOIN evidence_records publish_evidence ON publish_evidence.application_id = publish_event.application_id AND publish_evidence.id = publish_event.evidence_id
@@ -269,16 +279,68 @@ function assessPublication(
     row.same_provider_document &&
     row.publish_evidence_present &&
     row.compensation_evidence_present &&
+    deliveryProven(row, startedAt) &&
     row.publish_occurred_at.getTime() >= startedAt.getTime() &&
     row.compensation_occurred_at.getTime() >= row.publish_occurred_at.getTime();
   return {
     key: "payload_publish_compensation",
     passed,
     summary: passed
-      ? "Exact-approved publish and compensating unpublish succeeded with evidence."
-      : "Publish/compensation lineage, exact approval, terminal state, ordering, or evidence is incomplete.",
+      ? "Exact-approved publish and compensating unpublish have ordered, identity-bound public-delivery evidence."
+      : "Publish/compensation lineage, approval, ordering, or identity-bound public-delivery evidence is incomplete.",
     references: [input.publishActionId, input.compensationActionId],
   };
+}
+function deliveryProven(row: PublicationRow, startedAt: Date): boolean {
+  const observations = [
+    [row.publish_evidence_content, "publish", "published"],
+    [row.compensation_evidence_content, "unpublish", "draft"],
+  ] as const;
+  let compensationTime = Number.NaN;
+  for (const [content, operation, status] of observations) {
+    if (!content || typeof content !== "object" || Array.isArray(content))
+      return false;
+    const evidence = content as Record<string, unknown>;
+    if (
+      evidence.kind !== "payload_publication_observation" ||
+      evidence.provider !== "payload" ||
+      evidence.operation !== operation ||
+      evidence.status !== status ||
+      evidence.providerDocumentId !== row.publish_document_id ||
+      evidence.canonicalUrl !== row.publish_canonical_url
+    )
+      return false;
+    const result = PayloadDeliveryObservationSchema.safeParse(
+      evidence.delivery,
+    );
+    if (!result.success) return false;
+    const delivery = result.data;
+    const time = new Date(delivery.observedAt).getTime();
+    const eventTime =
+      operation === "publish"
+        ? row.publish_occurred_at.getTime()
+        : row.compensation_occurred_at.getTime();
+    if (time < startedAt.getTime() || time > eventTime) return false;
+    if (operation === "publish") {
+      if (
+        delivery.httpStatus < 200 ||
+        delivery.httpStatus >= 300 ||
+        !delivery.indexable ||
+        delivery.contentType?.split(";")[0]?.trim().toLowerCase() !==
+          "text/html" ||
+        (delivery.canonicalUrl !== null &&
+          delivery.canonicalUrl !== row.publish_canonical_url) ||
+        delivery.robots
+          ?.toLowerCase()
+          .split(/[\s,]+/)
+          .includes("noindex")
+      )
+        return false;
+    } else if (![404, 410].includes(delivery.httpStatus) || delivery.indexable)
+      return false;
+    if (operation === "unpublish") compensationTime = time;
+  }
+  return compensationTime >= row.publish_occurred_at.getTime();
 }
 function assessMeasurement(
   row: MeasurementRow | undefined,
