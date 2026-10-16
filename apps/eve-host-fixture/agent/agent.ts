@@ -47,6 +47,7 @@ const agent: DefinedAgent = defineAgent({
       ) {
         // Client-context scaffolding is also user-role input in Eve's mock.
         // Recognize the one logical fixture task, not a raw message count.
+        // Tool-result rounds retain that task; later authored input replaces it.
         if (toolResults.length === 0)
           return { toolCalls: [{ name: "memory_recall", input: {} }] };
         // Ignore the legacy text: only eve__reply supplies structured output.
