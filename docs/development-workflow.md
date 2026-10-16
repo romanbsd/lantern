@@ -148,8 +148,8 @@ page. Do not backfill the entire repository or refresh every page on each turn.
 
 Install and smoke-test the [read-only reviewer toolset](development-review-tools.md)
 before relying on its configured entries. It adds checkout-scoped Serena,
-CodeGraph, documentation and read-only memory retrieval, while Lantern-specific
-graph/dependency tools expose no capabilities outside Lantern's Git identity.
+CodeGraph and documentation retrieval, while Lantern-specific history,
+graph and dependency tools expose no capabilities outside Lantern's Git identity.
 
 The OCR graph bridge advertises only Lantern-scoped read tools; graph writes, other
 projects, outside paths and foreign qualified symbols are refused. Verify its

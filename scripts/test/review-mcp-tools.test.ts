@@ -241,7 +241,11 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
       command: "codebase-memory-mcp",
       args: ["--tool-profile=analysis"],
     });
-    for (const kind of ["graph", "dependencies"])
+    expect(
+      backendConfiguration("memory", identity, canonical.root).env
+        .HINDSIGHT_MCP_PROJECT_CWD,
+    ).toBe(canonical.root);
+    for (const kind of ["graph", "dependencies", "memory"])
       expect(
         backendConfiguration(
           kind,
@@ -251,7 +255,7 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
       ).toBeNull();
   });
 
-  it.each(["graph", "dependencies"])(
+  it.each(["graph", "dependencies", "memory"])(
     "advertises no %s tools outside Lantern and refuses direct protocol calls without starting its backend",
     async (kind) => {
       const canonical = repository(),

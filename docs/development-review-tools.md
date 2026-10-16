@@ -35,21 +35,22 @@ prove OCR used a tool during review: inspect OCR's tool-call evidence separately
 
 ## Available capabilities
 
-| Server                 | Purpose                                                         | Scope                                                                                                    |
-| ---------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `review_serena`        | Symbols, references, declarations, implementations, diagnostics | Current checkout; six read operations. No editing, shell, project switching or memory writes.            |
-| `review_codegraph`     | Complementary source/call context                               | Current checkout, forced `projectPath`, at most ten files; installed server exposes `codegraph_explore`. |
-| `review_docs`          | Resolve and query dependency documentation                      | Context7; returned material is external evidence.                                                        |
-| `review_memory`        | Search, list and read knowledge pages                           | Hindsight plugin's repository-selected bank. No reflection, capture, retention or page edits.            |
-| `lantern_graph`        | Index status, coverage, search, trace, snippets, outline        | Lantern canonical index, same Git common directory only. No indexing/deletion.                           |
-| `lantern_dependencies` | Bounded installed-source retrieval                              | Existing Lantern dependency allowlist, same Git common directory only.                                   |
+| Server                 | Purpose                                                         | Scope                                                                                                      |
+| ---------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `review_serena`        | Symbols, references, declarations, implementations, diagnostics | Current checkout; six read operations. No editing, shell, project switching or memory writes.              |
+| `review_codegraph`     | Complementary source/call context                               | Current checkout, forced `projectPath`, at most ten files; installed server exposes `codegraph_explore`.   |
+| `review_docs`          | Resolve and query dependency documentation                      | Context7; returned material is external evidence.                                                          |
+| `review_memory`        | Search, list and read knowledge pages                           | Canonical Lantern Hindsight bank; same Git identity only. No reflection, capture, retention or page edits. |
+| `lantern_graph`        | Index status, coverage, search, trace, snippets, outline        | Lantern canonical index, same Git common directory only. No indexing/deletion.                             |
+| `lantern_dependencies` | Bounded installed-source retrieval                              | Existing Lantern dependency allowlist, same Git common directory only.                                     |
 
 OCR starts MCP children in the reviewed repository. Git root/common-directory
 identity scopes Lantern tools: linked worktrees qualify, an unrelated repository
-named `lantern` does not. For foreign reviews these two gateways advertise no
+named `lantern` does not. For foreign reviews these three gateways advertise no
 tools and reject direct calls without starting their backends. OCR lacks native
 repository filters, so lightweight gateways remain globally registered but inert
-outside Lantern.
+outside Lantern. Hindsight resolves from the canonical Lantern checkout: project-name
+bank naming alone would not isolate an unrelated same-name repository.
 
 Serena and CodeGraph analyze the reviewed checkout. Lantern's canonical graph,
 installed dependencies and Hindsight history may differ from a worktree: verify
