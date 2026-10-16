@@ -124,6 +124,52 @@ it("uses real Eve mock normalization with client-context user-role scaffolding",
   ).resolves.toMatchObject({
     content: [{ type: "tool-call", toolName: "memory_recall" }],
   });
+  await expect(
+    provider.doGenerate({
+      prompt: [
+        ...initialMessages.map((text) => ({
+          role: "user",
+          content: [{ type: "text", text }],
+        })),
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "checkpoint",
+              toolName: "memory_recall",
+              input: {},
+            },
+          ],
+        },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "checkpoint",
+              toolName: "memory_recall",
+              output: {
+                type: "text",
+                value: "fixture side effect checkpointed",
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ).resolves.toMatchObject({
+    content: [
+      {
+        type: "tool-call",
+        toolName: "eve__reply",
+        input: expect.stringContaining(
+          '"summary":"Lantern restart fixture completed"',
+        ),
+      },
+    ],
+  });
+  expect(waitForRelease).toHaveBeenCalledTimes(1);
 });
 
 it("does not checkpoint repeated fixture intent in a later turn", async () => {
