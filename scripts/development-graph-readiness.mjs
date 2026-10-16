@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { readFileSync, openSync, readSync, closeSync } from "node:fs";
 import { Buffer } from "node:buffer";
+import { StringDecoder } from "node:string_decoder";
 import {
   closeGraphClient,
   graphBridgeUnavailable,
@@ -177,30 +178,36 @@ export async function requireGraphReadiness(root, probe = graphReadiness) {
 
 export function assertReviewGraphAvailable(phase) {
   let unavailable = false;
+  const startupFailure = /failed to start MCP server ["']lantern_graph["']/i;
+  // Both markers are fixed-width; retain enough text for either split marker.
+  const overlap =
+    Math.max(startupFailure.source.length, graphBridgeUnavailable.length) - 1;
   try {
     const descriptor = openSync(phase.log, "r");
     try {
       const buffer = Buffer.alloc(65536);
+      const decoder = new StringDecoder("utf8");
       let tail = "";
       let length;
       while ((length = readSync(descriptor, buffer, 0, buffer.length, null))) {
-        const text = tail + buffer.toString("utf8", 0, length);
+        const text = tail + decoder.write(buffer.subarray(0, length));
         if (
-          /failed to start MCP server ["']lantern_graph["']/i.test(text) ||
+          startupFailure.test(text) ||
           text.includes(graphBridgeUnavailable)
         ) {
           unavailable = true;
           break;
         }
         // Retain split diagnostic markers without buffering the whole log.
-        tail = text.slice(-256);
+        tail = text.slice(-overlap);
       }
     } finally {
       closeSync(descriptor);
     }
-  } catch {
+  } catch (error) {
     throw new Error(
-      "Cannot verify OCR graph access: review log is missing or unreadable",
+      `Cannot verify OCR graph access: review log is missing or unreadable (${phase?.log})`,
+      { cause: error },
     );
   }
   if (unavailable)
