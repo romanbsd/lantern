@@ -278,39 +278,42 @@ describe("bounded group execution", () => {
     expect(calls.every((args) => args.includes("--preview"))).toBe(true);
   });
 
-  it("retains a failed native attempt, not clean aggregate coverage, after late graph loss", async () => {
-    const f = checkout(),
-      calls: string[][] = [];
-    const good = fakeRunner(f, calls);
-    const result = await reviewGroupStep(
-      { repo: f.root, seed: f.seed },
-      {
-        runner: async (
-          name: string,
-          command: string,
-          args: string[],
-          options: { directory: string },
-        ) => {
-          const phase = await good(name, command, args, options);
-          if (name === "review")
-            writeFileSync(
-              phase.log,
-              '[ocr] WARNING: failed to start MCP server "lantern_graph": timeout\n',
-            );
-          return phase;
+  it.each([0, 1])(
+    "retains late graph loss with OCR exit %i, not clean coverage",
+    async (exitCode) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      const good = fakeRunner(f, calls);
+      const result = await reviewGroupStep(
+        { repo: f.root, seed: f.seed },
+        {
+          runner: async (
+            name: string,
+            command: string,
+            args: string[],
+            options: { directory: string },
+          ) => {
+            const phase = await good(name, command, args, options);
+            if (name === "review")
+              writeFileSync(
+                phase.log,
+                '[ocr] WARNING: failed to start MCP server "lantern_graph": timeout\n',
+              );
+            return name === "review" ? { ...phase, exitCode } : phase;
+          },
         },
-      },
-    );
-    expect(result.result.status).toBe("failed");
-    expect(result.groups).toHaveLength(0);
-    expect(readGroupArtifact(f.root, result.attempts[0])).toMatchObject({
-      result: {
-        status: "failed",
-        sessionId: "a",
-        reason: expect.stringContaining("lost graph access"),
-      },
-    });
-  });
+      );
+      expect(result.result.status).toBe("failed");
+      expect(result.groups).toHaveLength(0);
+      expect(readGroupArtifact(f.root, result.attempts[0])).toMatchObject({
+        result: {
+          status: "failed",
+          sessionId: "a",
+          reason: expect.stringContaining("lost graph access"),
+        },
+      });
+    },
+  );
   it("inherits the exact seed brief through groups and unchanged native resume", async () => {
     const f = checkout(),
       calls: string[][] = [];
