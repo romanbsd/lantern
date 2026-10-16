@@ -8,14 +8,34 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { resolve, relative, isAbsolute, sep } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
+import { setTimeout, clearTimeout } from "node:timers";
 import {
   isMain,
   repositoryRoot,
   graphProject,
   graphReadTools,
+  errorMessage,
 } from "./development-lib.mjs";
 
 export { graphProject, graphReadTools };
+export const graphBridgeUnavailable = "Lantern graph bridge unavailable:";
+
+export async function closeGraphClient(client, timeoutMs = 5000) {
+  let timer;
+  try {
+    await Promise.race([
+      client.close(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Graph client cleanup timed out")),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export function scopedGraphArguments(name, args = {}, root = repositoryRoot) {
   if (!graphReadTools.includes(name))
     throw new Error("Only allowlisted read-only graph tools are available");
@@ -119,14 +139,12 @@ export async function connectGraphBackend({
     await client.connect(transport, { timeout: 5000 });
     return client;
   } catch (error) {
-    await client
-      .close()
-      .catch((cleanupError) =>
-        process.stderr.write(
-          `Graph startup cleanup failed: ${cleanupError.message}\n`,
-        ),
-      );
-    throw new Error(`Graph backend startup failed: ${error.message}`, {
+    await closeGraphClient(client).catch((cleanupError) =>
+      process.stderr.write(
+        `Graph startup cleanup failed: ${errorMessage(cleanupError)}\n`,
+      ),
+    );
+    throw new Error(`Graph backend startup failed: ${errorMessage(error)}`, {
       cause: error,
     });
   }
@@ -144,18 +162,16 @@ export async function startGraphBridge() {
     handlers.call(request.params),
   );
   server.onclose = () => {
-    void client
-      .close()
-      .catch((error) =>
-        process.stderr.write(`Graph client cleanup failed: ${error.message}\n`),
-      );
+    void closeGraphClient(client).catch((error) =>
+      process.stderr.write(
+        `Graph client cleanup failed: ${errorMessage(error)}\n`,
+      ),
+    );
   };
   await server.connect(new StdioServerTransport());
 }
 if (isMain(import.meta.url))
   startGraphBridge().catch((error) => {
-    process.stderr.write(
-      `Lantern graph bridge unavailable: ${error.message}\n`,
-    );
+    process.stderr.write(`${graphBridgeUnavailable} ${errorMessage(error)}\n`);
     process.exitCode = 1;
   });

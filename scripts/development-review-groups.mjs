@@ -4,6 +4,11 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import {
+  graphReadiness,
+  requireGraphReadiness,
+  assertReviewGraphAvailable,
+} from "./development-graph-readiness.mjs";
+import {
   classifyReview,
   createReviewContext,
   validateReviewContext,
@@ -208,7 +213,10 @@ export function groupReviewEvidence(
 }
 
 // One bounded provider invocation per command. Completed groups are never rerun.
-export async function reviewGroupStep(options, { runner = runPhase } = {}) {
+export async function reviewGroupStep(
+  options,
+  { runner = runPhase, graphProbe = graphReadiness } = {},
+) {
   let groupSize = parseGroupSize(options.groupSize ?? DEFAULT_GROUP_SIZE);
   let previousGroupSize = DEFAULT_GROUP_SIZE;
   const root = resolve(options.repo ?? repositoryRoot);
@@ -403,6 +411,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     )
       throw new Error("Cannot resume changed native group review context");
     const background = reviewContext.background;
+    const graph = await requireGraphReadiness(root, graphProbe);
     const groupPhase = await runner(
       "review",
       "ocr",
@@ -436,6 +445,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
     try {
       raw = JSON.parse(readFileSync(output, "utf8"));
       result = classifyReview(raw, range);
+      assertReviewGraphAvailable(groupPhase);
       const selected = z.array(Item).parse(raw.manifest?.coverage?.selected);
       if (
         selected.length !== next.length ||
@@ -445,7 +455,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       )
         throw new Error("OCR group selection differs from the exact plan");
     } catch (error) {
-      result = { status: "failed", reason: errorMessage(error) };
+      result = { ...result, status: "failed", reason: errorMessage(error) };
     }
     const group = {
       schemaVersion: 1,
@@ -455,6 +465,7 @@ export async function reviewGroupStep(options, { runner = runPhase } = {}) {
       reviewContext,
       nodeVersion: process.version,
       plannedGroupSize: next.length,
+      graph,
       phases: [groupPreview, groupPhase],
       result,
     };

@@ -8,7 +8,11 @@ import {
   graphReadiness,
   graphServerConfiguration,
 } from "../development-graph-readiness.mjs";
-import { connectGraphBackend } from "../development-graph-mcp.mjs";
+import {
+  connectGraphBackend,
+  closeGraphClient,
+  graphBridgeUnavailable,
+} from "../development-graph-mcp.mjs";
 import { graphProject, graphReadTools } from "../development-lib.mjs";
 import { reviewSlice } from "../review-slice.mjs";
 
@@ -45,6 +49,10 @@ function probeClient() {
         case "lantern_get_code_snippet":
           return text(
             `qualified_name: ${graphProject}.scripts.development-graph-mcp.scopedGraphArguments\nsource: |\n  export function scopedGraphArguments() {}`,
+          );
+        case "lantern_get_file_outline":
+          return text(
+            `file_path: scripts/development-graph-mcp.mjs\nresults: 1\n${graphProject}.scripts.development-graph-mcp.scopedGraphArguments`,
           );
         case "lantern_check_index_coverage":
           return text(
@@ -86,7 +94,11 @@ describe("fresh OCR graph readiness", () => {
       "lantern_trace_path",
       "lantern_get_code_snippet",
       "lantern_check_index_coverage",
+      "lantern_get_file_outline",
     ]);
+    expect(
+      client.callTool.mock.calls.map(([call]) => call.name).sort(),
+    ).toEqual([...names].sort());
     expect(client.close).toHaveBeenCalledOnce();
   });
 
@@ -114,6 +126,7 @@ describe("fresh OCR graph readiness", () => {
     "missing-trace",
     "missing-snippet",
     "stale-coverage",
+    "missing-outline",
   ])("fails closed on %s and reaps the owned connection", async (failure) => {
     const client = probeClient();
     if (failure === "initialize")
@@ -133,13 +146,19 @@ describe("fresh OCR graph readiness", () => {
         text("project: another\nstatus: ready\n"),
       );
     else if (
-      ["missing-trace", "missing-snippet", "stale-coverage"].includes(failure)
+      [
+        "missing-trace",
+        "missing-snippet",
+        "stale-coverage",
+        "missing-outline",
+      ].includes(failure)
     ) {
       const healthy = client.callTool.getMockImplementation()!;
       const brokenTool = {
         "missing-trace": "lantern_trace_path",
         "missing-snippet": "lantern_get_code_snippet",
         "stale-coverage": "lantern_check_index_coverage",
+        "missing-outline": "lantern_get_file_outline",
       }[failure];
       client.callTool.mockImplementation(async (args) =>
         args.name === brokenTool
@@ -172,6 +191,61 @@ describe("fresh OCR graph readiness", () => {
     ).rejects.toThrow("Graph backend startup failed: timeout");
     expect(client.connect).toHaveBeenCalledWith({}, { timeout: 5000 });
     expect(client.close).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the primary failure while logging cleanup failure", async () => {
+    const client = probeClient();
+    client.connect.mockRejectedValue(new Error("primary admission failure"));
+    client.close.mockRejectedValue("cleanup failure");
+    const stderr = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+    try {
+      await expect(
+        graphReadiness({ config, client, transportFactory: () => ({}) }),
+      ).rejects.toThrow("primary admission failure");
+      expect(stderr).toHaveBeenCalledWith(
+        "Graph readiness cleanup failed: cleanup failure\n",
+      );
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("bounds cleanup and preserves non-Error backend rejection diagnostics", async () => {
+    await expect(
+      closeGraphClient({ close: () => new Promise(() => {}) }, 10),
+    ).rejects.toThrow("cleanup timed out");
+    const client = {
+      connect: vi.fn().mockRejectedValue("admission failed"),
+      close: async () => undefined,
+    };
+    await expect(
+      connectGraphBackend({ client, transport: {} }),
+    ).rejects.toThrow("Graph backend startup failed: admission failed");
+  });
+
+  it("reports missing/malformed configuration without leaking parser source fragments", async () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-graph-config-"));
+    const configurationPath = join(root, "config.json"),
+      client = probeClient();
+    try {
+      await expect(
+        graphReadiness({ configurationPath, client }),
+      ).rejects.toThrow("restore or initialize it");
+      writeFileSync(configurationPath, '{"api_key":"fixture-secret", INVALID');
+      let message = "";
+      try {
+        await graphReadiness({ configurationPath, client });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain("Cannot read valid OCR configuration");
+      expect(message).not.toContain("fixture-secret");
+      expect(client.connect).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("bounds a genuinely unresponsive MCP child and closes its transport", async () => {
@@ -244,57 +318,78 @@ describe("no provider spend without graph", () => {
     }
   });
 
-  it("does not certify a complete review if OCR's own graph startup then fails", async () => {
-    const f = repository();
-    try {
-      const runner = async (name: string, _command: string, args: string[]) => {
-        const log = join(f.root, ".lantern-dev", `${name}.log`);
-        writeFileSync(
-          log,
-          name === "review"
-            ? '[ocr] WARNING: failed to start MCP server "lantern_graph": context deadline exceeded\n'
-            : "",
-        );
-        if (name === "review") {
-          const item = {
-            item_id: "one",
-            path: "source.txt",
-            fingerprint: "one",
-          };
-          writeFileSync(
-            args[args.indexOf("--output") + 1]!,
-            JSON.stringify({
-              status: "complete",
-              session_id: "session",
-              comments: [],
-              tool_calls: { failure: 0 },
-              summary: { total_tokens: 1 },
-              manifest: {
-                terminal_state: "complete",
-                input: { resolved_base: f.base, resolved_head: f.head },
-                coverage: {
-                  selected: [item],
-                  completed: [item],
-                  reused: [],
-                  failed: [],
-                  waived: [],
+  it.each([
+    "",
+    '[ocr] WARNING: failed to start MCP server "lantern_graph": context deadline exceeded\n',
+    `${graphBridgeUnavailable} timeout\n`,
+  ])(
+    "requires clean native coverage AND no graph startup failure: %s",
+    async (reviewLog) => {
+      const f = repository();
+      try {
+        const runner = async (
+          name: string,
+          _command: string,
+          args: string[],
+        ) => {
+          const log = join(f.root, ".lantern-dev", `${name}.log`);
+          writeFileSync(log, name === "review" ? reviewLog : "");
+          if (name === "review") {
+            const item = {
+              item_id: "one",
+              path: "source.txt",
+              fingerprint: "one",
+            };
+            writeFileSync(
+              args[args.indexOf("--output") + 1]!,
+              JSON.stringify({
+                status: "complete",
+                session_id: "session",
+                comments: [],
+                tool_calls: { failure: 0 },
+                summary: {
+                  total_tokens: 1,
+                  input_tokens: 1,
+                  output_tokens: 0,
+                  cache_read_tokens: 0,
                 },
-              },
-            }),
-          );
-        }
-        return { name, log, exitCode: 0, elapsedMs: 1 };
-      };
-      const report = await reviewSlice(
-        { from: f.base, budget: 1000000 },
-        { root: f.root, runner, graphProbe: async () => ({ status: "ready" }) },
-      );
-      expect(report.result).toMatchObject({
-        status: "failed",
-        reason: "OCR lost graph access after preflight; inspect its review log",
-      });
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
-  });
+                manifest: {
+                  terminal_state: "complete",
+                  input: { resolved_base: f.base, resolved_head: f.head },
+                  coverage: {
+                    selected: [item],
+                    completed: [item],
+                    reused: [],
+                    failed: [],
+                    waived: [],
+                  },
+                },
+              }),
+            );
+          }
+          return { name, log, exitCode: 0, elapsedMs: 1 };
+        };
+        const report = await reviewSlice(
+          { from: f.base, budget: 1000000 },
+          {
+            root: f.root,
+            runner,
+            graphProbe: async () => ({ status: "ready" }),
+          },
+        );
+        expect(report.result).toMatchObject(
+          reviewLog
+            ? {
+                status: "failed",
+                sessionId: "session",
+                reason:
+                  "OCR lost graph access after preflight; inspect its review log",
+              }
+            : { status: "clean", sessionId: "session" },
+        );
+      } finally {
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    },
+  );
 });
