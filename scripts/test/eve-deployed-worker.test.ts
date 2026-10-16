@@ -60,6 +60,15 @@ it.each([
   ).toThrow("token usage evidence missing or invalid");
 });
 
+it.each([null, undefined])(
+  "diagnoses missing completed run evidence: %s",
+  (run) => {
+    expect(() => assertDeployedWorkerRecovery({ ...proof(), run })).toThrow(
+      "Deployed worker run evidence missing",
+    );
+  },
+);
+
 it("selects an available IPv4 health port instead of reusing a stale listener", async () => {
   const occupied = createServer();
   await new Promise<void>((resolve, reject) => {
