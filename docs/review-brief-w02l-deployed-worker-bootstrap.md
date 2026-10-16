@@ -44,8 +44,9 @@ Inspect tests/docs/Docker packaging locally: OCR defaults exclude them. Native
 proof and complete build/PostgreSQL/quality are test evidence, not live-provider,
 systemd or production certification. Incomplete OCR is never clean acceptance.
 
-Closeout corrections: structured fixture replies apply only to the first user
-turn; subsequent turns must retain normal continuity behavior. The summary comes
+Closeout corrections: structured fixture replies apply only to the first logical
+fixture task, not Eve's raw user-role message count (which includes client context).
+Subsequent turns must retain normal continuity behavior. The summary comes
 from the release barrier, while the harness expectation stays independent.
 Private Docker exclusions must win even beneath explicitly included vendor
 trees. Missing run evidence must fail with a diagnostic. Reuse one control-mode

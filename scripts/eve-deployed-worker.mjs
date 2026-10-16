@@ -18,16 +18,20 @@ const healthHost = "127.0.0.1";
 const fixtureMicrosPerMillionTokens = "1000000";
 const discardHost = "http://127.0.0.1:9";
 
-export const deployedFixtureResult = {
+export const deployedFixtureResult = Object.freeze({
   summary: "Lantern restart fixture completed",
-  artifacts: [],
-  proposedActions: [],
-  delegationCandidates: [],
-  memoryCitations: [],
-  memoryCandidates: [],
-  lifecycleCandidates: { observations: [], opportunities: [], hypotheses: [] },
+  artifacts: Object.freeze([]),
+  proposedActions: Object.freeze([]),
+  delegationCandidates: Object.freeze([]),
+  memoryCitations: Object.freeze([]),
+  memoryCandidates: Object.freeze([]),
+  lifecycleCandidates: Object.freeze({
+    observations: Object.freeze([]),
+    opportunities: Object.freeze([]),
+    hypotheses: Object.freeze([]),
+  }),
   contentReviewCritique: null,
-};
+});
 
 export async function launchDeployedWorker(
   config,
