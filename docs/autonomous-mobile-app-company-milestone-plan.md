@@ -2256,6 +2256,13 @@ Lantern.
 
 Exit: reports reconcile to source totals and this slice cannot move money.
 
+First bounded implementation: [W07a application economics workspace](slice-w07a-application-economics.md)
+defines a read-only app-scoped comparison of collected store proceeds and recorded
+automation costs. Daily observed coverage is not source-total completeness. Full
+finance acceptance still requires source-total certification, subscription revenue
+authority where relevant, and reconciliation of advertising/infrastructure and
+other costs; W07a must not be described as profit, CAC, or LTV reporting.
+
 ### M16-S03 — Governed self-improvement
 
 Build: department evaluation datasets/scorecards; proposed role/prompt/policy/

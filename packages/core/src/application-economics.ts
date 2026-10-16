@@ -1,0 +1,240 @@
+import {
+  ApplicationIdSchema,
+  ApplicationEconomicsReportSchema,
+  EconomicsQuerySchema,
+  type ApplicationEconomicsReport,
+  type EconomicsQuery,
+} from "@lantern/contracts";
+
+export type EconomicsObservation = {
+  id: string;
+  seriesId: string;
+  rawArtifactId: string;
+  windowStart: string;
+  windowEnd: string;
+  value: string;
+  unit: string;
+  dimensions: Record<string, string>;
+  normalizedAt: string;
+  freshUntil: string;
+};
+export type EconomicsCost = {
+  id: string;
+  status: "settled" | "reserved" | "released";
+  estimatedMicros: string;
+  actualMicros: string | null;
+};
+
+/** Money is exact; sub-micro fractions may only be trailing zeroes. */
+export function decimalToSignedMicros(value: string): bigint {
+  const match = /^(-?)(\d{1,100})(?:\.(\d{1,100}))?$/.exec(value);
+  const whole = match?.[2];
+  if (
+    !match ||
+    whole === undefined ||
+    /[1-9]/.test((match[3] ?? "").slice(6))
+  ) {
+    throw new Error("Proceeds cannot be represented as integer micros");
+  }
+  return (
+    (match[1] === "-" ? -1n : 1n) *
+    (BigInt(whole) * 1_000_000n +
+      BigInt((match[3] ?? "").slice(0, 6).padEnd(6, "0")))
+  );
+}
+
+/** Formatting also avoids Number, including for totals larger than MAX_SAFE_INTEGER. */
+export function formatEconomicsMicros(
+  value: string | null,
+  currency: string,
+): string {
+  if (value === null) return "Unavailable";
+  const micros = BigInt(value);
+  const absolute = micros < 0n ? -micros : micros;
+  return `${micros < 0n ? "-" : ""}${currency} ${(absolute / 1_000_000n).toString()}.${(absolute % 1_000_000n).toString().padStart(6, "0")}`;
+}
+
+export function buildApplicationEconomicsReport(input: {
+  applicationId: string;
+  applicationName: string;
+  query: EconomicsQuery;
+  now: Date;
+  observations: readonly EconomicsObservation[];
+  costs: readonly EconomicsCost[];
+  observationsTruncated: boolean;
+  costsTruncated: boolean;
+}): ApplicationEconomicsReport {
+  const applicationId = ApplicationIdSchema.parse(input.applicationId);
+  const query = EconomicsQuerySchema.parse(input.query);
+  const issues = new Set<string>();
+  if (input.observationsTruncated) issues.add("observation_limit_exceeded");
+  const latest = new Map<
+    string,
+    { row: EconomicsObservation; revisions: EconomicsObservation[] }
+  >();
+  for (const row of input.observations) {
+    const key = `${row.seriesId}:${row.windowStart}`;
+    const previous = latest.get(key);
+    if (!previous || row.normalizedAt > previous.row.normalizedAt)
+      latest.set(key, { row, revisions: [row] });
+    else if (row.normalizedAt === previous.row.normalizedAt)
+      previous.revisions.push(row);
+  }
+  const observations: ApplicationEconomicsReport["revenue"]["observations"] =
+    [];
+  const dimensionKeys = new Set<string>();
+  const dimensionOwners = new Map<string, string>();
+  const dimensionValues = new Map<string, Set<string>>();
+  let proceeds = 0n;
+  for (const { row, revisions } of latest.values()) {
+    const day = row.windowStart.slice(0, 10);
+    let micros: bigint;
+    try {
+      micros = decimalToSignedMicros(row.value);
+      if (
+        revisions.some(
+          (revision) => decimalToSignedMicros(revision.value) !== micros,
+        )
+      )
+        issues.add("conflicting_latest_revision");
+    } catch {
+      issues.add("unrepresentable_proceeds");
+      continue;
+    }
+    if (
+      row.windowStart !== `${day}T00:00:00.000Z` ||
+      Date.parse(row.windowEnd) - Date.parse(row.windowStart) !== 86_400_000 ||
+      day < query.from ||
+      day >= query.to
+    )
+      issues.add("non_daily_or_overlapping_window");
+    if (
+      row.unit !==
+      (query.provider === "apple-app-store-connect" ? "usd" : "currency")
+    )
+      issues.add("unexpected_unit");
+    const expectedStore =
+      query.provider === "apple-app-store-connect"
+        ? "apple_app_store"
+        : "google_play";
+    if (
+      row.dimensions.store !== expectedStore ||
+      (query.provider === "google-play-cloud-storage" &&
+        row.dimensions.currency !== query.currency)
+    )
+      issues.add("source_currency_or_store_mismatch");
+    if (
+      revisions.some(
+        (revision) => Date.parse(revision.freshUntil) <= input.now.getTime(),
+      )
+    )
+      issues.add("stale_observations");
+    const entries = Object.entries(row.dimensions).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    dimensionKeys.add(JSON.stringify(entries.map(([key]) => key)));
+    const signature = JSON.stringify(entries);
+    for (const [key, value] of entries) {
+      const values = dimensionValues.get(key) ?? new Set<string>();
+      values.add(value.trim().toLowerCase());
+      dimensionValues.set(key, values);
+    }
+    const owner = dimensionOwners.get(signature);
+    if (owner && owner !== row.seriesId)
+      issues.add("duplicate_dimension_series");
+    dimensionOwners.set(signature, row.seriesId);
+    proceeds += micros;
+    observations.push({
+      id: row.id,
+      seriesId: row.seriesId,
+      rawArtifactId: row.rawArtifactId,
+      day,
+      valueMicros: micros.toString(),
+      normalizedAt: row.normalizedAt,
+      freshUntil: row.freshUntil,
+    });
+  }
+  if (dimensionKeys.size > 1) issues.add("mixed_dimension_rollups");
+  for (const values of dimensionValues.values()) {
+    if (
+      values.size > 1 &&
+      ["all", "total", "*"].some((marker) => values.has(marker))
+    )
+      issues.add("aggregate_dimension_overlap");
+  }
+  observations.sort(
+    (a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id),
+  );
+  const observedDays = new Set(observations.map((row) => row.day));
+  const missingDays: string[] = [];
+  for (
+    let time = Date.parse(query.from);
+    time < Date.parse(query.to);
+    time += 86_400_000
+  ) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    if (!observedDays.has(day)) missingDays.push(day);
+  }
+  let settled = 0n;
+  let reserved = 0n;
+  let unresolvedCount = 0;
+  let releasedCount = 0;
+  for (const cost of input.costs) {
+    if (cost.status === "released") releasedCount++;
+    else if (cost.status === "reserved") {
+      reserved += BigInt(cost.estimatedMicros);
+      unresolvedCount++;
+    } else if (cost.actualMicros === null) unresolvedCount++;
+    else settled += BigInt(cost.actualMicros);
+  }
+  const blocked = issues.size > 0;
+  const status = blocked
+    ? "blocked"
+    : !observations.length
+      ? "missing"
+      : missingDays.length
+        ? "partial"
+        : "covered";
+  return ApplicationEconomicsReportSchema.parse({
+    applicationId,
+    applicationName: input.applicationName,
+    query,
+    generatedAt: input.now.toISOString(),
+    revenue: {
+      status,
+      observedMicros:
+        blocked || !observations.length ? null : proceeds.toString(),
+      missingDays,
+      issues: [...issues].sort(),
+      observations,
+      supersededCount: input.observations.length - latest.size,
+    },
+    costs: {
+      currency: "USD",
+      settledMicros: input.costsTruncated ? null : settled.toString(),
+      reservedMicros: input.costsTruncated ? null : reserved.toString(),
+      unresolvedCount,
+      releasedCount,
+      reservationIds: input.costs.map((cost) => cost.id),
+      truncated: input.costsTruncated,
+    },
+    observedContributionMicros:
+      status === "covered" &&
+      query.currency === "USD" &&
+      !unresolvedCount &&
+      !input.costsTruncated
+        ? (proceeds - settled).toString()
+        : null,
+    caveats: [
+      "Observed proceeds less recorded automation cost is not profit, CAC, LTV, or causal attribution.",
+      "Daily observed coverage does not certify transaction or dimension-partition completeness; store proceeds may be revised.",
+      "Costs are USD ledger actuals attributed by reservation occurrence time, not verified provider invoices; released reservations are excluded.",
+      "Business coverage is partial: advertising, infrastructure, payroll, taxes and other expenses are not reconciled here.",
+      ...(query.currency !== "USD"
+        ? [
+            "Revenue and cost currencies differ; no FX conversion or contribution is calculated.",
+          ]
+        : []),
+    ],
+  });
+}

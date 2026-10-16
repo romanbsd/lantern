@@ -3,6 +3,9 @@ import express, {
   type Express,
   type RequestHandler,
 } from "express";
+import { createApplicationEconomicsRouter } from "./routes/application-economics.js";
+import { PostgresApplicationEconomicsStore } from "@lantern/db";
+import type { ApplicationEconomicsReader } from "@lantern/contracts";
 import { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
 import { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 import { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
@@ -282,6 +285,7 @@ function growthBookWriteTimeoutMsFromEnv(value: string | undefined): number {
 
 export function createApp(options: {
   database: DatabaseClient;
+  applicationEconomics?: ApplicationEconomicsReader;
   auth?: LanternAuth;
   sessionResolver?: SessionResolver;
   applicationStore?: ApplicationStore;
@@ -1221,6 +1225,13 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/paid-media/drafts",
     createPaidMediaDraftRouter(paidMediaDrafts),
+  );
+  app.use(
+    "/api/applications/:applicationId/economics",
+    createApplicationEconomicsRouter(
+      options.applicationEconomics ??
+        new PostgresApplicationEconomicsStore(options.database.sql),
+    ),
   );
   app.use(
     "/api/applications/:applicationId/paid-media",
