@@ -15,13 +15,17 @@ import {
   repositoryRoot,
   ocrConfigurationPath,
 } from "./development-lib.mjs";
-import { graphReadTools } from "./development-graph-mcp.mjs";
-import { dependencyToolName } from "./development-dependency-mcp.mjs";
+import { configuredReviewTools } from "./install-ocr-mcp-tools.mjs";
+import {
+  reviewRepository,
+  parseReviewConfiguration,
+} from "./review-mcp-server.mjs";
 
 export function configuredDevelopmentTools(
   hindsight,
   ocr,
   root = repositoryRoot,
+  home = homedir(),
 ) {
   const bank = hindsight.banks?.["coding-agent::lantern"] ?? {};
   return {
@@ -46,22 +50,7 @@ export function configuredDevelopmentTools(
         },
       },
     },
-    ocr: {
-      ...ocr,
-      mcp_servers: {
-        ...ocr.mcp_servers,
-        lantern_dependencies: {
-          command: "node",
-          args: [join(root, "scripts/development-dependency-mcp.mjs")],
-          tools: [dependencyToolName],
-        },
-        lantern_graph: {
-          command: "node",
-          args: [join(root, "scripts/development-graph-mcp.mjs")],
-          tools: graphReadTools.map((name) => `lantern_${name}`),
-        },
-      },
-    },
+    ocr: configuredReviewTools(ocr, root, home),
   };
 }
 export function configureTools(home, apply = false) {
@@ -76,10 +65,15 @@ export function configureTools(home, apply = false) {
         throw new Error(
           `${key} configuration is missing; initialize the tool first`,
         );
-      return [key, JSON.parse(readFileSync(path, "utf8"))];
+      return [key, parseReviewConfiguration(readFileSync(path, "utf8"))];
     }),
   );
-  const after = configuredDevelopmentTools(before.hindsight, before.ocr);
+  const after = configuredDevelopmentTools(
+    before.hindsight,
+    before.ocr,
+    dirname(reviewRepository(repositoryRoot).common),
+    home,
+  );
   const changed = Object.keys(paths).filter(
     (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
   );

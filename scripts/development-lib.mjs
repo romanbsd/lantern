@@ -27,6 +27,9 @@ export const developmentScriptPatterns = [
   "scripts/measure-phase.mjs",
   "scripts/benchmark-vitest.mjs",
   "scripts/configure-development-tools.mjs",
+  "scripts/install-ocr-mcp-tools.mjs",
+  "scripts/check-ocr-mcp-tools.mjs",
+  "scripts/review-mcp-server.mjs",
 ];
 export function isDevelopmentScript(path) {
   return developmentScriptPatterns.some((pattern) => {
