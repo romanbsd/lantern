@@ -58,11 +58,10 @@ export async function graphReadiness({
   if (!config) {
     try {
       config = JSON.parse(readFileSync(configurationPath, "utf8"));
-    } catch (error) {
+    } catch {
       // JSON parser messages can include credential-bearing source fragments.
       throw new Error(
         "Cannot read valid OCR configuration; restore or initialize it, then run configure-development-tools.mjs --apply",
-        { cause: error },
       );
     }
   }
