@@ -27,6 +27,7 @@ function observation(
     value: "12.345678",
     unit: "usd",
     dimensions: { store: "apple_app_store" },
+    wholeUtcDay: true,
     normalizedAt: "2026-10-03T00:00:00.000Z",
     freshUntil: "2026-11-01T00:00:00.000Z",
     ...overrides,
@@ -60,6 +61,21 @@ function report(
 }
 
 describe("exact application economics", () => {
+  it("blocks malformed dimensions and sub-millisecond window boundaries", () => {
+    expect(
+      report({
+        observations: [
+          observation({
+            dimensions: { store: "apple_app_store", territory: 42 },
+          }),
+        ],
+      }).revenue.issues,
+    ).toContain("invalid_dimensions");
+    expect(
+      report({ observations: [observation({ wholeUtcDay: false })] }).revenue
+        .issues,
+    ).toContain("non_daily_or_overlapping_window");
+  });
   it("blocks same-key aggregate rollups and stale equivalent latest evidence", () => {
     const total = observation({
       dimensions: { store: "apple_app_store", territory: "All" },

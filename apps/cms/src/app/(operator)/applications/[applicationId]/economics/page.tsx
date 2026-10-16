@@ -1,4 +1,8 @@
-import { ApplicationIdSchema, EconomicsQuerySchema } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  EconomicsQuerySchema,
+  appleAppStoreConnectProvider,
+} from "@lantern/contracts";
 import { notFound } from "next/navigation";
 import {
   EconomicsFilters,
@@ -21,7 +25,7 @@ export default async function EconomicsPage({
   const defaults = EconomicsQuerySchema.parse({
     from: new Date(Date.parse(to) - 30 * 86_400_000).toISOString().slice(0, 10),
     to,
-    provider: "apple-app-store-connect",
+    provider: appleAppStoreConnectProvider,
     currency: "USD",
   });
   const parsed = EconomicsQuerySchema.safeParse({

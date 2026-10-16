@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  appleAppStoreConnectProvider,
+  googlePlayCloudStorageProvider,
+} from "./store-reports.js";
 import { ApplicationIdSchema } from "./identifiers.js";
 import {
   CurrencyCodeSchema,
@@ -9,7 +13,10 @@ export const EconomicsQuerySchema = z
   .object({
     from: IsoDateSchema,
     to: IsoDateSchema,
-    provider: z.enum(["apple-app-store-connect", "google-play-cloud-storage"]),
+    provider: z.enum([
+      appleAppStoreConnectProvider,
+      googlePlayCloudStorageProvider,
+    ]),
     currency: CurrencyCodeSchema,
   })
   .strict()
@@ -23,7 +30,7 @@ export const EconomicsQuerySchema = z
       });
     }
     if (
-      value.provider === "apple-app-store-connect" &&
+      value.provider === appleAppStoreConnectProvider &&
       value.currency !== "USD"
     ) {
       context.addIssue({

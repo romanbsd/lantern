@@ -3,6 +3,10 @@ import type {
   EconomicsQuery,
 } from "@lantern/contracts";
 import { formatEconomicsMicros } from "@lantern/core";
+import {
+  appleAppStoreConnectProvider,
+  googlePlayCloudStorageProvider,
+} from "@lantern/contracts";
 
 export function EconomicsFilters({ query }: { query: EconomicsQuery }) {
   return (
@@ -37,10 +41,10 @@ export function EconomicsFilters({ query }: { query: EconomicsQuery }) {
           name="provider"
           defaultValue={query.provider}
         >
-          <option value="apple-app-store-connect">
+          <option value={appleAppStoreConnectProvider}>
             Apple App Store Connect
           </option>
-          <option value="google-play-cloud-storage">
+          <option value={googlePlayCloudStorageProvider}>
             Google Play earnings
           </option>
         </select>
@@ -91,7 +95,10 @@ export function OperatorEconomics({
         <article className="rounded-lg border bg-white p-4">
           <h2>Recorded automation cost</h2>
           <p className="text-xl">
-            {formatEconomicsMicros(report.costs.settledMicros, "USD")}
+            {formatEconomicsMicros(
+              report.costs.settledMicros,
+              report.costs.currency,
+            )}
           </p>
           <p>
             {report.costs.unresolvedCount} unresolved reservations ·{" "}
@@ -99,7 +106,10 @@ export function OperatorEconomics({
           </p>
           <p>
             Held estimates:{" "}
-            {formatEconomicsMicros(report.costs.reservedMicros, "USD")}
+            {formatEconomicsMicros(
+              report.costs.reservedMicros,
+              report.costs.currency,
+            )}
           </p>
           {report.costs.truncated && (
             <p role="alert">Cost row limit exceeded; totals withheld.</p>

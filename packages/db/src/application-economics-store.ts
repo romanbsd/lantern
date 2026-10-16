@@ -1,6 +1,7 @@
 import {
   ApplicationIdSchema,
   EconomicsQuerySchema,
+  appleAppStoreConnectProvider,
   type ApplicationEconomicsReader,
   type EconomicsQuery,
 } from "@lantern/contracts";
@@ -25,7 +26,7 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
         SELECT name, company_id, transaction_timestamp() AS now FROM applications WHERE id = ${id}`;
         if (!application) return null;
         const metric =
-          query.provider === "apple-app-store-connect"
+          query.provider === appleAppStoreConnectProvider
             ? "store_proceeds_usd"
             : "store_proceeds";
         const from = `${query.from}T00:00:00.000Z`;
@@ -39,13 +40,20 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
             window_end: Date;
             value: string;
             unit: string;
-            dimensions: Record<string, string>;
-            normalized_at: Date;
+            dimensions: Record<string, unknown>;
+            whole_utc_day: boolean;
+            normalized_at_exact: string;
             fresh_until: Date;
           }[]
         >`
         SELECT o.id, o.series_id, o.raw_artifact_id, o.window_start, o.window_end,
-          o.value::text, s.unit, s.dimensions, o.normalized_at, o.fresh_until
+          o.value::text, s.unit, s.dimensions,
+          -- JS Date truncates microseconds. Preserve revision order and check
+          -- whole UTC-day boundaries before crossing that lossy boundary.
+          to_char(o.normalized_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS normalized_at_exact,
+          (o.window_start = date_trunc('day', o.window_start, 'UTC')
+            AND o.window_end = o.window_start + interval '24 hours') AS whole_utc_day,
+          o.fresh_until
         FROM metric_observations o
         JOIN metric_series s ON s.application_id = o.application_id AND s.id = o.series_id
           AND s.company_id = o.company_id
@@ -53,7 +61,7 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
           AND a.company_id = o.company_id AND a.provider = s.provider
         WHERE o.application_id = ${id} AND o.company_id = ${application.company_id}
           AND s.provider = ${query.provider} AND s.metric = ${metric}
-          AND (${query.provider} = 'apple-app-store-connect' OR s.dimensions->>'currency' = ${query.currency})
+          AND (${query.provider} = ${appleAppStoreConnectProvider} OR s.dimensions->>'currency' = ${query.currency})
           AND o.window_start < ${to}::timestamptz AND o.window_end > ${from}::timestamptz
         ORDER BY o.window_start, o.series_id, o.normalized_at DESC, o.id
         LIMIT ${economicsSourceRowLimit + 1}`;
@@ -88,7 +96,8 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
               value: row.value,
               unit: row.unit,
               dimensions: row.dimensions,
-              normalizedAt: row.normalized_at.toISOString(),
+              wholeUtcDay: row.whole_utc_day,
+              normalizedAt: row.normalized_at_exact,
               freshUntil: row.fresh_until.toISOString(),
             })),
           costs: costs.slice(0, economicsSourceRowLimit).map((row) => ({

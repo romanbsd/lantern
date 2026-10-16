@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EconomicsQuerySchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { PostgresApplicationEconomicsStore } from "../src/application-economics-store.js";
@@ -15,8 +15,8 @@ if (!databaseUrl) {
 } else {
   const schema = `lantern_economics_${randomBytes(6).toString("hex")}`;
   const companyId = randomUUID();
-  const applicationId = randomUUID();
-  const foreignApplicationId = randomUUID();
+  let applicationId: string;
+  let foreignApplicationId: string;
   const query = EconomicsQuerySchema.parse({
     from: "2026-10-01",
     to: "2026-10-03",
@@ -43,13 +43,17 @@ if (!databaseUrl) {
       await sql`SELECT pg_advisory_unlock(724651987)`;
     }
     await sql`INSERT INTO companies (id, slug, name, status) VALUES (${companyId}, 'economics', 'Economics', 'active')`;
+    store = new PostgresApplicationEconomicsStore(sql);
+  });
+  beforeEach(async () => {
+    applicationId = randomUUID();
+    foreignApplicationId = randomUUID();
     for (const [id, slug] of [
-      [applicationId, "economics"],
-      [foreignApplicationId, "foreign-economics"],
+      [applicationId, `economics-${applicationId}`],
+      [foreignApplicationId, `foreign-${foreignApplicationId}`],
     ] as const) {
       await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros) VALUES (${id}, ${companyId}, ${slug}, ${slug}, 'active', 10000000)`;
     }
-    store = new PostgresApplicationEconomicsStore(sql);
   });
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
@@ -62,6 +66,11 @@ if (!databaseUrl) {
     value: string;
     normalized?: string;
     currency?: string;
+    seriesId?: string;
+    artifactId?: string;
+    observationId?: string;
+    start?: string;
+    end?: string;
   }) {
     const app = input.app ?? applicationId;
     const currency = input.currency;
@@ -75,20 +84,21 @@ if (!databaseUrl) {
     const [existing] = await sql<
       { id: string }[]
     >`SELECT id FROM metric_series WHERE application_id = ${app} AND provider = ${provider} AND dimensions = ${sql.json(dimensions)}`;
-    const series = existing?.id ?? randomUUID();
+    const series = existing?.id ?? input.seriesId ?? randomUUID();
     if (!existing) {
       const { createHash } = await import("node:crypto");
       await sql`INSERT INTO metric_series (application_id, id, company_id, provider, stream, metric, unit, dimensions, definition_sha256, trace_id, created_by_kind, created_by_id)
         VALUES (${app}, ${series}, ${companyId}, ${provider}, 'earnings', ${currency ? "store_proceeds" : "store_proceeds_usd"}, ${currency ? "currency" : "usd"}, ${sql.json(dimensions)}, ${createHash("sha256").update(definition).digest("hex")}, ${randomUUID()}, 'human', 'fixture')`;
     }
-    const artifact = randomUUID();
-    const observation = randomUUID();
+    const artifact = input.artifactId ?? randomUUID();
+    const observation = input.observationId ?? randomUUID();
     await sql`INSERT INTO raw_artifacts (application_id, id, company_id, provider, stream, source_id, media_type, encoding, content, content_sha256, byte_size, collected_at, sensitivity, trace_id, created_by_kind, created_by_id)
       VALUES (${app}, ${artifact}, ${companyId}, ${provider}, 'earnings', ${artifact}, 'text/plain', 'utf8', '', ${"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, 0, now(), 'internal', ${randomUUID()}, 'human', 'fixture')`;
-    const start = new Date(`${input.day}T00:00:00Z`);
-    const end = new Date(start.getTime() + 86400000);
+    const start = input.start ?? `${input.day}T00:00:00Z`;
+    const end =
+      input.end ?? new Date(Date.parse(start) + 86400000).toISOString();
     await sql`INSERT INTO metric_observations (application_id, id, company_id, series_id, window_start, window_end, value, identity_coverage, attribution_confidence, raw_artifact_id, normalization_revision, normalized_at, fresh_until, trace_id, created_by_kind, created_by_id)
-      VALUES (${app}, ${observation}, ${companyId}, ${series}, ${start}, ${end}, ${input.value}, 0, 0, ${artifact}, 'fixture-v1', ${input.normalized ?? "2026-10-04T00:00:00Z"}, '2099-01-01T00:00:00Z', ${randomUUID()}, 'human', 'fixture')`;
+      VALUES (${app}, ${observation}, ${companyId}, ${series}, ${start}::text::timestamptz, ${end}::text::timestamptz, ${input.value}, 0, 0, ${artifact}, 'fixture-v1', ${input.normalized ?? "2026-10-04T00:00:00Z"}::text::timestamptz, '2099-01-01T00:00:00Z', ${randomUUID()}, 'human', 'fixture')`;
     return observation;
   }
   async function reservation(
@@ -122,10 +132,21 @@ if (!databaseUrl) {
     });
     const first = await proceeds({ day: "2026-10-01", value: "10.000001" });
     const second = await proceeds({ day: "2026-10-02", value: "-2.000002" });
+    const [shared] = await sql<
+      { series_id: string; raw_artifact_id: string }[]
+    >`SELECT series_id, raw_artifact_id FROM metric_observations WHERE application_id = ${applicationId} AND id = ${first}`;
+    expect(shared).toBeDefined();
+    if (!shared)
+      throw new Error(
+        "Missing source fixture for cross-application identity collision",
+      );
     await proceeds({
       app: foreignApplicationId,
       day: "2026-10-01",
       value: "99999",
+      seriesId: shared.series_id,
+      artifactId: shared.raw_artifact_id,
+      observationId: first,
     });
     await proceeds({ day: "2026-10-03", value: "8888" });
     const cost = await reservation("settled", "3000000");
@@ -178,10 +199,56 @@ if (!databaseUrl) {
     expect(result?.observedContributionMicros).toBeNull();
   });
   it("refuses conflicting latest timestamps rather than choosing by UUID", async () => {
+    await proceeds({ day: "2026-10-01", value: "10" });
     await proceeds({ day: "2026-10-01", value: "8" });
     const result = await store.report(applicationId, query);
     expect(result?.revenue.issues).toContain("conflicting_latest_revision");
     expect(result?.revenue.observedMicros).toBeNull();
+  });
+
+  it("preserves microsecond revision order and rejects fractional UTC day boundaries", async () => {
+    await proceeds({
+      day: "2026-10-01",
+      value: "3",
+      normalized: "2026-10-04T00:00:00.000001Z",
+    });
+    const latest = await proceeds({
+      day: "2026-10-01",
+      value: "9",
+      normalized: "2026-10-04T00:00:00.000002Z",
+    });
+    const revisions = await sql<
+      { exact: string }[]
+    >`SELECT to_char(normalized_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact FROM metric_observations WHERE application_id = ${applicationId} ORDER BY normalized_at`;
+    expect(revisions.map((row) => row.exact)).toEqual([
+      "2026-10-04T00:00:00.000001Z",
+      "2026-10-04T00:00:00.000002Z",
+    ]);
+    const result = await store.report(applicationId, {
+      ...query,
+      to: "2026-10-02",
+    });
+    expect(result?.revenue.issues).toEqual([]);
+    expect(result?.revenue).toMatchObject({
+      status: "covered",
+      observedMicros: "9000000",
+    });
+    expect(result?.revenue.observations[0]).toMatchObject({
+      id: latest,
+      normalizedAt: "2026-10-04T00:00:00.000002Z",
+    });
+    await proceeds({
+      app: foreignApplicationId,
+      day: "2026-10-01",
+      value: "4",
+      start: "2026-10-01T00:00:00.000001Z",
+      end: "2026-10-02T00:00:00.000001Z",
+    });
+    const invalid = await store.report(foreignApplicationId, query);
+    expect(invalid?.revenue.issues).toContain(
+      "non_daily_or_overlapping_window",
+    );
+    expect(invalid?.revenue.observedMicros).toBeNull();
   });
 
   it("withholds source and cost totals when either raw row bound is exceeded", async () => {
