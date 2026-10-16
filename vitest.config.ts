@@ -49,6 +49,7 @@ export default defineConfig({
           ? []
           : [
               "packages/db/src/budget-store.ts",
+              "packages/db/src/application-economics-store.ts",
               "packages/db/src/run-store.ts",
               "packages/db/src/company-event-store.ts",
               "packages/db/src/dashboard-store.ts",

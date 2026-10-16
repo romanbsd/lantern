@@ -30,6 +30,7 @@ const workspaceTabs = [
   ["Autonomy", "autonomy"],
   ["Listing", "listing"],
   ["Measurement", "measurement"],
+  ["Economics", "economics"],
   ["Setup", "setup"],
 ] as const;
 

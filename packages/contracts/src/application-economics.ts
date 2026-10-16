@@ -1,0 +1,82 @@
+import { z } from "zod";
+import { ApplicationIdSchema } from "./identifiers.js";
+import {
+  CurrencyCodeSchema,
+  IsoDateSchema,
+} from "./paid-media-reconciliation.js";
+
+export const EconomicsQuerySchema = z
+  .object({
+    from: IsoDateSchema,
+    to: IsoDateSchema,
+    provider: z.enum(["apple-app-store-connect", "google-play-cloud-storage"]),
+    currency: CurrencyCodeSchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const days = (Date.parse(value.to) - Date.parse(value.from)) / 86_400_000;
+    if (!(days >= 1 && days <= 93)) {
+      context.addIssue({
+        code: "custom",
+        path: ["to"],
+        message: "Require 1–93 whole UTC days; to is exclusive",
+      });
+    }
+    if (
+      value.provider === "apple-app-store-connect" &&
+      value.currency !== "USD"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["currency"],
+        message: "Collected Apple proceeds are USD",
+      });
+    }
+  });
+export type EconomicsQuery = z.infer<typeof EconomicsQuerySchema>;
+
+const SignedMicrosSchema = z.string().regex(/^-?\d+$/);
+export const EconomicsObservationSchema = z.object({
+  id: z.uuid(),
+  seriesId: z.uuid(),
+  rawArtifactId: z.uuid(),
+  day: IsoDateSchema,
+  valueMicros: SignedMicrosSchema,
+  normalizedAt: z.iso.datetime(),
+  freshUntil: z.iso.datetime(),
+});
+export const ApplicationEconomicsReportSchema = z.object({
+  applicationId: ApplicationIdSchema,
+  applicationName: z.string(),
+  query: EconomicsQuerySchema,
+  generatedAt: z.iso.datetime(),
+  revenue: z.object({
+    status: z.enum(["missing", "partial", "covered", "blocked"]),
+    observedMicros: SignedMicrosSchema.nullable(),
+    missingDays: z.array(IsoDateSchema),
+    issues: z.array(z.string()),
+    observations: z.array(EconomicsObservationSchema),
+    supersededCount: z.number().int().nonnegative(),
+  }),
+  costs: z.object({
+    currency: z.literal("USD"),
+    settledMicros: SignedMicrosSchema.nullable(),
+    reservedMicros: SignedMicrosSchema.nullable(),
+    unresolvedCount: z.number().int().nonnegative(),
+    releasedCount: z.number().int().nonnegative(),
+    reservationIds: z.array(z.uuid()),
+    truncated: z.boolean(),
+  }),
+  observedContributionMicros: SignedMicrosSchema.nullable(),
+  caveats: z.array(z.string()),
+});
+export type ApplicationEconomicsReport = z.infer<
+  typeof ApplicationEconomicsReportSchema
+>;
+
+export interface ApplicationEconomicsReader {
+  report(
+    applicationId: string,
+    query: EconomicsQuery,
+  ): Promise<ApplicationEconomicsReport | null>;
+}
