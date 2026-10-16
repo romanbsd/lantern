@@ -1,10 +1,9 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
 import { configuredReviewTools } from "./install-ocr-mcp-tools.mjs";
 import {
-  reviewRepository,
+  canonicalReviewRoot,
   parseReviewConfiguration,
 } from "./review-mcp-server.mjs";
 import {
@@ -18,11 +17,13 @@ export async function checkOcrTools({
   root = repositoryRoot,
   staged = false,
 } = {}) {
+  if (!existsSync(ocrConfigurationPath()))
+    throw new Error("OCR configuration is missing; initialize OCR first");
   const configured = parseReviewConfiguration(
     readFileSync(ocrConfigurationPath(), "utf8"),
   );
   const config = staged
-    ? configuredReviewTools(configured, dirname(reviewRepository(root).common))
+    ? configuredReviewTools(configured, canonicalReviewRoot(root))
     : configured;
   const probes = {
     review_serena: [
@@ -59,11 +60,14 @@ export async function checkOcrTools({
   for (const [name, [tool, args]] of Object.entries(probes)) {
     const server = config.mcp_servers?.[name];
     if (!server) throw new Error(`Missing OCR server ${name}`);
+    if (!Array.isArray(server.tools))
+      throw new Error(`OCR ${name} requires an explicit tool allowlist`);
     const client = new Client({
       name: "ocr-readonly-conformance",
       version: "1",
     });
     const started = Date.now();
+    let failed = false;
     try {
       await client.connect(
         new StdioClientTransport({
@@ -130,8 +134,14 @@ export async function checkOcrTools({
         evidenceCharacters: text.length,
         extraQueries,
       });
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      await client.close();
+      await client.close().catch((error) => {
+        if (!failed) throw error;
+        process.stderr.write(`OCR ${name} probe cleanup also failed\n`);
+      });
     }
   }
   return {
