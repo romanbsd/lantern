@@ -103,7 +103,9 @@ this is not a full deployed-worker, systemd or live-provider certificate.
 ## Next slice — W02k native ambiguous creation and foreign scope refusal
 
 This scope is now [locally accepted in W02k](slice-w02k-native-ambiguity.md#accepted-evidence).
-The current next slice is [W02l deployed-worker bootstrap](slice-w02k-native-ambiguity.md#next-slice--w02l-deployed-worker-bootstrap).
+[W02l deployed-worker bootstrap](slice-w02l-deployed-worker-bootstrap.md#current-local-delivery--2026-10-16)
+is now locally exercised. W02 still needs its separately authorized operational
+systemd/live-provider proof.
 The numbered scope below records the original W02k plan, not remaining work.
 
 1. Reuse the owned Ubuntu host, actual queue admission, native Eve and canonical
