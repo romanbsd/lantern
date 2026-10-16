@@ -10,6 +10,76 @@ const baseEnvironment = {
 };
 
 describe("loadWorkerConfig", () => {
+  it("treats empty optional auth as absent", () => {
+    expect(
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_HTTP_USERNAME: "",
+        LANTERN_EVE_HTTP_PASSWORD: "",
+      }).eveHttpBasicAuth,
+    ).toBeUndefined();
+  });
+  it("does not send Basic secrets over non-loopback plaintext HTTP", () => {
+    const hosts = Object.fromEntries(
+      Object.keys(loadWorkerConfig(baseEnvironment).eveAgentHosts).map(
+        (role) => [role, "http://example.com"],
+      ),
+    );
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_AGENT_HOSTS_JSON: JSON.stringify(hosts),
+        LANTERN_EVE_HTTP_USERNAME: "worker",
+        LANTERN_EVE_HTTP_PASSWORD: "private",
+      }),
+    ).toThrow("requires HTTPS");
+    const secure = Object.fromEntries(
+      Object.keys(hosts).map((role) => [role, "https://example.com"]),
+    );
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_AGENT_HOSTS_JSON: JSON.stringify(secure),
+        LANTERN_EVE_HTTP_USERNAME: "worker",
+        LANTERN_EVE_HTTP_PASSWORD: "private",
+      }),
+    ).not.toThrow();
+  });
+  it("preserves complete Basic credentials and refuses incomplete or unsafe values", () => {
+    expect(
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_HTTP_USERNAME: "worker",
+        LANTERN_EVE_HTTP_PASSWORD: " private ",
+      }).eveHttpBasicAuth,
+    ).toEqual({ username: "worker", password: " private " });
+    for (const values of [
+      { LANTERN_EVE_HTTP_USERNAME: "worker" },
+      { LANTERN_EVE_HTTP_PASSWORD: "private" },
+      { LANTERN_EVE_HTTP_USERNAME: "worker", LANTERN_EVE_HTTP_PASSWORD: "" },
+      { LANTERN_EVE_HTTP_USERNAME: "worker", LANTERN_EVE_HTTP_PASSWORD: "   " },
+      { LANTERN_EVE_HTTP_USERNAME: " ", LANTERN_EVE_HTTP_PASSWORD: "private" },
+      {
+        LANTERN_EVE_HTTP_USERNAME: "worker:other",
+        LANTERN_EVE_HTTP_PASSWORD: "private",
+      },
+      {
+        LANTERN_EVE_HTTP_USERNAME: "worker",
+        LANTERN_EVE_HTTP_PASSWORD: "bad\nsecret",
+      },
+      {
+        LANTERN_EVE_HTTP_USERNAME: "worker\u0085",
+        LANTERN_EVE_HTTP_PASSWORD: "private",
+      },
+      {
+        LANTERN_EVE_HTTP_USERNAME: "worker",
+        LANTERN_EVE_HTTP_PASSWORD: "private\u009f",
+      },
+    ])
+      expect(() =>
+        loadWorkerConfig({ ...baseEnvironment, ...values }),
+      ).toThrow();
+  });
   it("returns typed, bounded defaults", () => {
     expect(loadWorkerConfig(baseEnvironment)).toEqual({
       nodeEnv: "development",
