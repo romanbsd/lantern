@@ -712,6 +712,7 @@ describe("repository-scoped graph and tooling configuration", () => {
         providers: { configured: { api_key: "fixture-key" } },
       },
       "/repo",
+      "/owner",
     );
     expect(result.ocr.provider).toBe("configured");
     expect(result.ocr.model).toBe("configured-model");
@@ -726,7 +727,11 @@ describe("repository-scoped graph and tooling configuration", () => {
     );
     expect(result.ocr.mcp_servers.lantern_dependencies).toEqual({
       command: "node",
-      args: ["/repo/scripts/development-dependency-mcp.mjs"],
+      args: [
+        "/owner/.opencodereview/mcp-tools/review-mcp-server.mjs",
+        "dependencies",
+        "/repo",
+      ],
       tools: ["lantern_read_dependency_source"],
     });
   });
