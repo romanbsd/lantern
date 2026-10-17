@@ -2,6 +2,7 @@ import {
   StoreProceedsSnapshotSchema,
   googlePlayCloudStorageProvider,
   storeProceedsStreamPrefix,
+  storeProceedsStream,
   storeProceedsDayMilliseconds,
   type EconomicsQuery,
   type EconomicsSourceAudit,
@@ -30,8 +31,7 @@ export function selectEconomicsSourceDays(
       !snapshot.digestValid ||
       !snapshot.stream.startsWith(storeProceedsStreamPrefix) ||
       (query.earningsConnectionId &&
-        snapshot.stream !==
-          `${storeProceedsStreamPrefix}${query.earningsConnectionId}`)
+        snapshot.stream !== storeProceedsStream(query.earningsConnectionId))
     ) {
       issues.add("invalid_source_snapshot");
       return [];
@@ -41,11 +41,15 @@ export function selectEconomicsSourceDays(
   const days: {
     day: string;
     latest: (EconomicsSourceSnapshot & { manifest: StoreProceedsSnapshot })[];
+    candidates: (EconomicsSourceSnapshot & {
+      manifest: StoreProceedsSnapshot;
+    })[];
     conflict: boolean;
   }[] = [];
+  const to = Date.parse(query.to);
   for (
     let time = Date.parse(query.from);
-    time < Date.parse(query.to);
+    time < to;
     time += storeProceedsDayMilliseconds
   ) {
     const day = new Date(time).toISOString().slice(0, 10);
@@ -65,7 +69,7 @@ export function selectEconomicsSourceDays(
         row.contentSha256 !== first?.contentSha256 ||
         JSON.stringify(row.manifest) !== JSON.stringify(first.manifest),
     );
-    days.push({ day, latest, conflict });
+    days.push({ day, latest, conflict, candidates });
   }
   return { days, issues, valid };
 }
@@ -95,10 +99,7 @@ export function reconcileEconomicsSource(input: {
   for (const issue of selection.issues) issues.add(issue);
   const valid = selection.valid;
   const days: EconomicsSourceAudit["days"] = [];
-  for (const { day, latest, conflict } of selection.days) {
-    const candidates = valid.filter(
-      (row) => row.manifest.from <= day && row.manifest.to > day,
-    );
+  for (const { day, latest, conflict, candidates } of selection.days) {
     const rows = input.ledger.filter((row) => row.day === day);
     const ledgerMicros = rows.length
       ? rows.reduce((sum, row) => sum + BigInt(row.valueMicros), 0n).toString()

@@ -61,3 +61,19 @@ behavior without claiming coherent current coverage. Inspect tests/docs locally,
 complete configured OCR on committed ranges, then stable serialized production
 build, required PostgreSQL suites and quality gates before integration.
 The canonical Kanban task holds mutable status and validation artifact paths.
+
+## Review decisions
+
+Exclusion diagnostics include legacy observation artifacts without manifests.
+Selected source and observation artifacts are never labelled excluded merely
+because an audit is unsupported or short-circuits. Truncated history withholds
+both exclusion lists and explicitly reports `historyTruncated`; empty lists in
+that state are not an assertion that no history exists. ID previews state their
+returned bounds and the API retains the returned full lists.
+
+Stream construction uses one validated, lowercase connection-ID helper. The
+reader excludes unrelated streams before hydration; the pure selector retains a
+fail-closed exact-stream check so inconsistent internal inputs cannot silently
+cross a connection boundary. That defense is intentional, not a second source
+selection policy. The shared day selector supplies both candidate sets and
+current batches, keeping audit and projection boundaries aligned.

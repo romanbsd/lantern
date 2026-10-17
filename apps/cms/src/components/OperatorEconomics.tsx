@@ -2,6 +2,7 @@ import type {
   ApplicationEconomicsReport,
   EconomicsQuery,
   EconomicsAdvertisingBinding,
+  EconomicsEarningsConnection,
 } from "@lantern/contracts";
 
 import { formatEconomicsMicros } from "@lantern/core";
@@ -12,6 +13,22 @@ import {
 
 const sourceArtifactPreviewLimit = 10;
 
+function ExcludedEvidenceIds({
+  label,
+  ids,
+}: {
+  label: string;
+  ids: readonly string[];
+}) {
+  return (
+    <p>
+      {label}: {ids.slice(0, sourceArtifactPreviewLimit).join(", ") || "None"}
+      {ids.length > sourceArtifactPreviewLimit &&
+        ` · Showing first ${sourceArtifactPreviewLimit} of ${ids.length}; remaining IDs in the Economics API`}
+    </p>
+  );
+}
+
 export function EconomicsFilters({
   query,
   bindings = [],
@@ -19,7 +36,7 @@ export function EconomicsFilters({
 }: {
   query: EconomicsQuery;
   bindings?: readonly EconomicsAdvertisingBinding[];
-  earningsConnections?: ApplicationEconomicsReport["revenue"]["sourceSelection"]["connections"];
+  earningsConnections?: readonly EconomicsEarningsConnection[];
 }) {
   return (
     <form
@@ -124,6 +141,11 @@ export function OperatorEconomics({
 }) {
   const money = (value: string | null) =>
     formatEconomicsMicros(value, report.query.currency);
+  const selectedEarningsSource =
+    report.revenue.sourceSelection.connections.find(
+      (connection) =>
+        connection.id === report.revenue.sourceSelection.selectedConnectionId,
+    );
   return (
     <section className="space-y-5" aria-label="Application economics">
       <div>
@@ -140,7 +162,7 @@ export function OperatorEconomics({
       <p>
         Earnings view:{" "}
         {report.revenue.sourceSelection.mode === "current_snapshot"
-          ? `Current collected snapshots · ${report.revenue.sourceSelection.selectedConnectionId}`
+          ? `Current collected snapshots · ${selectedEarningsSource?.displayName ?? "Unnamed source"} · ${report.revenue.sourceSelection.selectedConnectionId ?? "Unavailable connection"}`
           : "Historical observations — no current source selected"}
         .
       </p>
@@ -155,22 +177,24 @@ export function OperatorEconomics({
           Excluded earnings history · observation count:{" "}
           {report.revenue.sourceSelection.excludedObservationIds.length}
         </summary>
+        {report.revenue.sourceSelection.historyTruncated && (
+          <p role="alert">
+            History read limit exceeded; exclusion lists are withheld, not
+            confirmed empty.
+          </p>
+        )}
         <p>
           Immutable history is retained; these records are not included in the
           displayed amount.
         </p>
-        <p>
-          Observation IDs:{" "}
-          {report.revenue.sourceSelection.excludedObservationIds
-            .slice(0, sourceArtifactPreviewLimit)
-            .join(", ") || "None"}
-        </p>
-        <p>
-          Artifact IDs:{" "}
-          {report.revenue.sourceSelection.excludedArtifactIds
-            .slice(0, sourceArtifactPreviewLimit)
-            .join(", ") || "None"}
-        </p>
+        <ExcludedEvidenceIds
+          label="Observation IDs"
+          ids={report.revenue.sourceSelection.excludedObservationIds}
+        />
+        <ExcludedEvidenceIds
+          label="Artifact IDs"
+          ids={report.revenue.sourceSelection.excludedArtifactIds}
+        />
         <p>
           Returned excluded IDs are available in the Economics API; read limits
           still apply.
