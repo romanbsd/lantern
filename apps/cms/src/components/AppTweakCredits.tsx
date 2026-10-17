@@ -119,6 +119,10 @@ function CreditReconciliation({
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
   const [message, setMessage] = useState("");
+  const newAccounting =
+    sent &&
+    retained !== null &&
+    retained.input.expectedSha256 !== call.expectedSha256;
   let buttonLabel = "Record verified accounting";
   if (retained) buttonLabel = "Retry same attestation";
   if (pending) buttonLabel = "Recording…";
@@ -204,7 +208,7 @@ function CreditReconciliation({
         {call.reservedCredits}, reported {call.reportedCredits ?? "unknown"}{" "}
         credits.
       </p>
-      {call.reconciliationAllowed ? (
+      {call.reconciliationAllowed && !newAccounting && (
         <form
           onSubmit={submit}
           aria-label={`Reconcile credits for ${call.runId}`}
@@ -237,11 +241,27 @@ function CreditReconciliation({
             {buttonLabel}
           </button>
         </form>
-      ) : (
+      )}
+      {!call.reconciliationAllowed && (
         <p>
           Wait for the original run to stop and its call deadline to pass before
           reconciling unknown usage.
         </p>
+      )}
+      {newAccounting && (
+        <button
+          type="button"
+          disabled={!call.reconciliationAllowed}
+          onClick={() => {
+            operation.current = null;
+            inFlight.current = false;
+            setRetained(null);
+            setSent(false);
+            setMessage("");
+          }}
+        >
+          Review new accounting
+        </button>
       )}
       {message && <p role="status">{message}</p>}
     </div>
