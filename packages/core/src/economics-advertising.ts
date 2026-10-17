@@ -1,5 +1,6 @@
 import {
   EconomicsAdvertisingSchema,
+  adportProvider,
   type EconomicsAdvertising,
   type EconomicsAdvertisingBinding,
   type EconomicsAdvertisingRevision,
@@ -86,7 +87,7 @@ export function reconcileEconomicsAdvertising(
       issues.add("advertising_currency_drift");
     if (row.reportingTimezone !== "UTC")
       issues.add("advertising_non_utc_window");
-    if (row.sourceProvider !== "adport")
+    if (row.sourceProvider !== adportProvider)
       issues.add("advertising_source_mismatch");
     if (row.hasUnboundCampaigns) issues.add("advertising_unbound_campaigns");
     if (row.reportState !== "closed") issues.add("advertising_partial_report");

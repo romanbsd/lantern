@@ -3,13 +3,14 @@ import {
   CurrencyCodeSchema,
   IsoDateSchema,
   PaidMediaUpstreamProviderSchema,
+  ReportingTimezoneSchema,
 } from "./paid-media-reconciliation.js";
 
 export const EconomicsAdvertisingBindingSchema = z.object({
   id: z.uuid(),
   provider: PaidMediaUpstreamProviderSchema,
   currency: CurrencyCodeSchema,
-  reportingTimezone: z.string().min(1).max(64),
+  reportingTimezone: ReportingTimezoneSchema,
   enabled: z.boolean(),
 });
 export type EconomicsAdvertisingBinding = z.infer<
@@ -24,7 +25,9 @@ export const EconomicsAdvertisingRevisionSchema = z.object({
   collectedAt: z.iso.datetime(),
   reportState: z.enum(["closed", "partial"]),
   currency: CurrencyCodeSchema,
-  reportingTimezone: z.string(),
+  // Preserve bounded persisted labels, even malformed IANA names, so finance
+  // can explain non-UTC refusal instead of silently normalizing or crashing.
+  reportingTimezone: z.string().min(1).max(64),
   rowCount: z.number().int().nonnegative(),
   noData: z.boolean(),
   spendMicros: z.string().regex(/^\d+$/).nullable(),
