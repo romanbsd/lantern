@@ -1,0 +1,46 @@
+---
+name: opencodereview
+description: Run OpenCodeReview (ocr) on committed code changes, verify complete review evidence, and recover unfinished reviews through unchanged-input resume or bounded file groups. Use for requests to run OCR/OpenCodeReview or maintain its review helpers; excludes optical character recognition.
+---
+
+Use the bundled scripts from the target Git checkout. Do not copy their implementation into each project. If the project has an adapter enforcing additional requirements (for example Lantern's graph preflight), use that adapter; it delegates to this skill.
+
+Prerequisites: Git, Node.js 24+, configured `ocr` on PATH, and the skill's pinned dependencies. If absent, run `npm ci --ignore-scripts --prefix <skill-directory>`. Keep the configured provider/model; these helpers intentionally reject overrides. Do not rewrite credentials, MCP configuration, or provider settings to make a review run.
+
+## Review a fixed slice
+
+1. Inspect the target checkout, instructions and committed scope. Use an isolated clean checkout if work is in progress. These scripts never commit for you. Check `ocr review --help` if the installed CLI rejects a flag; report incompatibility instead of bypassing evidence checks.
+2. Keep `.ocr-review/` ignored in the target checkout (prefer its local `.git/info/exclude` when it is purely local). Reports contain source/context and are owner-only. Lantern's adapter retains `.lantern-dev/`. Never stage review artifacts or include secrets in a brief.
+3. Set a concise requirements brief when context matters. Run preview, inspect its file selection, then review:
+
+```sh
+node <skill-directory>/scripts/review-slice.mjs --from <base> --preview
+node <skill-directory>/scripts/review-slice.mjs --from <base> --background-file <brief>
+```
+
+Run from any directory inside the repository. `--to` defaults to HEAD and must be checked out. The range uses the merge base of `--from` and `--to`; inspect the preview. For one ordinary commit use its parent as `--from`. Root commits need an explicit supported range. Preview exit 2 means preview only, never acceptance. Review exit 0 means complete and clean; findings, failures and stale inputs exit 1. The default total-token budget is 1,000,000, effort medium, concurrency 3, timeout 4. Increase `--budget` only deliberately after inspecting cost/coverage; do not loop automatically on zero progress or provider/auth failures.
+
+The JSON stdout includes `reportPath`; raw OCR output and logs are siblings. Check the result and actual findings. Clean requires complete status and terminal state, nonempty exact selected identities/path/fingerprints completed or reused exactly once, no failed/waived items, no failed tools, no findings, zero process exit and unchanged source/HEAD. Malformed/missing fields and null comments fail closed. Tests/docs excluded by OCR still need local inspection. Validate suggested findings against current source before changing code.
+
+## Resume and bounded recovery
+
+Resume the wrapper report, not raw `ocr.json`, against identical source, range and context:
+
+```sh
+node <skill-directory>/scripts/review-slice.mjs --from <base> --resume <reportPath>
+```
+
+Omit `--background-file` to inherit its recorded context. A supplied brief must recreate it exactly. Never combine preview/resume. Finish unfinished review before edits when practical, then batch verified fixes, test them and review the new committed fix range.
+
+For budget-incomplete work, use one bounded group invocation at a time:
+
+```sh
+node <skill-directory>/scripts/development-review-groups.mjs --seed <slice-report> --group-size 1
+node <skill-directory>/scripts/development-review-groups.mjs --seed <slice-report> --resume <group-reportPath> --group-size 1
+```
+
+Group size defaults to 2; 1 is explicit recovery. Each command preserves completed groups and performs at most one provider review. Group exit 2 means incomplete, 1 means failure/findings, 0 means exact combined clean coverage. Resume with the latest group report until complete or a concrete blocker occurs. Do not restart the whole review to recover one timed-out item, hand-edit artifacts, waive files or accept a partial result. Legacy seeds lacking context require an explicit brief for new groups; native sessions lacking recorded context cannot acquire it retroactively.
+
+Report reviewed range, coverage, findings addressed, failed tools and limitations. A local helper test proves mechanics, not an actual provider review. A clean review does not replace the project's test/build/acceptance gates.
+
+For helper changes, run `npm test --prefix <skill-directory>`. The portable CLI fixture checks preview, clean completion, malformed/duplicate coverage and unchanged-input resume without contacting a provider. Run project adapter tests too when changing repository hooks.

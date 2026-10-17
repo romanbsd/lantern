@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenCodeReview"
+  short_description: "Run and recover complete OCR code reviews"
+  default_prompt: "Use $opencodereview to review my committed changes and verify complete coverage."
