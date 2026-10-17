@@ -2,12 +2,15 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
+import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
   chatwootWebhookReadScope,
   chatwootWebhookSignatureScheme,
   chatwootWebhookSigningCapability,
+  GoalCommitmentSchema,
+  RoadmapItemSchema,
   type NormalizedSupportEvent,
 } from "@lantern/contracts";
 import {
@@ -15,11 +18,14 @@ import {
   PostgresAuditStore,
   PostgresCustomerVoiceStore,
   PostgresProductFeedbackStore,
+  PostgresProductRoadmapDecisionStore,
+  PostgresDashboardStore,
   PostgresSupportEventStore,
   PostgresSupportProductSignalStore,
   SupportProductSignalConflictError,
   type ResolvedSupportEndpoint,
   type SupportEventReceiptInput,
+  type DatabaseClient,
 } from "@lantern/db";
 import {
   SupportProductSignalPolicyError,
@@ -28,6 +34,7 @@ import {
 import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { SupportProductSignalService } from "../src/support-product-signal-service.js";
 import { hydrateSupportSources } from "../../db/src/support-product-signal-store.js";
+import { createApp } from "../src/app.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -469,6 +476,176 @@ if (!databaseUrl) {
     expect(successor.statement).toBe(
       "Calendar export fails on the weekly view",
     );
+  });
+
+  it("takes a validated support cluster through authenticated proposal, refusal and human rejection", async () => {
+    const sourceId = await recordSupportEvidence(applicationId, connectionId);
+    const { materialized } = await materializeSource(sourceId);
+    const seriesId = randomUUID();
+    await sql`INSERT INTO companies (id, slug, name, status) VALUES (${companyId}, 'support-roadmap', 'Support Roadmap', 'active') ON CONFLICT DO NOTHING`;
+    await sql`INSERT INTO application_configurations (application_id, configuration) VALUES (${applicationId}, ${sql.json(
+      {
+        productSummary: "Support roadmap fixture",
+        goals: [
+          {
+            slug: "activation",
+            title: "Improve activation",
+            description: "Make the weekly workflow discoverable",
+            targetMetric: "signup_rate",
+          },
+        ],
+      },
+    )}) ON CONFLICT (application_id) DO UPDATE SET configuration = EXCLUDED.configuration`;
+    await sql`INSERT INTO metric_series (application_id, id, company_id, provider, stream, metric, unit,
+      dimensions, definition_sha256, trace_id, created_by_kind, created_by_id)
+      VALUES (${applicationId}, ${seriesId}, ${companyId}, 'posthog', 'events', 'signup_rate', 'ratio', '{}', ${canonicalSha256(seriesId)}, ${randomUUID()}, 'service', 'fixture')`;
+    const origin = "https://operator.example";
+    const secret = "disposable-feedback-roadmap-command-secret";
+    const app = createApp({
+      database: {
+        sql,
+        db: {} as never,
+        close: async () => {},
+      } as DatabaseClient,
+      trustedOrigins: [origin],
+      sessionResolver: async (incoming) =>
+        incoming.header("authorization") === "Bearer fixture-session"
+          ? {
+              session: { id: "fixture-session", userId: "operator-1" },
+              user: {
+                id: "operator-1",
+                email: "operator@example.test",
+                name: "Operator",
+              },
+            }
+          : null,
+      payloadCommandSecrets: [secret],
+      payloadServiceId: "payload-cms",
+      audit: new PostgresAuditStore(sql),
+      logger: createLogger({
+        service: "feedback-roadmap-fixture",
+        level: "silent",
+      }),
+    });
+    const goalResponse = await request(app)
+      .post(`/api/applications/${applicationId}/product/goal-commitments`)
+      .set({ origin, authorization: "Bearer fixture-session" })
+      .send({
+        requestId: randomUUID(),
+        goalSlug: "activation",
+        seriesId,
+        targetDirection: "increase",
+        targetValue: "0.5",
+        evaluationWindowDays: 30,
+        citedEvidenceId: materialized.evidenceId,
+      });
+    expect(goalResponse.status).toBe(201);
+    const goal = GoalCommitmentSchema.parse(goalResponse.body.commitment);
+    const input = {
+      requestId: randomUUID(),
+      title: "Improve calendar activation",
+      problem: "The weekly workflow is hard to discover",
+      originEvidenceId: materialized.evidenceId,
+      originOpportunityId: null,
+      feedbackProposal: {
+        schemaVersion: "1.0.0",
+        feedbackId: materialized.feedbackId,
+        feedbackVersion: 1,
+        goalCommitmentId: goal.id,
+        priority: "high",
+        prediction:
+          "A clearer weekly view increases activation to the selected target",
+        alternatives: ["Keep the current workflow"],
+        uncertainty: "One validated cluster does not measure prevalence",
+      },
+    };
+    const endpoint = `/api/applications/${applicationId}/product/roadmap-items`;
+    expect(
+      (await request(app).post(endpoint).set("Origin", origin).send(input))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post(endpoint)
+          .set("authorization", "Bearer fixture-session")
+          .send(input)
+      ).status,
+    ).toBe(403);
+    const relay = () =>
+      request(app)
+        .post("/internal/payload/commands")
+        .set({
+          authorization: `Bearer ${secret}`,
+          "x-lantern-service-id": "payload-cms",
+        })
+        .send({
+          actor: { id: "payload-user:operator" },
+          command: {
+            type: "product_roadmap_item.create",
+            applicationId,
+            input,
+          },
+        });
+    const response = await relay();
+    expect(response.status).toBe(200);
+    const item = RoadmapItemSchema.parse(response.body.result.item);
+    expect(item).toMatchObject({
+      createdBy: "payload-user:operator",
+      feedbackProposal: input.feedbackProposal,
+    });
+    const roadmap = new PostgresProductRoadmapDecisionStore(sql);
+    const proposed = (await roadmap.listDecisions(applicationId, item.id))[0]!;
+    expect(proposed).toMatchObject({ action: "propose", verdict: "accepted" });
+    const dashboard = new PostgresDashboardStore(sql);
+    expect(
+      (await dashboard.applicationRoadmap(applicationId))?.feedbackOptions,
+    ).toContainEqual(expect.objectContaining({ id: materialized.feedbackId }));
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.acceptanceTarget?.id,
+    ).toBe(goal.id);
+    await sql`UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00.000Z' WHERE application_id = ${applicationId} AND id = ${sourceId}`;
+    const decision = {
+      requestId: randomUUID(),
+      action: "commit",
+      citedEvidenceId: materialized.evidenceId,
+      supersedesDecisionId: proposed.id,
+      rationale: "Operator reviews the pinned proposal",
+    };
+    const refused = await request(app)
+      .post(`${endpoint}/${item.id}/decisions`)
+      .set({ origin, authorization: "Bearer fixture-session" })
+      .send(decision);
+    expect(refused.status).toBe(201);
+    expect(refused.body.decision).toMatchObject({
+      verdict: "refused",
+      reasonCodes: ["roadmap_evidence_unavailable"],
+    });
+    const rejected = await request(app)
+      .post(`${endpoint}/${item.id}/decisions`)
+      .set({ origin, authorization: "Bearer fixture-session" })
+      .send({ ...decision, requestId: randomUUID(), action: "reject" });
+    expect(rejected.body.decision).toMatchObject({
+      verdict: "accepted",
+      action: "reject",
+    });
+    expect((await relay()).body.result).toMatchObject({
+      replayed: true,
+      item: { id: item.id },
+    });
+    const current = await dashboard.applicationRoadmap(applicationId);
+    expect(current?.feedbackOptions).not.toContainEqual(
+      expect.objectContaining({ id: materialized.feedbackId }),
+    );
+    expect(
+      current?.items.find((row) => row.item.id === item.id)?.activeDecision
+        ?.action,
+    ).toBe("reject");
+    const effects = await sql<
+      Array<{ count: string }>
+    >`SELECT count(*)::text AS count FROM external_actions WHERE application_id = ${applicationId}`;
+    expect(effects[0]?.count).toBe("0");
   });
 
   it("hides a derived statement after its source evidence expires", async () => {

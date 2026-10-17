@@ -40,11 +40,17 @@ export class ProductRoadmapDecisionService {
         problem: request.problem,
         originEvidenceId: request.originEvidenceId,
         originOpportunityId: request.originOpportunityId,
+        ...(request.feedbackProposal
+          ? { feedbackProposal: request.feedbackProposal }
+          : {}),
       }),
       title: request.title,
       problem: request.problem,
       originEvidenceId: request.originEvidenceId,
       originOpportunityId: request.originOpportunityId,
+      ...(request.feedbackProposal
+        ? { feedbackProposal: request.feedbackProposal }
+        : {}),
       createdBy: actorId,
       createdAt: this.now().toISOString(),
     });
@@ -59,6 +65,8 @@ export class ProductRoadmapDecisionService {
         roadmapItemId: stored.item.id,
         originEvidenceId: stored.item.originEvidenceId,
         originOpportunityId: stored.item.originOpportunityId,
+        feedbackId: stored.item.feedbackProposal?.feedbackId,
+        goalCommitmentId: stored.item.feedbackProposal?.goalCommitmentId,
         replayed: stored.replayed,
       },
     });

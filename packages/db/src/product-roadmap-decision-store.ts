@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   RoadmapDecisionSchema,
   RoadmapItemSchema,
@@ -10,6 +11,9 @@ import {
   PRODUCT_ROADMAP_DECISION_POLICY_VERSION,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { canonicalSha256 } from "./canonical-json.js";
+import { roadmapAdmissionReasons } from "./feedback-roadmap-admission.js";
+import { insertRoadmapGoalLink } from "./product-goal-link.js";
 
 export class RoadmapItemNotFoundError extends Error {
   override readonly name = "RoadmapItemNotFoundError";
@@ -50,6 +54,7 @@ type ItemRow = {
   origin_opportunity_id: string | null;
   created_by: string;
   created_at: Date;
+  feedback_proposal: unknown;
 };
 
 type DecisionRow = { specification: unknown };
@@ -66,7 +71,7 @@ export type RoadmapItemSummary = {
 const itemColumns = `
   id::text, application_id::text, request_id::text, request_sha256,
   title, problem, origin_evidence_id::text,
-  origin_opportunity_id::text, created_by, created_at
+  origin_opportunity_id::text, created_by, created_at, feedback_proposal
 `;
 
 export interface RoadmapDecisionInput {
@@ -150,14 +155,24 @@ export class PostgresProductRoadmapDecisionStore implements ProductRoadmapDecisi
           "Origin opportunity was not found",
         );
 
+      const reasons = await roadmapAdmissionReasons(
+        transaction,
+        item,
+        item.originEvidenceId,
+        "proposal",
+      );
+      if (reasons.length > 0)
+        throw new RoadmapItemRequestConflictError(
+          `Roadmap proposal refused: ${reasons.join(", ")}`,
+        );
       const rows = await transaction<ItemRow[]>`
         INSERT INTO product_roadmap_items
           (application_id, id, request_id, request_sha256, title, problem,
-           origin_evidence_id, origin_opportunity_id, created_by, created_at)
+           origin_evidence_id, origin_opportunity_id, created_by, created_at, feedback_proposal)
         VALUES
           (${item.applicationId}, ${item.id}, ${item.requestId}, ${item.requestSha256},
            ${item.title}, ${item.problem}, ${item.originEvidenceId},
-           ${item.originOpportunityId}, ${item.createdBy}, ${item.createdAt})
+           ${item.originOpportunityId}, ${item.createdBy}, ${item.createdAt}, ${transaction.json(item.feedbackProposal ?? null)})
         RETURNING ${transaction.unsafe(itemColumns)}
       `;
       const inserted = rows[0];
@@ -165,6 +180,45 @@ export class PostgresProductRoadmapDecisionStore implements ProductRoadmapDecisi
         throw new RoadmapDecisionInvariantError(
           "Roadmap item insert returned no row",
         );
+      if (item.feedbackProposal) {
+        await insertRoadmapGoalLink(transaction, {
+          id: randomUUID(),
+          applicationId: item.applicationId,
+          roadmapItemId: item.id,
+          goalCommitmentId: item.feedbackProposal.goalCommitmentId,
+          requestId: randomUUID(),
+          requestSha256: canonicalSha256({
+            applicationId: item.applicationId,
+            roadmapItemId: item.id,
+            goalCommitmentId: item.feedbackProposal.goalCommitmentId,
+          }),
+          createdBy: item.createdBy,
+          createdAt: item.createdAt,
+        });
+        const rationale = item.feedbackProposal.prediction;
+        await this.recordDecision(transaction, {
+          id: randomUUID(),
+          applicationId: item.applicationId,
+          roadmapItemId: item.id,
+          // The root create request owns replay. Internal decision requests
+          // must not contend with a caller reusing that UUID on another item.
+          requestId: randomUUID(),
+          requestSha256: canonicalSha256({
+            applicationId: item.applicationId,
+            roadmapItemId: item.id,
+            action: "propose",
+            citedEvidenceId: item.originEvidenceId,
+            supersedesDecisionId: null,
+            rationale,
+          }),
+          action: "propose",
+          citedEvidenceId: item.originEvidenceId,
+          supersedesDecisionId: null,
+          rationale,
+          createdBy: item.createdBy,
+          createdAt: item.createdAt,
+        });
+      }
       return { item: mapItem(inserted), replayed: false };
     });
   }
@@ -174,90 +228,106 @@ export class PostgresProductRoadmapDecisionStore implements ProductRoadmapDecisi
   }
 
   async createDecision(input: RoadmapDecisionInput) {
-    return this.sql.begin(async (transaction) => {
-      await transaction`
+    return this.sql.begin((transaction) =>
+      this.recordDecision(transaction, input),
+    );
+  }
+
+  private async recordDecision(
+    transaction: TransactionSql,
+    input: RoadmapDecisionInput,
+  ) {
+    await transaction`
         SELECT pg_advisory_xact_lock(
           hashtextextended(${`${input.applicationId}:roadmap-decision-request:${input.requestId}`}, 0)
         )
       `;
-      const priorByRequest = await decisionByRequest(
-        transaction,
-        input.applicationId,
-        input.requestId,
-      );
-      if (priorByRequest) {
-        if (priorByRequest.requestSha256 !== input.requestSha256)
-          throw new RoadmapDecisionRequestConflictError(
-            "Decision request id is already attached to different content",
-          );
-        return { decision: priorByRequest, replayed: true };
-      }
+    const priorByRequest = await decisionByRequest(
+      transaction,
+      input.applicationId,
+      input.requestId,
+    );
+    if (priorByRequest) {
+      if (priorByRequest.requestSha256 !== input.requestSha256)
+        throw new RoadmapDecisionRequestConflictError(
+          "Decision request id is already attached to different content",
+        );
+      return { decision: priorByRequest, replayed: true };
+    }
 
-      // Serialize all decisions for this roadmap item so the "active
-      // decision" read below is race-free against concurrent requests.
-      await transaction`
+    // Serialize all decisions for this roadmap item so the "active
+    // decision" read below is race-free against concurrent requests.
+    await transaction`
         SELECT pg_advisory_xact_lock(
           hashtextextended(${`${input.applicationId}:roadmap-decision:${input.roadmapItemId}`}, 0)
         )
       `;
 
-      const item = await itemById(
+    const item = await itemById(
+      transaction,
+      input.applicationId,
+      input.roadmapItemId,
+    );
+    if (!item) throw new RoadmapItemNotFoundError("Roadmap item was not found");
+    if (
+      !(await recordExists(
+        transaction,
+        "evidence_records",
+        input.applicationId,
+        input.citedEvidenceId,
+      ))
+    )
+      throw new RoadmapEvidenceNotFoundError("Cited evidence was not found");
+
+    if (input.supersedesDecisionId) {
+      const target = await decisionById(
         transaction,
         input.applicationId,
-        input.roadmapItemId,
+        input.supersedesDecisionId,
       );
-      if (!item)
-        throw new RoadmapItemNotFoundError("Roadmap item was not found");
-      if (
-        !(await recordExists(
-          transaction,
-          "evidence_records",
-          input.applicationId,
-          input.citedEvidenceId,
-        ))
-      )
-        throw new RoadmapEvidenceNotFoundError("Cited evidence was not found");
-
-      if (input.supersedesDecisionId) {
-        const target = await decisionById(
-          transaction,
-          input.applicationId,
-          input.supersedesDecisionId,
+      if (target?.roadmapItemId !== input.roadmapItemId)
+        throw new RoadmapDecisionSupersessionError(
+          "Supersedes target must be an existing decision on the same roadmap item",
         );
-        if (target?.roadmapItemId !== input.roadmapItemId)
-          throw new RoadmapDecisionSupersessionError(
-            "Supersedes target must be an existing decision on the same roadmap item",
-          );
-      }
+    }
 
-      const activeDecisionId = await activeDecisionIdFor(
-        transaction,
-        input.applicationId,
-        input.roadmapItemId,
-      );
-      const policy = evaluateRoadmapDecision({
-        supersedesDecisionId: input.supersedesDecisionId,
-        activeDecisionId,
-      });
+    const activeDecisionId = await activeDecisionIdFor(
+      transaction,
+      input.applicationId,
+      input.roadmapItemId,
+    );
+    const policy = evaluateRoadmapDecision({
+      supersedesDecisionId: input.supersedesDecisionId,
+      activeDecisionId,
+      admissionReasons:
+        input.action === "commit"
+          ? await roadmapAdmissionReasons(
+              transaction,
+              item,
+              input.citedEvidenceId,
+              "commit",
+            )
+          : [],
+    });
 
-      const record = RoadmapDecisionSchema.parse({
-        id: input.id,
-        applicationId: input.applicationId,
-        roadmapItemId: input.roadmapItemId,
-        requestId: input.requestId,
-        requestSha256: input.requestSha256,
-        action: input.action,
-        citedEvidenceId: input.citedEvidenceId,
-        supersedesDecisionId: input.supersedesDecisionId,
-        rationale: input.rationale,
-        verdict: policy.verdict,
-        reasonCodes: policy.reasonCodes,
-        policyVersion: PRODUCT_ROADMAP_DECISION_POLICY_VERSION,
-        createdBy: input.createdBy,
-        createdAt: input.createdAt,
-      });
+    const record = RoadmapDecisionSchema.parse({
+      id: input.id,
+      applicationId: input.applicationId,
+      roadmapItemId: input.roadmapItemId,
+      requestId: input.requestId,
+      requestSha256: input.requestSha256,
+      action: input.action,
+      citedEvidenceId: input.citedEvidenceId,
+      supersedesDecisionId: input.supersedesDecisionId,
+      rationale: input.rationale,
+      verdict: policy.verdict,
+      reasonCodes: policy.reasonCodes,
+      policyVersion: PRODUCT_ROADMAP_DECISION_POLICY_VERSION,
+      createdBy: input.createdBy,
+      createdAt: input.createdAt,
+    });
 
-      const rows = await transaction<DecisionRow[]>`
+    const rows = await transaction<DecisionRow[]>`
         INSERT INTO product_roadmap_decisions
           (application_id, id, roadmap_item_id, request_id, request_sha256,
            action, cited_evidence_id, supersedes_decision_id, rationale,
@@ -270,13 +340,12 @@ export class PostgresProductRoadmapDecisionStore implements ProductRoadmapDecisi
            ${record.createdAt})
         RETURNING specification
       `;
-      const inserted = rows[0];
-      if (!inserted)
-        throw new RoadmapDecisionInvariantError(
-          "Roadmap decision insert returned no row",
-        );
-      return { decision: mapDecision(inserted), replayed: false };
-    });
+    const inserted = rows[0];
+    if (!inserted)
+      throw new RoadmapDecisionInvariantError(
+        "Roadmap decision insert returned no row",
+      );
+    return { decision: mapDecision(inserted), replayed: false };
   }
 
   async listDecisions(
@@ -431,6 +500,9 @@ function mapItem(row: ItemRow): RoadmapItem {
     problem: row.problem,
     originEvidenceId: row.origin_evidence_id,
     originOpportunityId: row.origin_opportunity_id,
+    ...(row.feedback_proposal
+      ? { feedbackProposal: row.feedback_proposal }
+      : {}),
     createdBy: row.created_by,
     createdAt: row.created_at.toISOString(),
   });

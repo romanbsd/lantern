@@ -5,6 +5,26 @@ const decisionId = "22222222-2222-4222-8222-222222222222";
 const otherDecisionId = "33333333-3333-4333-8333-333333333333";
 
 describe("evaluateRoadmapDecision", () => {
+  it("combines canonical admission refusals with supersession without duplicating reasons", () => {
+    expect(
+      evaluateRoadmapDecision({
+        supersedesDecisionId: null,
+        activeDecisionId: decisionId,
+        admissionReasons: [
+          "feedback_goal_unavailable",
+          "roadmap_evidence_unavailable",
+          "feedback_goal_unavailable",
+        ],
+      }),
+    ).toEqual({
+      verdict: "refused",
+      reasonCodes: [
+        "feedback_goal_unavailable",
+        "roadmap_evidence_unavailable",
+        "roadmap_item_already_decided",
+      ],
+    });
+  });
   it("accepts a fresh decision when the item has no active decision", () => {
     expect(
       evaluateRoadmapDecision({

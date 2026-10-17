@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IsoDateTimeSchema } from "./common.js";
+import { ProductFeedbackPrioritySchema } from "./product-feedback.js";
 import {
   ApplicationIdSchema,
   EvidenceIdSchema,
@@ -9,6 +10,22 @@ import {
 } from "./identifiers.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const FeedbackRoadmapProposalSchema = z
+  .object({
+    schemaVersion: z.literal("1.0.0"),
+    feedbackId: z.uuid(),
+    feedbackVersion: z.number().int().positive(),
+    goalCommitmentId: z.uuid(),
+    priority: ProductFeedbackPrioritySchema,
+    prediction: z.string().trim().min(1).max(2_000),
+    alternatives: z.array(z.string().trim().min(1).max(500)).min(1).max(5),
+    uncertainty: z.string().trim().min(1).max(1_000),
+  })
+  .strict();
+export type FeedbackRoadmapProposal = z.infer<
+  typeof FeedbackRoadmapProposalSchema
+>;
 
 // Shared by the standalone policy result and the persisted decision record:
 // an accepted verdict can't carry refusal reasons, and a refused verdict
@@ -41,6 +58,7 @@ export const RoadmapItemCreateInputSchema = z
     problem: z.string().trim().min(1).max(2_000),
     originEvidenceId: EvidenceIdSchema,
     originOpportunityId: OpportunityIdSchema.nullable().default(null),
+    feedbackProposal: FeedbackRoadmapProposalSchema.optional(),
   })
   .strict();
 export type RoadmapItemCreateInput = z.infer<
@@ -57,6 +75,7 @@ export const RoadmapItemSchema = z
     problem: z.string().trim().min(1).max(2_000),
     originEvidenceId: EvidenceIdSchema,
     originOpportunityId: OpportunityIdSchema.nullable(),
+    feedbackProposal: FeedbackRoadmapProposalSchema.optional(),
     createdBy: z.string().trim().min(1).max(200),
     createdAt: IsoDateTimeSchema,
   })
@@ -87,6 +106,10 @@ export type RoadmapDecisionVerdict = z.infer<
 export const RoadmapDecisionReasonCodeSchema = z.enum([
   "roadmap_item_already_decided",
   "supersedes_target_not_active",
+  "roadmap_evidence_unavailable",
+  "feedback_proposal_required",
+  "feedback_proposal_stale",
+  "feedback_goal_unavailable",
 ]);
 export type RoadmapDecisionReasonCode = z.infer<
   typeof RoadmapDecisionReasonCodeSchema

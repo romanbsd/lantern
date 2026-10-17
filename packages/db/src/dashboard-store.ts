@@ -12,6 +12,7 @@ import {
   type ProductFeedback,
   type RoadmapDecision,
   type RoadmapItem,
+  type GoalCommitment,
   type MemoryRecallQualitySummary,
   type ExperimentDecisionRecord,
   type ExperimentDecisionMaterialization,
@@ -45,6 +46,7 @@ import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.j
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
+import { PostgresProductGoalCommitmentStore } from "./product-goal-commitment-store.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
 import { PostgresExperimentDecisionStore } from "./experiment-decision-store.js";
 import { PostgresLifecycleMeasurementStore } from "./lifecycle-measurement-store.js";
@@ -325,6 +327,8 @@ export type ApplicationRoadmap = {
   name: string;
   items: readonly RoadmapItemSummary[];
   evidenceOptions: readonly RoadmapEvidenceOption[];
+  feedbackOptions?: readonly ProductFeedback[];
+  goalCommitments?: readonly GoalCommitment[];
 };
 
 export type ApplicationRoadmapItem = {
@@ -333,6 +337,7 @@ export type ApplicationRoadmapItem = {
   item: RoadmapItem;
   decisions: readonly RoadmapDecision[];
   evidenceOptions: readonly RoadmapEvidenceOption[];
+  acceptanceTarget?: GoalCommitment | null;
 };
 
 export type ApplicationCampaigns = {
@@ -1189,18 +1194,33 @@ export class PostgresDashboardStore {
     const identity = identityRows[0];
     if (!identity) return null;
 
-    const [items, evidenceOptions] = await Promise.all([
-      new PostgresProductRoadmapDecisionStore(this.sql).listItems(
-        applicationId,
-      ),
-      this.roadmapEvidenceOptions(applicationId),
-    ]);
+    const [items, evidenceOptions, feedbackOptions, goalCommitments] =
+      await Promise.all([
+        new PostgresProductRoadmapDecisionStore(this.sql).listItems(
+          applicationId,
+        ),
+        this.roadmapEvidenceOptions(applicationId),
+        new PostgresProductFeedbackStore(this.sql).list(applicationId),
+        new PostgresProductGoalCommitmentStore(this.sql).listCommitments(
+          applicationId,
+          undefined,
+          500,
+        ),
+      ]);
 
     return {
       id: identity.id,
       name: identity.name,
       items,
       evidenceOptions,
+      feedbackOptions: feedbackOptions.filter(
+        (item) =>
+          item.lifecycle === "active" &&
+          item.text !== null &&
+          item.status !== "dismissed" &&
+          item.status !== "resolved",
+      ),
+      goalCommitments,
     };
   }
 
@@ -1230,12 +1250,20 @@ export class PostgresDashboardStore {
     ]);
     if (!item) return null;
 
+    const acceptanceTarget = item.feedbackProposal
+      ? await new PostgresProductGoalCommitmentStore(this.sql).getCommitment(
+          applicationId,
+          item.feedbackProposal.goalCommitmentId,
+        )
+      : null;
+
     return {
       applicationId: identity.id,
       applicationName: identity.name,
       item,
       decisions,
       evidenceOptions,
+      acceptanceTarget,
     };
   }
 
