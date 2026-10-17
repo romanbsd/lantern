@@ -157,6 +157,15 @@ export const StoreListingContentSchema = z
         message: "Store listing screenshot slots must be unique",
       });
     }
+    value.screenshots.forEach((screenshot, index) => {
+      if (!locales.includes(screenshot.locale)) {
+        context.addIssue({
+          code: "custom",
+          path: ["screenshots", index, "locale"],
+          message: "Each screenshot locale must have a localization",
+        });
+      }
+    });
     const reviewIds = value.reviews.map((item) => item.providerReviewId);
     if (new Set(reviewIds).size !== reviewIds.length) {
       context.addIssue({

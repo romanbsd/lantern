@@ -242,7 +242,7 @@ export class PostgresStoreListingStore implements StoreListingStore {
         applicationId,
         input.evidenceIds,
         [],
-        input.content,
+        [input.content],
       );
       const versions = await tx<Array<{ version: number }>>`
         SELECT COALESCE(max(version), 0)::int + 1 AS version
@@ -343,7 +343,7 @@ export class PostgresStoreListingStore implements StoreListingStore {
         applicationId,
         input.evidenceIds,
         input.opportunityIds,
-        input.targetContent,
+        [latest.content, input.targetContent],
       );
       const diff = diffStoreListingContent(latest.content, input.targetContent);
       if (diff.length === 0) {
@@ -390,13 +390,31 @@ export class PostgresStoreListingStore implements StoreListingStore {
     applicationId: string,
     proposalId: string,
   ): Promise<StoreListingProposal> {
-    const proposal = await requireProposal(this.sql, applicationId, proposalId);
-    if (proposal.status !== "current") {
-      throw new StoreListingConflictError(
-        "Store listing changed after analysis; the proposal is stale",
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      await lockApplication(tx, applicationId);
+      const proposal = await requireProposal(tx, applicationId, proposalId);
+      if (proposal.status !== "current") {
+        throw new StoreListingConflictError(
+          "Store listing changed after analysis; the proposal is stale",
+        );
+      }
+      const base = await requireSnapshot(
+        tx,
+        applicationId,
+        proposal.baseSnapshotId,
       );
-    }
-    return proposal;
+      // Both sides of the exact diff must still resolve, including assets the
+      // target removes. Historical reads remain available when readiness fails.
+      await assertReferences(
+        tx,
+        applicationId,
+        proposal.evidenceIds,
+        proposal.opportunityIds,
+        [base.content, proposal.targetContent],
+      );
+      return proposal;
+    });
   }
 }
 
@@ -414,7 +432,7 @@ async function assertReferences(
   applicationId: string,
   evidenceIds: readonly string[],
   opportunityIds: readonly string[],
-  content: StoreListingSnapshot["content"],
+  contents: readonly StoreListingSnapshot["content"][],
 ): Promise<void> {
   const uniqueEvidence = [...new Set(evidenceIds)];
   const evidence = await sql<Array<{ count: number }>>`
@@ -439,26 +457,28 @@ async function assertReferences(
       );
     }
   }
-  const artifactIds = [
-    ...new Set(content.screenshots.map((item) => item.artifactId)),
-  ];
+  const screenshots = contents.flatMap((content) => content.screenshots);
+  const artifactIds = [...new Set(screenshots.map((item) => item.artifactId))];
   if (artifactIds.length > 0) {
     const artifacts = await sql<Array<{ id: string; content_sha256: string }>>`
       SELECT id::text, content_sha256 FROM raw_artifacts
        WHERE application_id = ${applicationId} AND id = ANY(${artifactIds}::uuid[])
+         AND media_type IN ('image/png', 'image/jpeg')
+         AND byte_size > 0 AND sensitivity IN ('public', 'internal')
+       FOR SHARE
     `;
     const digests = new Map(
       artifacts.map((artifact) => [artifact.id, artifact.content_sha256]),
     );
     if (
       artifacts.length !== artifactIds.length ||
-      content.screenshots.some(
+      screenshots.some(
         (screenshot) =>
           digests.get(screenshot.artifactId) !== screenshot.contentSha256,
       )
     ) {
       throw new StoreListingConflictError(
-        "Store listing screenshots must match application artifact digests",
+        "Store listing screenshots must match application artifact digests and safe image metadata",
       );
     }
   }

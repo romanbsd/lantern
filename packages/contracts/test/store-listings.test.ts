@@ -137,6 +137,32 @@ describe("store listing contracts", () => {
     }
   });
 
+  it("requires each screenshot locale to have a listing localization", () => {
+    const screenshot = {
+      locale: "de-DE",
+      artifactId: "33333333-3333-4333-8333-333333333333",
+      deviceClass: "phone",
+      position: 0,
+      contentSha256: "b".repeat(64),
+    };
+    expect(() =>
+      StoreListingContentSchema.parse({
+        ...content,
+        screenshots: [screenshot],
+      }),
+    ).toThrow(/screenshot locale must have a localization/i);
+    expect(
+      StoreListingContentSchema.parse({
+        ...content,
+        localizations: [
+          ...content.localizations,
+          { ...content.localizations[0], locale: "de-DE" },
+        ],
+        screenshots: [screenshot],
+      }).screenshots,
+    ).toEqual([screenshot]);
+  });
+
   it("rejects normalized listing payloads larger than the persistence bound", () => {
     const localizations = Array.from({ length: 21 }, (_, index) => ({
       ...content.localizations[0],

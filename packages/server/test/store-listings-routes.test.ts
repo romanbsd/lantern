@@ -166,10 +166,43 @@ describe("store listing routes", () => {
     );
   });
 
-  it("surfaces stale-base refusal as a policy conflict", async () => {
+  it("rejects an unlocalized screenshot before invoking the store", async () => {
+    const { app, store, audit } = harness();
+    const response = await request(app)
+      .post(`/api/applications/${applicationId}/store-listings/snapshots`)
+      .set("Origin", "https://trusted.example")
+      .send({
+        requestId: "snapshot-invalid-locale",
+        platform: snapshot.platform,
+        externalAppId: snapshot.externalAppId,
+        sourceRevision: snapshot.sourceRevision,
+        collectedAt: snapshot.collectedAt,
+        evidenceIds: snapshot.evidenceIds,
+        content: {
+          ...content,
+          screenshots: [
+            {
+              locale: "de-DE",
+              artifactId: "55555555-5555-4555-8555-555555555555",
+              deviceClass: "phone",
+              position: 0,
+              contentSha256: "c".repeat(64),
+            },
+          ],
+        },
+      });
+    expect(response.status).toBe(400);
+    expect(store.recordSnapshot).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "Store listing changed after analysis",
+    "Store listing screenshots must match application artifact digests and safe image metadata",
+  ])("surfaces readiness refusal as a policy conflict: %s", async (message) => {
     const { app, store } = harness();
     store.requireCurrentProposal.mockRejectedValueOnce(
-      new StoreListingConflictError("Store listing changed after analysis"),
+      new StoreListingConflictError(message),
     );
 
     const response = await request(app).get(
@@ -179,7 +212,11 @@ describe("store listing routes", () => {
     expect(response.status).toBe(409);
     expect(response.body).toEqual({
       error: "StoreListingConflictError",
-      message: "Store listing changed after analysis",
+      message,
     });
+    expect(store.requireCurrentProposal).toHaveBeenCalledWith(
+      applicationId,
+      proposal.id,
+    );
   });
 });
