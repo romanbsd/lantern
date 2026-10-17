@@ -147,9 +147,11 @@ export class ExternalActionAdapterRegistry {
   }
 
   private registrations() {
-    return [...this.adapters.entries()].sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
+    return [...this.adapters.entries()].sort(([left], [right]) => {
+      if (left < right) return -1;
+      if (left > right) return 1;
+      return 0;
+    });
   }
 }
 
