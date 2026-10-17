@@ -2263,6 +2263,11 @@ finance acceptance still requires source-total certification, subscription reven
 authority where relevant, and reconciliation of advertising/infrastructure and
 other costs; W07a must not be described as profit, CAC, or LTV reporting.
 
+[W07b advertising economics](slice-w07b-advertising-economics.md) adds an explicit
+single-binding advertising comparison from existing immutable paid-media reports,
+with closed UTC-day coverage, correction/conflict and currency checks. It does not
+certify all campaigns/accounts, provider invoices, or full business profitability.
+
 ### M16-S03 — Governed self-improvement
 
 Build: department evaluation datasets/scorecards; proposed role/prompt/policy/

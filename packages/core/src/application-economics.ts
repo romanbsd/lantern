@@ -7,6 +7,10 @@ import {
   type ApplicationEconomicsReport,
   type EconomicsQuery,
 } from "@lantern/contracts";
+import {
+  reconcileEconomicsAdvertising,
+  type EconomicsAdvertisingInput,
+} from "./economics-advertising.js";
 
 export type EconomicsObservation = {
   id: string;
@@ -66,6 +70,7 @@ export function buildApplicationEconomicsReport(input: {
   costs: readonly EconomicsCost[];
   observationsTruncated: boolean;
   costsTruncated: boolean;
+  advertising?: EconomicsAdvertisingInput;
 }): ApplicationEconomicsReport {
   const applicationId = ApplicationIdSchema.parse(input.applicationId);
   const query = EconomicsQuerySchema.parse(input.query);
@@ -200,6 +205,22 @@ export function buildApplicationEconomicsReport(input: {
   if (blocked) status = "blocked";
   else if (!observations.length) status = "missing";
   else if (missingDays.length) status = "partial";
+  const advertising = reconcileEconomicsAdvertising(
+    query,
+    input.advertising ?? {
+      bindings: [],
+      reports: [],
+      catalogTruncated: false,
+      reportsTruncated: false,
+    },
+  );
+  const observedContributionMicros =
+    status === "covered" &&
+    query.currency === "USD" &&
+    !unresolvedCount &&
+    !input.costsTruncated
+      ? proceeds - settled
+      : null;
   return ApplicationEconomicsReportSchema.parse({
     applicationId,
     applicationName: input.applicationName,
@@ -223,18 +244,22 @@ export function buildApplicationEconomicsReport(input: {
       reservationIds: input.costs.map((cost) => cost.id),
       truncated: input.costsTruncated,
     },
-    observedContributionMicros:
-      status === "covered" &&
-      query.currency === "USD" &&
-      !unresolvedCount &&
-      !input.costsTruncated
-        ? (proceeds - settled).toString()
+    observedContributionMicros: observedContributionMicros?.toString() ?? null,
+    advertising,
+    observedAfterAdvertisingMicros:
+      observedContributionMicros !== null &&
+      advertising.status === "covered" &&
+      advertising.currency === query.currency &&
+      advertising.spendMicros !== null
+        ? (
+            observedContributionMicros - BigInt(advertising.spendMicros)
+          ).toString()
         : null,
     caveats: [
       "Observed proceeds less recorded automation cost is not profit, CAC, LTV, or causal attribution.",
       "Daily observed coverage does not certify transaction or dimension-partition completeness; store proceeds may be revised.",
       "Costs are USD ledger actuals attributed by reservation occurrence time, not verified provider invoices; released reservations are excluded.",
-      "Business coverage is partial: advertising, infrastructure, payroll, taxes and other expenses are not reconciled here.",
+      "Business coverage is partial: selected advertising is provider-reported, not an invoice or proof of all accounts/campaigns; infrastructure, payroll, taxes and other expenses are excluded.",
       ...(query.currency !== "USD"
         ? [
             "Revenue and cost currencies differ; no FX conversion or contribution is calculated.",

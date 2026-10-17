@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EconomicsQuerySchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { PostgresApplicationEconomicsStore } from "../src/application-economics-store.js";
+import { PostgresIntegrationConnectionStore } from "../src/integration-connection-store.js";
+import { PostgresPaidMediaReconciliationStore } from "../src/paid-media-reconciliation-store.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -123,6 +125,206 @@ if (!databaseUrl) {
     await expect(
       store.report(applicationId, { ...query, to: query.from }),
     ).rejects.toThrow();
+  });
+
+  async function advertisingBinding(
+    app = applicationId,
+    currency = "USD",
+    reportingTimezone = "UTC",
+  ) {
+    const connection = await new PostgresIntegrationConnectionStore(sql).create(
+      app,
+      {
+        scope: "application",
+        provider: "adport",
+        displayName: "Ads fixture",
+        capabilities: ["measurement.collect.paid_media"],
+        secretRef: "FIXTURE_ADPORT_TOKEN",
+        grantedScopes: ["paid_media:read"],
+        accountIdentity: "adport://google/accounts/12345",
+        manifestRevision: "v1",
+      },
+      "fixture",
+    );
+    return (
+      await new PostgresPaidMediaReconciliationStore(sql).createBinding({
+        applicationId: app,
+        companyId,
+        connectionId: connection.id,
+        upstreamProvider: "google",
+        providerAccountId: "12345",
+        accountIdentity: "adport://google/accounts/12345",
+        currency,
+        reportingTimezone,
+        attributionModel: "fixture",
+        attributionWindow: "fixture",
+        allowedCampaignIds: ["campaign"],
+        monthlySpendCeilingMicros: 1000000,
+        ceilingWarningPercent: 80,
+        enabled: true,
+        createdBy: "fixture",
+      })
+    ).binding.id;
+  }
+
+  async function advertisingRevision(
+    bindingId: string,
+    input: {
+      app?: string;
+      day?: string;
+      spend?: string | null;
+      collected?: string;
+      state?: "closed" | "partial";
+      currency?: string;
+      noData?: boolean;
+      artifactId?: string;
+      unbound?: boolean;
+    } = {},
+  ) {
+    const app = input.app ?? applicationId;
+    const id = randomUUID();
+    const artifact = input.artifactId ?? randomUUID();
+    const hash = id.replaceAll("-", "").padEnd(64, "0");
+    await sql`INSERT INTO raw_artifacts (application_id, id, company_id, provider, stream, source_id, media_type, encoding, content, content_sha256, byte_size, collected_at, sensitivity, trace_id, created_by_kind, created_by_id)
+      VALUES (${app}, ${artifact}, ${companyId}, 'adport', 'account-spend', ${id}, 'text/plain', 'utf8', '', ${"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, 0, now(), 'internal', ${randomUUID()}, 'human', 'fixture')`;
+    await sql`INSERT INTO paid_media_report_revisions (id, application_id, company_id, binding_id, report_date, report_state, content_sha256, raw_artifact_id, currency, reporting_timezone, row_count, no_data, spend_micros, unbound_campaign_ids, attribution_model, attribution_window, attribution_caveat, adapter_revision, collected_at)
+      VALUES (${id}, ${app}, ${companyId}, ${bindingId}, ${input.day ?? query.from}, ${input.state ?? "closed"}, ${hash}, ${artifact}, ${input.currency ?? "USD"}, 'UTC', ${input.noData ? 0 : 1}, ${input.noData ?? false}, ${input.spend === undefined ? "2000000" : input.spend}, ${sql.json(input.unbound ? ["foreign-campaign"] : [])}, 'fixture', 'fixture', 'provider claim', 'fixture-v1', ${input.collected ?? "2026-10-04T00:00:00.000001Z"}::text::timestamptz)`;
+    return { id, artifact };
+  }
+
+  it("compares exact selected advertising and automation costs without changing source rows", async () => {
+    await proceeds({ day: query.from, value: "10" });
+    await reservation("settled", "1000000");
+    const binding = await advertisingBinding();
+    await advertisingRevision(binding, {
+      spend: "9",
+      collected: "2026-10-04T00:00:00.000000Z",
+    });
+    const latest = await advertisingRevision(binding, { spend: "2000000" });
+    const foreignBinding = await advertisingBinding(foreignApplicationId);
+    await advertisingRevision(foreignBinding, {
+      app: foreignApplicationId,
+      spend: "999999999",
+      artifactId: latest.artifact,
+    });
+    const before = await sql`SELECT count(*) FROM paid_media_report_revisions`;
+    const result = await store.report(applicationId, {
+      ...query,
+      to: "2026-10-02",
+      paidMediaBindingId: binding,
+    });
+    expect(result?.observedContributionMicros).toBe("9000000");
+    expect(result?.observedAfterAdvertisingMicros).toBe("7000000");
+    expect(result?.advertising).toMatchObject({
+      status: "covered",
+      spendMicros: "2000000",
+      supersededCount: 1,
+    });
+    expect(result?.advertising.reports[0]).toMatchObject({
+      id: latest.id,
+      rawArtifactId: latest.artifact,
+    });
+    expect(result?.advertising.bindings.map((row) => row.id)).toEqual([
+      binding,
+    ]);
+    expect(await sql`SELECT count(*) FROM paid_media_report_revisions`).toEqual(
+      before,
+    );
+    expect(
+      await store.report(applicationId, {
+        ...query,
+        paidMediaBindingId: foreignBinding,
+      }),
+    ).toBeNull();
+    expect(
+      await store.report(applicationId, {
+        ...query,
+        paidMediaBindingId: randomUUID(),
+      }),
+    ).toBeNull();
+    expect((await store.report(applicationId, query))?.advertising.status).toBe(
+      "not_selected",
+    );
+  });
+
+  it("does not choose old closed spend over a newer partial/no-data revision", async () => {
+    const binding = await advertisingBinding();
+    await advertisingRevision(binding);
+    await advertisingRevision(binding, {
+      state: "partial",
+      noData: true,
+      spend: null,
+      collected: "2026-10-04T00:00:00.000002Z",
+    });
+    const result = await store.report(applicationId, {
+      ...query,
+      paidMediaBindingId: binding,
+    });
+    expect(result?.advertising).toMatchObject({
+      status: "blocked",
+      spendMicros: null,
+    });
+    expect(result?.advertising.issues).toContain("advertising_unknown_spend");
+    expect(result?.observedAfterAdvertisingMicros).toBeNull();
+  });
+  it("keeps a selected binding visible in a bounded catalog without claiming all accounts", async () => {
+    const binding = await advertisingBinding();
+    await advertisingRevision(binding, { spend: "0" });
+    await sql`INSERT INTO paid_media_bindings (id, company_id, application_id, connection_id, upstream_provider, provider_account_id, account_identity, currency, reporting_timezone, attribution_model, attribution_window, allowed_campaign_ids, monthly_spend_ceiling_micros, ceiling_warning_percent, enabled, created_by)
+      SELECT gen_random_uuid(), company_id, application_id, connection_id, upstream_provider, 'catalog-' || n, 'adport://google/accounts/catalog-' || n, currency, reporting_timezone, attribution_model, attribution_window, allowed_campaign_ids, monthly_spend_ceiling_micros, ceiling_warning_percent, enabled, created_by FROM paid_media_bindings CROSS JOIN generate_series(1,500) n WHERE id = ${binding}`;
+    const result = await store.report(applicationId, {
+      ...query,
+      to: "2026-10-02",
+      paidMediaBindingId: binding.toUpperCase(),
+    });
+    expect(result?.advertising).toMatchObject({
+      catalogTruncated: true,
+      status: "covered",
+      spendMicros: "0",
+      selectedBindingId: binding,
+    });
+    expect(result?.advertising.bindings).toHaveLength(500);
+    expect(result?.advertising.bindings[0]?.id).toBe(binding);
+  });
+
+  it("refuses conflicting same-time advertising, currency drift and unbound campaigns", async () => {
+    const binding = await advertisingBinding();
+    await advertisingRevision(binding, { spend: "9007199254740993000001" });
+    const selected = {
+      ...query,
+      to: "2026-10-02",
+      paidMediaBindingId: binding,
+    };
+    expect(
+      (await store.report(applicationId, selected))?.advertising.spendMicros,
+    ).toBe("9007199254740993000001");
+    await advertisingRevision(binding, {
+      spend: "3",
+      currency: "EUR",
+      unbound: true,
+    });
+    const result = await store.report(applicationId, selected);
+    expect(result?.advertising.status).toBe("blocked");
+    expect(result?.advertising.issues).toContain(
+      "advertising_conflicting_latest_revision",
+    );
+    expect(result?.advertising.spendMicros).toBeNull();
+  });
+
+  it("withholds advertising totals when the source revision bound is exceeded", async () => {
+    const binding = await advertisingBinding();
+    const seed = await advertisingRevision(binding);
+    await sql`INSERT INTO paid_media_report_revisions (id, application_id, company_id, binding_id, report_date, report_state, content_sha256, raw_artifact_id, currency, reporting_timezone, row_count, no_data, spend_micros, unbound_campaign_ids, attribution_model, attribution_window, attribution_caveat, adapter_revision, collected_at)
+      SELECT gen_random_uuid(), application_id, company_id, binding_id, report_date, report_state, lpad(to_hex(n),64,'0'), raw_artifact_id, currency, reporting_timezone, row_count, no_data, spend_micros, unbound_campaign_ids, attribution_model, attribution_window, attribution_caveat, adapter_revision, collected_at FROM paid_media_report_revisions CROSS JOIN generate_series(1,10000) n WHERE id = ${seed.id}`;
+    const result = await store.report(applicationId, {
+      ...query,
+      paidMediaBindingId: binding,
+    });
+    expect(result?.advertising.issues).toContain(
+      "advertising_report_limit_exceeded",
+    );
+    expect(result?.advertising.spendMicros).toBeNull();
+    expect(result?.observedAfterAdvertisingMicros).toBeNull();
   });
   it("reconciles immutable recollections, refunds and ledger actuals without foreign or boundary costs", async () => {
     await proceeds({
