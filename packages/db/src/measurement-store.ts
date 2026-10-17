@@ -221,14 +221,12 @@ export class PostgresMeasurementStore {
           "Large raw artifacts require object storage",
         );
       }
-      await this.blobStore.put({
-        applicationId: ingestion.artifact.applicationId,
-        key: storageKey,
+      await putArtifactObject(
+        this.blobStore,
+        ingestion.artifact,
+        storageKey,
         bytes,
-        mediaType: ingestion.artifact.mediaType,
-        sha256: ingestion.artifact.contentSha256,
-        sensitivity: ingestion.artifact.sensitivity,
-      });
+      );
     }
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
@@ -422,20 +420,12 @@ export class PostgresMeasurementStore {
         "Asset must belong to an existing application and company",
       );
     const key = artifactObjectKey(artifact);
-    try {
-      await this.blobStore.put({
-        applicationId: artifact.applicationId,
-        key,
-        bytes: rawArtifactBytes(artifact),
-        mediaType: artifact.mediaType,
-        sha256: artifact.contentSha256,
-        sensitivity: artifact.sensitivity,
-      });
-    } catch (error) {
-      throw new ArtifactUnavailableError("Asset object could not be stored", {
-        cause: error,
-      });
-    }
+    await putArtifactObject(
+      this.blobStore,
+      artifact,
+      key,
+      rawArtifactBytes(artifact),
+    );
     await this.sql.begin(async (transaction) => {
       await insertArtifact(transaction as unknown as Sql, artifact, key);
     });
@@ -972,6 +962,29 @@ function mapArtifact(row: ArtifactRow, content: string): RawArtifact {
     sourceUpdatedAt: row.source_updated_at?.toISOString() ?? null,
     sensitivity: row.sensitivity,
   });
+}
+
+async function putArtifactObject(
+  blobStore: ArtifactBlobStore,
+  artifact: RawArtifact,
+  key: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  try {
+    await blobStore.put({
+      applicationId: artifact.applicationId,
+      key,
+      bytes,
+      mediaType: artifact.mediaType,
+      sha256: artifact.contentSha256,
+      sensitivity: artifact.sensitivity,
+    });
+  } catch (error) {
+    throw new ArtifactUnavailableError(
+      `Raw artifact ${artifact.id} object could not be stored`,
+      { cause: error },
+    );
+  }
 }
 
 function artifactObjectKey(artifact: RawArtifact): string {

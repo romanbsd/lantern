@@ -40,11 +40,21 @@ describe("Google Play screenshot downloads", () => {
       { hasMore: true },
       { truncated: true },
       { links: { next: "https://example.test" } },
+      { links: { nextPage: "more" } },
+      { links: { next: null, next_page: "more" } },
+      { links: { next: "", continuation: "more" } },
+      { links: { cursor: "more" } },
     ]) {
       expect(() =>
         GooglePlayScreenshotPageSchema.parse({ images: [], ...extra }),
       ).toThrow(/pagination/);
     }
+    expect(
+      GooglePlayScreenshotPageSchema.parse({
+        images: [],
+        links: { self: "https://example.test", next: null },
+      }),
+    ).toMatchObject({ images: [] });
   });
 
   it.each([408, 429, 503])(

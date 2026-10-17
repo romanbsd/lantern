@@ -24,6 +24,24 @@ const SourceSchema = z
       .transform((v) => v.toLowerCase()),
   })
   .loose();
+const CONTINUATION_FIELD =
+  /page|paginat|cursor|continuation|next|hasmore|truncat/i;
+function hasContinuation(fields: Record<string, unknown>): boolean {
+  const entries = Object.entries(fields).flatMap(([key, item]) =>
+    key === "links" && item !== null && typeof item === "object"
+      ? Object.entries(item)
+      : [[key, item] as [string, unknown]],
+  );
+  return entries.some(([key, item]) => {
+    return (
+      CONTINUATION_FIELD.test(key) &&
+      item !== null &&
+      item !== undefined &&
+      item !== "" &&
+      item !== false
+    );
+  });
+}
 export const GooglePlayScreenshotPageSchema = z
   .object({
     images: z.array(SourceSchema).max(100).default([]),
@@ -31,26 +49,7 @@ export const GooglePlayScreenshotPageSchema = z
   .loose()
   .superRefine((value, context) => {
     // Benign provider extensions are fine; unrecognized continuation metadata is not.
-    const continuation = Object.entries(value).some(([key, item]) => {
-      if (key === "images") return false;
-      if (
-        key === "links" &&
-        item !== null &&
-        typeof item === "object" &&
-        "next" in item
-      )
-        return (
-          item.next !== null && item.next !== undefined && item.next !== ""
-        );
-      return (
-        /page|paginat|cursor|continuation|next|hasmore|truncat/i.test(key) &&
-        item !== null &&
-        item !== undefined &&
-        item !== "" &&
-        item !== false
-      );
-    });
-    if (continuation)
+    if (hasContinuation(value))
       context.addIssue({
         code: "custom",
         message: "Screenshot pagination is unsupported",
