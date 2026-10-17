@@ -1,5 +1,6 @@
 import {
   ApplicationConfigurationSchema,
+  type AppTweakCreditSummary,
   HostnamePattern,
   type ApplicationConfiguration,
   type OpportunityPlanningSnapshot,
@@ -42,6 +43,7 @@ import {
   type ApplicationReadiness,
 } from "@lantern/core";
 import type { Sql } from "postgres";
+import { PostgresAppTweakCreditStore } from "./apptweak-credit-store.js";
 import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
@@ -393,6 +395,8 @@ export type ApplicationMeasurement = {
 };
 
 export type ApplicationSetup = {
+  /** Absent only when no AppTweak binding exists. Never substitute a zero balance. */
+  appTweakCredits?: AppTweakCreditSummary | null;
   id: string;
   name: string;
   slug: string;
@@ -1688,6 +1692,9 @@ export class PostgresDashboardStore {
       "activation",
     );
     return {
+      appTweakCredits: connectionRows.some((row) => row.provider === "apptweak")
+        ? await new PostgresAppTweakCreditStore(this.sql).summary(applicationId)
+        : null,
       id: identity.id,
       name: identity.name,
       slug: identity.slug,

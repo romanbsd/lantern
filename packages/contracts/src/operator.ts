@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  AppTweakMonthlyCreditLimitSchema,
+  AppTweakCreditReconciliationInputSchema,
+} from "./apptweak-credits.js";
 import { MastodonDispatchGapInputSchema } from "./mastodon-dispatch-gap.js";
 import {
   MastodonRecoveryReadInputSchema,
@@ -316,6 +320,7 @@ const LifecycleStageSchema = z.enum([
 export const ApplicationConfigurationSchema = z
   .object({
     publicHost: HostnameSchema.nullable().optional(),
+    appTweakMonthlyCreditLimit: AppTweakMonthlyCreditLimitSchema.optional(),
     locale: LocaleTagSchema.optional(),
     productSummary: z.string().min(1).max(2_000),
     analytics: AnalyticsSchema.default({
@@ -557,6 +562,13 @@ export const ApprovalResolutionSchema = z
   .strict();
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("apptweak.credits.reconcile"),
+      applicationId: ApplicationIdSchema,
+      input: AppTweakCreditReconciliationInputSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("billed_tool.recovery.preview"),

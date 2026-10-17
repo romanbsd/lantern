@@ -49,6 +49,8 @@ export default defineConfig({
           ? []
           : [
               "packages/db/src/budget-store.ts",
+              // Exercised against real PostgreSQL, including quota lock races.
+              "packages/db/src/apptweak-credit-store.ts",
               "packages/db/src/application-economics-store.ts",
               "packages/db/src/run-store.ts",
               "packages/db/src/company-event-store.ts",

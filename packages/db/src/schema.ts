@@ -1404,6 +1404,166 @@ export const eveRunBindings = pgTable(
   ],
 );
 
+export const appTweakCreditCalls = pgTable(
+  "apptweak_credit_calls",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    accountIdentity: text("account_identity").notNull(),
+    adapterRevision: text("adapter_revision").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+    estimatedCredits: bigint("estimated_credits", { mode: "bigint" }).notNull(),
+    reservedCredits: bigint("reserved_credits", { mode: "bigint" }).notNull(),
+    limitAtAdmission: bigint("limit_at_admission", {
+      mode: "bigint",
+    }).notNull(),
+    configurationVersion: integer("configuration_version").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    deadlineAt: timestamp("deadline_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.runId] }),
+    foreignKey({
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }),
+    foreignKey({
+      columns: [table.applicationId, table.connectionId],
+      foreignColumns: [
+        integrationConnections.applicationId,
+        integrationConnections.id,
+      ],
+    }),
+    index("apptweak_credit_call_period").on(
+      table.applicationId,
+      table.periodStart,
+    ),
+    check(
+      "apptweak_credit_request_sha",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "apptweak_credit_reservation",
+      sql`${table.estimatedCredits} > 0 AND ${table.reservedCredits} >= ${table.estimatedCredits} AND ${table.limitAtAdmission} >= ${table.reservedCredits}`,
+    ),
+    check(
+      "apptweak_credit_configuration_version",
+      sql`${table.configurationVersion} > 0`,
+    ),
+    check(
+      "apptweak_credit_deadline",
+      sql`${table.deadlineAt} > ${table.startedAt}`,
+    ),
+    check(
+      "apptweak_credit_period",
+      sql`${table.periodStart} = date_trunc('month', ${table.startedAt} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+    ),
+  ],
+);
+export const appTweakCreditOutcomes = pgTable(
+  "apptweak_credit_outcomes",
+  {
+    applicationId: uuid("application_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    outcomeSha256: text("outcome_sha256").notNull(),
+    reportedCredits: bigint("reported_credits", { mode: "bigint" }),
+    record: jsonb("record").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.runId] }),
+    foreignKey({
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [
+        appTweakCreditCalls.applicationId,
+        appTweakCreditCalls.runId,
+      ],
+    }).onDelete("cascade"),
+    check(
+      "apptweak_credit_outcome_sha",
+      sql`${table.outcomeSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check("apptweak_credit_reported", sql`${table.reportedCredits} >= 0`),
+    check(
+      "apptweak_credit_outcome_charge",
+      sql`(${table.record}->>'creditsCharged')::bigint IS NOT DISTINCT FROM ${table.reportedCredits}`,
+    ),
+  ],
+);
+export const appTweakCreditSettlements = pgTable(
+  "apptweak_credit_settlements",
+  {
+    applicationId: uuid("application_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    sequence: bigint("sequence", {
+      mode: "bigint",
+    }).generatedAlwaysAsIdentity(),
+    requestId: text("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    actualCredits: bigint("actual_credits", { mode: "bigint" }).notNull(),
+    kind: text("kind").notNull(),
+    outcomeSha256: text("outcome_sha256"),
+    actorId: text("actor_id").notNull(),
+    sourceReference: text("source_reference").notNull(),
+    reason: text("reason").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.requestId] }),
+    foreignKey({
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [
+        appTweakCreditCalls.applicationId,
+        appTweakCreditCalls.runId,
+      ],
+    }).onDelete("cascade"),
+    index("apptweak_credit_settlement_call").on(
+      table.applicationId,
+      table.runId,
+      table.sequence.desc(),
+    ),
+    check(
+      "apptweak_credit_settlement_request",
+      sql`length(${table.requestId}) BETWEEN 1 AND 200 AND ${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "apptweak_credit_settlement_amount",
+      sql`${table.actualCredits} >= 0`,
+    ),
+    check(
+      "apptweak_credit_settlement_kind",
+      sql`${table.kind} IN ('provider','operator')`,
+    ),
+    check(
+      "apptweak_credit_settlement_outcome",
+      sql`${table.outcomeSha256} IS NULL OR ${table.outcomeSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "apptweak_credit_settlement_actor",
+      sql`length(${table.actorId}) BETWEEN 1 AND 200`,
+    ),
+    check(
+      "apptweak_credit_settlement_reference",
+      sql`length(${table.sourceReference}) BETWEEN 1 AND 500`,
+    ),
+    check(
+      "apptweak_credit_settlement_reason",
+      sql`length(${table.reason}) BETWEEN 1 AND 2000`,
+    ),
+  ],
+);
+
 export const billedToolCalls = pgTable(
   "billed_tool_calls",
   {

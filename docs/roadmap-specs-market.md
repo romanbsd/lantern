@@ -61,6 +61,10 @@ recordings and disposable canaries are separate claim levels.
 
 ## Task 47 — Bound cumulative AppTweak credit use
 
+Implementation and operating boundaries: [project credit allowance](slice-m08-apptweak-credit-cap.md).
+The quota is project-wide across provider-account bindings; it is not the shared
+provider account's total credit balance. Monthly periods are UTC calendar months.
+
 - **Authority:** The existing [AppTweak adapter](../packages/adapters/src/apptweak.ts)
   and [keyword worker](../packages/agent-runtime/src/apptweak-keyword-metrics.ts)
   enforce a per-request credit ceiling only. Add one application/provider-account

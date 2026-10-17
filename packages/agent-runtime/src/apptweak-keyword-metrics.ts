@@ -9,6 +9,7 @@ import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import {
   AsoKeywordMetricsEvidenceContentSchema,
   AppTweakKeywordMetricsCollectionInputSchema,
+  AppTweakKeywordMetricsResultSchema,
   ObservationSchema,
   appTweakKeywordMetricsAdapterRevision,
   appTweakKeywordMetricsCapability,
@@ -20,6 +21,8 @@ import {
 } from "@lantern/contracts";
 import {
   PostgresEvidenceStore,
+  AppTweakCreditError,
+  PostgresAppTweakCreditStore,
   PostgresIntegrationConnectionStore,
   PostgresLifecycleStore,
   canonicalSha256,
@@ -54,6 +57,11 @@ export type AppTweakKeywordMetricsLifecycleStore = {
 };
 
 export function createAppTweakKeywordMetricsHandler(dependencies: {
+  credits: Pick<
+    PostgresAppTweakCreditStore,
+    "admit" | "recordOutcome" | "settle"
+  >;
+  timeoutMs?: number;
   connections: Pick<IntegrationConnectionStore, "get">;
   evidence: AppTweakKeywordMetricsEvidenceStore;
   lifecycle: AppTweakKeywordMetricsLifecycleStore;
@@ -74,8 +82,6 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     if (!connection) {
       throw new NonRetryableAgentError("Integration connection not found");
     }
-    assertAuthorizedConnection(run, connection, input);
-
     const maximumEstimatedCredits =
       estimateAppTweakKeywordMetricsCredits(input);
     await progress({
@@ -85,27 +91,120 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
       maximumEstimatedCredits,
     });
 
-    let result: AppTweakKeywordMetricsResult;
+    let admission: Awaited<ReturnType<PostgresAppTweakCreditStore["admit"]>>;
     try {
-      result = await dependencies.collect(connection, input);
+      admission = await dependencies.credits.admit(
+        run.applicationId,
+        run.id,
+        canonicalSha256(input),
+        connection.secretRef,
+        dependencies.timeoutMs ?? 30_000,
+      );
     } catch (error) {
+      if (!(error instanceof AppTweakCreditError)) throw error;
       dependencies.logger?.warn(
         {
-          eventType: "apptweak.keyword_metrics_failed",
+          eventType: "apptweak.credit_admission_refused",
           applicationId: run.applicationId,
+          runId: run.id,
           connectionId: connection.id,
+          errorCode: error.code,
+        },
+        "AppTweak credit admission refused",
+      );
+      throw new NonRetryableAgentError(error.code, { cause: error });
+    }
+    if (admission.call.companyId !== run.companyId)
+      throw new NonRetryableAgentError("AppTweak run company mismatch");
+    let outcome = admission.call.outcome;
+    if (!admission.replayed) {
+      assertAuthorizedConnection(run, connection, input);
+      dependencies.logger?.info(
+        {
+          eventType: "apptweak.credits_reserved",
+          applicationId: run.applicationId,
+          runId: run.id,
+          connectionId: connection.id,
+          actor: { kind: "service", id: "apptweak-keyword-metrics" },
+          reservedCredits: admission.call.reservedCredits,
+        },
+        "AppTweak credits reserved before provider dispatch",
+      );
+      try {
+        const result = AppTweakKeywordMetricsResultSchema.parse(
+          await dependencies.collect(connection, input),
+        );
+        outcome = {
+          success: true,
+          creditsCharged: result.creditsCharged,
+          result,
+          errorCode: null,
+        };
+      } catch (error) {
+        outcome = {
+          success: false,
+          creditsCharged:
+            error instanceof AppTweakError ? error.creditsCharged : null,
+          result: null,
           errorCode:
             error instanceof AppTweakError
               ? `apptweak.${error.kind}`
               : "apptweak.unavailable",
-        },
-        "AppTweak keyword metrics collection failed",
-      );
-      if (error instanceof AppTweakError && !error.retryable) {
-        throw new NonRetryableAgentError(error.message, { cause: error });
+        };
+        // Only provider execution belongs in this catch. Persistence faults must
+        // leave the intent unresolved, never masquerade as zero-credit failures.
+        dependencies.logger?.warn(
+          {
+            eventType: "apptweak.keyword_metrics_failed",
+            applicationId: run.applicationId,
+            runId: run.id,
+            connectionId: connection.id,
+            errorCode: outcome.errorCode,
+            creditsCharged: outcome.creditsCharged,
+          },
+          "AppTweak keyword metrics collection failed",
+        );
       }
-      throw error;
+      await dependencies.credits.recordOutcome(
+        run.applicationId,
+        run.id,
+        outcome,
+      );
     }
+    if (!outcome)
+      throw new NonRetryableAgentError("AppTweak call has no retained outcome");
+    await dependencies.credits.settle(run.applicationId, run.id);
+    dependencies.logger?.info(
+      {
+        eventType: "apptweak.credit_outcome_retained",
+        applicationId: run.applicationId,
+        runId: run.id,
+        creditsCharged: outcome.creditsCharged,
+        success: outcome.success,
+        replayed: admission.replayed,
+      },
+      "AppTweak credit outcome retained",
+    );
+    if (
+      outcome.creditsCharged === null ||
+      outcome.creditsCharged > Number(admission.call.reservedCredits)
+    ) {
+      dependencies.logger?.warn(
+        {
+          eventType: "apptweak.credit_accounting_unresolved",
+          applicationId: run.applicationId,
+          runId: run.id,
+          connectionId: connection.id,
+          creditsCharged: outcome.creditsCharged,
+        },
+        "AppTweak collection blocked pending credit accounting review",
+      );
+    }
+    if (!outcome.success || !outcome.result)
+      throw new NonRetryableAgentError(
+        outcome.errorCode ?? "apptweak.invalid_response",
+      );
+    const result = outcome.result;
 
     const createdAt = now();
     const resultDigest = canonicalSha256(result);
@@ -223,6 +322,8 @@ export function registerAppTweakKeywordMetricsCapability(
     appTweakKeywordMetricsCapability,
     createAppTweakKeywordMetricsHandler({
       connections,
+      credits: new PostgresAppTweakCreditStore(database.sql),
+      timeoutMs,
       evidence: new PostgresEvidenceStore(database.sql),
       lifecycle: new PostgresLifecycleStore(database.sql),
       logger,
@@ -250,6 +351,7 @@ function createClientForConnection(
       "configuration",
       false,
       true,
+      0,
     );
   }
   try {

@@ -91,6 +91,9 @@ export function testOperatorServices(
     socialExports:
       overrides.socialExports ?? new SocialExportCommandService(audit),
     audit,
+    ...(overrides.appTweakCredits
+      ? { appTweakCredits: overrides.appTweakCredits }
+      : {}),
     ...(overrides.billedToolRecovery
       ? { billedToolRecovery: overrides.billedToolRecovery }
       : {}),

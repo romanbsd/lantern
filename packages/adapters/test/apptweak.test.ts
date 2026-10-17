@@ -40,6 +40,19 @@ function responseBody(cost = 61, maximum = 81) {
 }
 
 describe("AppTweak keyword metrics adapter", () => {
+  it("distinguishes known local pre-dispatch rejection from an ambiguous transport error", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("connection reset"));
+    const client = new AppTweakKeywordMetricsClient("secret", 1_000, fetchImpl);
+    await expect(
+      client.collect({ ...request, maxCreditCost: 31 }),
+    ).rejects.toMatchObject({ creditsCharged: 0 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await expect(client.collect(request)).rejects.toMatchObject({
+      creditsCharged: null,
+      kind: "transport",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
   it("uses the official bounded request and preserves null as no data", async () => {
     const fetchImplementation = vi.fn(
       async (url: URL | RequestInfo, init?: RequestInit) => {
@@ -131,7 +144,7 @@ describe("AppTweak keyword metrics adapter", () => {
 
   it.each([
     [401, "authentication", false],
-    [403, "credits", false],
+    [403, "authorization", false],
     [429, "rate_limit", true],
     [500, "provider", true],
     [422, "configuration", false],
@@ -172,6 +185,64 @@ describe("AppTweak keyword metrics adapter", () => {
         fetchImplementation,
       ).verify(),
     ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    () => new Response("unreadable", { status: 500 }),
+    () => new Response("unreadable", { status: 200 }),
+    () => Response.json({ result: {} }),
+    () =>
+      new Response("{}", {
+        headers: { "content-length": String(256 * 1_024 + 1) },
+      }),
+  ])(
+    "preserves missing usage as unknown rather than zero",
+    async (response) => {
+      const client = new AppTweakKeywordMetricsClient(
+        "secret-key",
+        1_000,
+        async () => response(),
+      );
+      await expect(client.collect(request)).rejects.toMatchObject({
+        creditsCharged: null,
+      });
+    },
+  );
+
+  it("distinguishes a reported zero charge from missing usage", async () => {
+    const client = new AppTweakKeywordMetricsClient(
+      "secret-key",
+      1_000,
+      async () => Response.json(responseBody(0, 0), { status: 403 }),
+    );
+    await expect(client.collect(request)).rejects.toMatchObject({
+      kind: "credits",
+      creditsCharged: 0,
+    });
+  });
+
+  it("retains a validated reported charge even when other response metadata is invalid", async () => {
+    const client = new AppTweakKeywordMetricsClient(
+      "secret-key",
+      1_000,
+      async () =>
+        Response.json({ result: {}, metadata: { request: { cost: 7 } } }),
+    );
+    await expect(client.collect(request)).rejects.toMatchObject({
+      kind: "invalid_response",
+      creditsCharged: 7,
+    });
+  });
+
+  it("retains reported usage when normalized-result validation fails", async () => {
+    const client = new AppTweakKeywordMetricsClient(
+      "secret-key",
+      1_000,
+      async () => Response.json(responseBody()),
+    );
+    await expect(
+      client.collect({ ...request, country: "invalid-country" }),
+    ).rejects.toMatchObject({ creditsCharged: 61 });
   });
 
   it("rejects oversized and invalid successful responses", async () => {
