@@ -382,27 +382,46 @@ if (!databaseUrl) {
     );
   });
 
-  it("classifies object write failures and retains their cause without recording metadata", async () => {
-    const cause = new Error("Fixture object transport failed");
-    const store = new PostgresMeasurementStore(sql, {
-      blobStore: {
-        backend: "s3",
-        put: async () => {
-          throw cause;
+  it.each(["asset", "measurement"] as const)(
+    "classifies %s object write failures without recording metadata",
+    async (path) => {
+      const cause = new Error("Fixture object transport failed");
+      const store = new PostgresMeasurementStore(sql, {
+        blobStore: {
+          backend: "s3",
+          put: async () => {
+            throw cause;
+          },
+          get: async () => new Uint8Array(),
         },
-        get: async () => new Uint8Array(),
-      },
-    });
-    const artifact = rawArtifact("b3434343-4343-4343-8343-434343434343");
-    await expect(store.recordBlobArtifact(artifact)).rejects.toMatchObject({
-      name: "ArtifactUnavailableError",
-      message: "Asset object could not be stored",
-      cause,
-    });
-    const rows =
-      await sql`SELECT id FROM raw_artifacts WHERE application_id = ${applicationId} AND id = ${artifact.id}`;
-    expect(rows).toHaveLength(0);
-  });
+      });
+      const artifact = rawArtifact("b3434343-4343-4343-8343-434343434343");
+      const content = "x".repeat(512 * 1024 + 1);
+      const largeArtifact = {
+        ...artifact,
+        content,
+        byteSize: Buffer.byteLength(content),
+        contentSha256: createHash("sha256").update(content).digest("hex"),
+      };
+      const result =
+        path === "asset"
+          ? store.recordBlobArtifact(artifact)
+          : store.ingest({
+              artifact: largeArtifact,
+              series: [],
+              observations: [],
+              cursor: cursor(1),
+            });
+      await expect(result).rejects.toMatchObject({
+        name: "ArtifactUnavailableError",
+        message: `Raw artifact ${artifact.id} object could not be stored`,
+        cause,
+      });
+      const rows =
+        await sql`SELECT id FROM raw_artifacts WHERE application_id = ${applicationId} AND id = ${artifact.id}`;
+      expect(rows).toHaveLength(0);
+    },
+  );
 
   function ingestion(
     version: number,
