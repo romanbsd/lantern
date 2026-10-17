@@ -4,6 +4,7 @@ import { ProductFeedbackPrioritySchema } from "./product-feedback.js";
 import {
   ApplicationIdSchema,
   EvidenceIdSchema,
+  GoalCommitmentIdSchema,
   OpportunityIdSchema,
   RoadmapDecisionIdSchema,
   RoadmapItemIdSchema,
@@ -16,7 +17,7 @@ export const FeedbackRoadmapProposalSchema = z
     schemaVersion: z.literal("1.0.0"),
     feedbackId: z.uuid(),
     feedbackVersion: z.number().int().positive(),
-    goalCommitmentId: z.uuid(),
+    goalCommitmentId: GoalCommitmentIdSchema,
     priority: ProductFeedbackPrioritySchema,
     prediction: z.string().trim().min(1).max(2_000),
     alternatives: z.array(z.string().trim().min(1).max(500)).min(1).max(5),

@@ -13,7 +13,7 @@ export const PRODUCT_ROADMAP_DECISION_POLICY_VERSION = "1.1.0";
 export function evaluateRoadmapDecision(input: {
   supersedesDecisionId: string | null;
   activeDecisionId: string | null;
-  admissionReasons?: readonly RoadmapDecisionReasonCode[];
+  admissionReasons: readonly RoadmapDecisionReasonCode[];
 }): RoadmapDecisionPolicyResult {
   const reasons = new Set<RoadmapDecisionReasonCode>(input.admissionReasons);
   if (input.supersedesDecisionId) {

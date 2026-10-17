@@ -35,6 +35,25 @@ hash, conservatively including unrelated configuration edits. Such edits need
 a fresh goal commitment and a new proposal; this slice does not invent a second
 goal-specific revision scheme. Stored choices can be historical; authoritative
 freshness is checked on submit, not inferred from a dropdown label.
+Choices are bounded to the latest 500 feedback records and 500 stored goal
+targets; at the goal cap the UI warns that older targets may be omitted. Exact
+goal history remains available through the existing API. This MVP reuses the
+batched canonical feedback read, including its privacy/availability hydration;
+filtered pagination is future work, not an unbounded listing added here.
+
+## Review decisions
+
+The committed-range review's request-id bypass concern was not reproduced:
+`knownError` includes the refusal message, and each fresh create request reruns
+canonical admission before insertion. A new request id cannot make stale facts
+valid. Keep the existing 409 policy response rather than adding another error
+hierarchy. The decision ledger still retains new commit refusals separately.
+
+Migration 0090 deliberately accepts proposal version 1.0.0 only. A contract
+version change requires a new migration extending that constraint; never edit an
+already-applied migration. Malformed stored targets refuse goal admission rather
+than being treated as current targets. Source persistence corruption elsewhere
+still propagates through the normal error/logging path.
 
 ## Implementation
 

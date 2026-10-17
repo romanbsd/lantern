@@ -204,6 +204,98 @@ const populatedItemDetail: ApplicationRoadmapItem = {
 };
 
 describe("OperatorRoadmap", () => {
+  it("clears feedback-specific intent when choosing another source", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const otherFeedback = ProductFeedbackSchema.parse({
+      ...feedbackOption,
+      id: otherApplicationId,
+      text: "A different usability problem",
+    });
+    flushSync(() =>
+      root.render(
+        <OperatorRoadmap
+          roadmap={{
+            ...populatedRoadmap,
+            feedbackOptions: [feedbackOption, otherFeedback],
+            goalCommitments: [goalOption],
+          }}
+        />,
+      ),
+    );
+    const selection = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Canonical feedback"]',
+    )!;
+    await act(async () => changeInput(selection, feedbackOption.id));
+    await act(async () => {
+      changeInput(
+        container.querySelector<HTMLSelectElement>(
+          'select[aria-label="Acceptance target"]',
+        )!,
+        goalOption.id,
+      );
+      for (const label of [
+        "Falsifiable prediction",
+        "Alternatives",
+        "Uncertainty",
+      ])
+        changeInput(
+          container.querySelector<HTMLTextAreaElement>(
+            `textarea[aria-label="${label}"]`,
+          )!,
+          "Intent for the first source only",
+        );
+    });
+    await act(async () => changeInput(selection, otherFeedback.id));
+    for (const label of [
+      "Acceptance target",
+      "Falsifiable prediction",
+      "Alternatives",
+      "Uncertainty",
+    ])
+      expect(
+        container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
+          .value,
+      ).toBe("");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("warns that the bounded goal choices may omit older targets", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    flushSync(() =>
+      root.render(
+        <OperatorRoadmap
+          roadmap={{
+            ...populatedRoadmap,
+            feedbackOptions: [feedbackOption],
+            goalCommitments: Array.from({ length: 500 }, (_, index) =>
+              GoalCommitmentSchema.parse({
+                ...goalOption,
+                id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+              }),
+            ),
+          }}
+        />,
+      ),
+    );
+    await act(async () =>
+      changeInput(
+        container.querySelector<HTMLSelectElement>(
+          'select[aria-label="Canonical feedback"]',
+        )!,
+        feedbackOption.id,
+      ),
+    );
+    expect(container.textContent).toContain(
+      "Showing the latest 500 stored targets",
+    );
+    root.unmount();
+  });
+
   it("pins feedback, goal and request identity across an ambiguous proposal retry", async () => {
     const container = document.createElement("div");
     document.body.append(container);
