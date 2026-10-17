@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -32,6 +32,11 @@ export function StoreListingCollectionControls({
   const bindingAvailable = connections.some(
     (item) => item.id === connection?.id,
   );
+  const connectionUsable = locked || bindingAvailable;
+  useEffect(() => {
+    // Clear discovery choices only; submitted intent must survive binding changes.
+    if (!locked && !bindingAvailable) setConnection(null);
+  }, [locked, bindingAvailable]);
   let submitLabel = "Queue listing read";
   if (status.kind === "loading") submitLabel = "Queuing…";
   else if (locked && !confirmed) submitLabel = "Retry same request";
@@ -43,7 +48,7 @@ export function StoreListingCollectionControls({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!connection || confirmed) return;
-    if (!locked && !bindingAvailable) {
+    if (!connectionUsable) {
       setStatus({
         kind: "error",
         message: "Choose a currently available connection; no request sent.",
@@ -141,7 +146,7 @@ export function StoreListingCollectionControls({
               Include verified screenshot bytes
             </label>
           </fieldset>
-          {locked && !bindingAvailable ? (
+          {locked && !confirmed && !bindingAvailable ? (
             <p>
               This request's original connection is no longer offered. A retry
               retains that exact binding; Lantern rechecks current
@@ -157,7 +162,7 @@ export function StoreListingCollectionControls({
             type="submit"
             disabled={
               !connection ||
-              (!locked && !bindingAvailable) ||
+              !connectionUsable ||
               status.kind === "loading" ||
               confirmed
             }
