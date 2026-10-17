@@ -40,6 +40,11 @@ Stable decision request identity derives from application, experiment and admitt
 snapshot, never from the scheduler occurrence or retry. Existing decisions for a
 snapshot win; races cannot overwrite a manual judgment. Replay the service's own
 request to repair audit confirmation after an ambiguous completion.
+Decision request digests now bind actor kind and identity. Backward-compatible
+replay of pre-upgrade digests is intentionally unsupported during active
+development: an old request ID can conflict after deployment. Inspect its existing
+ledger decision instead of resubmitting or treating that conflict as a failed
+original write. No compatibility path may silently reattribute a human decision.
 
 Durable run output and audit record experiment/plan/look, canonical snapshot,
 evidence and decision IDs and disposition. Never log provider bodies or secrets.
