@@ -566,8 +566,8 @@ export function validateMeasurementIngestion(
       !("windowStart" in metadata) ||
       !("windowEnd" in metadata) ||
       typeof metadata.windowStart !== "string" ||
-      metadata.windowStart !== proceedsSnapshot.from ||
       typeof metadata.windowEnd !== "string" ||
+      metadata.windowStart !== proceedsSnapshot.from ||
       Date.parse(metadata.windowEnd) + storeProceedsDayMilliseconds !==
         Date.parse(proceedsSnapshot.to)
     ) {

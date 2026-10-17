@@ -37,7 +37,6 @@ import {
   parseGooglePlayCloudStorageAccountIdentity,
   parseAppleAnalyticsAccountIdentity,
   storeReportCollectionCapability,
-  storeProceedsStreamPrefix,
   type ApplicationConfiguration,
   type ArtifactBlobStore,
   type StoreReportProvider,
@@ -115,10 +114,7 @@ export function createStoreReportCollectionHandler(dependencies: {
       throw new NonRetryableAgentError(
         `No store report collector is registered for ${input.provider}`,
       );
-    const storageStream =
-      input.reportKind === "purchases"
-        ? `${storeProceedsStreamPrefix}${connection.id}`
-        : `store.${input.reportKind}.${connection.id}`;
+    const storageStream = `store.${input.reportKind}.${connection.id}`;
     return runMetricCollectionPipeline<StoreReport>({
       run,
       progress,

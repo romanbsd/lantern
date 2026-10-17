@@ -3,11 +3,14 @@ import type {
   EconomicsQuery,
   EconomicsAdvertisingBinding,
 } from "@lantern/contracts";
+
 import { formatEconomicsMicros } from "@lantern/core";
 import {
   appleAppStoreConnectProvider,
   googlePlayCloudStorageProvider,
 } from "@lantern/contracts";
+
+const sourceArtifactPreviewLimit = 10;
 
 export function EconomicsFilters({
   query,
@@ -141,11 +144,13 @@ export function OperatorEconomics({
             {report.revenue.sourceAudit.days.map((day) => (
               <li key={day.day}>
                 {day.day} · {day.status} · source {money(day.sourceMicros)} ·
-                ledger {money(day.ledgerMicros)} ·{" "}
-                {day.sourceRowCount ?? "Unknown"} source rows · artifacts{" "}
-                {day.artifactIds.slice(0, 10).join(", ") || "Unavailable"}
-                {day.artifactIds.length > 10 &&
-                  ` · ${day.artifactIds.length - 10} more artifact IDs in the Economics API`}
+                ledger {money(day.ledgerMicros)} · source row count:{" "}
+                {day.sourceRowCount ?? "Unknown"} · artifacts{" "}
+                {day.artifactIds
+                  .slice(0, sourceArtifactPreviewLimit)
+                  .join(", ") || "Unavailable"}
+                {day.artifactIds.length > sourceArtifactPreviewLimit &&
+                  ` · Additional artifact IDs in the Economics API: ${day.artifactIds.length - sourceArtifactPreviewLimit}`}
               </li>
             ))}
           </ul>

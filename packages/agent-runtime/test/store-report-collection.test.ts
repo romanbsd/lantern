@@ -10,6 +10,7 @@ import {
   type StoreReportRequest,
 } from "@lantern/adapters";
 import type { MeasurementIngestion } from "@lantern/db";
+import { storeProceedsStreamPrefix } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   StoreReportCollectorRegistry,
@@ -329,6 +330,7 @@ describe("store report measurement capability", () => {
       },
       artifact: {
         provider: "google-play-cloud-storage",
+        stream: `${storeProceedsStreamPrefix}${connectionId}`,
         sensitivity: "confidential",
       },
       observations: [
