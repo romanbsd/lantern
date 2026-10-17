@@ -181,7 +181,9 @@ export function OperatorEconomics({
       <details>
         <summary>
           Excluded earnings history · observation count:{" "}
-          {report.revenue.sourceSelection.excludedObservationIds.length}
+          {report.revenue.sourceSelection.historyTruncated
+            ? "Unknown (history read limit exceeded)"
+            : report.revenue.sourceSelection.excludedObservationIds.length}
         </summary>
         {report.revenue.sourceSelection.historyTruncated && (
           <p role="alert">
@@ -375,7 +377,9 @@ export function OperatorEconomics({
       <p>
         Missing UTC days (not zero):{" "}
         {report.revenue.missingDays.join(", ") || "None"}.{" "}
-        {report.revenue.supersededCount} older or equivalent revisions excluded.
+        {report.revenue.sourceSelection.historyTruncated
+          ? "Revision exclusion count unavailable (history read limit exceeded)."
+          : `${report.revenue.supersededCount} older or equivalent revisions excluded.`}
       </p>
       <details>
         <summary>

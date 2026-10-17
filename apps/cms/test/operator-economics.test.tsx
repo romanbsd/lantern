@@ -66,6 +66,10 @@ describe("operator economics workspace", () => {
       withheld.match(/Withheld \(history read limit exceeded\)/g),
     ).toHaveLength(2);
     expect(withheld).not.toContain("Showing first 10 of 11");
+    expect(withheld).toContain(
+      "observation count: Unknown (history read limit exceeded)",
+    );
+    expect(withheld).toContain("Revision exclusion count unavailable");
   });
   it("preserves current source selection and renders disabled history, exclusions and catalog limits", async () => {
     const data = result();
