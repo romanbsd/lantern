@@ -28,6 +28,12 @@ Use the latest section rather than its historical opening warning.
 
 ## Fixed next delivery wave v1
 
+W07 now has an application Economics workspace, a selected-advertising comparison,
+and [Google earnings source-snapshot audit](slice-w07c1-earnings-source-audit.md).
+The audit detects source/ledger mismatches and obsolete partition residue. It
+verifies collected snapshots only; W07 remains open for provider-backed revenue
+coverage/finality, subscription authority and the remaining business costs.
+
 W04a [measurement queue replay](slice-w04a-measurement-queue-replay.md) hardens
 GA4/GSC logical request admission and in-session ambiguous UI retries. Task #26
 tracks local acceptance; it neither collects live data nor closes W04.

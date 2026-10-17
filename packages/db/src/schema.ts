@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   doublePrecision,
+  date,
   foreignKey,
   index,
   integer,
@@ -47,6 +48,7 @@ import type {
   ReleaseTrainState,
   ReleaseTrainTransitionAction,
   StoreListingContent,
+  StoreProceedsSnapshot,
 } from "@lantern/contracts";
 
 export const applicationStatus = pgEnum("application_status", [
@@ -2512,6 +2514,47 @@ export const rawArtifacts = pgTable(
     check(
       "raw_artifacts_byte_size_check",
       sql`${table.byteSize} BETWEEN 0 AND 1073741824`,
+    ),
+  ],
+);
+
+export const storeProceedsSnapshots = pgTable(
+  "store_proceeds_snapshots",
+  {
+    applicationId: uuid("application_id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    rawArtifactId: uuid("raw_artifact_id").notNull(),
+    windowFrom: date("window_from").notNull(),
+    windowTo: date("window_to").notNull(),
+    manifest: jsonb("manifest").notNull().$type<StoreProceedsSnapshot>(),
+    manifestSha256: text("manifest_sha256").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.rawArtifactId] }),
+    foreignKey({
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }),
+    foreignKey({
+      columns: [table.applicationId, table.rawArtifactId],
+      foreignColumns: [rawArtifacts.applicationId, rawArtifacts.id],
+    }),
+    index("store_proceeds_snapshots_window_idx").on(
+      table.applicationId,
+      table.windowFrom,
+      table.windowTo,
+    ),
+    check(
+      "store_proceeds_snapshots_window_check",
+      sql`${table.windowTo} > ${table.windowFrom} AND ${table.windowTo} - ${table.windowFrom} <= 93`,
+    ),
+    check(
+      "store_proceeds_snapshots_digest_check",
+      sql`${table.manifestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "store_proceeds_snapshots_manifest_window_check",
+      sql`${table.manifest}->>'from' = ${table.windowFrom}::text AND ${table.manifest}->>'to' = ${table.windowTo}::text`,
     ),
   ],
 );

@@ -9,6 +9,7 @@ import {
 } from "@lantern/contracts";
 import { buildApplicationEconomicsReport } from "@lantern/core";
 import type { Sql } from "postgres";
+import { canonicalSha256 } from "./canonical-json.js";
 
 // Bound source rows, not only returned aggregates: older revisions are evidence too.
 export const economicsSourceRowLimit = 10_000;
@@ -27,6 +28,24 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
         >`
         SELECT name, company_id, transaction_timestamp() AS now FROM applications WHERE id = ${id}`;
         if (!application) return null;
+        const snapshots = await sql<
+          {
+            raw_artifact_id: string;
+            stream: string;
+            content_sha256: string;
+            collected_at_exact: string;
+            manifest: unknown;
+            manifest_sha256: string;
+          }[]
+        >`
+          SELECT p.raw_artifact_id, a.stream, a.content_sha256,
+            to_char(a.collected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS collected_at_exact,
+            p.manifest, p.manifest_sha256
+          FROM store_proceeds_snapshots p
+          JOIN raw_artifacts a ON a.application_id = p.application_id AND a.company_id = p.company_id AND a.id = p.raw_artifact_id
+          WHERE p.application_id = ${id} AND p.company_id = ${application.company_id}
+            AND a.provider = ${query.provider} AND p.window_from < ${query.to}::date AND p.window_to > ${query.from}::date
+          ORDER BY a.collected_at DESC, a.id LIMIT 501`;
         const bindingRows = await sql<
           {
             id: string;
@@ -98,10 +117,11 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
             whole_utc_day: boolean;
             normalized_at_exact: string;
             fresh_until: Date;
+            stream: string;
           }[]
         >`
         SELECT o.id, o.series_id, o.raw_artifact_id, o.window_start, o.window_end,
-          o.value::text, s.unit, s.dimensions,
+          o.value::text, s.unit, s.dimensions, s.stream,
           -- JS Date truncates microseconds. Preserve revision order and check
           -- whole UTC-day boundaries before crossing that lossy boundary.
           to_char(o.normalized_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS normalized_at_exact,
@@ -137,6 +157,15 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
           applicationName: application.name,
           query,
           now: application.now,
+          sourceSnapshotsTruncated: snapshots.length > 500,
+          sourceSnapshots: snapshots.slice(0, 500).map((row) => ({
+            rawArtifactId: row.raw_artifact_id,
+            stream: row.stream,
+            contentSha256: row.content_sha256,
+            collectedAt: row.collected_at_exact,
+            manifest: row.manifest,
+            digestValid: canonicalSha256(row.manifest) === row.manifest_sha256,
+          })),
           advertising: {
             bindings,
             catalogTruncated: bindingRows.length > 500,
@@ -175,6 +204,7 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
               wholeUtcDay: row.whole_utc_day,
               normalizedAt: row.normalized_at_exact,
               freshUntil: row.fresh_until.toISOString(),
+              stream: row.stream,
             })),
           costs: costs.slice(0, economicsSourceRowLimit).map((row) => ({
             id: row.id,

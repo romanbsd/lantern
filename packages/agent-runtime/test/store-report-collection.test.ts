@@ -269,6 +269,21 @@ describe("store report measurement capability", () => {
         sourceUpdatedAt: "2026-09-03T00:00:00.000Z",
         normalizationRevision: "google-play-cloud-storage-v1",
         sensitivity: "confidential",
+        proceedsSnapshot: {
+          version: 1,
+          from: providerRequest.startDate,
+          to: "2026-09-02",
+          sourcePartCount: 1,
+          totals: [
+            {
+              day: "2026-09-01",
+              currency: "EUR",
+              rowCount: 1,
+              partitionCount: 1,
+              valueMicros: "9000000",
+            },
+          ],
+        },
         points: [
           {
             date: "2026-09-01",
@@ -306,6 +321,12 @@ describe("store report measurement capability", () => {
       }),
     );
     expect(store.ingestions[0]).toMatchObject({
+      proceedsSnapshot: {
+        version: 1,
+        from: "2026-08-01",
+        to: "2026-09-02",
+        totals: [{ valueMicros: "9000000" }],
+      },
       artifact: {
         provider: "google-play-cloud-storage",
         sensitivity: "confidential",

@@ -114,6 +114,35 @@ export function OperatorEconomics({
         bindings={report.advertising.bindings}
       />
       <section
+        aria-label="Source-to-ledger audit"
+        className="space-y-3 rounded-lg border bg-white p-4"
+      >
+        <h2>Collected earnings snapshot audit</h2>
+        <p>{report.revenue.sourceAudit.status} · Google earnings only</p>
+        <p>
+          Checks collected source rows against the ledger, not provider finality
+          or complete business revenue. Missing source rows are not zero.
+        </p>
+        {report.revenue.sourceAudit.issues.length > 0 && (
+          <p role="alert">{report.revenue.sourceAudit.issues.join(", ")}</p>
+        )}
+        <details>
+          <summary>
+            Daily source reconciliation (
+            {report.revenue.sourceAudit.days.length})
+          </summary>
+          <ul>
+            {report.revenue.sourceAudit.days.map((day) => (
+              <li key={day.day}>
+                {day.day} · {day.status} · source {money(day.sourceMicros)} ·
+                ledger {money(day.ledgerMicros)} · {day.sourceRowCount} source
+                rows · artifacts {day.artifactIds.join(", ") || "Unavailable"}
+              </li>
+            ))}
+          </ul>
+        </details>
+      </section>
+      <section
         aria-label="Advertising spend"
         className="space-y-3 rounded-lg border bg-white p-4"
       >

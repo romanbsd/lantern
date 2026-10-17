@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { zipSync } from "fflate";
+import { earningsArchive } from "./google-play-export-fixture.js";
 import {
   GooglePlayCloudStorageCollector,
   GooglePlayCloudStorageCollectorError,
@@ -10,6 +11,53 @@ const accountIdentity =
   "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore";
 
 describe("GooglePlayCloudStorageCollector", () => {
+  it("audits raw source sums and partition counts independently of normalized coalescing", async () => {
+    const report = await collector(
+      exportFetch(
+        "earnings/earnings_202609.zip",
+        earningsArchive([
+          '"Sep 1, 2026",Charge,com.example.spore,USD,9007199254740993.000001',
+          '"Sep 1, 2026",Refund,com.example.spore,USD,-2',
+          '"Sep 1, 2026",Charge,com.example.spore,USD,2',
+          '"Sep 1, 2026",Charge,com.example.spore,EUR,0',
+          '"Sep 3, 2026",Charge,com.example.spore,USD,999',
+        ]),
+      ),
+    ).collect(request("purchases"));
+    expect(report.proceedsSnapshot?.totals).toEqual([
+      {
+        day: "2026-09-01",
+        currency: "EUR",
+        rowCount: 1,
+        partitionCount: 1,
+        valueMicros: "0",
+      },
+      {
+        day: "2026-09-01",
+        currency: "USD",
+        rowCount: 3,
+        partitionCount: 2,
+        valueMicros: "9007199254740993000001",
+      },
+    ]);
+    expect(report.points).toHaveLength(3);
+  });
+  it("refuses two generations of one source object instead of double-counting them", async () => {
+    const body = earningsArchive([]);
+    const name = "earnings/earnings_202609.zip";
+    const fetchImplementation = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        items: [
+          metadata(name, body),
+          { ...metadata(name, body), generation: "8" },
+        ],
+      }),
+    );
+    await expect(
+      collector(fetchImplementation).collect(request("purchases")),
+    ).rejects.toMatchObject({ kind: "integrity", retryable: false });
+    expect(fetchImplementation).toHaveBeenCalledTimes(1);
+  });
   it("downloads a generation-pinned UTF-16 install report and normalizes exact-package rows", async () => {
     const csv = utf16(
       [
@@ -147,6 +195,21 @@ describe("GooglePlayCloudStorageCollector", () => {
 
     expect(report.sensitivity).toBe("confidential");
     expect(report.rowCount).toBe(3);
+    expect(report.proceedsSnapshot).toEqual({
+      version: 1,
+      from: "2026-09-01",
+      to: "2026-09-03",
+      sourcePartCount: 1,
+      totals: [
+        {
+          day: "2026-09-01",
+          currency: "EUR",
+          rowCount: 2,
+          partitionCount: 1,
+          valueMicros: "9000000",
+        },
+      ],
+    });
     expect(report.points).toEqual([
       {
         date: "2026-09-01",
@@ -163,6 +226,22 @@ describe("GooglePlayCloudStorageCollector", () => {
     expect(report.rawBody).toContain("contentBase64");
   });
 
+  it.each(["", "1.0000001"])(
+    "rejects missing or unrepresentable source money %s",
+    async (amount) => {
+      await expect(
+        collector(
+          exportFetch(
+            "earnings/earnings_202609.zip",
+            earningsArchive([
+              `"Sep 1, 2026",Charge,com.example.spore,USD,${amount}`,
+            ]),
+          ),
+        ).collect(request("purchases")),
+      ).rejects.toMatchObject({ kind: "integrity", retryable: false });
+    },
+  );
+
   it("treats an absent monthly object as unknown, not zero", async () => {
     const fetchImplementation = vi.fn<typeof fetch>(async () =>
       Response.json({}),
@@ -174,6 +253,13 @@ describe("GooglePlayCloudStorageCollector", () => {
       rowCount: 0,
       points: [],
       sourceUpdatedAt: null,
+    });
+    const emptyEarnings = await collector(fetchImplementation).collect(
+      request("purchases"),
+    );
+    expect(emptyEarnings.proceedsSnapshot).toMatchObject({
+      sourcePartCount: 0,
+      totals: [],
     });
   });
 

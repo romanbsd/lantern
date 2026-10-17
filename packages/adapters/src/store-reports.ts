@@ -1,4 +1,8 @@
-import type { StoreReportKind, StoreReportProvider } from "@lantern/contracts";
+import type {
+  StoreReportKind,
+  StoreReportProvider,
+  StoreProceedsSnapshot,
+} from "@lantern/contracts";
 
 export type StoreReportRequest = {
   accountIdentity: string;
@@ -29,6 +33,7 @@ export type StoreReport = {
   normalizationRevision: string;
   sensitivity: "internal" | "confidential";
   points: readonly StoreReportPoint[];
+  proceedsSnapshot?: StoreProceedsSnapshot;
 };
 
 export type StoreReportCollectorErrorKind =

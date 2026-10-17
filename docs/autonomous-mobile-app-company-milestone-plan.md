@@ -2268,6 +2268,13 @@ single-binding advertising comparison from existing immutable paid-media reports
 with closed UTC-day coverage, correction/conflict and currency checks. It does not
 certify all campaigns/accounts, provider invoices, or full business profitability.
 
+[W07c1 earnings snapshot audit](slice-w07c1-earnings-source-audit.md) adds Google
+raw-row totals and partition counts, atomically linked to immutable collection
+artifacts. Economics compares the latest collected snapshot with the ledger and
+withholds comparisons on mismatches or ambiguous revisions. Snapshot integrity
+is not source finality: W07c still needs provider-backed coverage guarantees,
+Apple source reconciliation, and independent report-total certification.
+
 ### M16-S03 — Governed self-improvement
 
 Build: department evaluation datasets/scorecards; proposed role/prompt/policy/

@@ -3,8 +3,11 @@ import {
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
   parseGooglePlayCloudStorageAccountIdentity,
+  StoreProceedsSnapshotSchema,
+  type StoreProceedsSnapshot,
   type StoreReportKind,
 } from "@lantern/contracts";
+import { decimalToSignedMicros } from "@lantern/core";
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { parse } from "csv-parse/sync";
@@ -175,6 +178,16 @@ export class GooglePlayCloudStorageCollector {
                 "Storage listing returned an object outside the requested prefix",
               );
             const key = `${item.name}#${item.generation}`;
+            if (
+              [...listed.values()].some(
+                (other) =>
+                  other.name === item.name &&
+                  other.generation !== item.generation,
+              )
+            )
+              throw integrity(
+                "Storage listing contains conflicting object generations",
+              );
             listed.set(key, item);
             if (listed.size > request.segmentLimit)
               throw cardinality("report object");
@@ -188,6 +201,11 @@ export class GooglePlayCloudStorageCollector {
       let rowCount = 0;
       const rawObjects: RawObject[] = [];
       const points: StoreReportPoint[] = [];
+      const sourceTotals = new Map<
+        string,
+        StoreProceedsSnapshot["totals"][number]
+      >();
+      const sourcePartitions = new Map<string, Set<string>>();
       let sourceUpdatedAt: string | null = null;
       const objects = [...listed.values()].sort((left, right) => {
         const byName = left.name.localeCompare(right.name);
@@ -217,6 +235,49 @@ export class GooglePlayCloudStorageCollector {
           validateHeaders(request.reportKind, parsed.headers);
           rowCount += parsed.rows.length;
           if (rowCount > request.rowLimit) throw cardinality("row");
+          if (request.reportKind === "purchases") {
+            for (const row of parsed.rows) {
+              if (field(row, "Package ID") !== packageName) continue;
+              const day = earningsDate(field(row, "Transaction Date"));
+              if (day < request.startDate || day > request.endDate) continue;
+              const currency = required(
+                field(row, "Merchant Currency"),
+                "Merchant Currency",
+              );
+              const amount = decimal(
+                required(
+                  field(row, "Amount (Merchant Currency)"),
+                  "Amount (Merchant Currency)",
+                ),
+                "source proceeds",
+              );
+              let micros: bigint;
+              try {
+                micros = decimalToSignedMicros(amount);
+              } catch (error) {
+                throw integrity(
+                  "Source proceeds cannot be represented as integer micros",
+                  error,
+                );
+              }
+              const key = `${day}:${currency}`;
+              const partitions = sourcePartitions.get(key) ?? new Set<string>();
+              partitions.add(
+                required(field(row, "Transaction Type"), "Transaction Type"),
+              );
+              sourcePartitions.set(key, partitions);
+              const previous = sourceTotals.get(key);
+              sourceTotals.set(key, {
+                day,
+                currency,
+                rowCount: (previous?.rowCount ?? 0) + 1,
+                partitionCount: partitions.size,
+                valueMicros: (
+                  BigInt(previous?.valueMicros ?? "0") + micros
+                ).toString(),
+              });
+            }
+          }
           points.push(
             ...normalizeRows(
               request.reportKind,
@@ -245,6 +306,23 @@ export class GooglePlayCloudStorageCollector {
         sensitivity:
           request.reportKind === "purchases" ? "confidential" : "internal",
         points: coalescePoints(points, request.reportKind === "purchases"),
+        ...(request.reportKind === "purchases"
+          ? {
+              proceedsSnapshot: StoreProceedsSnapshotSchema.parse({
+                version: 1,
+                from: request.startDate,
+                to: new Date(Date.parse(request.endDate) + 86400000)
+                  .toISOString()
+                  .slice(0, 10),
+                sourcePartCount: objects.length,
+                totals: [...sourceTotals.values()].sort((a, b) =>
+                  `${a.day}:${a.currency}`.localeCompare(
+                    `${b.day}:${b.currency}`,
+                  ),
+                ),
+              }),
+            }
+          : {}),
       };
       this.logger?.info(
         {
