@@ -1196,12 +1196,26 @@ function assertPublishedListings(
   if (
     providerMetadataSignature(listings) !==
     metadataSignature(proposal.targetContent.localizations)
-  )
+  ) {
+    const mismatching = proposal.targetContent.localizations.find(
+      (expected) => {
+        const actual = listings.find(
+          (item) => item.language === expected.locale,
+        );
+        return (
+          !actual ||
+          providerMetadataSignature([actual]) !== metadataSignature([expected])
+        );
+      },
+    );
     throw new GooglePlayMcpError(
-      "Google Play readback does not match the approved localized metadata",
+      mismatching
+        ? `Google Play readback does not match approved locale ${mismatching.locale}`
+        : "Google Play readback includes unexpected locale membership",
       "reconciliation_required",
       false,
     );
+  }
 }
 
 function metadataSignature(
