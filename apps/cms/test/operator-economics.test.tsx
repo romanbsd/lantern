@@ -46,6 +46,42 @@ function page(
   });
 }
 describe("operator economics workspace", () => {
+  it("preserves current source selection and renders disabled history, exclusions and catalog limits", async () => {
+    const data = result();
+    data.query = {
+      ...query,
+      provider: "google-play-cloud-storage",
+      earningsConnectionId: applicationId,
+    };
+    data.revenue.sourceSelection = {
+      mode: "current_snapshot",
+      selectedConnectionId: applicationId,
+      connections: [
+        { id: applicationId, displayName: "Google history", enabled: false },
+      ],
+      catalogTruncated: true,
+      excludedObservationIds: [applicationId],
+      excludedArtifactIds: [applicationId],
+    };
+    report.mockResolvedValueOnce(data);
+    const markup = renderToStaticMarkup(await page(data.query));
+    expect(report).toHaveBeenLastCalledWith(applicationId, data.query);
+    expect(markup).toContain(`value="${applicationId}" selected=""`);
+    expect(markup).toContain("Google history");
+    expect(markup).toContain("(disabled)");
+    expect(markup).toContain("Current collected snapshots");
+    expect(markup).toContain("not a complete source catalog");
+    expect(markup).toContain(
+      "Excluded earnings history · observation count: 1",
+    );
+    expect(markup).toContain("Immutable history is retained");
+    report.mockClear();
+    const invalid = renderToStaticMarkup(
+      await page({ ...query, earningsConnectionId: applicationId }),
+    );
+    expect(invalid).toContain("Invalid filters");
+    expect(report).not.toHaveBeenCalled();
+  });
   it("renders unknown source counts, empty states and explicitly bounded artifact previews", () => {
     const data = result();
     expect(renderToStaticMarkup(<OperatorEconomics report={data} />)).toContain(

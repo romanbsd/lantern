@@ -53,6 +53,35 @@ function fixture(authenticated = true) {
   };
 }
 describe("mounted application economics API", () => {
+  it("relays a normalized scoped earnings selector and refuses mismatched, missing or malformed selections", async () => {
+    const f = fixture();
+    const connectionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const selected = {
+      ...query,
+      provider: "google-play-cloud-storage" as const,
+      earningsConnectionId: connectionId,
+    };
+    f.report.mockResolvedValueOnce({ ...f.result, query: selected });
+    const response = await request(f.app)
+      .get(f.path)
+      .query({ ...selected, earningsConnectionId: connectionId.toUpperCase() });
+    expect(response.status).toBe(200);
+    expect(f.report).toHaveBeenLastCalledWith(applicationId, selected);
+    f.report.mockResolvedValueOnce(null);
+    expect((await request(f.app).get(f.path).query(selected)).status).toBe(404);
+    for (const invalid of [
+      { ...query, earningsConnectionId: connectionId },
+      { ...selected, earningsConnectionId: "bad" },
+      { ...selected, earningsConnectionId: [connectionId, connectionId] },
+    ]) {
+      expect((await request(f.app).get(f.path).query(invalid)).status).toBe(
+        400,
+      );
+    }
+    f.report.mockResolvedValueOnce(f.result);
+    expect((await request(f.app).get(f.path).query(selected)).status).toBe(500);
+    expect(f.sql).not.toHaveBeenCalled();
+  });
   it("relays an explicit advertising binding, rejects malformed ids and hides unavailable bindings", async () => {
     const f = fixture();
     const bindingId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

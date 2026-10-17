@@ -145,6 +145,7 @@ if (!databaseUrl) {
     );
     const measurements = new PostgresMeasurementStore(sql);
     return {
+      connectionId: connection.id,
       measurements,
       async collect(rows: string[], clock = "2026-10-06T06:00:00.000Z") {
         const archive = earningsArchive(rows);
@@ -256,6 +257,136 @@ if (!databaseUrl) {
     provider: "google-play-cloud-storage" as const,
     to: "2026-10-02",
   };
+
+  it("selects one source, projects corrected partitions and preserves all historical evidence without writes", async () => {
+    const selected = await earningsHarness();
+    await selected.collect([charge, refund]);
+    await selected.collect([charge], "2026-10-06T07:00:00.000Z");
+    await proceeds({ day: query.from, currency: "USD", value: "999" });
+    await sql`UPDATE raw_artifacts SET collected_at = CASE WHEN collected_at = '2026-10-06T06:00:00Z'
+      THEN '2026-10-06T00:00:00.000001Z'::timestamptz ELSE '2026-10-06T00:00:00.000002Z'::timestamptz END
+      WHERE application_id = ${applicationId} AND stream = ${`store.purchases.${selected.connectionId}`}`;
+    await sql`UPDATE metric_observations SET fresh_until = '2099-01-01' WHERE application_id = ${applicationId}`;
+    await sql`UPDATE integration_connections SET enabled = false WHERE id = ${selected.connectionId}`;
+    const selectedQuery = {
+      ...sourceQuery,
+      earningsConnectionId: selected.connectionId,
+    };
+    const state = async () => sql`SELECT
+      (SELECT count(*)::int FROM raw_artifacts WHERE application_id = ${applicationId}) AS artifacts,
+      (SELECT count(*)::int FROM metric_observations WHERE application_id = ${applicationId}) AS observations,
+      (SELECT count(*)::int FROM company_events WHERE application_id = ${applicationId}) AS events,
+      (SELECT count(*)::int FROM budget_reservations WHERE application_id = ${applicationId}) AS reservations`;
+    const before = await state();
+    const result = await store.report(applicationId, selectedQuery);
+    expect(result?.revenue).toMatchObject({
+      status: "covered",
+      observedMicros: "10000001",
+      supersededCount: 2,
+      sourceAudit: { status: "matched" },
+      sourceSelection: {
+        mode: "current_snapshot",
+        selectedConnectionId: selected.connectionId,
+      },
+    });
+    expect(result?.revenue.sourceSelection.connections).toEqual(
+      expect.arrayContaining([
+        {
+          id: selected.connectionId,
+          displayName: "Earnings fixture",
+          enabled: false,
+        },
+      ]),
+    );
+    expect(result?.revenue.sourceSelection.excludedObservationIds).toHaveLength(
+      2,
+    );
+    expect(result?.revenue.sourceSelection.excludedArtifactIds).toHaveLength(1);
+    expect(await state()).toEqual(before);
+    expect(await store.report(foreignApplicationId, selectedQuery)).toBeNull();
+    expect(
+      await store.report(applicationId, {
+        ...selectedQuery,
+        earningsConnectionId: randomUUID(),
+      }),
+    ).toBeNull();
+    // Missing currency in the latest batch never revives old USD partitions.
+    await sql`UPDATE integration_connections SET enabled = true WHERE id = ${selected.connectionId}`;
+    await selected.collect(
+      ['"Oct 1, 2026",Charge,com.example.spore,EUR,2'],
+      "2026-10-06T08:00:00.000Z",
+    );
+    expect(
+      (await store.report(applicationId, selectedQuery))?.revenue,
+    ).toMatchObject({
+      status: "missing",
+      observedMicros: null,
+      sourceAudit: { status: "partial" },
+    });
+    await selected.collect([], "2026-10-06T09:00:00.000Z");
+    expect(
+      (await store.report(applicationId, selectedQuery))?.revenue,
+    ).toMatchObject({
+      status: "missing",
+      observedMicros: null,
+      observations: [],
+    });
+    expect(
+      await sql`SELECT id FROM metric_observations WHERE application_id = ${applicationId}`,
+    ).toHaveLength(5);
+  });
+
+  it("returns only scoped safe source catalog fields", async () => {
+    const harness = await earningsHarness();
+    const result = await store.report(applicationId, {
+      ...sourceQuery,
+      earningsConnectionId: harness.connectionId,
+    });
+    expect(result?.revenue.sourceSelection.catalogTruncated).toBe(false);
+    expect(result?.revenue.sourceSelection.connections).toEqual([
+      {
+        id: harness.connectionId,
+        displayName: "Earnings fixture",
+        enabled: true,
+      },
+    ]);
+    expect(result?.revenue.sourceSelection.connections[0]?.id).toBe(
+      harness.connectionId,
+    );
+    expect(JSON.stringify(result)).not.toContain("pubsite_prod_rev_");
+    expect(JSON.stringify(result)).not.toContain("FIXTURE_EXPORT");
+    expect(result?.revenue.observedMicros).toBeNull();
+  });
+
+  it("refuses conflicting exact-time batches and stale selected evidence without reviving older rows", async () => {
+    const harness = await earningsHarness();
+    const selectedQuery = {
+      ...sourceQuery,
+      earningsConnectionId: harness.connectionId,
+    };
+    await harness.collect([charge]);
+    await harness.collect([refund], "2026-10-06T07:00:00.000Z");
+    await sql`UPDATE raw_artifacts SET collected_at='2026-10-06T00:00:00.000002Z' WHERE application_id=${applicationId}`;
+    await sql`UPDATE metric_observations SET fresh_until='2099-01-01' WHERE application_id=${applicationId}`;
+    const conflict = await store.report(applicationId, selectedQuery);
+    expect(conflict?.revenue.status).toBe("blocked");
+    expect(conflict?.revenue.issues).toContain("conflicting_source_snapshots");
+    expect(conflict?.revenue.sourceAudit.days[0]).toMatchObject({
+      status: "conflict",
+      sourceMicros: null,
+    });
+    expect(conflict?.revenue.sourceAudit.days[0]?.artifactIds).toHaveLength(2);
+    // Advance only the refund artifact by one PostgreSQL microsecond.
+    await sql`UPDATE raw_artifacts SET collected_at='2026-10-06T00:00:00.000003Z' WHERE application_id=${applicationId}
+      AND id IN (SELECT raw_artifact_id FROM metric_observations WHERE application_id=${applicationId} AND value < 0)`;
+    expect(
+      (await store.report(applicationId, selectedQuery))?.revenue,
+    ).toMatchObject({ status: "covered", observedMicros: "-2000000" });
+    await sql`UPDATE metric_observations SET fresh_until=transaction_timestamp() - interval '1 second' WHERE application_id=${applicationId} AND value < 0`;
+    const stale = await store.report(applicationId, selectedQuery);
+    expect(stale?.revenue.issues).toContain("stale_observations");
+    expect(stale?.revenue.observedMicros).toBeNull();
+  });
 
   it("audits actual export CSV through collector, atomic store and scoped economics", async () => {
     const harness = await earningsHarness();
@@ -417,6 +548,14 @@ if (!databaseUrl) {
     );
     expect(result?.revenue.status).toBe("blocked");
     expect(result?.observedContributionMicros).toBeNull();
+    const selected = await store.report(applicationId, {
+      ...sourceQuery,
+      earningsConnectionId: harness.connectionId,
+    });
+    expect(selected?.revenue.sourceAudit.issues).toContain(
+      "source_snapshot_limit_exceeded",
+    );
+    expect(selected?.revenue.observedMicros).toBeNull();
   });
 
   it("returns missing rather than zero, validates scope and query before SQL", async () => {

@@ -5,6 +5,7 @@ import {
   storeProceedsDayMilliseconds,
   type EconomicsQuery,
   type EconomicsSourceAudit,
+  type StoreProceedsSnapshot,
 } from "@lantern/contracts";
 
 export type EconomicsSourceSnapshot = {
@@ -15,6 +16,59 @@ export type EconomicsSourceSnapshot = {
   manifest: unknown;
   digestValid: boolean;
 };
+
+/** Shared batch selection for projection and audit; SQL supplies fixed-six-digit timestamps. */
+export function selectEconomicsSourceDays(
+  query: EconomicsQuery,
+  snapshots: readonly EconomicsSourceSnapshot[],
+) {
+  const issues = new Set<string>();
+  const valid = snapshots.flatMap((snapshot) => {
+    const parsed = StoreProceedsSnapshotSchema.safeParse(snapshot.manifest);
+    if (
+      !parsed.success ||
+      !snapshot.digestValid ||
+      !snapshot.stream.startsWith(storeProceedsStreamPrefix) ||
+      (query.earningsConnectionId &&
+        snapshot.stream !==
+          `${storeProceedsStreamPrefix}${query.earningsConnectionId}`)
+    ) {
+      issues.add("invalid_source_snapshot");
+      return [];
+    }
+    return [{ ...snapshot, manifest: parsed.data }];
+  });
+  const days: {
+    day: string;
+    latest: (EconomicsSourceSnapshot & { manifest: StoreProceedsSnapshot })[];
+    conflict: boolean;
+  }[] = [];
+  for (
+    let time = Date.parse(query.from);
+    time < Date.parse(query.to);
+    time += storeProceedsDayMilliseconds
+  ) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    const candidates = valid.filter(
+      (row) => row.manifest.from <= day && row.manifest.to > day,
+    );
+    const latestTime = candidates.reduce(
+      (latest, row) => (row.collectedAt > latest ? row.collectedAt : latest),
+      "",
+    );
+    const latest = candidates
+      .filter((row) => row.collectedAt === latestTime)
+      .sort((a, b) => a.rawArtifactId.localeCompare(b.rawArtifactId));
+    const first = latest[0];
+    const conflict = latest.some(
+      (row) =>
+        row.contentSha256 !== first?.contentSha256 ||
+        JSON.stringify(row.manifest) !== JSON.stringify(first.manifest),
+    );
+    days.push({ day, latest, conflict });
+  }
+  return { days, issues, valid };
+}
 
 /** Snapshot integrity only: absence of source rows never proves zero revenue. */
 export function reconcileEconomicsSource(input: {
@@ -37,25 +91,11 @@ export function reconcileEconomicsSource(input: {
   if (input.ledgerTruncated) issues.add("source_ledger_limit_exceeded");
   if (issues.size)
     return { status: "blocked", issues: [...issues].sort(), days: [] };
-  const valid = input.snapshots.flatMap((snapshot) => {
-    const parsed = StoreProceedsSnapshotSchema.safeParse(snapshot.manifest);
-    if (
-      !parsed.success ||
-      !snapshot.digestValid ||
-      !snapshot.stream.startsWith(storeProceedsStreamPrefix)
-    ) {
-      issues.add("invalid_source_snapshot");
-      return [];
-    }
-    return [{ ...snapshot, manifest: parsed.data }];
-  });
+  const selection = selectEconomicsSourceDays(input.query, input.snapshots);
+  for (const issue of selection.issues) issues.add(issue);
+  const valid = selection.valid;
   const days: EconomicsSourceAudit["days"] = [];
-  for (
-    let time = Date.parse(input.query.from);
-    time < Date.parse(input.query.to);
-    time += storeProceedsDayMilliseconds
-  ) {
-    const day = new Date(time).toISOString().slice(0, 10);
+  for (const { day, latest, conflict } of selection.days) {
     const candidates = valid.filter(
       (row) => row.manifest.from <= day && row.manifest.to > day,
     );
@@ -69,17 +109,7 @@ export function reconcileEconomicsSource(input: {
     ]);
     if (candidates.length && streams.size !== 1)
       issues.add("overlapping_source_streams");
-    const latestTime = candidates.reduce(
-      (latest, row) => (row.collectedAt > latest ? row.collectedAt : latest),
-      "",
-    );
-    const latest = candidates.filter((row) => row.collectedAt === latestTime);
     const first = latest[0];
-    const conflict = latest.some(
-      (row) =>
-        row.contentSha256 !== first?.contentSha256 ||
-        JSON.stringify(row.manifest) !== JSON.stringify(first.manifest),
-    );
     const source = first?.manifest.totals.find(
       (row) => row.day === day && row.currency === input.query.currency,
     );
