@@ -17,7 +17,9 @@ operator feedback continues to use its own customer-voice privacy lifecycle.
 
 For customer-voice inputs, check the stable provider/external-key identity: a
 privacy tombstone or newer correction moves the current evidence pointer away
-from the old immutable source. Never rewrite the old evidence to hide it.
+from the old immutable source. An exact privacy request always blocks its target;
+a different-stream same-key item alone cannot invalidate a still-current active
+source. Never rewrite the old evidence to hide it.
 Superseding a cluster alone does not withdraw its historical materialization;
 source availability, not cluster status, controls this read projection.
 

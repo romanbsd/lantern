@@ -938,10 +938,17 @@ function ProductFeedbackSection({
                       v{item.version}
                     </span>
                   </div>
-                  <p className="text-sm leading-6">
-                    {item.text ??
-                      "Feedback unavailable: source evidence was withdrawn or expired."}
-                  </p>
+                  {item.text === null ? (
+                    <p
+                      role="note"
+                      className="text-sm italic text-lantern-ink/60"
+                    >
+                      Feedback unavailable: source evidence is no longer
+                      available.
+                    </p>
+                  ) : (
+                    <p className="text-sm leading-6">{item.text}</p>
+                  )}
                 </article>
               </Card>
             </li>

@@ -591,7 +591,7 @@ describe("OperatorLearning", () => {
       />,
     );
     expect(html).toContain(
-      "Feedback unavailable: source evidence was withdrawn or expired.",
+      "Feedback unavailable: source evidence is no longer available.",
     );
     expect(html).toContain(`data-feedback-id="${activeFeedbackId}"`);
   });

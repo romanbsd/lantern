@@ -648,6 +648,39 @@ if (!databaseUrl) {
       await voice.recordItem(item);
       const { signal, cluster, materialized } =
         await materializeSource(evidenceId);
+      // The same upstream identity can be collected in another stream. A
+      // withdrawal there must not hide this still-current, active source.
+      const otherEvidenceId = randomUUID();
+      const otherContent = {
+        ...content,
+        sourceKind: "feedback",
+        text: "Unrelated feedback",
+      };
+      await voice.recordItem({
+        ...item,
+        stream: "other-feedback-stream",
+        evidence: {
+          ...evidence,
+          id: otherEvidenceId,
+          content: otherContent,
+          source: "customer_voice:chatwoot:feedback",
+          contentSha256: canonicalSha256(otherContent),
+        },
+      });
+      await voice.requestPrivacyAction({
+        companyId,
+        applicationId,
+        requestedBy: "operator-1",
+        request: {
+          requestId: randomUUID(),
+          evidenceId: otherEvidenceId,
+          action: "delete",
+          reason: "Other stream withdrawal",
+        },
+      });
+      expect(
+        (await service.getSignal(applicationId, signal.id)).recallBlocked,
+      ).toBe(false);
       const feedback = new PostgresProductFeedbackStore(sql);
       expect(
         (await feedback.list(applicationId)).find(

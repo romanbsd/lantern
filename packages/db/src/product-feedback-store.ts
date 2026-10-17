@@ -284,7 +284,7 @@ async function mapFeedbackRows(
     Array<{ feedback_id: string; evidence_ids: string[] }>
   >`
     SELECT materialization.feedback_id::text,
-           COALESCE(array_agg(source.evidence_id) FILTER (WHERE source.evidence_id IS NOT NULL), '{}') AS evidence_ids
+           COALESCE(array_agg(source.evidence_id::text) FILTER (WHERE source.evidence_id IS NOT NULL), ARRAY[]::text[]) AS evidence_ids
       FROM support_product_materializations materialization
       LEFT JOIN support_product_signal_cluster_evidence source
         ON source.application_id = materialization.application_id
