@@ -9,7 +9,15 @@ import {
 } from "@lantern/db";
 import { createLogger, type AuditRecorderEvent } from "@lantern/observability";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
   CapabilityAutonomyService,
@@ -85,6 +93,7 @@ if (!databaseUrl) {
     severity: "error" | "critical";
     details: Record<string, unknown>;
     fingerprint?: string;
+    observedAt?: string;
   }) => {
     const fingerprint = input.fingerprint ?? `test:${randomUUID()}`;
     return alertStore
@@ -96,7 +105,19 @@ if (!databaseUrl) {
         ...(input.application ? { applicationId: input.application } : {}),
         details: input.details,
       })
-      .then(() => fingerprint);
+      .then(async () => {
+        // Scoring scenarios describe an incident before a declared cutoff.
+        // Do not depend on PostgreSQL clock_timestamp() beating a host Date
+        // sampled immediately after the insert (or on its microsecond phase).
+        const observedAt = input.observedAt ?? minutesAgo(1);
+        await sql`
+          UPDATE operational_alerts
+          SET first_seen_at = LEAST(first_seen_at, ${observedAt}::timestamptz),
+              last_seen_at = ${observedAt}::timestamptz
+          WHERE fingerprint = ${fingerprint}
+        `;
+        return fingerprint;
+      });
   };
 
   const killControl = async (application: string, capability: string) =>
@@ -187,9 +208,73 @@ if (!databaseUrl) {
     await setup.end();
   });
 
+  afterEach(() => vi.useRealTimers());
+
   describe("capability reliability production path", () => {
+    it.each([
+      ["before", "2026-06-01T23:59:59.999999Z", 1],
+      ["equal", "2026-06-02T00:00:00.000000Z", 0],
+      ["after", "2026-06-02T00:00:00.000001Z", 0],
+    ] as const)(
+      "keeps an incident %s the cutoff in the correct historical window",
+      async (_boundary, observedAt, included) => {
+        const scopedApplicationId = randomUUID();
+        await sql`
+          INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
+          VALUES (${scopedApplicationId}, ${companyId}, ${`boundary-${scopedApplicationId}`}, 'Boundary fixture', 'active', 1000000)
+        `;
+        await configure(scopedApplicationId, body());
+        await raiseAlert({
+          application: scopedApplicationId,
+          severity: "critical",
+          details: { capability: chatwoot },
+          observedAt,
+        });
+        const request = {
+          capability: chatwoot,
+          actionType: "private_note",
+          cutoff: "2026-06-02T00:00:00.000Z",
+        };
+        const first = await reliability.recompute(
+          scopedApplicationId,
+          request,
+          human,
+        );
+        expect(first.scorecard.evaluation.sampleCounts.criticalIncidents).toBe(
+          included,
+        );
+        expect(first.scorecard.evaluation.recommendation).toBe(
+          included ? "downgrade" : "hold",
+        );
+        const later = await reliability.recompute(
+          scopedApplicationId,
+          {
+            ...request,
+            cutoff: "2026-06-02T00:00:00.001Z",
+          },
+          human,
+        );
+        expect(later.scorecard.evaluation.sampleCounts.criticalIncidents).toBe(
+          1,
+        );
+        expect(later.scorecard.evaluation.recommendation).toBe("downgrade");
+        // Replaying an older cutoff never substitutes the later scorecard.
+        expect(
+          await reliability.recompute(scopedApplicationId, request, human),
+        ).toEqual({
+          scorecard: first.scorecard,
+          created: false,
+        });
+      },
+    );
+
     it("kills exactly the attributed capability once and scores it", async () => {
       await configure(applicationId, body());
+      // Reproduce the fast-caller/DB-clock boundary deterministically. The
+      // scenario's incident must precede its scoring cutoff even if Date does
+      // not advance while PostgreSQL persists it. Only Date is faked; I/O and
+      // timers remain real, with unconditional cleanup above.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 1000 });
       await raiseAlert({
         application: applicationId,
         severity: "critical",
