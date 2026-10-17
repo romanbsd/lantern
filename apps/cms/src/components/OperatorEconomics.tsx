@@ -16,14 +16,20 @@ const sourceArtifactPreviewLimit = 10;
 function ExcludedEvidenceIds({
   label,
   ids,
+  withheld,
 }: {
   label: string;
   ids: readonly string[];
+  withheld: boolean;
 }) {
   return (
     <p>
-      {label}: {ids.slice(0, sourceArtifactPreviewLimit).join(", ") || "None"}
-      {ids.length > sourceArtifactPreviewLimit &&
+      {label}:{" "}
+      {withheld
+        ? "Withheld (history read limit exceeded)"
+        : ids.slice(0, sourceArtifactPreviewLimit).join(", ") || "None"}
+      {!withheld &&
+        ids.length > sourceArtifactPreviewLimit &&
         ` · Showing first ${sourceArtifactPreviewLimit} of ${ids.length}; remaining IDs in the Economics API`}
     </p>
   );
@@ -190,10 +196,12 @@ export function OperatorEconomics({
         <ExcludedEvidenceIds
           label="Observation IDs"
           ids={report.revenue.sourceSelection.excludedObservationIds}
+          withheld={report.revenue.sourceSelection.historyTruncated}
         />
         <ExcludedEvidenceIds
           label="Artifact IDs"
           ids={report.revenue.sourceSelection.excludedArtifactIds}
+          withheld={report.revenue.sourceSelection.historyTruncated}
         />
         <p>
           Returned excluded IDs are available in the Economics API; read limits

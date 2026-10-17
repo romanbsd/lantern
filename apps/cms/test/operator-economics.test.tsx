@@ -58,9 +58,14 @@ describe("operator economics workspace", () => {
     expect(markup.match(/Showing first 10 of 11/g)).toHaveLength(2);
     expect(markup).not.toContain(ids[10]);
     data.revenue.sourceSelection.historyTruncated = true;
-    expect(renderToStaticMarkup(<OperatorEconomics report={data} />)).toContain(
+    const withheld = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(withheld).toContain(
       "exclusion lists are withheld, not confirmed empty",
     );
+    expect(
+      withheld.match(/Withheld \(history read limit exceeded\)/g),
+    ).toHaveLength(2);
+    expect(withheld).not.toContain("Showing first 10 of 11");
   });
   it("preserves current source selection and renders disabled history, exclusions and catalog limits", async () => {
     const data = result();
