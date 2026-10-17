@@ -1205,9 +1205,11 @@ async function clusterEvidenceIds(
 
 // Shared by the canonical feedback projection; keep source availability identical
 // before and after a validated cluster is materialized.
+// Metadata-only reads return content:null; admission keeps the full default.
 export async function hydrateSupportSources(
   sql: Sql,
   evidenceIds: readonly string[],
+  options: { metadataOnly?: boolean } = {},
 ): Promise<HydratedSupportSource[]> {
   if (evidenceIds.length === 0) return [];
   const rows = await sql<
@@ -1222,7 +1224,8 @@ export async function hydrateSupportSources(
     }>
   >`
     SELECT evidence.id::text, evidence.application_id::text, evidence.observed_at,
-           evidence.expires_at, evidence.content_sha256, evidence.content,
+           evidence.expires_at, evidence.content_sha256,
+           CASE WHEN ${options.metadataOnly === true} THEN NULL ELSE evidence.content END AS content,
            (
              COALESCE(evidence.content->>'lifecycle', '') IN ('deleted', 'redacted')
              OR EXISTS (
