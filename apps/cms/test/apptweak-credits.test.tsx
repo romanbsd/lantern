@@ -187,9 +187,7 @@ describe("AppTweak credit controls", () => {
     );
     h.submit();
     await vi.waitFor(() =>
-      expect(h.div.textContent).toContain(
-        "apptweak.credit_known_charge_cannot_decrease",
-      ),
+      expect(h.div.textContent).toContain("Known credits cannot be reduced"),
     );
     expect(h.div.querySelector("fieldset")?.disabled).toBe(false);
     const first = vi.mocked(submitLanternCommand).mock.calls[0]?.[0];
@@ -215,13 +213,20 @@ describe("AppTweak credit controls", () => {
     expect(second.input.requestId).not.toBe(first.input.requestId);
     flushSync(() => h.root.unmount());
   });
-  it.each(["wrong_request", "malformed", "provider_failure"])(
+  it.each([
+    "wrong_request",
+    "malformed",
+    "provider_failure",
+    "unparsed_refusal",
+  ])(
     "retains the intent when acknowledgement is unverified (%s)",
     async (kind) => {
       const h = mountForm();
       vi.mocked(submitLanternCommand).mockImplementationOnce(
         async (command) => {
           if (kind === "malformed") return Response.json({});
+          if (kind === "unparsed_refusal")
+            return Response.json({}, { status: 409 });
           if (kind === "provider_failure")
             return Response.json({ error: "unavailable" }, { status: 503 });
           const response = acknowledgement(command);

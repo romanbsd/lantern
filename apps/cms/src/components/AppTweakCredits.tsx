@@ -18,6 +18,34 @@ type Command = Extract<
 >;
 const Receipt = z.object({ result: AppTweakCreditReconciliationReceiptSchema });
 const Refusal = z.object({ error: z.string().min(1).max(200) });
+const refusalMessages = new Map([
+  [
+    "apptweak.credit_reconciliation_stale",
+    "Current accounting changed. Refresh before starting a new attestation.",
+  ],
+  [
+    "apptweak.credit_reconciliation_conflict",
+    "This request identity already has a different attestation. Refresh and review its accounting.",
+  ],
+  [
+    "apptweak.credit_known_charge_cannot_decrease",
+    "Known credits cannot be reduced. Check the verified actual charge.",
+  ],
+  [
+    "apptweak.credit_call_still_running",
+    "The original call is still running. Wait for it to stop and its deadline to pass.",
+  ],
+  [
+    "apptweak.credit_application_not_found",
+    "The application was not found. Reopen application setup.",
+  ],
+  [
+    "apptweak.credit_call_not_found",
+    "The credit call was not found. Refresh current accounting.",
+  ],
+  ["invalid_request", "Check the accounting input before submitting again."],
+  ["unauthorized", "Sign in again before recording accounting."],
+]);
 const reasonLabels = {
   in_flight: "Call in progress or awaiting settlement",
   unknown_usage: "Usage unknown",
@@ -127,13 +155,18 @@ function CreditReconciliation({
       const response = await submitLanternCommand(command);
       if (!response.ok) {
         const refusal = Refusal.safeParse(await response.json());
-        if (response.status >= 400 && response.status < 500) {
+        if (
+          refusal.success &&
+          response.status >= 400 &&
+          response.status < 500
+        ) {
           operation.current = null;
           setRetained(null);
         }
         throw new Error(
           refusal.success
-            ? `${refusal.data.error}. Review current accounting before submitting.`
+            ? (refusalMessages.get(refusal.data.error) ??
+                "The accounting request was rejected. Review current accounting before submitting.")
             : `Credit reconciliation refused (${response.status}).`,
         );
       }

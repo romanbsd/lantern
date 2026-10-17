@@ -196,16 +196,15 @@ export function classifyHttpError(
   error: unknown,
 ): HttpErrorClassification | null {
   if (error instanceof AppTweakCreditError) {
-    const notFound = [
-      "apptweak.credit_application_not_found",
-      "apptweak.credit_call_not_found",
-    ].includes(error.code);
+    const notFound = error.resourceMissing;
     return {
       status: notFound ? 404 : 409,
       eventType: notFound
         ? "http.request.not_found"
         : "http.request.policy_rejected",
-      logMessage: "AppTweak credit accounting refused",
+      logMessage: notFound
+        ? "AppTweak credit accounting resource not found"
+        : "AppTweak credit accounting refused",
       body: { error: error.code },
     };
   }

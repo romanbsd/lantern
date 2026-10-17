@@ -146,17 +146,16 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
         };
       } catch (error) {
         providerError = error;
+        let errorCode = "apptweak.unavailable";
+        if (error instanceof ZodError) errorCode = "apptweak.invalid_response";
+        if (error instanceof AppTweakError)
+          errorCode = `apptweak.${error.kind}`;
         outcome = {
           success: false,
           creditsCharged:
             error instanceof AppTweakError ? error.creditsCharged : null,
           result: null,
-          errorCode:
-            error instanceof AppTweakError
-              ? `apptweak.${error.kind}`
-              : error instanceof ZodError
-                ? "apptweak.invalid_response"
-                : "apptweak.unavailable",
+          errorCode,
         };
         // Only provider execution belongs in this catch. Persistence faults must
         // leave the intent unresolved, never masquerade as zero-credit failures.
