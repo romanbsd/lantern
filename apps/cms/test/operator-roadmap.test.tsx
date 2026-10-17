@@ -291,7 +291,7 @@ describe("OperatorRoadmap", () => {
       ),
     );
     expect(container.textContent).toContain(
-      "Showing the latest 500 stored targets",
+      "Choices show a bounded recent history",
     );
     root.unmount();
   });

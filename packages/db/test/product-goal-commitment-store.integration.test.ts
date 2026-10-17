@@ -3,7 +3,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RoadmapItemSchema, type RoadmapItem } from "@lantern/contracts";
+import {
+  GoalCommitmentIdSchema,
+  RoadmapItemSchema,
+  type RoadmapItem,
+} from "@lantern/contracts";
 import {
   GoalCommitmentBaselineNotFoundError,
   GoalCommitmentBaselineNotPastError,
@@ -555,7 +559,10 @@ if (!databaseUrl) {
                   ? { feedbackId: randomUUID() }
                   : {}),
                 ...(variant === "foreign_goal"
-                  ? { goalCommitmentId: randomUUID() }
+                  ? {
+                      goalCommitmentId:
+                        GoalCommitmentIdSchema.parse(randomUUID()),
+                    }
                   : {}),
                 ...(variant === "stale_version" ? { feedbackVersion: 99 } : {}),
               },

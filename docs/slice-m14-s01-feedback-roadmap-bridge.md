@@ -36,7 +36,8 @@ a fresh goal commitment and a new proposal; this slice does not invent a second
 goal-specific revision scheme. Stored choices can be historical; authoritative
 freshness is checked on submit, not inferred from a dropdown label.
 Choices are bounded to the latest 500 feedback records and 500 stored goal
-targets; at the goal cap the UI warns that older targets may be omitted. Exact
+targets; the UI explains that older targets may be omitted without duplicating
+the server's numeric limit. Exact
 goal history remains available through the existing API. This MVP reuses the
 batched canonical feedback read, including its privacy/availability hydration;
 filtered pagination is future work, not an unbounded listing added here.
