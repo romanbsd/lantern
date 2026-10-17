@@ -171,9 +171,8 @@ describe("AppTweak credit controls", () => {
       expect(div.textContent).toContain("attestation recorded"),
     );
     expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toEqual(first);
-    expect(div.querySelector("button")?.disabled).toBe(true);
     expect(div.querySelector("button")?.textContent).toBe(
-      "Accounting recorded",
+      "Review new accounting",
     );
     flushSync(() => root.unmount());
   });
@@ -211,6 +210,53 @@ describe("AppTweak credit controls", () => {
     )
       throw new Error("Missing commands");
     expect(second.input.requestId).not.toBe(first.input.requestId);
+    flushSync(() => h.root.unmount());
+  });
+  it("requires explicit fresh review when evidence changes after a confirmed attestation", async () => {
+    const h = mountForm();
+    vi.mocked(submitLanternCommand).mockImplementationOnce(async (command) =>
+      acknowledgement(command),
+    );
+    h.submit();
+    await vi.waitFor(() =>
+      expect(h.div.querySelector("button")?.textContent).toBe(
+        "Accounting recorded",
+      ),
+    );
+    expect(h.div.querySelector("button")?.disabled).toBe(true);
+    flushSync(() =>
+      h.root.render(
+        <AppTweakCredits
+          summary={{
+            ...summary,
+            unresolvedCalls: summary.unresolvedCalls.map((c) => ({
+              ...c,
+              expectedSha256: "c".repeat(64),
+              reportedCredits: "80",
+              reason: "reconciliation_conflict",
+            })),
+          }}
+        />,
+      ),
+    );
+    expect(h.div.querySelector("form")).toBeNull();
+    expect(h.div.querySelector("button")?.textContent).toBe(
+      "Review new accounting",
+    );
+    flushSync(() => h.div.querySelector("button")?.click());
+    expect(h.div.querySelector("fieldset")?.disabled).toBe(false);
+    expect(
+      h.div.querySelector<HTMLInputElement>('input[name="actualCredits"]')
+        ?.value,
+    ).toBe("80");
+    expect(
+      h.div.querySelector<HTMLInputElement>('input[name="sourceReference"]')
+        ?.value,
+    ).toBe("");
+    expect(
+      h.div.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
+    ).toBe(false);
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
     flushSync(() => h.root.unmount());
   });
   it.each([
