@@ -7,6 +7,7 @@ import type {
 import {
   ApplicationConfigurationSchema,
   GooglePlayPublicationActionRequestSchema,
+  StoreListingSnapshotSchema,
   googlePlayEditCommitScope,
   googlePlayListingCollectionCapability,
   googlePlayListingPublicationCapability,
@@ -19,6 +20,8 @@ import {
   type StoreListingSnapshot,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/db";
+import { StoreListingNotFoundError } from "@lantern/db";
+import { storeListingRevisionSha256 } from "@lantern/core";
 import { SecretResolutionError } from "@lantern/config";
 import { describe, expect, it, vi } from "vitest";
 import { ExternalActionExecutionError } from "../src/external-action-runtime.js";
@@ -58,13 +61,36 @@ const targetContent: StoreListingProposal["targetContent"] = {
   reviews: [],
 };
 
+const baseInput = {
+  platform: "google_play" as const,
+  externalAppId: packageName,
+  sourceRevision: "fixture-base",
+  content: {
+    ...targetContent,
+    localizations: [
+      { ...targetContent.localizations[0]!, shortDescription: "A journal" },
+    ],
+  },
+};
+const baseSnapshot = StoreListingSnapshotSchema.parse({
+  ...baseInput,
+  id: "55555555-5555-4555-8555-555555555555",
+  applicationId,
+  revisionSha256: storeListingRevisionSha256(baseInput),
+  version: 1,
+  sourceUpdatedAt: null,
+  collectedAt: "2026-09-09T12:00:00Z",
+  evidenceIds: ["66666666-6666-4666-8666-666666666666"],
+  createdBy: "fixture",
+  createdAt: "2026-09-09T12:00:00Z",
+});
 const proposal: StoreListingProposal = {
   id: proposalId,
   applicationId,
   platform: "google_play",
   externalAppId: packageName,
   baseSnapshotId: "55555555-5555-4555-8555-555555555555",
-  baseRevisionSha256: "a".repeat(64),
+  baseRevisionSha256: baseSnapshot.revisionSha256,
   targetContent,
   targetContentSha256: canonicalSha256(targetContent),
   diff: [
@@ -178,6 +204,8 @@ function harness(
   overrides: {
     action?: ExternalAction;
     currentProposal?: StoreListingProposal;
+    baseSnapshot?: StoreListingSnapshot;
+    missingBase?: boolean;
     connection?: IntegrationConnection | null;
     publishingEnabled?: boolean;
     applicationConfiguration?: typeof configuration;
@@ -210,6 +238,11 @@ function harness(
       ),
     },
     listings: {
+      requireSnapshot: vi.fn(async () => {
+        if (overrides.missingBase)
+          throw new StoreListingNotFoundError("Missing fixture base");
+        return overrides.baseSnapshot ?? baseSnapshot;
+      }),
       requireCurrentProposal: vi.fn(
         async () => overrides.currentProposal ?? proposal,
       ),
@@ -257,6 +290,55 @@ function harness(
 }
 
 describe("Google Play publication external action", () => {
+  it.each(["missing", "foreign", "wrong-id", "corrupt-digest"])(
+    "refuses a %s immutable base before credentials or publication",
+    async (kind) => {
+      let base = baseSnapshot;
+      if (kind === "foreign")
+        base = StoreListingSnapshotSchema.parse({
+          ...base,
+          applicationId: "10101010-1010-4010-8010-101010101010",
+        });
+      if (kind === "wrong-id")
+        base = StoreListingSnapshotSchema.parse({
+          ...base,
+          id: "10101010-1010-4010-8010-101010101010",
+        });
+      if (kind === "corrupt-digest")
+        base = { ...base, revisionSha256: "f".repeat(64) };
+      const test = harness({
+        baseSnapshot: base,
+        missingBase: kind === "missing",
+      });
+      await expect(
+        test.adapter.execute({
+          action: test.action,
+          idempotencyKey: test.action.idempotencyKey,
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_publication_base",
+        retryable: false,
+      });
+      expect(test.dependencies.loadSecret).not.toHaveBeenCalled();
+      expect(test.dependencies.publish).not.toHaveBeenCalled();
+      expect(test.recorded).toHaveLength(0);
+    },
+  );
+
+  it("does not hide unexpected base-store failures as policy refusals", async () => {
+    const test = harness();
+    const error = new Error("Fixture database unavailable");
+    test.dependencies.listings.requireSnapshot.mockRejectedValueOnce(error);
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toBe(error);
+    expect(test.dependencies.publish).not.toHaveBeenCalled();
+  });
   it("rehydrates approved state and persists readback evidence plus snapshot", async () => {
     const test = harness();
     await expect(
@@ -275,9 +357,13 @@ describe("Google Play publication external action", () => {
     });
     expect(test.dependencies.publish).toHaveBeenCalledExactlyOnceWith({
       proposal,
+      baseSnapshot,
       packageName,
       secretJson: "service-account-json",
     });
+    expect(
+      test.dependencies.listings.requireSnapshot,
+    ).toHaveBeenCalledExactlyOnceWith(applicationId, proposal.baseSnapshotId);
     expect(test.recorded).toHaveLength(1);
     expect(test.recorded[0]).toMatchObject({
       evidence: {

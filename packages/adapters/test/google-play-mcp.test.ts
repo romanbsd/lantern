@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   googlePlayMcpPublicationMethods,
+  StoreListingContentSchema,
+  StoreListingSnapshotSchema,
   type StoreListingProposal,
 } from "@lantern/contracts";
+import {
+  diffStoreListingContent,
+  storeListingContentSha256,
+  storeListingRevisionSha256,
+} from "@lantern/core";
 import {
   MAX_GOOGLE_PLAY_MCP_RESULT_BYTES,
   GooglePlayMcpListingCollector,
@@ -46,42 +53,67 @@ function requiredStringRecord(
   return result;
 }
 
+const publicationTarget = StoreListingContentSchema.parse({
+  defaultLocale: "en-US",
+  localizations: [
+    {
+      locale: "en-US",
+      name: "Spore",
+      subtitle: null,
+      shortDescription: "New short",
+      fullDescription: "Full",
+      promotionalText: null,
+      keywords: [],
+      releaseNotes: null,
+    },
+    {
+      locale: "fr-FR",
+      name: "Spore FR",
+      subtitle: null,
+      shortDescription: "Court",
+      fullDescription: "Complet",
+      promotionalText: null,
+      keywords: [],
+      releaseNotes: null,
+    },
+  ],
+  screenshots: [],
+  rating: null,
+  reviews: [],
+});
+const publicationBaseContent = StoreListingContentSchema.parse({
+  ...publicationTarget,
+  localizations: [
+    { ...publicationTarget.localizations[0], shortDescription: "Short" },
+  ],
+});
+const publicationBaseInput = {
+  platform: "google_play" as const,
+  externalAppId: "org.gugl.spore",
+  sourceRevision: "fixture-base-1",
+  content: publicationBaseContent,
+};
+const publicationBase = StoreListingSnapshotSchema.parse({
+  ...publicationBaseInput,
+  id: "33333333-3333-4333-8333-333333333333",
+  applicationId: "22222222-2222-4222-8222-222222222222",
+  revisionSha256: storeListingRevisionSha256(publicationBaseInput),
+  version: 1,
+  sourceUpdatedAt: null,
+  collectedAt: "2026-09-09T00:00:00.000Z",
+  evidenceIds: ["44444444-4444-4444-8444-444444444444"],
+  createdBy: "fixture",
+  createdAt: "2026-09-09T00:00:00.000Z",
+});
 const publicationProposal: StoreListingProposal = {
   id: "11111111-1111-4111-8111-111111111111",
-  applicationId: "22222222-2222-4222-8222-222222222222",
+  applicationId: publicationBase.applicationId,
   platform: "google_play",
-  externalAppId: "org.gugl.spore",
-  baseSnapshotId: "33333333-3333-4333-8333-333333333333",
-  baseRevisionSha256: "a".repeat(64),
-  targetContent: {
-    defaultLocale: "en-US",
-    localizations: [
-      {
-        locale: "en-US",
-        name: "Spore",
-        subtitle: null,
-        shortDescription: "New short",
-        fullDescription: "Full",
-        promotionalText: null,
-        keywords: [],
-        releaseNotes: null,
-      },
-      {
-        locale: "fr-FR",
-        name: "Spore FR",
-        subtitle: null,
-        shortDescription: "Court",
-        fullDescription: "Complet",
-        promotionalText: null,
-        keywords: [],
-        releaseNotes: null,
-      },
-    ],
-    screenshots: [],
-    rating: null,
-    reviews: [],
-  },
-  targetContentSha256: "b".repeat(64),
+  externalAppId: publicationBase.externalAppId,
+  baseSnapshotId: publicationBase.id,
+  baseRevisionSha256: publicationBase.revisionSha256,
+  targetContent: publicationTarget,
+  targetContentSha256: storeListingContentSha256(publicationTarget),
   diff: [
     {
       type: "CHANGE",
@@ -92,15 +124,33 @@ const publicationProposal: StoreListingProposal = {
     {
       type: "CREATE",
       path: ["localizations", 1],
-      value: { locale: "fr-FR" },
+      value: publicationTarget.localizations[1]!,
     },
   ],
   evidenceIds: ["44444444-4444-4444-8444-444444444444"],
   opportunityIds: [],
   status: "current",
-  rationale: "Test publication",
+  createdBy: "fixture",
   createdAt: "2026-09-09T00:00:00.000Z",
 };
+
+function publicationPlan(
+  baseContent = publicationBaseContent,
+  targetContent = publicationTarget,
+) {
+  const base = { ...publicationBase, content: baseContent };
+  base.revisionSha256 = storeListingRevisionSha256(base);
+  return {
+    base,
+    proposal: {
+      ...publicationProposal,
+      baseRevisionSha256: base.revisionSha256,
+      targetContent,
+      targetContentSha256: storeListingContentSha256(targetContent),
+      diff: [...diffStoreListingContent(baseContent, targetContent)],
+    },
+  };
+}
 
 function invoker(
   implementation?: Partial<GooglePlayMcpInvoker>,
@@ -544,19 +594,102 @@ describe("withStdioGooglePlayMcp", () => {
 });
 
 describe("GooglePlayMcpListingCollector.publishProposal", () => {
+  it.each([
+    "description",
+    "title",
+    "missing-locale",
+    "extra-locale",
+    "duplicate-locale",
+    "partial-target",
+  ])(
+    "refuses fresh provider %s drift before any listing mutation",
+    async (drift) => {
+      const approved =
+        drift === "description"
+          ? publicationPlan(publicationBaseContent, {
+              ...publicationBaseContent,
+              localizations: [
+                {
+                  ...publicationBaseContent.localizations[0]!,
+                  name: "Approved title",
+                },
+              ],
+            })
+          : { proposal: publicationProposal, base: publicationBase };
+      let listings = [
+        {
+          language: "en-US",
+          title: "Spore",
+          shortDescription: "Short",
+          fullDescription: "Full",
+        },
+      ];
+      if (drift === "description")
+        listings[0]!.fullDescription = "Changed independently";
+      if (drift === "title") listings[0]!.title = "Changed independently";
+      if (drift === "partial-target")
+        listings[0]!.shortDescription = "New short";
+      if (drift === "missing-locale") listings = [];
+      if (drift === "extra-locale")
+        listings.push({ ...listings[0]!, language: "de-DE" });
+      if (drift === "duplicate-locale") listings.push({ ...listings[0]! });
+      const callTool = vi.fn(
+        async (name: string, input: Readonly<Record<string, unknown>>) => {
+          if (name === "edits_insert") return { id: "drift-edit" };
+          if (name === "edits_listings_list") return { listings };
+          if (name === "edits_listings_patch") {
+            const language = requiredString(input, "language");
+            const body = requiredStringRecord(input, "body");
+            listings = listings.map((item) =>
+              item.language === language ? { ...item, ...body } : item,
+            );
+          }
+          if (name === "edits_listings_update") {
+            const body = requiredStringRecord(input, "body");
+            listings.push({
+              language: requiredString(input, "language"),
+              title: body.title!,
+              shortDescription: body.shortDescription!,
+              fullDescription: body.fullDescription!,
+            });
+          }
+          return {};
+        },
+      );
+      const transport = invoker({
+        listTools: vi.fn(async () =>
+          googlePlayMcpPublicationMethods.map((name) => ({ name })),
+        ),
+        callTool,
+      });
+      await expect(
+        new GooglePlayMcpListingCollector(transport).publishProposal(
+          approved.proposal,
+          "org.gugl.spore",
+          approved.base,
+        ),
+      ).rejects.toMatchObject({ kind: "contract", retryable: false });
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual([
+        "edits_insert",
+        "edits_listings_list",
+        "edits_delete",
+      ]);
+    },
+  );
+
   it("closes an unchanged edit without committing", async () => {
     const callTool = vi.fn(async (name: string) => {
       if (name === "edits_insert") return { id: "edit-unchanged" };
       if (name === "edits_listings_list")
         return {
-          listings: publicationProposal.targetContent.localizations.map(
-            (localization) => ({
+          listings: [...publicationProposal.targetContent.localizations]
+            .reverse()
+            .map((localization) => ({
               language: localization.locale,
               title: localization.name,
               shortDescription: localization.shortDescription ?? undefined,
               fullDescription: localization.fullDescription ?? undefined,
-            }),
-          ),
+            })),
         };
       return {};
     });
@@ -568,7 +701,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
     });
     const result = await new GooglePlayMcpListingCollector(
       transport,
-    ).publishProposal(publicationProposal, "org.gugl.spore");
+    ).publishProposal(publicationProposal, "org.gugl.spore", publicationBase);
     expect(result).toMatchObject({ committed: false, editId: null });
     expect(callTool).toHaveBeenCalledWith("edits_delete", {
       packageName: "org.gugl.spore",
@@ -580,7 +713,139 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
     );
   });
 
+  it.each([
+    "subtitle",
+    "keywords",
+    "defaultLocale",
+    "remove-locale",
+    "new-subtitle",
+    "new-keywords",
+    "new-promotional",
+    "new-release-notes",
+  ])(
+    "refuses a canonical but unsupported %s delta before provider calls",
+    async (kind) => {
+      let base = publicationBaseContent;
+      let target = publicationTarget;
+      if (kind === "subtitle")
+        target = {
+          ...target,
+          localizations: target.localizations.map((item, index) =>
+            index ? item : { ...item, subtitle: "Unsupported" },
+          ),
+        };
+      if (kind === "keywords")
+        target = {
+          ...target,
+          localizations: target.localizations.map((item, index) =>
+            index ? item : { ...item, keywords: ["unsupported"] },
+          ),
+        };
+      if (kind === "defaultLocale")
+        target = { ...target, defaultLocale: "fr-FR" };
+      if (kind.startsWith("new-")) {
+        const extra: Partial<
+          StoreListingProposal["targetContent"]["localizations"][number]
+        > = {};
+        if (kind === "new-subtitle") extra.subtitle = "Unsupported";
+        if (kind === "new-keywords") extra.keywords = ["unsupported"];
+        if (kind === "new-promotional") extra.promotionalText = "Unsupported";
+        if (kind === "new-release-notes") extra.releaseNotes = "Unsupported";
+        target = {
+          ...target,
+          localizations: target.localizations.map((item, index) =>
+            index === 1 ? { ...item, ...extra } : item,
+          ),
+        };
+      }
+      if (kind === "remove-locale") {
+        base = publicationTarget;
+        target = {
+          ...publicationTarget,
+          localizations: [publicationTarget.localizations[0]!],
+        };
+      }
+      const plan = publicationPlan(base, target);
+      const transport = invoker();
+      await expect(
+        new GooglePlayMcpListingCollector(transport).publishProposal(
+          plan.proposal,
+          "org.gugl.spore",
+          plan.base,
+        ),
+      ).rejects.toMatchObject({ kind: "contract", retryable: false });
+      expect(transport.listTools).not.toHaveBeenCalled();
+      expect(transport.callTool).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses a different dispatch package before any provider call", async () => {
+    const transport = invoker();
+    await expect(
+      new GooglePlayMcpListingCollector(transport).publishProposal(
+        publicationProposal,
+        "com.example.other",
+        publicationBase,
+      ),
+    ).rejects.toMatchObject({ kind: "contract", retryable: false });
+    expect(transport.listTools).not.toHaveBeenCalled();
+    expect(transport.callTool).not.toHaveBeenCalled();
+  });
+
+  it("preserves both the drift refusal and a failed cleanup without retry authority", async () => {
+    const cleanup = new Error("Fixture cleanup failed");
+    const transport = invoker({
+      listTools: vi.fn(async () =>
+        googlePlayMcpPublicationMethods.map((name) => ({ name })),
+      ),
+      callTool: vi.fn(async (name) => {
+        if (name === "edits_insert") return { id: "fixture-edit" };
+        if (name === "edits_listings_list")
+          return {
+            listings: [
+              {
+                language: "en-US",
+                title: "Changed independently",
+                shortDescription: "Short",
+                fullDescription: "Full",
+              },
+            ],
+          };
+        if (name === "edits_delete") throw cleanup;
+        throw new Error("Unexpected fixture mutation");
+      }),
+    });
+    const outcome = await new GooglePlayMcpListingCollector(transport)
+      .publishProposal(publicationProposal, "org.gugl.spore", publicationBase)
+      .catch((error: unknown) => error);
+    expect(outcome).toMatchObject({
+      kind: "reconciliation_required",
+      retryable: false,
+      cause: expect.any(AggregateError),
+    });
+    if (
+      !(outcome instanceof Error) ||
+      !(outcome.cause instanceof AggregateError)
+    )
+      throw new Error("Missing aggregate failure");
+    expect(outcome.cause.errors).toEqual([
+      expect.objectContaining({ kind: "contract", retryable: false }),
+      cleanup,
+    ]);
+    expect(transport.callTool).toHaveBeenCalledTimes(3);
+  });
+
   it("updates existing locales, creates missing locales, validates, commits, and reads back", async () => {
+    const approved = publicationPlan({
+      ...publicationBaseContent,
+      localizations: [
+        {
+          ...publicationBaseContent.localizations[0]!,
+          name: "Old Spore",
+          fullDescription: "Old full",
+        },
+      ],
+    });
     let listings = [
       {
         language: "en-US",
@@ -627,7 +892,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
 
     const result = await new GooglePlayMcpListingCollector(
       transport,
-    ).publishProposal(publicationProposal, "org.gugl.spore");
+    ).publishProposal(approved.proposal, "org.gugl.spore", approved.base);
 
     expect(result).toMatchObject({
       kind: "metadata_publication",
@@ -702,6 +967,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       new GooglePlayMcpListingCollector(transport).publishProposal(
         publicationProposal,
         "org.gugl.spore",
+        publicationBase,
       ),
     ).rejects.toMatchObject({ kind: "unavailable", retryable: true });
     expect(callTool).toHaveBeenCalledWith("edits_delete", {
@@ -755,6 +1021,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       new GooglePlayMcpListingCollector(transport).publishProposal(
         publicationProposal,
         "org.gugl.spore",
+        publicationBase,
       ),
     ).rejects.toMatchObject({
       kind: "reconciliation_required",
@@ -779,6 +1046,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       new GooglePlayMcpListingCollector(transport).publishProposal(
         unsupported,
         "org.gugl.spore",
+        publicationBase,
       ),
     ).rejects.toMatchObject({ kind: "contract", retryable: false });
     expect(transport.callTool).not.toHaveBeenCalled();
@@ -804,6 +1072,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       new GooglePlayMcpListingCollector(transport).publishProposal(
         localeRemoval,
         "org.gugl.spore",
+        publicationBase,
       ),
     ).rejects.toMatchObject({ kind: "contract", retryable: false });
     expect(transport.callTool).not.toHaveBeenCalled();
@@ -832,6 +1101,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
         new GooglePlayMcpListingCollector(transport).publishProposal(
           { ...publicationProposal, diff: [diff] },
           "org.gugl.spore",
+          publicationBase,
         ),
       ).rejects.toMatchObject({ kind: "contract", retryable: false });
     }
@@ -840,6 +1110,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       new GooglePlayMcpListingCollector(transport).publishProposal(
         { ...publicationProposal, status: "stale" },
         "org.gugl.spore",
+        publicationBase,
       ),
     ).rejects.toMatchObject({ kind: "contract", retryable: false });
 
@@ -847,6 +1118,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       new GooglePlayMcpListingCollector(transport).publishProposal(
         publicationProposal,
         "org.gugl.spore",
+        publicationBase,
       ),
     ).rejects.toMatchObject({ kind: "configuration", retryable: false });
     expect(transport.callTool).not.toHaveBeenCalled();

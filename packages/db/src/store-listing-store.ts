@@ -34,6 +34,10 @@ export type StoreListingFilter = {
 };
 
 export interface StoreListingStore {
+  requireSnapshot(
+    applicationId: string,
+    snapshotId: string,
+  ): Promise<StoreListingSnapshot>;
   listSnapshots(
     applicationId: string,
     filter?: StoreListingFilter,
@@ -123,6 +127,13 @@ const proposalColumns = `
 
 export class PostgresStoreListingStore implements StoreListingStore {
   constructor(private readonly sql: Sql) {}
+
+  requireSnapshot(
+    applicationId: string,
+    snapshotId: string,
+  ): Promise<StoreListingSnapshot> {
+    return requireSnapshot(this.sql, applicationId, snapshotId);
+  }
 
   async listSnapshots(
     applicationId: string,

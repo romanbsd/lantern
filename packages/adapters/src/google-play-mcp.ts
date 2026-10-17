@@ -35,7 +35,12 @@ import {
   type StoreListingContent,
   type StoreListingLocalization,
   type StoreListingProposal,
+  type StoreListingSnapshot,
 } from "@lantern/contracts";
+import {
+  StoreListingPlanError,
+  validateStoreListingProposalBase,
+} from "@lantern/core";
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
@@ -321,8 +326,26 @@ export class GooglePlayMcpListingCollector {
   async publishProposal(
     proposal: StoreListingProposal,
     packageName: string,
+    baseSnapshot: StoreListingSnapshot,
   ): Promise<GooglePlayPublicationResult> {
+    try {
+      ({ proposal, baseSnapshot } = validateStoreListingProposalBase(
+        proposal,
+        baseSnapshot,
+      ));
+    } catch (error) {
+      if (!(error instanceof StoreListingPlanError)) throw error;
+      throw new GooglePlayMcpError(error.message, "contract", false, {
+        cause: error,
+      });
+    }
     assertGooglePlayProposal(proposal);
+    if (proposal.externalAppId !== packageName)
+      throw new GooglePlayMcpError(
+        "Google Play publication package does not match its approved proposal",
+        "contract",
+        false,
+      );
     await this.assertRequiredMethods(googlePlayMcpPublicationMethods);
     const editId = await this.insertEdit(packageName);
     let commitDispatched = false;
@@ -333,6 +356,16 @@ export class GooglePlayMcpListingCollector {
           editId,
         }),
       ).listings;
+      const fresh = providerMetadataSignature(before);
+      if (
+        fresh !== metadataSignature(baseSnapshot.content.localizations) &&
+        fresh !== metadataSignature(proposal.targetContent.localizations)
+      )
+        throw new GooglePlayMcpError(
+          "Google Play listing metadata changed since the approved snapshot",
+          "contract",
+          false,
+        );
       const operations = publicationOperations(before, proposal);
       for (const operation of operations) {
         if (operation.operation === "unchanged") continue;
@@ -417,7 +450,12 @@ export class GooglePlayMcpListingCollector {
       try {
         await this.deleteEdit(packageName, editId);
       } catch (cleanupError) {
-        throw reconciliation(cleanupError);
+        throw reconciliation(
+          new AggregateError(
+            [error, cleanupError],
+            "Google Play publication and edit cleanup failed",
+          ),
+        );
       }
       throw normalizeMcpError(error);
     }
@@ -1058,6 +1096,20 @@ function assertGooglePlayProposal(proposal: StoreListingProposal): void {
       "contract",
       false,
     );
+  if (
+    proposal.targetContent.localizations.some(
+      (locale) =>
+        locale.subtitle !== null ||
+        locale.promotionalText !== null ||
+        locale.keywords.length !== 0 ||
+        locale.releaseNotes !== null,
+    )
+  )
+    throw new GooglePlayMcpError(
+      "Google Play publication cannot apply unsupported localization fields",
+      "contract",
+      false,
+    );
   const unsupported = proposal.diff.some(
     (entry) => !isSupportedGooglePlayDiff(entry),
   );
@@ -1141,27 +1193,55 @@ function assertPublishedListings(
   listings: readonly z.infer<typeof ListingSchema>[],
   proposal: StoreListingProposal,
 ): void {
-  for (const expected of proposal.targetContent.localizations) {
-    const actual = listings.find(
-      (listing) => listing.language === expected.locale,
+  if (
+    providerMetadataSignature(listings) !==
+    metadataSignature(proposal.targetContent.localizations)
+  )
+    throw new GooglePlayMcpError(
+      "Google Play readback does not match the approved localized metadata",
+      "reconciliation_required",
+      false,
     );
-    if (!actual)
-      throw new GooglePlayMcpError(
-        `Google Play readback did not match locale ${expected.locale}`,
-        "reconciliation_required",
-        false,
-      );
-    if (
-      actual.title !== expected.name ||
-      (actual.shortDescription ?? null) !== expected.shortDescription ||
-      (actual.fullDescription ?? null) !== expected.fullDescription
-    )
-      throw new GooglePlayMcpError(
-        `Google Play readback did not match locale ${expected.locale}`,
-        "reconciliation_required",
-        false,
-      );
-  }
+}
+
+function metadataSignature(
+  localizations: readonly Pick<
+    StoreListingLocalization,
+    "locale" | "name" | "shortDescription" | "fullDescription"
+  >[],
+): string {
+  if (
+    new Set(localizations.map((item) => item.locale)).size !==
+    localizations.length
+  )
+    throw new GooglePlayMcpError(
+      "Google Play listing locale identities must be unique",
+      "contract",
+      false,
+    );
+  return JSON.stringify(
+    [...localizations]
+      .sort((left, right) => left.locale.localeCompare(right.locale))
+      .map((item) => ({
+        locale: item.locale,
+        name: item.name,
+        shortDescription: item.shortDescription ?? null,
+        fullDescription: item.fullDescription ?? null,
+      })),
+  );
+}
+
+function providerMetadataSignature(
+  listings: readonly z.infer<typeof ListingSchema>[],
+): string {
+  return metadataSignature(
+    listings.map((item) => ({
+      locale: item.language,
+      name: item.title,
+      shortDescription: item.shortDescription ?? null,
+      fullDescription: item.fullDescription ?? null,
+    })),
+  );
 }
 
 function publicationResult(
