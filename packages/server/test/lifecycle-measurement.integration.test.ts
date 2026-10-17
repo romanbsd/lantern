@@ -18,6 +18,9 @@ import {
   lifecycleMeasurementCapability,
   lifecycleMeasurementCollectionCapability,
   lifecycleMeasurementScope,
+  ExperimentSchema,
+  EvidenceIdSchema,
+  experimentEvaluationCapability,
   type LifecycleMeasurementProviderAggregate,
   type LifecycleMeasurementProviderConfiguration,
   type LifecycleMeasurementSnapshot,
@@ -26,6 +29,8 @@ import type { Evidence, Run } from "@lantern/company-model";
 import {
   AgentWorkerRuntime,
   createLifecycleMeasurementCollectionHandler,
+  createExperimentEvaluationHandler,
+  ExperimentDecisionService,
   isNonRetryableAgentError,
   type AgentJobHandler,
   type AgentTaskState,
@@ -59,6 +64,8 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
+  PostgresExperimentDecisionStore,
+  PostgresLifecycleStore,
   PostgresRunStore,
   canonicalSha256,
   ingestLifecycleMeasurementResult,
@@ -4851,6 +4858,247 @@ if (!databaseUrl) {
     // Refused the replay without writing: the admitted row is still the only one.
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
   });
+
+  it.each(["automatic", "human", "harm"] as const)(
+    "evaluates a scheduled pinned look with %s decision ownership without applying it",
+    async (mode) => {
+      const applicationId = applications.main;
+      const planKey = `scheduled-${mode}`;
+      const connectionId = await createConnection(applicationId, planKey);
+      await seedJourneyRevision(applicationId, connectionId);
+      const plan = await seedPlanRevision(applicationId, connectionId, {
+        planKey,
+      });
+      const revision = await loadPlanRevisionWithSql(
+        sql,
+        applicationId,
+        planKey,
+        plan.revision,
+      );
+      if (!revision) throw new Error("Missing scheduled plan fixture");
+      const experimentId = randomUUID(),
+        hypothesisId = randomUUID();
+      const experiment = ExperimentSchema.parse({
+        id: experimentId,
+        applicationId,
+        hypothesisId,
+        title: "Scheduled holdout",
+        status: "running",
+        audience: "eligible",
+        channel: "lifecycle",
+        message: "Activation",
+        mechanism: "Holdout",
+        assetIds: [],
+        primaryMetric: "activation_rate",
+        guardrails: [],
+        baseline: 0.2,
+        target: 0.24,
+        minimumSample: 500,
+        timeboxDays: 14,
+        budgetLimitMicros: "1000000",
+        autonomyLevel: "L1",
+        result: null,
+        confidence: null,
+        decision: "pending",
+        learning: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      // Only the parent FK is relevant here; no hypothesis policy is invoked by a readout.
+      await sql`INSERT INTO hypotheses(application_id,id,specification) VALUES(${applicationId},${hypothesisId},'{}'::jsonb)`;
+      await sql`INSERT INTO experiments(application_id,id,hypothesis_id,title,status,specification) VALUES(${applicationId},${experimentId},${hypothesisId},${experiment.title},'running',${sql.json(experiment)})`;
+      const decisions = new PostgresExperimentDecisionStore(sql),
+        measurements = new PostgresLifecycleMeasurementStore(sql);
+      const audit = createAuditRecorder({
+        audit: new PostgresAuditStore(sql),
+        logger: createLogger({ service: "evaluation-test", level: "silent" }),
+        service: "lantern-worker",
+      });
+      const service = new ExperimentDecisionService(
+        decisions,
+        measurements,
+        new PostgresLifecycleStore(sql),
+        audit,
+      );
+      await service.bind(
+        applicationId,
+        experimentId,
+        { requestId: randomUUID(), measurementPlanId: revision.id },
+        operator.id,
+      );
+      const window = lifecycleMeasurementLookWindow(plan, 1)!;
+      const reads: LifecycleMeasurementResultsRequest[] = [];
+      const aggregate = providerAggregate({
+        providerSnapshotId: randomBytes(32).toString("hex"),
+        observedAt: new Date().toISOString(),
+        computedAt: window.conversionWindowEnd,
+      });
+      if (mode === "harm") {
+        aggregate.arms.treatment.conversions = 1710;
+        aggregate.arms.treatment.metricValue = 0.2;
+        aggregate.result!.effect = {
+          absoluteEffect: -0.02,
+          relativeEffectPercent: -9.09,
+          confidenceInterval: { lower: -0.035, upper: -0.005 },
+        };
+      }
+      const collect = measurementCollector({
+        aggregate,
+        reads,
+      });
+      const handler = createExperimentEvaluationHandler({
+        decisions,
+        measurements,
+        plans: {
+          getPlanRevision: (app, key, revision) =>
+            loadPlanRevisionWithSql(sql, app, key, revision),
+        },
+        service,
+        collect,
+        audit,
+        maxSnapshotAgeHours: 168,
+      });
+      const run = await seedMeasurementRun({
+        applicationId,
+        connectionId,
+        plan,
+        lookIndex: 1,
+      });
+      const collectionInput = run.input;
+      run.capability = experimentEvaluationCapability;
+      run.input = { experimentId, collection: run.input };
+      await sql`UPDATE agent_runs SET capability=${run.capability},input=${sql.json(run.input)} WHERE id=${run.id} AND application_id=${applicationId}`;
+      if (mode === "human") {
+        const collected = await collect({
+          run: { ...run, input: collectionInput },
+          progress: async () => {},
+          isCancellationRequested: async () => false,
+        });
+        await service.decide(
+          applicationId,
+          experimentId,
+          {
+            requestId: randomUUID(),
+            measurementEvidenceId: EvidenceIdSchema.parse(
+              (collected as { evidenceId: string }).evidenceId,
+            ),
+            action: "stop",
+            rationale:
+              "Operator selected stop before automatic look evaluation",
+          },
+          operator.id,
+        );
+      }
+      const invoke = (value: Run) =>
+        handler({
+          run: value,
+          progress: async () => {},
+          isCancellationRequested: async () => false,
+        });
+      const execute = async (value: Run) => {
+        await sql`UPDATE agent_runs SET capability=${value.capability},input=${sql.json(value.input)} WHERE id=${value.id} AND application_id=${value.applicationId}`;
+        const transport = new CapturingTransport();
+        const runs = new PostgresRunStore(sql);
+        const runtime = new AgentWorkerRuntime(runs, transport);
+        runtime.register(experimentEvaluationCapability, handler);
+        await runtime.start();
+        try {
+          await transport.execute(value.id);
+        } finally {
+          await runtime.stop();
+        }
+        const completed = await runs.get(value.applicationId, value.id);
+        expect(completed?.status).toBe("completed");
+        return completed?.output;
+      };
+      const output = await execute(run);
+      expect(output).toMatchObject({
+        disposition: mode === "human" ? "already_decided" : "recorded",
+        verdict: "accepted",
+        experimentId,
+        planId: revision.id,
+      });
+      const ledger = await decisions.list(applicationId, experimentId);
+      expect(ledger).toHaveLength(1);
+      expect(ledger[0]).toMatchObject({
+        action: mode === "automatic" ? "scale" : "stop",
+        verdict: "accepted",
+        createdBy:
+          mode === "human" ? operator.id : "lantern-experiment-evaluator",
+      });
+      const record = ledger[0]!;
+      const admitted = await measurements.findAdmittedSnapshotByEvidence(
+        applicationId,
+        record.measurementEvidenceId,
+      );
+      expect(admitted?.decision).toMatchObject({
+        decision: mode === "harm" ? "stop_harm" : "candidate_win",
+        allowedUses: mode === "harm" ? [] : ["experiment_decision_evidence"],
+      });
+      expect(admitted?.snapshot.sourceEvidenceIds).toHaveLength(2);
+      for (const id of admitted?.snapshot.sourceEvidenceIds ?? [])
+        expect(
+          await sql`SELECT id FROM evidence_records WHERE application_id=${applicationId} AND id=${id}`,
+        ).toHaveLength(1);
+      const duplicate = await seedMeasurementRun({
+        applicationId,
+        connectionId,
+        plan,
+        lookIndex: 1,
+      });
+      duplicate.input = run.input;
+      duplicate.capability = experimentEvaluationCapability;
+      const duplicate2 = await seedMeasurementRun({
+        applicationId,
+        connectionId,
+        plan,
+        lookIndex: 1,
+      });
+      duplicate2.input = run.input;
+      duplicate2.capability = experimentEvaluationCapability;
+      const retried = await Promise.all([
+        execute(duplicate),
+        execute(duplicate2),
+      ]);
+      expect(retried).toEqual([
+        expect.objectContaining({
+          disposition: mode === "human" ? "already_decided" : "replayed",
+          decisionId: record.id,
+        }),
+        expect.objectContaining({
+          disposition: mode === "human" ? "already_decided" : "replayed",
+          decisionId: record.id,
+        }),
+      ]);
+      expect(await decisions.list(applicationId, experimentId)).toHaveLength(1);
+      expect(
+        await decisions.getBySnapshot(
+          applications.other,
+          experimentId,
+          record.measurementSnapshotId,
+        ),
+      ).toBeNull();
+      expect(
+        await decisions.listMaterializations(applicationId, experimentId),
+      ).toEqual([]);
+      const [unchanged] = await sql<
+        { status: string }[]
+      >`SELECT status FROM experiments WHERE application_id=${applicationId} AND id=${experimentId}`;
+      expect(unchanged?.status).toBe("running");
+      expect(reads).toHaveLength(mode === "human" ? 4 : 3);
+      const auditRows = await sql<
+        { metadata: { decisionId: string } }[]
+      >`SELECT metadata FROM audit_events WHERE application_id=${applicationId} AND event_type='experiment.evaluation.completed' AND metadata->>'experimentId'=${experimentId}`;
+      expect(auditRows).toHaveLength(3);
+      expect(
+        auditRows.every((row) => row.metadata.decisionId === record.id),
+      ).toBe(true);
+      await expect(
+        invoke({ ...run, applicationId: applications.other }),
+      ).rejects.toThrow(/scoped measurement binding/);
+      expect(reads).toHaveLength(mode === "human" ? 4 : 3);
+    },
+  );
 
   it("collects one provider readout through the worker capability into an admissible verdict", async () => {
     const applicationId = applications.main;

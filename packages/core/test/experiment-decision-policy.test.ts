@@ -97,6 +97,21 @@ describe("evaluateExperimentDecision", () => {
   });
 
   it.each([
+    ["2026-09-18T10:00:00.000Z", "measurement_stale"],
+    ["2026-09-20T12:00:00.001Z", "measurement_observed_in_future"],
+  ])(
+    "requires fresh automatic stop evidence at decision time (%s)",
+    (observedAt, reason) => {
+      expect(
+        evaluate("stop", measurement("stop_harm"), {
+          measurementObservedAt: observedAt,
+          requireFreshStop: true,
+        }),
+      ).toEqual({ verdict: "refused", reasonCodes: [reason] });
+    },
+  );
+
+  it.each([
     "draft",
     "approved",
     "won",

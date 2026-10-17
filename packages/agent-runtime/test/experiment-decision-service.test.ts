@@ -273,6 +273,30 @@ describe("ExperimentDecisionService", () => {
     expect(store.decisions).toHaveLength(0);
   });
 
+  it("records the stricter scheduled policy and refuses a stale automatic stop", async () => {
+    const { service } = harness(
+      measurement("stop_harm", "2026-09-18T10:00:00.000Z"),
+    );
+    const result = await service.decide(
+      applicationId,
+      experimentId,
+      {
+        requestId: randomUUID(),
+        measurementEvidenceId: evidenceId,
+        action: "stop",
+        rationale: "Scheduled harm readout.",
+      },
+      "lantern-experiment-evaluator",
+      "service",
+    );
+    expect(result.decision).toMatchObject({
+      verdict: "refused",
+      reasonCodes: ["measurement_stale"],
+      policyVersion: "1.1.0:scheduled",
+      createdBy: "lantern-experiment-evaluator",
+    });
+  });
+
   it("materializes an accepted scale decision as a won outcome with evidence causation", async () => {
     const { service, store, transitionExperiment } = harness();
     const decision = await service.decide(

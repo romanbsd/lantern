@@ -341,6 +341,40 @@ describe("schedule routes", () => {
     expect(createSchedule).toHaveBeenCalledTimes(7);
   });
 
+  it("admits the deterministic experiment evaluation capability through authenticated schedule creation", async () => {
+    const { app } = harness();
+    const input = {
+      experimentId: "22222222-2222-4222-8222-222222222222",
+      collection: {
+        connectionId: "33333333-3333-4333-8333-333333333333",
+        planKey: "activation",
+        planRevision: 1,
+        lookIndex: 1,
+      },
+    };
+    const response = await request(app)
+      .post(`/api/applications/${applicationId}/schedules`)
+      .set("Origin", trustedOrigin)
+      .send({
+        name: "Evaluate committed look",
+        cronExpression: "0 9 * * *",
+        timezone: "UTC",
+        template: {
+          role: "growth-analyst",
+          capability: "experiment.evaluate",
+          recipient: "experiment-evaluator",
+          input,
+          schemaRef: "urn:lantern:test",
+          schemaHash: "a".repeat(64),
+        },
+      });
+    expect(response.status).toBe(201);
+    expect(response.body.schedule).toMatchObject({
+      applicationId,
+      template: { capability: "experiment.evaluate", input },
+    });
+  });
+
   it("creates, pauses, resumes, and manually runs a project-scoped schedule", async () => {
     const { app, createRun } = harness();
     const created = await request(app)

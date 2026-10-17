@@ -189,7 +189,7 @@ import { PosthogContractScheduleService } from "./posthog-contract-schedules.js"
 import {
   ExperimentDecisionService,
   experimentDecisionMaxAgeHoursFromEnv,
-} from "./experiment-decision-service.js";
+} from "@lantern/agent-runtime";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createSocialListeningRouter } from "./routes/social-listening.js";
 import { createCodingSandboxRouter } from "./routes/coding-sandbox.js";

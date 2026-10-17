@@ -5,6 +5,7 @@ import {
   paidMediaCollectionCapability,
   posthogCollectionCapability,
   mastodonRecoveryReadCapability,
+  experimentEvaluationCapability,
 } from "@lantern/contracts";
 
 export const marketingCapabilities = [
@@ -46,6 +47,7 @@ export const memoryMaintenanceCapabilities = [
 ] as const;
 
 export const knownCapabilities = [
+  experimentEvaluationCapability,
   mastodonRecoveryReadCapability,
   ...marketingCapabilities,
   ...evidenceCollectionCapabilities,

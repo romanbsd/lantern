@@ -29,7 +29,7 @@ import type { CodingSandboxJobService } from "./coding-sandbox-job-service.js";
 import type { RepositoryBindingCommandService } from "./repository-binding-command-service.js";
 import type { ScheduleCommandService } from "./schedule-command-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
-import type { ExperimentDecisionService } from "./experiment-decision-service.js";
+import type { ExperimentDecisionService } from "@lantern/agent-runtime";
 import type { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
 import type { SupportProductSignalService } from "./support-product-signal-service.js";
 import type { GrowthBookExperimentProposalService } from "./growthbook-experiment-proposal-service.js";

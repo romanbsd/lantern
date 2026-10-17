@@ -7,7 +7,7 @@ import {
   type LifecycleMeasurementDecision,
 } from "@lantern/contracts";
 
-export const EXPERIMENT_DECISION_POLICY_VERSION = "1.0.0";
+export const EXPERIMENT_DECISION_POLICY_VERSION = "1.1.0";
 
 export function evaluateExperimentDecision(input: {
   action: ExperimentDecisionAction;
@@ -16,6 +16,7 @@ export function evaluateExperimentDecision(input: {
   measurementObservedAt: string;
   decidedAt: string;
   maxSnapshotAgeHours: number;
+  requireFreshStop?: boolean;
 }): ExperimentDecisionPolicyResult {
   const reasons = new Set<ExperimentDecisionReasonCode>();
   if (
@@ -42,7 +43,7 @@ export function evaluateExperimentDecision(input: {
       reasons.add("measurement_not_admissible");
     if (input.measurement.decision !== "continue")
       reasons.add("measurement_not_continue");
-  } else {
+  } else if (!input.requireFreshStop) {
     // Stopping is always the safe action for an active experiment. It does not
     // claim the provider proved harm or produce a terminal lifecycle outcome.
     reasons.delete("measurement_stale");

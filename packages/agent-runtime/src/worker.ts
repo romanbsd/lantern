@@ -94,6 +94,8 @@ import { registerGooglePlayReleaseSubmissionActionAdapter } from "./google-play-
 import { registerGooglePlayOpenTestingActionAdapter } from "./google-play-open-testing-actions.js";
 import { registerLifecycleDeliveryActionAdapter } from "./lifecycle-delivery-actions.js";
 import { registerLifecycleMeasurementCollectionCapability } from "./lifecycle-measurement-collection.js";
+import { registerExperimentEvaluationCapability } from "./experiment-evaluation.js";
+import { experimentDecisionMaxAgeHoursFromEnv } from "./experiment-decision-service.js";
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
 import { registerChatwootSupportActionAdapter } from "./chatwoot-support-actions.js";
@@ -628,12 +630,21 @@ async function main(): Promise<void> {
   // The provider credential travels in the connection's secret. The request
   // deadline remains an operator-owned worker setting rather than a provider
   // or agent choice.
-  registerLifecycleMeasurementCollectionCapability(
+  const measurementCollector = registerLifecycleMeasurementCollectionCapability(
     runtime,
     database,
     environment,
     config.lifecycleMeasurementTimeoutMs,
     logger.child({ component: "lifecycle-measurement-collection" }),
+  );
+  registerExperimentEvaluationCapability(
+    runtime,
+    database,
+    recordAudit,
+    measurementCollector,
+    experimentDecisionMaxAgeHoursFromEnv(
+      environment.LANTERN_EXPERIMENT_DECISION_MAX_AGE_HOURS,
+    ),
   );
   registerIntegrationHealthCapabilities(
     runtime,
