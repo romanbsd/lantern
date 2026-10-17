@@ -108,6 +108,39 @@ const emptyListing: ApplicationListing = {
   marketScans: [],
 };
 
+describe("screenshot evidence preview", () => {
+  it("shows exact artifact references and dimensions without remote image URLs", () => {
+    const image = {
+      locale: "en-US",
+      artifactId: "17171717-1717-4717-8717-171717171717",
+      contentSha256: "e".repeat(64),
+      deviceClass: "phoneScreenshots",
+      position: 0,
+      width: 320,
+      height: 640,
+    };
+    const listing = {
+      ...emptyListing,
+      snapshots: [
+        { ...snapshot, content: { ...snapshot.content, screenshots: [image] } },
+      ],
+    };
+    const html = renderToStaticMarkup(<OperatorListing listing={listing} />);
+    expect(html).toContain(image.artifactId);
+    expect(html).toContain(image.contentSha256);
+    expect(html).toContain("320 × 640 px");
+    expect(html).toContain("not a current byte-availability certificate");
+    expect(html).not.toContain("<img");
+  });
+
+  it("does not label absent screenshots as a complete empty provider result", () => {
+    const html = renderToStaticMarkup(
+      <OperatorListing listing={{ ...emptyListing, snapshots: [snapshot] }} />,
+    );
+    expect(html).toContain("collection may be deferred");
+  });
+});
+
 describe("OperatorListing", () => {
   beforeEach(() => {
     applicationListing.mockReset();

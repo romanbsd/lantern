@@ -28,6 +28,45 @@ const content = {
 };
 
 describe("store listing contracts", () => {
+  it("opts into screenshot capture explicitly and requires paired dimensions", () => {
+    const input = {
+      connectionId: "33333333-3333-4333-8333-333333333333",
+      expectedAccountIdentity: "applications/com.example.spore",
+    };
+    expect(GooglePlayListingCollectionInputSchema.parse(input)).toEqual(input);
+    expect(
+      GooglePlayListingCollectionInputSchema.parse({
+        ...input,
+        includeScreenshots: true,
+      }),
+    ).toMatchObject({ includeScreenshots: true });
+    expect(() =>
+      GooglePlayListingCollectionInputSchema.parse({
+        ...input,
+        includeScreenshots: "true",
+      }),
+    ).toThrow();
+    const screenshot = {
+      locale: "en-US",
+      artifactId: input.connectionId,
+      deviceClass: "phoneScreenshots",
+      position: 0,
+      contentSha256: "b".repeat(64),
+      width: 320,
+    };
+    expect(() =>
+      StoreListingContentSchema.parse({
+        ...content,
+        screenshots: [screenshot],
+      }),
+    ).toThrow(/dimensions/);
+    expect(
+      StoreListingContentSchema.parse({
+        ...content,
+        screenshots: [{ ...screenshot, height: 640 }],
+      }).screenshots[0],
+    ).toMatchObject({ width: 320, height: 640 });
+  });
   it("binds Apple collection to an ASC app identity and defaults to iOS", () => {
     expect(
       AppleStoreListingCollectionInputSchema.parse({

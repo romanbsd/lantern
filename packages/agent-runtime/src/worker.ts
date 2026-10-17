@@ -563,6 +563,8 @@ async function main(): Promise<void> {
       timeoutMs: config.googlePlayTimeoutMs,
     },
     logger.child({ component: "google-play-listing-collection" }),
+    artifactBlobStore,
+    config.maxObjectArtifactBytes,
   );
   if (config.googlePlayMcpCommand) {
     registerGooglePlayReleaseLifecycleCapability(

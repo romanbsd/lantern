@@ -1038,6 +1038,7 @@ describe("Payload command boundary", () => {
     const input = {
       connectionId: integrationConnectionId,
       expectedAccountIdentity: accountIdentity,
+      includeScreenshots: true,
     };
     const response = await request(app)
       .post("/internal/payload/commands")

@@ -46,11 +46,16 @@ export const googlePlayMcpReadSessionMethods = Object.freeze([
   "edits_listings_list",
   "edits_delete",
 ] as const);
+export const googlePlayMcpScreenshotReadMethods = Object.freeze([
+  ...googlePlayMcpReadSessionMethods,
+  "edits_images_list",
+] as const);
 
 export const GooglePlayListingCollectionInputSchema = z
   .object({
     connectionId: IntegrationConnectionIdSchema,
     expectedAccountIdentity: GooglePlayAccountIdentitySchema,
+    includeScreenshots: z.boolean().optional(),
   })
   .strict();
 export type GooglePlayListingCollectionInput = z.infer<
@@ -87,8 +92,16 @@ export const StoreListingScreenshotSchema = z
     deviceClass: z.string().min(1).max(100),
     position: z.number().int().min(0).max(100),
     contentSha256: Sha256Schema,
+    width: z.number().int().min(1).max(100_000).optional(),
+    height: z.number().int().min(1).max(100_000).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) => (value.width === undefined) === (value.height === undefined),
+    {
+      message: "Screenshot dimensions must be supplied together",
+    },
+  );
 export type StoreListingScreenshot = z.infer<
   typeof StoreListingScreenshotSchema
 >;

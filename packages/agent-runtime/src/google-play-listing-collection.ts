@@ -2,10 +2,13 @@ import type {
   Evidence,
   IntegrationConnection,
   JsonValue,
+  Run,
 } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import {
   GooglePlayMcpError,
+  StoreScreenshotError,
+  downloadGooglePlayScreenshot,
   withStdioGooglePlayMcp,
   type GooglePlayMcpListing,
 } from "@lantern/adapters";
@@ -17,18 +20,26 @@ import {
   googlePlayListingCollectionCapability,
   googlePlayMcpProvider,
   googlePlayMcpReadSessionMethods,
+  googlePlayMcpScreenshotReadMethods,
   googlePlayPublisherScope,
   parseGooglePlayAccountIdentity,
+  type ArtifactBlobStore,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
   type DatabaseClient,
+  PostgresMeasurementStore,
   type IntegrationConnectionStore,
   type StoreListingStore,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
+import { normalizeError } from "@lantern/observability";
+import {
+  captureGooglePlayScreenshots,
+  type StoreScreenshotCaptureResult,
+} from "./store-screenshot-capture.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
 import type {
@@ -42,6 +53,7 @@ type CollectionInput = ReturnType<
 
 export type GooglePlayListingCollector = (
   connection: IntegrationConnection,
+  includeScreenshots?: boolean,
 ) => Promise<GooglePlayMcpListing>;
 
 export function createGooglePlayListingCollectionHandler(dependencies: {
@@ -52,6 +64,11 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
   loadConfiguration(applicationId: string): Promise<unknown>;
   logger?: LanternLogger;
   now?: () => Date;
+  captureScreenshots?: (
+    run: Run,
+    collected: GooglePlayMcpListing,
+    collectedAt: string,
+  ) => Promise<StoreScreenshotCaptureResult>;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
@@ -72,6 +89,10 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
       configuration.stores.googlePlayPackage,
       dependencies.expectedManifestRevision,
     );
+    if (input.includeScreenshots && !dependencies.captureScreenshots)
+      throw new NonRetryableAgentError(
+        "Screenshot collection requires configured object storage",
+      );
     await progress({
       stage: "store_listing_collection_started",
       provider: googlePlayMcpProvider,
@@ -80,7 +101,9 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
     });
     let collected: GooglePlayMcpListing;
     try {
-      collected = await dependencies.collect(connection);
+      collected = input.includeScreenshots
+        ? await dependencies.collect(connection, true)
+        : await dependencies.collect(connection);
     } catch (error) {
       dependencies.logger?.warn(
         {
@@ -100,6 +123,51 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
       throw error;
     }
     const collectedAt = now().toISOString();
+    let sourceArtifactId: string | null = null;
+    if (input.includeScreenshots && dependencies.captureScreenshots) {
+      try {
+        const capture = await dependencies.captureScreenshots(
+          run,
+          collected,
+          collectedAt,
+        );
+        collected = {
+          ...collected,
+          content: {
+            ...collected.content,
+            screenshots: [...capture.screenshots],
+          },
+        };
+        sourceArtifactId = capture.sourceArtifactId;
+        dependencies.logger?.info(
+          {
+            eventType: "google_play_listing.screenshots_materialized",
+            applicationId: run.applicationId,
+            runId: run.id,
+            connectionId: connection.id,
+            actor: { kind: "service", id: "google-play-mcp-collector" },
+            screenshotCount: capture.screenshots.length,
+          },
+          "Google Play screenshot artifacts materialized",
+        );
+      } catch (error) {
+        dependencies.logger?.warn(
+          {
+            eventType: "google_play_listing.collection_failed",
+            applicationId: run.applicationId,
+            connectionId: connection.id,
+            runId: run.id,
+            actor: { kind: "service", id: "google-play-mcp-collector" },
+            err: normalizeError(error),
+            errorCode: "google_play_listing.screenshot_capture_failed",
+          },
+          "Google Play screenshot capture failed; no listing snapshot recorded",
+        );
+        if (error instanceof StoreScreenshotError && !error.retryable)
+          throw new NonRetryableAgentError(error.message, { cause: error });
+        throw error;
+      }
+    }
     const providerResultSha256 = canonicalSha256(
       collected.providerResultSha256Input,
     );
@@ -116,8 +184,13 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
       contentSha256,
       localizationCount: collected.content.localizations.length,
       defaultLocale: collected.content.defaultLocale,
-      invokedMethods: [...googlePlayMcpReadSessionMethods],
-      screenshotsDeferred: true,
+      invokedMethods: [
+        ...(input.includeScreenshots
+          ? googlePlayMcpScreenshotReadMethods
+          : googlePlayMcpReadSessionMethods),
+      ],
+      screenshotsDeferred: !input.includeScreenshots,
+      screenshotCount: collected.content.screenshots.length,
     } satisfies JsonValue;
     const evidence = parseCompanyDefinition<Evidence>("Evidence", {
       id: evidenceId,
@@ -145,7 +218,7 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
       contentSha256: canonicalSha256(evidenceContent),
       confidence: 1,
       sensitivity: "internal",
-      artifactId: null,
+      artifactId: sourceArtifactId,
       expiresAt: null,
     });
     const snapshotInput = StoreListingSnapshotInputSchema.parse({
@@ -183,7 +256,8 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
       version: snapshot.version,
       revisionSha256: snapshot.revisionSha256,
       localizationCount: snapshot.content.localizations.length,
-      screenshotsDeferred: true,
+      screenshotsDeferred: !input.includeScreenshots,
+      screenshotCount: snapshot.content.screenshots.length,
     };
   };
 }
@@ -199,7 +273,13 @@ export function registerGooglePlayListingCollectionCapability(
     timeoutMs: number;
   },
   logger: LanternLogger,
+  blobStore?: ArtifactBlobStore,
+  maxObjectBytes?: number,
 ): void {
+  const artifacts = new PostgresMeasurementStore(database.sql, {
+    ...(blobStore ? { blobStore } : {}),
+    ...(maxObjectBytes === undefined ? {} : { maxObjectBytes }),
+  });
   runtime.register(
     googlePlayListingCollectionCapability,
     createGooglePlayListingCollectionHandler({
@@ -207,6 +287,26 @@ export function registerGooglePlayListingCollectionCapability(
       store: new PostgresStoreListingStore(database.sql),
       expectedManifestRevision: config.manifestRevision,
       logger,
+      ...(blobStore
+        ? {
+            captureScreenshots: (
+              run: Run,
+              collected: GooglePlayMcpListing,
+              collectedAt: string,
+            ) =>
+              captureGooglePlayScreenshots({
+                run,
+                collected,
+                collectedAt,
+                artifacts,
+                download: (source, maxBytes) =>
+                  downloadGooglePlayScreenshot(source, {
+                    timeoutMs: config.timeoutMs,
+                    maxBytes,
+                  }),
+              }),
+          }
+        : {}),
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration
@@ -215,7 +315,7 @@ export function registerGooglePlayListingCollectionCapability(
         `;
         return rows[0]?.configuration;
       },
-      collect: async (connection) => {
+      collect: async (connection, includeScreenshots) => {
         if (!config.command) {
           throw new GooglePlayMcpError(
             "Google Play MCP command is not configured",
@@ -257,7 +357,7 @@ export function registerGooglePlayListingCollectionCapability(
             ...(config.configPath ? { configPath: config.configPath } : {}),
             logger: logger.child({ component: "google-play-mcp" }),
           },
-          (collector) => collector.collect(packageName),
+          (collector) => collector.collect(packageName, includeScreenshots),
         );
       },
     }),

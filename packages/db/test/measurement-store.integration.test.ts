@@ -330,6 +330,58 @@ if (!databaseUrl) {
     ).rejects.toThrow(/object could not be read/);
   });
 
+  it("stores small assets only in object storage, with exact scoped metadata and verified reads", async () => {
+    const objects = new Map<string, Uint8Array>();
+    const blobStore: ArtifactBlobStore = {
+      backend: "s3",
+      put: async (input) => {
+        objects.set(input.key, Uint8Array.from(input.bytes));
+      },
+      get: async (input) => {
+        const bytes = objects.get(input.key);
+        if (!bytes) throw new Error("Object missing");
+        return bytes;
+      },
+    };
+    const artifact = rawArtifact("a3434343-4343-4343-8343-434343434343");
+    const store = new PostgresMeasurementStore(sql, { blobStore });
+    await expect(
+      new PostgresMeasurementStore(sql).recordBlobArtifact(artifact),
+    ).rejects.toThrow(/requires object storage/);
+    await expect(
+      store.recordBlobArtifact({ ...artifact, contentSha256: "a".repeat(64) }),
+    ).rejects.toThrow(/digest/);
+    expect(objects.size).toBe(0);
+    await expect(
+      store.recordBlobArtifact({
+        ...artifact,
+        companyId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      }),
+    ).rejects.toThrow(/existing application and company/);
+    expect(objects.size).toBe(0);
+    await store.recordBlobArtifact(artifact);
+    const rows =
+      await sql`SELECT content, storage_backend FROM raw_artifacts WHERE application_id = ${applicationId} AND id = ${artifact.id}`;
+    expect(rows).toEqual([{ content: null, storage_backend: "s3" }]);
+    expect(artifact.byteSize).toBeLessThan(512 * 1024);
+    await expect(
+      store.getArtifact(applicationId, artifact.id),
+    ).resolves.toEqual({
+      ...artifact,
+      createdAt: new Date(artifact.createdAt).toISOString(),
+      collectedAt: new Date(artifact.collectedAt).toISOString(),
+      sourceUpdatedAt: "2026-09-02T00:00:00.000Z",
+    });
+    await expect(
+      store.getArtifact(otherApplicationId, artifact.id),
+    ).resolves.toBeNull();
+    const key = `applications/${applicationId}/sha256/${artifact.contentSha256}`;
+    objects.set(key, Buffer.from("corrupted"));
+    await expect(store.getArtifact(applicationId, artifact.id)).rejects.toThrow(
+      /(digest|size)/i,
+    );
+  });
+
   function ingestion(
     version: number,
     value: string,
