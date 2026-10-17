@@ -254,6 +254,22 @@ describe("current collected earnings projection", () => {
       ]);
     }
   });
+  it("retains conflicting current candidates in the source audit, not as superseded history", () => {
+    const result = report({
+      sourceSnapshots: [
+        source(currentId),
+        source(oldId, "9000000", {
+          collectedAt: "2026-10-04T00:00:00.000002Z",
+        }),
+      ],
+    });
+    expect(result.revenue.status).toBe("blocked");
+    expect(result.revenue.sourceAudit.days[0]?.artifactIds).toEqual([
+      oldId,
+      currentId,
+    ]);
+    expect(result.revenue.sourceSelection.excludedArtifactIds).toEqual([]);
+  });
   it.each([
     { sourceSnapshots: [] },
     {

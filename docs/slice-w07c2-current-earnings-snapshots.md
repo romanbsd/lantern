@@ -77,3 +77,6 @@ fail-closed exact-stream check so inconsistent internal inputs cannot silently
 cross a connection boundary. That defense is intentional, not a second source
 selection policy. The shared day selector supplies both candidate sets and
 current batches, keeping audit and projection boundaries aligned.
+Conflicting latest batches remain current audit candidates, not confirmed
+superseded history. Their IDs remain in `sourceAudit.days[].artifactIds`; they
+are not silently lost or incorrectly labelled historical exclusions.
