@@ -263,6 +263,7 @@ export function registerAsoConnectPublicationActionAdapter(
           async (client) => client.publishProposal(proposal, bundleId),
         ),
     }),
+    { policyAdmission: "approval_only" },
   );
 }
 

@@ -360,6 +360,7 @@ export function registerGooglePlayReleaseSubmissionActionAdapter(
         ),
       recordEvidence: (record) => evidence.record(record),
     }),
+    { policyAdmission: "approval_only" },
   );
 }
 

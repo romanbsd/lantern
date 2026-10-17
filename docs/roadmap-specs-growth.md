@@ -55,6 +55,11 @@ current policy, scope, limits or a kill switch.
 
 ## Task 67 — Complete policy admission for action kinds
 
+Bounded registration/inventory prerequisite:
+[enabled action admission coverage](slice-m13-action-admission-coverage.md).
+It distinguishes existing approval-only execution from Mastodon's transactional
+profile; the other action families still need their own atomic admission work.
+
 - **Boundary:** Extend the existing [capability policy](../packages/contracts/src/capability-autonomy.ts),
   [deterministic evaluator](../packages/core/src/capability-autonomy.ts) and
   [PostgreSQL store](../packages/db/src/capability-autonomy-store.ts). UnifAPI

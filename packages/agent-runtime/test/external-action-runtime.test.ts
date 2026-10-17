@@ -31,10 +31,11 @@ function harness(attempt = 1) {
   };
   const registry = new ExternalActionAdapterRegistry();
   const alerts = { raise: vi.fn(async () => undefined) };
+  const logger = createLogger({ service: "test", level: "silent" });
   const runtime = new ExternalActionRuntime(
     store,
     registry,
-    createLogger({ service: "test", level: "silent" }),
+    logger,
     {
       pollIntervalMs: 60_000,
       leaseDurationMs: 60_000,
@@ -43,15 +44,18 @@ function harness(attempt = 1) {
     },
     alerts,
   );
-  return { alerts, claim, registry, runtime, store };
+  return { alerts, claim, registry, runtime, store, logger };
 }
 
 describe("ExternalActionRuntime", () => {
   it("requires explicit opt-in before an expired lease may be replayed", () => {
     const registry = new ExternalActionAdapterRegistry();
     const adapter = { execute: vi.fn() };
-    registry.register("store.mutate", adapter);
+    registry.register("store.mutate", adapter, {
+      policyAdmission: "approval_only",
+    });
     registry.register("safe.idempotent", adapter, {
+      policyAdmission: "approval_only",
       retryAfterExpiredLease: true,
     });
     expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([
@@ -82,7 +86,11 @@ describe("ExternalActionRuntime", () => {
       response: { delivered: true },
       providerReference: "provider-1",
     }));
-    registry.register("analytics.read", { execute });
+    registry.register(
+      "analytics.read",
+      { execute },
+      { policyAdmission: "approval_only" },
+    );
 
     await expect(runtime.drainAvailable()).resolves.toBe(1);
 
@@ -99,17 +107,49 @@ describe("ExternalActionRuntime", () => {
     });
   });
 
+  it("logs the enabled admission inventory at startup without dispatching work", async () => {
+    const { registry, runtime, store, logger } = harness();
+    vi.mocked(store.claimNextApproved).mockResolvedValue(null);
+    const execute = vi.fn();
+    registry.register(
+      "draft.write",
+      { execute },
+      { policyAdmission: "approval_only" },
+    );
+    const info = vi.spyOn(logger, "info");
+    try {
+      await runtime.start();
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "external_action.runtime_started",
+          adapterCount: 1,
+          admissionCoverage: [
+            { capability: "draft.write", policyAdmission: "approval_only" },
+          ],
+        }),
+        "External-action runtime started",
+      );
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      runtime.stop();
+    }
+  });
+
   it("schedules bounded retries only for explicitly retryable failures", async () => {
     const { registry, runtime, store } = harness();
-    registry.register("analytics.read", {
-      execute: async () => {
-        throw new ExternalActionExecutionError(
-          "temporary outage",
-          "provider_unavailable",
-          true,
-        );
+    registry.register(
+      "analytics.read",
+      {
+        execute: async () => {
+          throw new ExternalActionExecutionError(
+            "temporary outage",
+            "provider_unavailable",
+            true,
+          );
+        },
       },
-    });
+      { policyAdmission: "approval_only" },
+    );
 
     await runtime.drainOnce();
 
@@ -123,16 +163,20 @@ describe("ExternalActionRuntime", () => {
 
   it("moves unknown outcomes to reconciliation instead of retrying", async () => {
     const { alerts, registry, runtime, store } = harness();
-    registry.register("analytics.read", {
-      execute: async () => {
-        throw new ExternalActionExecutionError(
-          "connection ended after send",
-          "provider_outcome_unknown",
-          false,
-          true,
-        );
+    registry.register(
+      "analytics.read",
+      {
+        execute: async () => {
+          throw new ExternalActionExecutionError(
+            "connection ended after send",
+            "provider_outcome_unknown",
+            false,
+            true,
+          );
+        },
       },
-    });
+      { policyAdmission: "approval_only" },
+    );
 
     await runtime.drainOnce();
 
@@ -153,15 +197,19 @@ describe("ExternalActionRuntime", () => {
 
   it("fails a retryable action after the configured attempt ceiling", async () => {
     const { registry, runtime, store } = harness(3);
-    registry.register("analytics.read", {
-      execute: async () => {
-        throw new ExternalActionExecutionError(
-          "still down",
-          "unavailable",
-          true,
-        );
+    registry.register(
+      "analytics.read",
+      {
+        execute: async () => {
+          throw new ExternalActionExecutionError(
+            "still down",
+            "unavailable",
+            true,
+          );
+        },
       },
-    });
+      { policyAdmission: "approval_only" },
+    );
 
     await runtime.drainOnce();
 
@@ -174,19 +222,25 @@ describe("ExternalActionRuntime", () => {
   it("rejects duplicate capability adapters", () => {
     const registry = new ExternalActionAdapterRegistry();
     const adapter = { execute: vi.fn() };
-    registry.register("analytics.read", adapter);
-    expect(() => registry.register("analytics.read", adapter)).toThrow(
-      /already registered/,
-    );
+    registry.register("analytics.read", adapter, {
+      policyAdmission: "approval_only",
+    });
+    expect(() =>
+      registry.register("analytics.read", adapter, {
+        policyAdmission: "approval_only",
+      }),
+    ).toThrow(/already registered/);
   });
 
   it("rejects blank capabilities and exposes a deterministic registry", () => {
     const registry = new ExternalActionAdapterRegistry();
     const adapter = { execute: vi.fn() };
 
-    expect(() => registry.register("  ", adapter)).toThrow(/required/);
-    registry.register("z.write", adapter);
-    registry.register("a.read", adapter);
+    expect(() =>
+      registry.register("  ", adapter, { policyAdmission: "approval_only" }),
+    ).toThrow(/required/);
+    registry.register("z.write", adapter, { policyAdmission: "approval_only" });
+    registry.register("a.read", adapter, { policyAdmission: "approval_only" });
 
     expect(registry.capabilities()).toEqual(["a.read", "z.write"]);
     expect(registry.resolve("missing")).toBeNull();
@@ -194,11 +248,15 @@ describe("ExternalActionRuntime", () => {
 
   it("classifies ordinary and non-error failures as terminal", async () => {
     const first = harness();
-    first.registry.register("analytics.read", {
-      execute: async () => {
-        throw new Error("invalid response");
+    first.registry.register(
+      "analytics.read",
+      {
+        execute: async () => {
+          throw new Error("invalid response");
+        },
       },
-    });
+      { policyAdmission: "approval_only" },
+    );
     await first.runtime.drainOnce();
     expect(first.store.failExecution).toHaveBeenCalledWith(
       expect.any(Object),
@@ -206,11 +264,15 @@ describe("ExternalActionRuntime", () => {
     );
 
     const second = harness();
-    second.registry.register("analytics.read", {
-      // Deliberately exercise defensive handling for a non-Error provider rejection.
-      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-      execute: async () => Promise.reject("invalid response"),
-    });
+    second.registry.register(
+      "analytics.read",
+      {
+        // Deliberately exercise defensive handling for a non-Error provider rejection.
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        execute: async () => Promise.reject("invalid response"),
+      },
+      { policyAdmission: "approval_only" },
+    );
     await second.runtime.drainOnce();
     expect(second.store.failExecution).toHaveBeenCalledWith(
       expect.any(Object),

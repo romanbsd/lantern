@@ -276,6 +276,7 @@ if (!databaseUrl) {
         timeoutMs: 1_000,
         fetchImplementation: conversationFetch("ok"),
       }),
+      { policyAdmission: "approval_only" },
     );
     const runtime = new ExternalActionRuntime(
       actions,
@@ -327,6 +328,7 @@ if (!databaseUrl) {
         timeoutMs: 1_000,
         fetchImplementation: conversationFetch("ambiguous"),
       }),
+      { policyAdmission: "approval_only" },
     );
     const ambiguousRuntime = new ExternalActionRuntime(
       actions,

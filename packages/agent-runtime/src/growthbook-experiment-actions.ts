@@ -74,6 +74,7 @@ export function registerGrowthBookExperimentActionAdapter(
       timeoutMs: options.timeoutMs,
       connections: new PostgresIntegrationConnectionStore(database.sql),
     }),
+    { policyAdmission: "approval_only" },
   );
 }
 

@@ -69,6 +69,7 @@ export function registerChatwootSupportActionAdapter(
       timeoutMs: options.timeoutMs,
       logger,
     }),
+    { policyAdmission: "approval_only" },
     // A write whose outcome might be unknown must not be replayed after an
     // expired lease. Reconciliation is manual via external_action.resolve.
   );

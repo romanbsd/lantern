@@ -12,6 +12,7 @@ import {
   SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
   SocialPublicationActionRequestSchema,
   mastodonAdapterRevision,
+  mastodonAutonomyProfile,
   mastodonProvider,
   mastodonPublicationCapability,
   mastodonReconciliationReadLimit,
@@ -1025,6 +1026,7 @@ export function registerSocialPublisherActionAdapter(
           timeoutMs: options.timeoutMs,
         }),
     }),
+    { policyAdmission: mastodonAutonomyProfile },
   );
 }
 

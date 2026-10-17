@@ -318,6 +318,7 @@ export function registerGooglePlayOpenTestingActionAdapter(
       },
       recordEvidence: (record) => evidence.record(record),
     }),
+    { policyAdmission: "approval_only" },
   );
 }
 
