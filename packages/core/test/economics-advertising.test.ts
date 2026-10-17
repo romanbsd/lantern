@@ -224,6 +224,7 @@ describe("selected advertising economics", () => {
     ["advertising_unknown_spend", { spendMicros: null }],
     ["advertising_currency_drift", { currency: "EUR" }],
     ["advertising_non_utc_window", { reportingTimezone: "Europe/London" }],
+    ["advertising_non_utc_window", { reportingTimezone: "Unknown/Zone" }],
     ["advertising_unbound_campaigns", { hasUnboundCampaigns: true }],
     ["advertising_source_mismatch", { sourceProvider: "other" }],
     ["advertising_invalid_spend", { spendMicros: "NaN" }],
