@@ -39,6 +39,9 @@ recordings and disposable canaries are separate claim levels.
 
 ## Task 46 — Complete screenshot and owned-review snapshots
 
+Reference-readiness prerequisite: [current-proposal screenshot hydration](slice-m08-listing-screenshot-readiness.md).
+This does not complete the official collectors or prove screenshot byte availability.
+
 - **Outcome:** Extend the current [listing snapshot contract](../packages/contracts/src/store-listings.ts)
   and [store](../packages/db/src/store-listing-store.ts) with official owned-app
   screenshots and aggregate review/rating observations. Keep asset bytes in

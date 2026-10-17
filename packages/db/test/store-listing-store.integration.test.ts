@@ -1,5 +1,5 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import postgres from "postgres";
@@ -318,6 +318,207 @@ if (!databaseUrl) {
     `;
     expect(persisted[0]?.count).toBe(0);
   });
+
+  async function imageArtifact(
+    overrides: {
+      id?: string;
+      mediaType?: string;
+      byteSize?: number;
+      sensitivity?: string;
+      application?: string;
+      sha256?: string;
+    } = {},
+  ) {
+    const id = overrides.id ?? randomUUID();
+    await sql`INSERT INTO raw_artifacts (
+      application_id,id,company_id,provider,stream,source_id,media_type,
+      encoding,content,content_sha256,byte_size,collected_at,sensitivity,
+      provenance,trace_id,created_by_kind,created_by_id
+    ) VALUES (
+      ${overrides.application ?? applicationId},${id},${companyId},'google-play',
+      'listing-screenshot',${id},${overrides.mediaType ?? "image/png"},'utf8',
+      ${screenshotBytes},${overrides.sha256 ?? screenshotSha256},${overrides.byteSize ?? screenshotBytes.length},
+      '2026-09-06T08:00:00Z',${overrides.sensitivity ?? "internal"}::data_sensitivity,
+      '[]',${id},'service','play-adapter'
+    )`;
+    return {
+      locale: "en-US",
+      artifactId: id,
+      deviceClass: "phone",
+      position: 0,
+      contentSha256: screenshotSha256,
+    };
+  }
+
+  it.each([
+    { mediaType: "application/json" },
+    { mediaType: "image/svg+xml" },
+    { byteSize: 0 },
+    { sensitivity: "restricted" },
+    { sensitivity: "confidential" },
+    { application: otherApplicationId },
+  ])(
+    "refuses unsafe screenshot metadata on snapshots and proposals: %j",
+    async (overrides) => {
+      const store = new PostgresStoreListingStore(sql);
+      const image = await imageArtifact(overrides);
+      const input = snapshotInput(randomUUID(), randomUUID(), "Image checks");
+      input.externalAppId = `com.example.case${randomBytes(4).toString("hex")}`;
+      await expect(
+        store.recordSnapshot(
+          applicationId,
+          {
+            ...input,
+            content: { ...input.content, screenshots: [image] },
+          },
+          "collector",
+        ),
+      ).rejects.toBeInstanceOf(StoreListingConflictError);
+      const base = await store.recordSnapshot(
+        applicationId,
+        input,
+        "collector",
+      );
+      await expect(
+        store.createProposal(
+          applicationId,
+          {
+            requestId: randomUUID(),
+            platform: base.platform,
+            externalAppId: base.externalAppId,
+            expectedBaseRevisionSha256: base.revisionSha256,
+            evidenceIds: [evidenceId],
+            opportunityIds: [],
+            targetContent: { ...base.content, screenshots: [image] },
+          },
+          "operator",
+        ),
+      ).rejects.toBeInstanceOf(StoreListingConflictError);
+      expect(
+        await store.listSnapshots(applicationId, {
+          externalAppId: base.externalAppId,
+        }),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(["base", "target"] as const)(
+    "rehydrates %s assets at consumption while retaining proposal history",
+    async (side) => {
+      const store = new PostgresStoreListingStore(sql);
+      const image = await imageArtifact({
+        mediaType: "image/jpeg",
+        sensitivity: "public",
+      });
+      const input = snapshotInput(randomUUID(), randomUUID(), "Before");
+      input.externalAppId = `com.example.case${randomBytes(4).toString("hex")}`;
+      const base = await store.recordSnapshot(
+        applicationId,
+        {
+          ...input,
+          content: {
+            ...input.content,
+            screenshots: side === "base" ? [image] : [],
+          },
+        },
+        "collector",
+      );
+      const targetContent = {
+        ...listingContent("After"),
+        screenshots: side === "target" ? [image] : [],
+      };
+      const proposal = await store.createProposal(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          platform: base.platform,
+          externalAppId: base.externalAppId,
+          expectedBaseRevisionSha256: base.revisionSha256,
+          evidenceIds: [evidenceId],
+          opportunityIds: [],
+          targetContent,
+        },
+        "operator",
+      );
+      await expect(
+        store.requireCurrentProposal(applicationId, proposal.id),
+      ).resolves.toEqual(proposal);
+      await sql`DELETE FROM raw_artifacts WHERE application_id = ${applicationId} AND id = ${image.artifactId}`;
+      await expect(
+        store.requireCurrentProposal(applicationId, proposal.id),
+      ).rejects.toBeInstanceOf(StoreListingConflictError);
+      expect(
+        (await store.listProposals(applicationId)).find(
+          (item) => item.id === proposal.id,
+        ),
+      ).toEqual(proposal);
+      await expect(
+        store.requireCurrentProposal(otherApplicationId, proposal.id),
+      ).rejects.toThrow(/not found/);
+      // Creation must validate base assets too, even when the target removes them.
+      if (side === "base") {
+        await expect(
+          store.createProposal(
+            applicationId,
+            {
+              requestId: randomUUID(),
+              platform: base.platform,
+              externalAppId: base.externalAppId,
+              expectedBaseRevisionSha256: base.revisionSha256,
+              evidenceIds: [evidenceId],
+              opportunityIds: [],
+              targetContent,
+            },
+            "operator",
+          ),
+        ).rejects.toBeInstanceOf(StoreListingConflictError);
+      }
+    },
+  );
+
+  it.each([
+    { sha256: "f".repeat(64) },
+    { mediaType: "text/html" },
+    { sensitivity: "restricted" },
+    { byteSize: 0 },
+  ])(
+    "rechecks current artifact metadata rather than trusting the historical proposal: %j",
+    async (overrides) => {
+      const store = new PostgresStoreListingStore(sql);
+      const image = await imageArtifact();
+      const input = snapshotInput(randomUUID(), randomUUID(), "Before");
+      input.externalAppId = `com.example.case${randomBytes(4).toString("hex")}`;
+      const base = await store.recordSnapshot(
+        applicationId,
+        {
+          ...input,
+          content: { ...input.content, screenshots: [image] },
+        },
+        "collector",
+      );
+      const proposal = await store.createProposal(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          platform: base.platform,
+          externalAppId: base.externalAppId,
+          expectedBaseRevisionSha256: base.revisionSha256,
+          evidenceIds: [evidenceId],
+          opportunityIds: [],
+          targetContent: {
+            ...base.content,
+            localizations: listingContent("After").localizations,
+          },
+        },
+        "operator",
+      );
+      await sql`DELETE FROM raw_artifacts WHERE application_id = ${applicationId} AND id = ${image.artifactId}`;
+      await imageArtifact({ ...overrides, id: image.artifactId });
+      await expect(
+        store.requireCurrentProposal(applicationId, proposal.id),
+      ).rejects.toBeInstanceOf(StoreListingConflictError);
+    },
+  );
 
   function snapshotInput(
     requestId: string,
