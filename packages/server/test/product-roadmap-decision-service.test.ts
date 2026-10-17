@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { GoalCommitmentIdSchema } from "@lantern/contracts";
 import type {
   RoadmapDecision,
   RoadmapDecisionRequest,
@@ -133,7 +134,7 @@ describe("ProductRoadmapDecisionService", () => {
         schemaVersion: "1.0.0",
         feedbackId: randomUUID(),
         feedbackVersion: 2,
-        goalCommitmentId: randomUUID(),
+        goalCommitmentId: GoalCommitmentIdSchema.parse(randomUUID()),
         priority: "high",
         prediction: "The weekly view improves activation",
         alternatives: ["Keep the current workflow"],

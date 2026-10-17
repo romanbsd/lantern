@@ -286,12 +286,10 @@ function CreateRoadmapItemForm({
                 ))}
               </select>
             </label>
-            {goalCommitments.length >= 500 ? (
-              <p role="note">
-                Showing the latest 500 stored targets. Older targets may be
-                omitted; use the goal-commitment API to inspect their history.
-              </p>
-            ) : null}
+            <p role="note">
+              Choices show a bounded recent history. Older targets may be
+              omitted; use the goal-commitment API to inspect their history.
+            </p>
             {goalCommitments.length === 0 ? (
               <p role="note">
                 Create an acceptance target through the goal-commitment API
