@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 import {
+  DEFAULT_REVIEW_BUDGET,
   artifactDirectory,
   fail,
   fingerprint,
@@ -167,7 +168,7 @@ export function classifyReview(raw, range) {
   };
 }
 export function parseReviewOptions(args) {
-  const result = { to: "HEAD", budget: 1_000_000, preview: false };
+  const result = { to: "HEAD", budget: DEFAULT_REVIEW_BUDGET, preview: false };
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag === "--preview") result.preview = true;

@@ -157,6 +157,22 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       JSON.parse(groupResume.stdout).groups,
       groupedReport.groups,
     );
+    for (const args of readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse)) {
+      if (!args.includes("--preview"))
+        assert.equal(args[args.indexOf("--max-tokens-budget") + 1], "5000000");
+    }
+    const overridden = run(["--from", base, "--budget", "250000"]);
+    assert.equal(overridden.status, 0, overridden.stderr);
+    const overrideArgs = JSON.parse(
+      readFileSync(calls, "utf8").trim().split("\n").at(-1),
+    );
+    assert.equal(
+      overrideArgs[overrideArgs.indexOf("--max-tokens-budget") + 1],
+      "250000",
+    );
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

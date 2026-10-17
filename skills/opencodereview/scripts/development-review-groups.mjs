@@ -10,6 +10,7 @@ import {
   validateReviewContext,
 } from "./review-slice.mjs";
 import {
+  DEFAULT_REVIEW_BUDGET,
   repositoryRoot,
   git,
   fingerprint,
@@ -435,7 +436,7 @@ export async function reviewGroupStep(
         "--timeout",
         "4",
         "--max-tokens-budget",
-        "1000000",
+        String(DEFAULT_REVIEW_BUDGET),
         "--output",
         output,
         ...(sameGroup && previousAttempt?.result?.sessionId

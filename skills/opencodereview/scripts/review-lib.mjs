@@ -12,6 +12,8 @@ import {
 import { join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export const DEFAULT_REVIEW_BUDGET = 5_000_000;
+
 export const repositoryRoot = () =>
   git(process.cwd(), ["rev-parse", "--show-toplevel"]);
 const DEFAULT_ARTIFACT_DIRECTORY = ".ocr-review";
