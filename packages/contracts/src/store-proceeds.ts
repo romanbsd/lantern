@@ -7,6 +7,11 @@ import {
 export const storeProceedsStreamPrefix = "store.purchases.";
 export const storeProceedsDayMilliseconds = 86_400_000;
 
+/** Connection IDs are canonicalized at the stream boundary as well as in queries. */
+export function storeProceedsStream(connectionId: string): string {
+  return `${storeProceedsStreamPrefix}${z.uuid().parse(connectionId).toLowerCase()}`;
+}
+
 /** Totals of the collected source rows, not a provider finality certificate. */
 export const StoreProceedsSnapshotSchema = z
   .object({

@@ -4,9 +4,10 @@ import {
   EconomicsQuerySchema,
   appleAppStoreConnectProvider,
   googlePlayCloudStorageProvider,
-  storeProceedsStreamPrefix,
+  storeProceedsStream,
   type ApplicationEconomicsReport,
   type EconomicsQuery,
+  type EconomicsEarningsConnection,
 } from "@lantern/contracts";
 import {
   reconcileEconomicsAdvertising,
@@ -80,7 +81,7 @@ export function buildApplicationEconomicsReport(input: {
   advertising?: EconomicsAdvertisingInput;
   sourceSnapshots?: readonly EconomicsSourceSnapshot[];
   sourceSnapshotsTruncated?: boolean;
-  earningsConnections?: ApplicationEconomicsReport["revenue"]["sourceSelection"]["connections"];
+  earningsConnections?: readonly EconomicsEarningsConnection[];
   earningsCatalogTruncated?: boolean;
 }): ApplicationEconomicsReport {
   const applicationId = ApplicationIdSchema.parse(input.applicationId);
@@ -88,19 +89,21 @@ export function buildApplicationEconomicsReport(input: {
   const issues = new Set<string>();
   if (input.observationsTruncated) issues.add("observation_limit_exceeded");
   let candidates = input.observations;
+  const currentSourceArtifactIds = new Set<string>();
   if (query.earningsConnectionId) {
-    const selectedStream = `${storeProceedsStreamPrefix}${query.earningsConnectionId}`;
+    const selectedStream = storeProceedsStream(query.earningsConnectionId);
     const selection = selectEconomicsSourceDays(
       query,
       input.sourceSnapshots ?? [],
     );
     for (const issue of selection.issues) issues.add(issue);
-    const artifacts = new Map(
-      selection.days.map(({ day, latest, conflict }) => {
-        if (conflict) issues.add("conflicting_source_snapshots");
-        return [day, conflict ? undefined : latest[0]?.rawArtifactId];
-      }),
-    );
+    const artifacts = new Map<string, string>();
+    for (const { day, latest, conflict } of selection.days) {
+      for (const row of latest) currentSourceArtifactIds.add(row.rawArtifactId);
+      if (conflict) issues.add("conflicting_source_snapshots");
+      // There is no authoritative single batch for a conflicting day.
+      else if (latest[0]) artifacts.set(day, latest[0].rawArtifactId);
+    }
     if (selection.days.some((day) => !day.latest.length))
       issues.add("current_source_snapshot_unavailable");
     candidates = input.observations.filter(
@@ -245,9 +248,13 @@ export function buildApplicationEconomicsReport(input: {
     ),
   });
   for (const issue of sourceAudit.issues) issues.add(issue);
-  const selectedArtifactIds = new Set(
-    sourceAudit.days.flatMap((day) => day.artifactIds),
-  );
+  const selectedArtifactIds = new Set([
+    ...currentSourceArtifactIds,
+    ...sourceAudit.days.flatMap((day) => day.artifactIds),
+    ...observations.map((row) => row.rawArtifactId),
+  ]);
+  const historyTruncated =
+    input.observationsTruncated || (input.sourceSnapshotsTruncated ?? false);
   const blocked = issues.size > 0;
   let status: ApplicationEconomicsReport["revenue"]["status"] = "covered";
   if (blocked) status = "blocked";
@@ -288,17 +295,23 @@ export function buildApplicationEconomicsReport(input: {
         selectedConnectionId: query.earningsConnectionId ?? null,
         connections: input.earningsConnections ?? [],
         catalogTruncated: input.earningsCatalogTruncated ?? false,
-        excludedObservationIds: input.observations
-          .filter((row) => !selectedObservationIds.has(row.id))
-          .map((row) => row.id)
-          .sort(),
-        excludedArtifactIds: [
-          ...new Set(
-            (input.sourceSnapshots ?? [])
-              .filter((row) => !selectedArtifactIds.has(row.rawArtifactId))
-              .map((row) => row.rawArtifactId),
-          ),
-        ].sort(),
+        historyTruncated,
+        excludedObservationIds: historyTruncated
+          ? []
+          : input.observations
+              .filter((row) => !selectedObservationIds.has(row.id))
+              .map((row) => row.id)
+              .sort(),
+        // A bounded prefix cannot establish that an artifact is superseded.
+        excludedArtifactIds: historyTruncated
+          ? []
+          : [
+              ...new Set(
+                [...(input.sourceSnapshots ?? []), ...input.observations]
+                  .map((row) => row.rawArtifactId)
+                  .filter((id) => !selectedArtifactIds.has(id)),
+              ),
+            ].sort(),
       },
     },
     costs: {

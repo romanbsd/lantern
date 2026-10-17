@@ -70,6 +70,14 @@ export const EconomicsQuerySchema = z
 export type EconomicsQuery = z.infer<typeof EconomicsQuerySchema>;
 
 const SignedMicrosSchema = z.string().regex(/^-?\d+$/);
+export const EconomicsEarningsConnectionSchema = z.object({
+  id: z.uuid(),
+  displayName: z.string(),
+  enabled: z.boolean(),
+});
+export type EconomicsEarningsConnection = z.infer<
+  typeof EconomicsEarningsConnectionSchema
+>;
 export const EconomicsObservationSchema = z.object({
   id: z.uuid(),
   seriesId: z.uuid(),
@@ -95,14 +103,9 @@ export const ApplicationEconomicsReportSchema = z.object({
     sourceSelection: z.object({
       mode: z.enum(["historical", "current_snapshot"]),
       selectedConnectionId: z.uuid().nullable(),
-      connections: z.array(
-        z.object({
-          id: z.uuid(),
-          displayName: z.string(),
-          enabled: z.boolean(),
-        }),
-      ),
+      connections: z.array(EconomicsEarningsConnectionSchema),
       catalogTruncated: z.boolean(),
+      historyTruncated: z.boolean(),
       excludedObservationIds: z.array(z.uuid()),
       excludedArtifactIds: z.array(z.uuid()),
     }),

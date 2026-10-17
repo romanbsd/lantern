@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EconomicsQuerySchema } from "@lantern/contracts";
+import { EconomicsQuerySchema, storeProceedsStream } from "@lantern/contracts";
 import {
   buildApplicationEconomicsReport,
   type EconomicsObservation,
@@ -93,6 +93,39 @@ function report(
   });
 }
 describe("current collected earnings projection", () => {
+  it.each([
+    { observationsTruncated: true },
+    { sourceSnapshotsTruncated: true },
+  ])("withholds exclusion claims when history is truncated %j", (overrides) => {
+    const result = report({
+      ...overrides,
+      observations: [observation(oldId), observation(currentId)],
+      sourceSnapshots: [source(oldId), source(currentId)],
+    });
+    expect(result.revenue.sourceSelection).toMatchObject({
+      historyTruncated: true,
+      excludedObservationIds: [],
+      excludedArtifactIds: [],
+    });
+    expect(result.revenue.observedMicros).toBeNull();
+  });
+  it("canonicalizes and validates source stream identifiers", () => {
+    expect(storeProceedsStream("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA")).toBe(
+      "store.purchases.aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    );
+    expect(() => storeProceedsStream("foreign")).toThrow();
+  });
+  it("retains legacy observation artifact identities even without source manifests", () => {
+    const result = report({
+      observations: [observation(oldId)],
+      sourceSnapshots: [],
+    });
+    expect(result.revenue.status).toBe("blocked");
+    expect(result.revenue.sourceSelection.excludedObservationIds).toEqual([
+      oldId,
+    ]);
+    expect(result.revenue.sourceSelection.excludedArtifactIds).toEqual([oldId]);
+  });
   it("replaces removed partitions and exposes excluded immutable identities", () => {
     const result = report({
       observations: [

@@ -46,6 +46,22 @@ function page(
   });
 }
 describe("operator economics workspace", () => {
+  it("labels both excluded evidence previews with their exact returned bounds", () => {
+    const data = result();
+    const ids = Array.from(
+      { length: 11 },
+      (_, n) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`,
+    );
+    data.revenue.sourceSelection.excludedObservationIds = ids;
+    data.revenue.sourceSelection.excludedArtifactIds = ids;
+    const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(markup.match(/Showing first 10 of 11/g)).toHaveLength(2);
+    expect(markup).not.toContain(ids[10]);
+    data.revenue.sourceSelection.historyTruncated = true;
+    expect(renderToStaticMarkup(<OperatorEconomics report={data} />)).toContain(
+      "exclusion lists are withheld, not confirmed empty",
+    );
+  });
   it("preserves current source selection and renders disabled history, exclusions and catalog limits", async () => {
     const data = result();
     data.query = {
@@ -60,6 +76,7 @@ describe("operator economics workspace", () => {
         { id: applicationId, displayName: "Google history", enabled: false },
       ],
       catalogTruncated: true,
+      historyTruncated: false,
       excludedObservationIds: [applicationId],
       excludedArtifactIds: [applicationId],
     };
@@ -75,6 +92,14 @@ describe("operator economics workspace", () => {
       "Excluded earnings history · observation count: 1",
     );
     expect(markup).toContain("Immutable history is retained");
+    data.revenue.sourceSelection.selectedConnectionId = null;
+    const missingIdentity = renderToStaticMarkup(
+      <OperatorEconomics report={data} />,
+    );
+    expect(missingIdentity).toContain(
+      "Unnamed source · Unavailable connection",
+    );
+    expect(missingIdentity).not.toContain("snapshots · null");
     report.mockClear();
     const invalid = renderToStaticMarkup(
       await page({ ...query, earningsConnectionId: applicationId }),

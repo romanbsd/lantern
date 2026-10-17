@@ -3,7 +3,7 @@ import {
   EconomicsQuerySchema,
   appleAppStoreConnectProvider,
   googlePlayCloudStorageProvider,
-  storeProceedsStreamPrefix,
+  storeProceedsStream,
   type EconomicsAdvertisingBinding,
   type EconomicsAdvertisingRevision,
   type ApplicationEconomicsReader,
@@ -50,7 +50,7 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
         )
           return null;
         const selectedStream = query.earningsConnectionId
-          ? `${storeProceedsStreamPrefix}${query.earningsConnectionId}`
+          ? storeProceedsStream(query.earningsConnectionId)
           : null;
         const snapshots = await sql<
           {
