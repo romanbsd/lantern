@@ -328,8 +328,14 @@ export async function reviewSlice(
     )
       report.result = {
         ...report.result,
-        status: "stale",
-        reason: "Checkout changed during review",
+        status:
+          reviewExitCode(report.result.status) === 1
+            ? report.result.status
+            : "stale",
+        reason: [report.result.reason, "Checkout changed during review"]
+          .filter(Boolean)
+          .join("; "),
+        inputChanged: true,
       };
   } catch (error) {
     report.result = {

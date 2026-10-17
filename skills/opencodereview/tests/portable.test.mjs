@@ -8,6 +8,8 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  existsSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,7 +47,7 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
     git("init", "-q");
     git("config", "user.email", "fixture@example.invalid");
     git("config", "user.name", "Fixture");
-    writeFileSync(join(root, ".gitignore"), ".ocr-review/\n");
+    writeFileSync(join(root, ".gitignore"), "");
     writeFileSync(join(root, "code.js"), "export const value = 1;\n");
     git("add", ".");
     git("commit", "-qm", "base");
@@ -74,6 +76,20 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
 `,
       { mode: 0o700 },
     );
+    const unignored = run(["--from", base]);
+    assert.equal(unignored.status, 1);
+    assert.match(unignored.stderr, /artifact.*Git-ignored/i);
+    assert.equal(existsSync(join(root, ".ocr-review")), false);
+    assert.equal(existsSync(calls), false);
+    assert.equal(git("status", "--porcelain"), "");
+    writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n", {
+      flag: "a",
+    });
+    const launcher = join(bin, "review.mjs");
+    symlinkSync(script, launcher);
+    const linked = run(["--from", base, "--preview"], "clean", launcher);
+    assert.equal(linked.status, 2, linked.stderr);
+    assert.equal(JSON.parse(linked.stdout).result.status, "preview_only");
     const preview = run(["--from", base, "--preview"]);
     assert.equal(preview.status, 2, preview.stderr);
     const previewReport = JSON.parse(preview.stdout);
@@ -127,7 +143,7 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       readFileSync(calls, "utf8")
         .trim()
         .split("\n")
-        .map(JSON.parse)
+        .map((line) => JSON.parse(line))
         .filter((args) => !args.includes("--preview")).length;
     const beforeGroupResume = providerCalls();
     const groupResume = run(

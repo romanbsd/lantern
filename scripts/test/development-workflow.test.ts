@@ -443,11 +443,60 @@ describe("fail-closed OCR evidence", () => {
     );
     expect(failed.result.status).toBe("failed");
   });
+  it.each(["process", "coverage"])(
+    "preserves %s failure diagnostics when source changes during review",
+    async (failure) => {
+      const f = fixture();
+      const result = await reviewSlice(
+        parseReviewOptions(["--from", f.range.base]),
+        {
+          root: f.root,
+          runner: async (name: string, _command: string, args: string[]) => {
+            if (name === "review") {
+              const raw = evidence(f.range);
+              if (failure === "coverage") raw.tool_calls.failure = 1;
+              writeFileSync(
+                args[args.indexOf("--output") + 1]!,
+                JSON.stringify(raw),
+              );
+              writeFileSync(join(f.root, "source.txt"), "raced\n");
+            }
+            return {
+              name,
+              exitCode: name === "review" && failure === "process" ? 7 : 0,
+              elapsedMs: 1,
+              log: "fixture",
+            };
+          },
+        },
+      );
+      expect(result.result.status).toBe(
+        failure === "process" ? "failed" : "incomplete",
+      );
+      expect(result.result.inputChanged).toBe(true);
+      expect(result.result.reason).toMatch(/changed during review/);
+      if (failure === "process") expect(result.result.reason).toMatch(/exit 7/);
+      else expect(result.result.toolFailures).toBe(1);
+      expect(reviewExitCode(result.result.status)).toBe(1);
+    },
+  );
 });
 describe("measured development checks and context", () => {
   it("shares an anchored development-script allowlist", () => {
     expect(isDevelopmentScript("scripts/development-new.mjs")).toBe(true);
     expect(isDevelopmentScript("scripts/dev-check.mjs")).toBe(true);
+    expect(
+      isDevelopmentScript("skills/opencodereview/scripts/review-lib.mjs"),
+    ).toBe(true);
+    expect(
+      isDevelopmentScript("skills/opencodereview/tests/portable.test.mjs"),
+    ).toBe(true);
+    expect(
+      isDevelopmentScript("skills/opencodereview/scripts/nested/x.mjs"),
+    ).toBe(false);
+    expect(isDevelopmentScript("skills/other/scripts/review-lib.mjs")).toBe(
+      false,
+    );
     expect(isDevelopmentScript("apps/x/scripts/development-new.mjs")).toBe(
       false,
     );
