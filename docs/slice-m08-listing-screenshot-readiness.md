@@ -65,10 +65,12 @@ hydration → current-proposal consumers. Relevant implementation:
 
 ## Remaining work in task 46
 
-Official Apple/Play collectors must enumerate screenshot metadata and bounded
-review/rating observations, preserve pagination and coverage honestly, download
-assets through a safe bounded adapter, verify actual bytes/dimensions/digests,
-and persist immutable artifact provenance before the snapshot. Object storage
+The [Google Play capture follow-on](slice-m08-google-play-screenshot-capture.md)
+adds opt-in bounded enumeration and verified byte materialization. Apple capture
+and bounded owned-review/rating integration still need implementation; live
+provider parity is separate from fixture coverage. Those paths must preserve
+pagination and coverage honestly and persist immutable artifact provenance
+before the snapshot. Object storage
 retrieval/byte verification remains the existing artifact layer's responsibility;
 this slice does not fetch objects, validate image signatures, claim a complete
 snapshot, expose reviewer identities, or change metadata-only collector behavior.

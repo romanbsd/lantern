@@ -211,6 +211,7 @@ function PlatformListing({
                 ) : null}
               </dl>
             ) : null}
+            <ScreenshotReferences snapshot={snapshot} />
             <LinkedIds
               applicationId={listing.id}
               evidenceIds={snapshot.evidenceIds}
@@ -230,6 +231,50 @@ function PlatformListing({
           googlePlayPublicationConnectionId={googlePlayPublicationConnectionId}
         />
       ))}
+    </section>
+  );
+}
+
+function ScreenshotReferences({
+  snapshot,
+}: {
+  snapshot: StoreListingSnapshot;
+}) {
+  if (snapshot.content.screenshots.length === 0) {
+    return (
+      <p className="text-sm text-lantern-ink/65">
+        No screenshot artifacts recorded; collection may be deferred.
+      </p>
+    );
+  }
+  return (
+    <section className="space-y-2" aria-label="Recorded screenshot references">
+      <h4 className="font-semibold">Recorded screenshot references</h4>
+      <p className="text-xs text-lantern-ink/65">
+        Historical metadata, not a current byte-availability certificate. Store
+        publication remains approval-gated.
+      </p>
+      <ul className="space-y-2 text-sm">
+        {snapshot.content.screenshots.map((image) => (
+          <li
+            key={`${image.locale}:${image.deviceClass}:${String(image.position)}`}
+            className="break-all"
+          >
+            <p>
+              {image.locale} · {image.deviceClass} · position {image.position} ·{" "}
+              {image.width && image.height
+                ? `${String(image.width)} × ${String(image.height)} px`
+                : "dimensions not recorded"}
+            </p>
+            <p>
+              Artifact: <code>{image.artifactId}</code>
+            </p>
+            <p>
+              SHA-256: <code>{image.contentSha256}</code>
+            </p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

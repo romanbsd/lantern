@@ -135,6 +135,172 @@ function invoker(
 }
 
 describe("GooglePlayMcpListingCollector", () => {
+  it("requires screenshot read support before creating an edit", async () => {
+    const transport = invoker();
+    await expect(
+      new GooglePlayMcpListingCollector(transport).collect(
+        "org.gugl.spore",
+        true,
+      ),
+    ).rejects.toMatchObject({ kind: "configuration" });
+    expect(transport.callTool).not.toHaveBeenCalled();
+  });
+
+  it("refuses an excessive locale/read count without truncating it", async () => {
+    const transport = invoker();
+    const baseCall = transport.callTool;
+    transport.listTools = async () =>
+      [...requiredTools, "edits_images_list"].map((name) => ({ name }));
+    transport.callTool = vi.fn<GooglePlayMcpInvoker["callTool"]>(
+      async (name, args) => {
+        if (name === "edits_details_get") return { defaultLanguage: "en-100" };
+        if (name === "edits_listings_list")
+          return {
+            listings: Array.from({ length: 21 }, (_, i) => ({
+              language: `en-${String(100 + i)}`,
+              title: "Spore",
+            })),
+          };
+        return baseCall(name, args);
+      },
+    );
+    await expect(
+      new GooglePlayMcpListingCollector(transport).collect(
+        "org.gugl.spore",
+        true,
+      ),
+    ).rejects.toThrow(/read limit/);
+    expect(
+      vi
+        .mocked(transport.callTool)
+        .mock.calls.some(([name]) => name === "edits_images_list"),
+    ).toBe(false);
+    expect(transport.callTool).toHaveBeenLastCalledWith("edits_delete", {
+      packageName: "org.gugl.spore",
+      editId: "edit-1",
+    });
+  });
+
+  it("refuses aggregate image overflow without returning a partial listing", async () => {
+    const transport = invoker();
+    const baseCall = transport.callTool;
+    transport.listTools = async () =>
+      [...requiredTools, "edits_images_list"].map((name) => ({ name }));
+    transport.callTool = vi.fn<GooglePlayMcpInvoker["callTool"]>(
+      async (name, args) =>
+        name === "edits_images_list"
+          ? {
+              images: Array.from({ length: 100 }, (_, i) => ({
+                id: String(i),
+                url: "https://lh3.googleusercontent.com/image",
+                sha256: "a".repeat(64),
+              })),
+            }
+          : baseCall(name, args),
+    );
+    await expect(
+      new GooglePlayMcpListingCollector(transport).collect(
+        "org.gugl.spore",
+        true,
+      ),
+    ).rejects.toThrow(/image limit/);
+    expect(transport.callTool).toHaveBeenLastCalledWith("edits_delete", {
+      packageName: "org.gugl.spore",
+      editId: "edit-1",
+    });
+  });
+  it("enumerates all screenshot classes/locales in the same edit, in provider order", async () => {
+    const transport = invoker();
+    const baseCall = transport.callTool;
+    transport.listTools = async () =>
+      [...requiredTools, "edits_images_list"].map((name) => ({ name }));
+    transport.callTool = vi.fn<GooglePlayMcpInvoker["callTool"]>(
+      async (name, args) =>
+        name === "edits_images_list"
+          ? {
+              images:
+                args.imageType === "phoneScreenshots"
+                  ? [
+                      {
+                        id: "second",
+                        url: "https://lh3.googleusercontent.com/b",
+                        sha256: "B".repeat(64),
+                      },
+                      {
+                        id: "first",
+                        url: "https://lh3.googleusercontent.com/a",
+                        sha256: "a".repeat(64),
+                      },
+                    ]
+                  : [],
+            }
+          : baseCall(name, args),
+    );
+    const result = await new GooglePlayMcpListingCollector(transport).collect(
+      "org.gugl.spore",
+      true,
+    );
+    expect(result.screenshotSources).toHaveLength(4);
+    expect(result.screenshotSources?.slice(0, 2)).toMatchObject([
+      { id: "second", position: 0, locale: "en-US", sha256: "b".repeat(64) },
+      { id: "first", position: 1, locale: "en-US" },
+    ]);
+    const calls = vi.mocked(transport.callTool).mock.calls;
+    expect(calls.filter(([name]) => name === "edits_images_list")).toHaveLength(
+      10,
+    );
+    expect(
+      calls
+        .filter(([name]) => name === "edits_images_list")
+        .every(
+          ([, args]) =>
+            args.editId === "edit-1" && args.packageName === "org.gugl.spore",
+        ),
+    ).toBe(true);
+    expect(calls.at(-1)?.[0]).toBe("edits_delete");
+  });
+
+  it.each([
+    {
+      images: [
+        {
+          id: "one",
+          url: "https://lh3.googleusercontent.com/a",
+          sha256: "bad",
+        },
+      ],
+    },
+    { images: [], nextPageToken: "partial" },
+    {
+      images: Array.from({ length: 2 }, () => ({
+        id: "same",
+        url: "https://lh3.googleusercontent.com/a",
+        sha256: "a".repeat(64),
+      })),
+    },
+  ])(
+    "refuses incomplete or invalid screenshot evidence and still deletes its edit",
+    async (page) => {
+      const transport = invoker();
+      const baseCall = transport.callTool;
+      transport.listTools = async () =>
+        [...requiredTools, "edits_images_list"].map((name) => ({ name }));
+      transport.callTool = vi.fn<GooglePlayMcpInvoker["callTool"]>(
+        async (name, args) =>
+          name === "edits_images_list" ? page : baseCall(name, args),
+      );
+      await expect(
+        new GooglePlayMcpListingCollector(transport).collect(
+          "org.gugl.spore",
+          true,
+        ),
+      ).rejects.toMatchObject({ kind: "contract", retryable: false });
+      expect(transport.callTool).toHaveBeenLastCalledWith("edits_delete", {
+        packageName: "org.gugl.spore",
+        editId: "edit-1",
+      });
+    },
+  );
   it("uses only the bounded read-session methods and normalizes listings", async () => {
     const transport = invoker();
     const callTool = vi.mocked(transport.callTool);

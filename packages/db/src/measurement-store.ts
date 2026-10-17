@@ -408,6 +408,34 @@ export class PostgresMeasurementStore {
     return mapArtifact(row, content);
   }
 
+  /** Store asset bytes in the shared object backend even below the inline limit. */
+  async recordBlobArtifact(raw: RawArtifact): Promise<RawArtifact> {
+    if (!this.blobStore)
+      throw new ArtifactUnavailableError(
+        "Asset collection requires object storage",
+      );
+    const artifact = validateRawArtifact(raw, this.maxObjectBytes);
+    const scope = await this.sql`SELECT id FROM applications
+      WHERE id = ${artifact.applicationId} AND company_id = ${artifact.companyId}`;
+    if (!scope[0])
+      throw new MeasurementIntegrityError(
+        "Asset must belong to an existing application and company",
+      );
+    const key = artifactObjectKey(artifact);
+    await this.blobStore.put({
+      applicationId: artifact.applicationId,
+      key,
+      bytes: rawArtifactBytes(artifact),
+      mediaType: artifact.mediaType,
+      sha256: artifact.contentSha256,
+      sensitivity: artifact.sensitivity,
+    });
+    await this.sql.begin(async (transaction) => {
+      await insertArtifact(transaction as unknown as Sql, artifact, key);
+    });
+    return artifact;
+  }
+
   async listObservations(
     applicationId: string,
     seriesId?: string,

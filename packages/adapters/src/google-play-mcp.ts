@@ -23,6 +23,7 @@ import {
   googlePlayMcpPublicationMethods,
   googlePlayMcpReleaseSubmissionMethods,
   googlePlayMcpReadSessionMethods,
+  googlePlayMcpScreenshotReadMethods,
   type GooglePlayOpenTestingResult,
   type GooglePlayProviderReleaseLifecycle,
   type GooglePlayReleaseLifecycleObservation,
@@ -37,6 +38,12 @@ import {
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
+import {
+  GooglePlayScreenshotPageSchema,
+  MAX_GOOGLE_PLAY_SCREENSHOT_READS,
+  googlePlayScreenshotTypes,
+  type GooglePlayScreenshotSource,
+} from "./google-play-screenshots.js";
 
 export { googlePlayMcpAdapterRevision };
 export const MAX_GOOGLE_PLAY_MCP_RESULT_BYTES = 512 * 1_024;
@@ -127,6 +134,7 @@ const TrackResultSchema = z
 export type GooglePlayMcpListing = {
   content: StoreListingContent;
   providerResultSha256Input: unknown;
+  screenshotSources?: readonly GooglePlayScreenshotSource[];
 };
 
 export type GooglePlayMcpInvoker = {
@@ -163,9 +171,16 @@ export class GooglePlayMcpListingCollector {
     private readonly logger?: LanternLogger,
   ) {}
 
-  async collect(packageName: string): Promise<GooglePlayMcpListing> {
+  async collect(
+    packageName: string,
+    includeScreenshots = false,
+  ): Promise<GooglePlayMcpListing> {
     const startedAt = Date.now();
-    await this.assertRequiredMethods();
+    await this.assertRequiredMethods(
+      includeScreenshots
+        ? googlePlayMcpScreenshotReadMethods
+        : googlePlayMcpReadSessionMethods,
+    );
     let editId: string | undefined;
     let operation:
       | { readonly ok: true; readonly value: GooglePlayMcpListing }
@@ -194,6 +209,58 @@ export class GooglePlayMcpListingCollector {
         details.defaultLanguage,
         listings.listings,
       );
+      const screenshots: GooglePlayScreenshotSource[] = [];
+      const screenshotPages: unknown[] = [];
+      if (includeScreenshots) {
+        if (
+          content.localizations.length * googlePlayScreenshotTypes.length >
+          MAX_GOOGLE_PLAY_SCREENSHOT_READS
+        )
+          throw new GooglePlayMcpError(
+            "Screenshot collection exceeds its read limit",
+            "contract",
+            false,
+          );
+        for (const localization of content.localizations) {
+          for (const deviceClass of googlePlayScreenshotTypes) {
+            const rawPage = await this.invoker.callTool("edits_images_list", {
+              packageName,
+              editId,
+              language: localization.locale,
+              imageType: deviceClass,
+            });
+            const page = GooglePlayScreenshotPageSchema.parse(rawPage);
+            screenshotPages.push({
+              locale: localization.locale,
+              imageType: deviceClass,
+              response: rawPage,
+            });
+            if (
+              new Set(page.images.map((image) => image.id)).size !==
+              page.images.length
+            )
+              throw new GooglePlayMcpError(
+                "Screenshot page contains duplicate source IDs",
+                "contract",
+                false,
+              );
+            screenshots.push(
+              ...page.images.map((image, position) => ({
+                ...image,
+                locale: localization.locale,
+                deviceClass,
+                position,
+              })),
+            );
+            if (screenshots.length > 500)
+              throw new GooglePlayMcpError(
+                "Screenshot collection exceeds its image limit",
+                "contract",
+                false,
+              );
+          }
+        }
+      }
       operation = {
         ok: true,
         value: {
@@ -201,7 +268,9 @@ export class GooglePlayMcpListingCollector {
           providerResultSha256Input: {
             details: detailsRaw,
             listings: listingsRaw,
+            ...(includeScreenshots ? { screenshots: screenshotPages } : {}),
           },
+          ...(includeScreenshots ? { screenshotSources: screenshots } : {}),
         },
       };
     } catch (error) {
