@@ -35,5 +35,7 @@ export function registerPayloadDraftActionAdapter(
       }
     },
   };
-  registry.register(payloadDraftCapability, externalAdapter);
+  registry.register(payloadDraftCapability, externalAdapter, {
+    policyAdmission: "approval_only",
+  });
 }

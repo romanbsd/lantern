@@ -577,11 +577,13 @@ export function registerLifecycleDeliveryActionAdapter(
     proposeObservation,
   });
   registry.register(lifecycleDeliveryCapability, deliveryAdapter, {
+    policyAdmission: "approval_only",
     retryAfterExpiredLease: true,
   });
   // Pausing stays claimable while the application is paused or publishing is
   // disabled so an approved shutdown can always stop a running provider journey.
   registry.register(lifecycleDeliveryPauseCapability, deliveryAdapter, {
+    policyAdmission: "approval_only",
     retryAfterExpiredLease: true,
     shutdownSafe: true,
   });
@@ -595,7 +597,11 @@ export function registerLifecycleDeliveryActionAdapter(
       loadSecret,
       port,
     }),
-    { retryAfterExpiredLease: true, shutdownSafe: true },
+    {
+      policyAdmission: "approval_only",
+      retryAfterExpiredLease: true,
+      shutdownSafe: true,
+    },
   );
 }
 

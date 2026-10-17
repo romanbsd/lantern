@@ -1,4 +1,8 @@
 import type { ExternalAction } from "@lantern/company-model";
+import {
+  mastodonAutonomyProfile,
+  mastodonPublicationCapability,
+} from "@lantern/contracts";
 import type {
   ExternalActionClaim,
   ExternalActionExecutionResult,
@@ -68,44 +72,84 @@ export class ExternalActionExecutionError extends Error {
   }
 }
 
+export type ExternalActionRegistrationOptions = {
+  /** Approval-only is not transactional capability-policy admission. */
+  policyAdmission: "approval_only" | typeof mastodonAutonomyProfile;
+  retryAfterExpiredLease?: boolean;
+  shutdownSafe?: boolean;
+};
+
 export class ExternalActionAdapterRegistry {
-  private readonly adapters = new Map<string, ExternalActionAdapter>();
-  private readonly expiredLeaseRetrySafe = new Set<string>();
-  private readonly shutdownSafe = new Set<string>();
+  private readonly adapters = new Map<
+    string,
+    {
+      adapter: ExternalActionAdapter;
+      policyAdmission: ExternalActionRegistrationOptions["policyAdmission"];
+      retryAfterExpiredLease: boolean;
+      shutdownSafe: boolean;
+    }
+  >();
 
   register(
     capability: string,
     adapter: ExternalActionAdapter,
-    options: { retryAfterExpiredLease?: boolean; shutdownSafe?: boolean } = {},
+    options: ExternalActionRegistrationOptions | undefined,
   ): void {
     if (!capability.trim()) throw new Error("Adapter capability is required");
     if (this.adapters.has(capability))
       throw new Error(
         `External-action adapter already registered: ${capability}`,
       );
-    this.adapters.set(capability, adapter);
-    if (options.retryAfterExpiredLease) {
-      this.expiredLeaseRetrySafe.add(capability);
-    }
-    if (options.shutdownSafe) {
-      this.shutdownSafe.add(capability);
-    }
+    const requiredAdmission =
+      capability === mastodonPublicationCapability
+        ? mastodonAutonomyProfile
+        : "approval_only";
+    if (options?.policyAdmission !== requiredAdmission)
+      throw new Error(
+        `Explicit, supported policy admission coverage is required: ${capability}`,
+      );
+    this.adapters.set(capability, {
+      adapter,
+      policyAdmission: options.policyAdmission,
+      retryAfterExpiredLease: options.retryAfterExpiredLease === true,
+      shutdownSafe: options.shutdownSafe === true,
+    });
   }
 
   capabilities(): readonly string[] {
-    return [...this.adapters.keys()].sort();
+    return this.registrations().map(([capability]) => capability);
   }
 
   retryAfterExpiredLeaseCapabilities(): readonly string[] {
-    return [...this.expiredLeaseRetrySafe].sort();
+    return this.registrations()
+      .filter(([, registration]) => registration.retryAfterExpiredLease)
+      .map(([capability]) => capability);
   }
 
   shutdownSafeCapabilities(): readonly string[] {
-    return [...this.shutdownSafe].sort();
+    return this.registrations()
+      .filter(([, registration]) => registration.shutdownSafe)
+      .map(([capability]) => capability);
   }
 
   resolve(capability: string): ExternalActionAdapter | null {
-    return this.adapters.get(capability) ?? null;
+    return this.adapters.get(capability)?.adapter ?? null;
+  }
+
+  admissionCoverage(): {
+    capability: string;
+    policyAdmission: ExternalActionRegistrationOptions["policyAdmission"];
+  }[] {
+    return this.registrations().map(([capability, registration]) => ({
+      capability,
+      policyAdmission: registration.policyAdmission,
+    }));
+  }
+
+  private registrations() {
+    return [...this.adapters.entries()].sort(([left], [right]) =>
+      left < right ? -1 : left > right ? 1 : 0,
+    );
   }
 }
 
@@ -134,6 +178,7 @@ export class ExternalActionRuntime {
       {
         eventType: "external_action.runtime_started",
         adapterCount: this.registry.capabilities().length,
+        admissionCoverage: this.registry.admissionCoverage(),
         recoveredExpiredLeases: recovered,
       },
       "External-action runtime started",

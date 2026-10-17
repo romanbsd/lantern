@@ -10,6 +10,7 @@ import {
   MastodonInvocationSettlementSchema,
   SocialPublicationActionRequestSchema,
   mastodonPublicationCapability,
+  mastodonAutonomyProfile,
   mastodonProvider,
 } from "@lantern/contracts";
 import {
@@ -406,7 +407,9 @@ if (!admissionDatabaseUrl) {
         ...overrides,
       });
       const registry = new ExternalActionAdapterRegistry();
-      registry.register(mastodonPublicationCapability, test.adapter);
+      registry.register(mastodonPublicationCapability, test.adapter, {
+        policyAdmission: mastodonAutonomyProfile,
+      });
       const runtime = new ExternalActionRuntime(actions, registry, logger, {
         pollIntervalMs: 1000,
         leaseDurationMs: 60000,

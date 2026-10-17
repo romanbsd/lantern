@@ -128,6 +128,7 @@ function runtimeFor(
       timeoutMs: 1_000,
       fetchImplementation: executeFetch,
     }),
+    { policyAdmission: "approval_only" },
   );
   const runtime = new ExternalActionRuntime(
     store,

@@ -261,6 +261,7 @@ export function registerGooglePlayPublicationActionAdapter(
           async (client) => client.publishProposal(proposal, packageName),
         ),
     }),
+    { policyAdmission: "approval_only" },
   );
 }
 
