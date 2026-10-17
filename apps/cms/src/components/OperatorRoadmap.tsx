@@ -8,12 +8,16 @@ import {
   IdempotencyKeySchema,
   RoadmapDecisionRequestSchema,
   RoadmapItemCreateInputSchema,
+  productFeedbackProvider,
   type ApplicationId,
   type IdempotencyKey,
   type PayloadOperatorCommand,
   type RoadmapDecisionAction,
   type RoadmapDecisionVerdict,
   type RoadmapItemId,
+  type ProductFeedback,
+  type FeedbackRoadmapProposal,
+  type GoalCommitment,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import { Card } from "../operator-ui/card";
@@ -42,6 +46,8 @@ export function OperatorRoadmap({ roadmap }: { roadmap: ApplicationRoadmap }) {
       <CreateRoadmapItemForm
         applicationId={roadmap.id}
         evidenceOptions={roadmap.evidenceOptions}
+        feedbackOptions={roadmap.feedbackOptions ?? []}
+        goalCommitments={roadmap.goalCommitments ?? []}
       />
       <Card>
         <h2 className="text-lg font-semibold text-lantern-ink">
@@ -69,6 +75,13 @@ export function OperatorRoadmap({ roadmap }: { roadmap: ApplicationRoadmap }) {
                     <p className="mt-1 text-sm text-lantern-ink/70">
                       {item.problem}
                     </p>
+                    <FeedbackProposalSummary
+                      proposal={item.feedbackProposal}
+                      goal={roadmap.goalCommitments?.find(
+                        (goal) =>
+                          goal.id === item.feedbackProposal?.goalCommitmentId,
+                      )}
+                    />
                     <p className="mt-2 text-xs text-lantern-ink/50">
                       Origin evidence: {item.originEvidenceId}
                       {item.originOpportunityId
@@ -97,18 +110,29 @@ export function OperatorRoadmap({ roadmap }: { roadmap: ApplicationRoadmap }) {
 function CreateRoadmapItemForm({
   applicationId,
   evidenceOptions,
+  feedbackOptions,
+  goalCommitments,
 }: {
   applicationId: string;
   evidenceOptions: ApplicationRoadmap["evidenceOptions"];
+  feedbackOptions: readonly ProductFeedback[];
+  goalCommitments: readonly GoalCommitment[];
 }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [problem, setProblem] = useState("");
   const [originEvidenceId, setOriginEvidenceId] = useState("");
+  const [selectedFeedback, setSelectedFeedback] =
+    useState<ProductFeedback | null>(null);
+  const [goalCommitmentId, setGoalCommitmentId] = useState("");
+  const [priority, setPriority] = useState("normal");
+  const [prediction, setPrediction] = useState("");
+  const [alternatives, setAlternatives] = useState("");
+  const [uncertainty, setUncertainty] = useState("");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const [submission, setSubmission] = useState(() => nextSubmission());
 
-  if (evidenceOptions.length === 0) {
+  if (evidenceOptions.length === 0 && feedbackOptions.length === 0) {
     return (
       <Card>
         <h2 className="text-lg font-semibold text-lantern-ink">
@@ -132,6 +156,23 @@ function CreateRoadmapItemForm({
       title,
       problem,
       originEvidenceId,
+      ...(selectedFeedback
+        ? {
+            feedbackProposal: {
+              schemaVersion: "1.0.0",
+              feedbackId: selectedFeedback.id,
+              feedbackVersion: selectedFeedback.version,
+              goalCommitmentId,
+              priority,
+              prediction,
+              alternatives: alternatives
+                .split("\n")
+                .map((value) => value.trim())
+                .filter(Boolean),
+              uncertainty,
+            },
+          }
+        : {}),
       // ponytail: no opportunity picker in this slice — the create form only
       // cites origin evidence. Wire an opportunity selector when the
       // opportunity-ranking workspace needs items traceable to a ranking.
@@ -167,6 +208,11 @@ function CreateRoadmapItemForm({
       setTitle("");
       setProblem("");
       setOriginEvidenceId("");
+      setSelectedFeedback(null);
+      setGoalCommitmentId("");
+      setPrediction("");
+      setAlternatives("");
+      setUncertainty("");
       setSubmission(nextSubmission());
       router.refresh();
     }
@@ -182,6 +228,116 @@ function CreateRoadmapItemForm({
         aria-label="Register a roadmap item"
         onSubmit={(event) => void submit(event)}
       >
+        <label className="block text-sm">
+          <span>Canonical feedback (optional)</span>
+          <select
+            className={fieldClass}
+            aria-label="Canonical feedback"
+            value={selectedFeedback?.id ?? ""}
+            disabled={status.kind === "loading"}
+            onChange={(event) => {
+              const chosen =
+                feedbackOptions.find(
+                  (item) => item.id === event.target.value,
+                ) ?? null;
+              setSelectedFeedback(chosen);
+              setOriginEvidenceId(chosen?.currentEvidenceId ?? "");
+              setPriority(chosen?.priority ?? "normal");
+            }}
+          >
+            <option value="">Generic evidence-backed draft</option>
+            {feedbackOptions.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.category}: {item.text?.slice(0, 100)} · v{item.version}
+              </option>
+            ))}
+          </select>
+        </label>
+        {selectedFeedback ? (
+          <fieldset
+            className="space-y-3 rounded-xl border border-lantern-ink/10 p-3"
+            disabled={status.kind === "loading"}
+          >
+            <legend>Feedback-backed proposal — not a commitment</legend>
+            <p className="text-xs text-lantern-ink/60">
+              This pins feedback v{selectedFeedback.version}. Source and goal
+              freshness are rechecked on submit and commitment. Report volume is
+              not measured demand.
+            </p>
+            <label className="block text-sm">
+              Acceptance target
+              <select
+                className={fieldClass}
+                aria-label="Acceptance target"
+                value={goalCommitmentId}
+                onChange={(event) => setGoalCommitmentId(event.target.value)}
+                required
+              >
+                <option value="">Select a stored goal commitment</option>
+                {goalCommitments.map((goal) => (
+                  <option key={goal.id} value={goal.id}>
+                    {goal.goalTitle}: {goal.targetDirection}{" "}
+                    {goal.series.metric} to {goal.targetValue}{" "}
+                    {goal.series.unit} in {goal.evaluationWindowDays} days
+                  </option>
+                ))}
+              </select>
+            </label>
+            {goalCommitments.length === 0 ? (
+              <p role="note">
+                Create an acceptance target through the goal-commitment API
+                before proposing feedback-backed work.
+              </p>
+            ) : null}
+            <label className="block text-sm">
+              Proposed priority
+              <select
+                className={fieldClass}
+                aria-label="Proposed priority"
+                value={priority}
+                onChange={(event) => setPriority(event.target.value)}
+              >
+                {["low", "normal", "high", "urgent"].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm">
+              Falsifiable prediction
+              <textarea
+                className={fieldClass}
+                aria-label="Falsifiable prediction"
+                maxLength={2000}
+                value={prediction}
+                onChange={(event) => setPrediction(event.target.value)}
+                required
+              />
+            </label>
+            <label className="block text-sm">
+              Alternatives (one per line, up to five)
+              <textarea
+                className={fieldClass}
+                aria-label="Alternatives"
+                value={alternatives}
+                onChange={(event) => setAlternatives(event.target.value)}
+                required
+              />
+            </label>
+            <label className="block text-sm">
+              Uncertainty
+              <textarea
+                className={fieldClass}
+                aria-label="Uncertainty"
+                maxLength={1000}
+                value={uncertainty}
+                onChange={(event) => setUncertainty(event.target.value)}
+                required
+              />
+            </label>
+          </fieldset>
+        ) : null}
         <label className="block text-sm">
           <span className="mb-1 block font-medium text-lantern-ink/80">
             Title
@@ -214,18 +370,34 @@ function CreateRoadmapItemForm({
           <select
             className={fieldClass}
             value={originEvidenceId}
-            disabled={status.kind === "loading"}
+            disabled={status.kind === "loading" || selectedFeedback !== null}
             onChange={(event) => setOriginEvidenceId(event.target.value)}
             required
           >
             <option value="" disabled>
               Select evidence
             </option>
-            {evidenceOptions.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.source} — {option.observedAt}
+            {selectedFeedback &&
+            !evidenceOptions.some(
+              (option) => option.id === originEvidenceId,
+            ) ? (
+              <option value={originEvidenceId}>
+                Pinned feedback evidence: {originEvidenceId}
               </option>
-            ))}
+            ) : null}
+            {evidenceOptions
+              .filter(
+                (option) =>
+                  selectedFeedback ||
+                  !option.source.startsWith(
+                    `customer_voice:${productFeedbackProvider}:`,
+                  ),
+              )
+              .map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.source} — {option.observedAt}
+                </option>
+              ))}
           </select>
         </label>
         <button
@@ -273,6 +445,10 @@ export function OperatorRoadmapItem({
         <p className="mt-1 text-sm text-lantern-ink/70">
           {detail.item.problem}
         </p>
+        <FeedbackProposalSummary
+          proposal={detail.item.feedbackProposal}
+          goal={detail.acceptanceTarget}
+        />
         <p className="mt-2 text-xs text-lantern-ink/50">
           Origin evidence: {detail.item.originEvidenceId}
           {detail.item.originOpportunityId
@@ -286,6 +462,11 @@ export function OperatorRoadmapItem({
         roadmapItemId={detail.item.id}
         evidenceOptions={detail.evidenceOptions}
         activeDecisionId={activeDecision?.id ?? null}
+        defaultCitedEvidenceId={
+          detail.item.feedbackProposal
+            ? detail.item.originEvidenceId
+            : undefined
+        }
       />
 
       <Card>
@@ -344,15 +525,19 @@ function DecideRoadmapItemForm({
   roadmapItemId,
   evidenceOptions,
   activeDecisionId,
+  defaultCitedEvidenceId,
 }: {
   applicationId: string;
   roadmapItemId: string;
   evidenceOptions: ApplicationRoadmapItem["evidenceOptions"];
   activeDecisionId: string | null;
+  defaultCitedEvidenceId: string | undefined;
 }) {
   const router = useRouter();
   const [action, setAction] = useState<RoadmapDecisionAction>("propose");
-  const [citedEvidenceId, setCitedEvidenceId] = useState("");
+  const [citedEvidenceId, setCitedEvidenceId] = useState(
+    defaultCitedEvidenceId ?? "",
+  );
   const [rationale, setRationale] = useState("");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const [submission, setSubmission] = useState(() => nextSubmission());
@@ -504,6 +689,44 @@ function DecideRoadmapItemForm({
         </p>
       </form>
     </Card>
+  );
+}
+
+function FeedbackProposalSummary({
+  proposal,
+  goal,
+}: {
+  proposal: FeedbackRoadmapProposal | undefined;
+  goal: GoalCommitment | null | undefined;
+}) {
+  if (!proposal) return null;
+  return (
+    <section
+      aria-label="Feedback proposal"
+      className="mt-3 space-y-1 text-sm text-lantern-ink/70"
+    >
+      <p>
+        Feedback: {proposal.feedbackId} · v{proposal.feedbackVersion} · Proposed
+        priority: {proposal.priority}
+      </p>
+      <p>Prediction: {proposal.prediction}</p>
+      <p>Uncertainty: {proposal.uncertainty}</p>
+      <ul>
+        {proposal.alternatives.map((alternative, index) => (
+          <li key={`${index}:${alternative}`}>Alternative: {alternative}</li>
+        ))}
+      </ul>
+      <p>
+        Acceptance target:{" "}
+        {goal
+          ? `${goal.goalTitle} — ${goal.targetDirection} ${goal.series.metric} to ${goal.targetValue} ${goal.series.unit} in ${goal.evaluationWindowDays} days`
+          : `Unavailable (${proposal.goalCommitmentId})`}
+      </p>
+      <p className="text-xs">
+        The target is a precommitted test, not evidence that this change caused
+        an improvement. New commitments recheck source and goal validity.
+      </p>
+    </section>
   );
 }
 

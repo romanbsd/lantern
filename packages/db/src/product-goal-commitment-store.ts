@@ -11,6 +11,7 @@ import { evaluateGoalCommitmentSupersession } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import { RoadmapItemNotFoundError } from "./product-roadmap-decision-store.js";
+import { insertRoadmapGoalLink } from "./product-goal-link.js";
 
 export class GoalCommitmentRequestConflictError extends Error {
   override readonly name = "GoalCommitmentRequestConflictError";
@@ -394,27 +395,7 @@ export class PostgresProductGoalCommitmentStore implements ProductGoalCommitment
           "Roadmap item is already linked to this goal commitment",
         );
 
-      const record = RoadmapItemGoalCommitmentLinkSchema.parse({
-        id: input.id,
-        applicationId: input.applicationId,
-        roadmapItemId: input.roadmapItemId,
-        goalCommitmentId: input.goalCommitmentId,
-        requestId: input.requestId,
-        requestSha256: input.requestSha256,
-        createdBy: input.createdBy,
-        createdAt: input.createdAt,
-      });
-
-      await transaction`
-        INSERT INTO product_roadmap_item_goal_commitment_links (
-          application_id, id, roadmap_item_id, goal_commitment_id,
-          request_id, request_sha256, created_by, created_at
-        ) VALUES (
-          ${record.applicationId}, ${record.id}, ${record.roadmapItemId},
-          ${record.goalCommitmentId}, ${record.requestId},
-          ${record.requestSha256}, ${record.createdBy}, ${record.createdAt}
-        )
-      `;
+      const record = await insertRoadmapGoalLink(transaction, input);
       return { link: record, replayed: false };
     });
   }

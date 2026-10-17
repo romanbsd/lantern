@@ -252,7 +252,7 @@ export class PostgresProductFeedbackStore implements ProductFeedbackStore {
   }
 }
 
-async function requireFeedback(
+export async function requireFeedback(
   sql: Sql,
   applicationId: string,
   feedbackId: string,

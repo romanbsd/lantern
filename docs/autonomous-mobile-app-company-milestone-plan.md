@@ -2025,6 +2025,10 @@ Goal: connect promotion results to product discovery and prioritization.
 
 Parallel foundation handoff: [M14-S01a implementation plan](parallel-slice-m14-s01a-product-roadmap-decisions.md).
 
+Feedback/goal bridge handoff: [Feedback-backed roadmap proposals](slice-m14-s01-feedback-roadmap-bridge.md).
+It reuses the canonical decision ledger for a human-operated proposal/commit
+workflow; agent submission and external task synchronization remain separate.
+
 Build: product goal/problem/roadmap item/decision/dependency/success metric;
 evidence-linked feedback clusters; product-role priority and acceptance
 proposals; human commitment initially; selected Paperclip/OpenSoul task sync.

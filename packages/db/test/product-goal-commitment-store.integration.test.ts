@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RoadmapItemSchema, type RoadmapItem } from "@lantern/contracts";
 import {
   GoalCommitmentBaselineNotFoundError,
   GoalCommitmentBaselineNotPastError,
@@ -18,6 +19,10 @@ import {
   GoalTargetMetricMissingError,
   PostgresProductGoalCommitmentStore,
   PostgresProductRoadmapDecisionStore,
+  PostgresProductFeedbackStore,
+  PostgresCustomerVoiceStore,
+  RoadmapItemRequestConflictError,
+  canonicalSha256,
   RoadmapItemNotFoundError,
   type GoalCommitmentCreateRequest,
 } from "../src/index.js";
@@ -406,6 +411,303 @@ if (!databaseUrl) {
     await expect(
       commitmentStore.listLinksByRoadmapItem(otherApplicationId, item.id),
     ).resolves.toEqual([]);
+  });
+
+  async function proposalFixture() {
+    const goals = new PostgresProductGoalCommitmentStore(sql);
+    const current = (
+      await goals.listCommitments(applicationId, "activation")
+    )[0];
+    const goal = (
+      await goals.createCommitment(
+        commitmentRequest({ supersedesCommitmentId: current?.id ?? null }),
+      )
+    ).commitment;
+    const feedback = await new PostgresProductFeedbackStore(sql).submit(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        text: "Please make the weekly calendar easier to use",
+        category: "usability",
+        platform: null,
+        locale: null,
+        appVersion: null,
+        occurredAt: "2026-09-20T00:00:00.000Z",
+      },
+      "operator-1",
+    );
+    const item = RoadmapItemSchema.parse({
+      id: randomUUID(),
+      applicationId,
+      requestId: randomUUID(),
+      requestSha256: canonicalSha256({
+        feedbackId: feedback.id,
+        goalId: goal.id,
+      }),
+      title: "Improve calendar activation",
+      problem: "The weekly workflow is difficult to discover",
+      originEvidenceId: feedback.currentEvidenceId,
+      originOpportunityId: null,
+      createdBy: "operator-1",
+      createdAt: "2026-09-20T00:00:00.000Z",
+      feedbackProposal: {
+        schemaVersion: "1.0.0",
+        feedbackId: feedback.id,
+        feedbackVersion: feedback.version,
+        goalCommitmentId: goal.id,
+        priority: "high",
+        prediction:
+          "A clearer weekly view increases activation to the selected target",
+        alternatives: ["Keep the current workflow for another release"],
+        uncertainty: "One report is a hypothesis, not measured prevalence",
+      },
+    });
+    return {
+      item,
+      feedback,
+      goal,
+      goals,
+      roadmap: new PostgresProductRoadmapDecisionStore(sql),
+    };
+  }
+
+  function decisionRequest(
+    item: RoadmapItem,
+    supersedesDecisionId: string,
+    action: "commit" | "reject" = "commit",
+  ) {
+    const requestId = randomUUID();
+    return {
+      id: randomUUID(),
+      applicationId,
+      roadmapItemId: item.id,
+      requestId,
+      requestSha256: canonicalSha256({ requestId, action }),
+      action,
+      citedEvidenceId: item.originEvidenceId,
+      supersedesDecisionId,
+      rationale: "Operator reviewed the pinned proposal and acceptance target",
+      createdBy: "operator-1",
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  it("atomically creates one feedback proposal, goal link and advisory decision across concurrent retries", async () => {
+    const { item, feedback, goal, goals, roadmap } = await proposalFixture();
+    const [first, second] = await Promise.all([
+      roadmap.createItem(item),
+      roadmap.createItem({ ...item, id: randomUUID() }),
+    ]);
+    expect(first.item).toEqual(second.item);
+    expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+    expect(first.item.feedbackProposal).toMatchObject({
+      priority: "high",
+      feedbackId: feedback.id,
+    });
+    const decisions = await roadmap.listDecisions(applicationId, first.item.id);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({
+      action: "propose",
+      verdict: "accepted",
+    });
+    expect(
+      await goals.listLinksByRoadmapItem(applicationId, first.item.id),
+    ).toEqual([expect.objectContaining({ goalCommitmentId: goal.id })]);
+    expect(
+      (await new PostgresProductFeedbackStore(sql).list(applicationId)).find(
+        (row) => row.id === feedback.id,
+      )?.priority,
+    ).toBe("normal");
+    const committed = await roadmap.createDecision(
+      decisionRequest(first.item, decisions[0]!.id),
+    );
+    expect(committed.decision).toMatchObject({
+      action: "commit",
+      verdict: "accepted",
+      reasonCodes: [],
+    });
+    const effects = await sql<
+      Array<{ count: string }>
+    >`SELECT count(*)::text AS count FROM external_actions WHERE application_id = ${applicationId}`;
+    expect(effects[0]?.count).toBe("0");
+    await expect(
+      roadmap.createItem({ ...item, requestSha256: "f".repeat(64) }),
+    ).rejects.toBeInstanceOf(RoadmapItemRequestConflictError);
+  });
+
+  it.each([
+    "missing_context",
+    "foreign_feedback",
+    "foreign_goal",
+    "stale_version",
+  ])(
+    "rolls back a %s proposal without an item, link or decision",
+    async (variant) => {
+      const { item, roadmap } = await proposalFixture();
+      const changed = {
+        ...item,
+        feedbackProposal:
+          variant === "missing_context"
+            ? undefined
+            : {
+                ...item.feedbackProposal!,
+                ...(variant === "foreign_feedback"
+                  ? { feedbackId: randomUUID() }
+                  : {}),
+                ...(variant === "foreign_goal"
+                  ? { goalCommitmentId: randomUUID() }
+                  : {}),
+                ...(variant === "stale_version" ? { feedbackVersion: 99 } : {}),
+              },
+      };
+      await expect(roadmap.createItem(changed)).rejects.toBeInstanceOf(
+        RoadmapItemRequestConflictError,
+      );
+      const counts = await sql<
+        Array<{ items: string; links: string; decisions: string }>
+      >`
+      SELECT (SELECT count(*)::text FROM product_roadmap_items WHERE application_id = ${applicationId} AND id = ${item.id}) AS items,
+        (SELECT count(*)::text FROM product_roadmap_item_goal_commitment_links WHERE application_id = ${applicationId} AND roadmap_item_id = ${item.id}) AS links,
+        (SELECT count(*)::text FROM product_roadmap_decisions WHERE application_id = ${applicationId} AND roadmap_item_id = ${item.id}) AS decisions`;
+      expect(counts[0]).toEqual({ items: "0", links: "0", decisions: "0" });
+    },
+  );
+
+  it.each(["expiry", "privacy", "triage", "goal", "configuration", "series"])(
+    "refuses a new commit after %s changes but preserves rejection and replay",
+    async (variant) => {
+      const { item, feedback, goal, goals, roadmap } = await proposalFixture();
+      const created = await roadmap.createItem(item);
+      const proposed = (
+        await roadmap.listDecisions(applicationId, item.id)
+      )[0]!;
+      if (variant === "expiry")
+        await sql`UPDATE evidence_records SET expires_at = '2026-09-21T00:00:00.000Z' WHERE application_id = ${applicationId} AND id = ${feedback.currentEvidenceId}`;
+      if (variant === "privacy")
+        await new PostgresCustomerVoiceStore(sql).requestPrivacyAction({
+          companyId,
+          applicationId,
+          requestedBy: "operator-1",
+          request: {
+            requestId: randomUUID(),
+            evidenceId: feedback.currentEvidenceId,
+            action: "delete",
+            reason: "Owner requested withdrawal",
+          },
+        });
+
+      if (variant === "triage")
+        await new PostgresProductFeedbackStore(sql).triage(
+          applicationId,
+          feedback.id,
+          {
+            requestId: randomUUID(),
+            expectedVersion: feedback.version,
+            status: "dismissed",
+            priority: "normal",
+            reason: "Not representative",
+          },
+          "operator-1",
+        );
+      if (variant === "goal")
+        await goals.createCommitment(
+          commitmentRequest({ supersedesCommitmentId: goal.id }),
+        );
+      const [configuration] = await sql<
+        Array<{ configuration: unknown }>
+      >`SELECT configuration FROM application_configurations WHERE application_id = ${applicationId}`;
+      const [series] = await sql<
+        Array<{ definition_sha256: string }>
+      >`SELECT definition_sha256 FROM metric_series WHERE application_id = ${applicationId} AND id = ${seriesId}`;
+      try {
+        if (variant === "configuration")
+          await sql`UPDATE application_configurations SET configuration = configuration || ${sql.json({ productSummary: "Changed product definition" })} WHERE application_id = ${applicationId}`;
+        if (variant === "series")
+          await sql`UPDATE metric_series SET definition_sha256 = ${canonicalSha256(randomUUID())} WHERE application_id = ${applicationId} AND id = ${seriesId}`;
+        const request = decisionRequest(item, proposed.id);
+        const refused = await roadmap.createDecision(request);
+        expect(refused.decision.verdict).toBe("refused");
+        expect(refused.decision.reasonCodes).toContain(
+          ["goal", "configuration", "series"].includes(variant)
+            ? "feedback_goal_unavailable"
+            : variant === "triage"
+              ? "feedback_proposal_stale"
+              : "roadmap_evidence_unavailable",
+        );
+        expect(await roadmap.createItem(item)).toEqual({
+          item: created.item,
+          replayed: true,
+        });
+        const rejected = await roadmap.createDecision(
+          decisionRequest(item, proposed.id, "reject"),
+        );
+        expect(rejected.decision).toMatchObject({
+          action: "reject",
+          verdict: "accepted",
+        });
+        expect(await roadmap.createDecision(request)).toEqual({
+          decision: refused.decision,
+          replayed: true,
+        });
+        expect(
+          (await roadmap.listItems(applicationId)).find(
+            (row) => row.item.id === item.id,
+          )?.activeDecision?.action,
+        ).toBe("reject");
+      } finally {
+        if (variant === "configuration")
+          await sql`UPDATE application_configurations SET configuration = ${sql.json(configuration!.configuration as postgres.JSONValue)} WHERE application_id = ${applicationId}`;
+        if (variant === "series")
+          await sql`UPDATE metric_series SET definition_sha256 = ${series!.definition_sha256} WHERE application_id = ${applicationId} AND id = ${seriesId}`;
+      }
+    },
+  );
+
+  it("rolls back the inserted item when goal-link persistence fails", async () => {
+    const { item, roadmap } = await proposalFixture();
+    await sql.unsafe(
+      "CREATE FUNCTION refuse_fixture_goal_link() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_goal_link_fault'; END $$",
+    );
+    await sql.unsafe(
+      "CREATE TRIGGER refuse_fixture_goal_link BEFORE INSERT ON product_roadmap_item_goal_commitment_links FOR EACH ROW EXECUTE FUNCTION refuse_fixture_goal_link()",
+    );
+    try {
+      await expect(roadmap.createItem(item)).rejects.toThrow(
+        "fixture_goal_link_fault",
+      );
+      expect(await roadmap.getItem(applicationId, item.id)).toBeNull();
+      expect(await roadmap.listDecisions(applicationId, item.id)).toEqual([]);
+    } finally {
+      await sql.unsafe(
+        "DROP TRIGGER refuse_fixture_goal_link ON product_roadmap_item_goal_commitment_links",
+      );
+      await sql.unsafe("DROP FUNCTION refuse_fixture_goal_link()");
+    }
+  });
+
+  it("rehydrates the goal after waiting for an application configuration writer", async () => {
+    const { item, roadmap } = await proposalFixture();
+    await roadmap.createItem(item);
+    const proposed = (await roadmap.listDecisions(applicationId, item.id))[0]!;
+    const [previous] = await sql<
+      Array<{ configuration: postgres.JSONValue }>
+    >`SELECT configuration FROM application_configurations WHERE application_id = ${applicationId}`;
+    let pending: ReturnType<typeof roadmap.createDecision> | undefined;
+    try {
+      await sql.begin(async (tx) => {
+        await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
+        pending = roadmap.createDecision(decisionRequest(item, proposed.id));
+        await tx`UPDATE application_configurations SET configuration = configuration || ${tx.json({ productSummary: "Updated while commitment waits" })} WHERE application_id = ${applicationId}`;
+      });
+      expect(pending).toBeDefined();
+      const result = await pending!;
+      expect(result.decision).toMatchObject({
+        verdict: "refused",
+        reasonCodes: ["feedback_goal_unavailable"],
+      });
+    } finally {
+      await sql`UPDATE application_configurations SET configuration = ${sql.json(previous!.configuration)} WHERE application_id = ${applicationId}`;
+    }
   });
 
   function commitmentRequest(

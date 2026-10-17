@@ -75,6 +75,9 @@ export default defineConfig({
               "packages/db/src/lifecycle-measurement-ingest.ts",
               "packages/db/src/memory-recall-quality-store.ts",
               "packages/db/src/product-roadmap-decision-store.ts",
+              // Transaction-only roadmap primitives share the store's real-PG gate.
+              "packages/db/src/feedback-roadmap-admission.ts",
+              "packages/db/src/product-goal-link.ts",
               "packages/db/src/product-goal-commitment-store.ts",
               "packages/db/src/social-listening-store.ts",
               "packages/db/src/repository-ci-evidence-store.ts",

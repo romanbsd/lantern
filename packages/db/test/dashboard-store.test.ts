@@ -654,7 +654,7 @@ describe("PostgresDashboardStore", () => {
     ).resolves.toBeNull();
   });
 
-  it("assembles a bounded roadmap listing with bounded evidence metadata, no content", async () => {
+  it("assembles bounded roadmap metadata and canonical planning choices", async () => {
     const { sql, queries } = roadmapListSql();
 
     const roadmap = await new PostgresDashboardStore(sql).applicationRoadmap(
@@ -986,6 +986,11 @@ function roadmapListSql(
         },
       ]);
     }
+    if (
+      query.includes("FROM product_feedback_submissions") ||
+      query.includes("FROM product_goal_commitments")
+    )
+      return Promise.resolve([]);
     throw new Error(`Unexpected roadmap query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];

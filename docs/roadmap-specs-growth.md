@@ -101,6 +101,11 @@ current policy, scope, limits or a kill switch.
 
 ## Task 70 — Connect feedback to roadmap commitment
 
+Bounded implementation: [Feedback-backed roadmap proposals](slice-m14-s01-feedback-roadmap-bridge.md).
+Reuse existing explicit clusters and the governed goal-commitment API; the MVP
+proposal/commit workflow is human-operated, with later agent submission and
+Paperclip projection kept separate.
+
 - **Current authority:** [Feedback intake](../packages/db/src/product-feedback-store.ts),
   [support signals](../packages/db/src/support-product-signal-store.ts),
   [roadmap decisions](../packages/server/src/product-roadmap-decision-service.ts)

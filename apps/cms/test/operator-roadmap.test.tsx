@@ -8,7 +8,12 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationRoadmap, ApplicationRoadmapItem } from "@lantern/db";
-import { RoadmapDecisionSchema, RoadmapItemSchema } from "@lantern/contracts";
+import {
+  GoalCommitmentSchema,
+  ProductFeedbackSchema,
+  RoadmapDecisionSchema,
+  RoadmapItemSchema,
+} from "@lantern/contracts";
 import {
   OperatorRoadmap,
   OperatorRoadmapItem,
@@ -110,6 +115,54 @@ const evidenceOptions = [
   },
 ];
 
+const feedbackOption = ProductFeedbackSchema.parse({
+  id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  applicationId,
+  currentEvidenceId: evidenceId,
+  category: "usability",
+  platform: null,
+  locale: null,
+  appVersion: null,
+  status: "considering",
+  priority: "normal",
+  version: 3,
+  triageReason: null,
+  submittedBy: "operator-1",
+  occurredAt: "2026-09-06T10:00:00.000Z",
+  createdAt: "2026-09-06T10:00:00.000Z",
+  updatedAt: "2026-09-06T10:00:00.000Z",
+  lifecycle: "active",
+  text: "The weekly view is hard to discover",
+  redactions: {},
+});
+const goalOption = GoalCommitmentSchema.parse({
+  id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  applicationId,
+  requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  requestSha256: "a".repeat(64),
+  goalSlug: "activation",
+  goalTitle: "Improve activation",
+  goalDescription: "Make the weekly view easier to discover",
+  goalTargetMetric: "signup_rate",
+  configurationSha256: "b".repeat(64),
+  series: {
+    id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    provider: "posthog",
+    stream: "events",
+    metric: "signup_rate",
+    unit: "ratio",
+    definitionSha256: "c".repeat(64),
+  },
+  targetDirection: "increase",
+  targetValue: "0.5",
+  evaluationWindowDays: 30,
+  baseline: null,
+  citedEvidenceId: evidenceId,
+  supersedesCommitmentId: null,
+  createdBy: "operator-1",
+  createdAt: "2026-09-06T10:00:00.000Z",
+});
+
 const emptyRoadmap: ApplicationRoadmap = {
   id: applicationId,
   name: "Spore",
@@ -151,6 +204,127 @@ const populatedItemDetail: ApplicationRoadmapItem = {
 };
 
 describe("OperatorRoadmap", () => {
+  it("pins feedback, goal and request identity across an ambiguous proposal retry", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    flushSync(() =>
+      root.render(
+        <OperatorRoadmap
+          roadmap={{
+            ...populatedRoadmap,
+            feedbackOptions: [feedbackOption],
+            goalCommitments: [goalOption],
+          }}
+        />,
+      ),
+    );
+    await act(async () => {
+      changeInput(
+        container.querySelector<HTMLSelectElement>(
+          'select[aria-label="Canonical feedback"]',
+        )!,
+        feedbackOption.id,
+      );
+    });
+    await act(async () => {
+      changeInput(
+        container.querySelector<HTMLSelectElement>(
+          'select[aria-label="Acceptance target"]',
+        )!,
+        goalOption.id,
+      );
+      const inputs = container.querySelectorAll<HTMLInputElement>(
+        'form[aria-label="Register a roadmap item"] input',
+      );
+      changeInput(inputs[0]!, "Improve the weekly view");
+      changeInput(
+        container.querySelector<HTMLTextAreaElement>(
+          'form[aria-label="Register a roadmap item"] textarea:not([aria-label])',
+        )!,
+        "The weekly workflow is difficult to discover",
+      );
+      changeInput(
+        container.querySelector<HTMLTextAreaElement>(
+          'textarea[aria-label="Falsifiable prediction"]',
+        )!,
+        "A clearer weekly view improves activation",
+      );
+      changeInput(
+        container.querySelector<HTMLTextAreaElement>(
+          'textarea[aria-label="Alternatives"]',
+        )!,
+        "Keep the current workflow",
+      );
+      changeInput(
+        container.querySelector<HTMLTextAreaElement>(
+          'textarea[aria-label="Uncertainty"]',
+        )!,
+        "One report is not prevalence",
+      );
+    });
+    vi.mocked(submitLanternCommand).mockRejectedValueOnce(
+      new Error("Response lost"),
+    );
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Register a roadmap item"]',
+    )!;
+    await submitForm(form);
+    expect(container.textContent).toContain("Response lost");
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json({
+        result: { replayed: true, item: { id: roadmapItemId } },
+      }),
+    );
+    await submitForm(form);
+    const [first, second] = vi.mocked(submitLanternCommand).mock.calls;
+    expect(first).toEqual(second);
+    expect(first?.[0]).toMatchObject({
+      type: "product_roadmap_item.create",
+      applicationId,
+      input: {
+        originEvidenceId: evidenceId,
+        feedbackProposal: {
+          feedbackId: feedbackOption.id,
+          feedbackVersion: 3,
+          goalCommitmentId: goalOption.id,
+          prediction: "A clearer weekly view improves activation",
+          alternatives: ["Keep the current workflow"],
+          uncertainty: "One report is not prevalence",
+        },
+      },
+    });
+    expect(container.textContent).toContain("already registered");
+    root.unmount();
+  });
+
+  it("shows proposal uncertainty and the exact acceptance target without treating a proposal as a commit", () => {
+    const proposal = {
+      schemaVersion: "1.0.0" as const,
+      feedbackId: feedbackOption.id,
+      feedbackVersion: feedbackOption.version,
+      goalCommitmentId: goalOption.id,
+      priority: "high" as const,
+      prediction: "<script>untrusted</script>",
+      alternatives: ["Keep the current workflow"],
+      uncertainty: "No causal evidence yet",
+    };
+    const html = renderToStaticMarkup(
+      <OperatorRoadmapItem
+        detail={{
+          ...emptyItemDetail,
+          item: { ...roadmapItem, feedbackProposal: proposal },
+          acceptanceTarget: goalOption,
+        }}
+      />,
+    );
+    expect(html).toContain("signup_rate to 0.5 ratio in 30 days");
+    expect(html).toContain("No causal evidence yet");
+    expect(html).toContain("Alternative: Keep the current workflow");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("<script>untrusted");
+  });
+
   beforeEach(() => {
     applicationRoadmap.mockReset();
     applicationRoadmapItem.mockReset();

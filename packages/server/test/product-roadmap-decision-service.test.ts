@@ -126,6 +126,43 @@ function decisionRequest(
 }
 
 describe("ProductRoadmapDecisionService", () => {
+  it("persists and binds the full feedback proposal context without auditing its text", async () => {
+    const { service, audit } = harness();
+    const input = itemInput({
+      feedbackProposal: {
+        schemaVersion: "1.0.0",
+        feedbackId: randomUUID(),
+        feedbackVersion: 2,
+        goalCommitmentId: randomUUID(),
+        priority: "high",
+        prediction: "The weekly view improves activation",
+        alternatives: ["Keep the current workflow"],
+        uncertainty: "Small sample, no causal evidence",
+      },
+    });
+    const first = await service.createItem(applicationId, input, "operator-1");
+    expect(first.item.feedbackProposal).toEqual(input.feedbackProposal);
+    const second = await service.createItem(
+      applicationId,
+      {
+        ...input,
+        feedbackProposal: { ...input.feedbackProposal!, priority: "low" },
+      },
+      "operator-1",
+    );
+    expect(second.item.requestSha256).not.toBe(first.item.requestSha256);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          feedbackId: input.feedbackProposal!.feedbackId,
+          goalCommitmentId: input.feedbackProposal!.goalCommitmentId,
+        }),
+      }),
+    );
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(
+      input.feedbackProposal!.prediction,
+    );
+  });
   it("records a roadmap item with a deterministic content digest", async () => {
     const { service, store, audit } = harness();
     const result = await service.createItem(
