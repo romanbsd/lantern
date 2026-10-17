@@ -52,7 +52,7 @@ export class AppTweakError extends Error {
       | "invalid_response",
     readonly retryable: boolean,
     readonly definitive: boolean,
-    readonly creditsCharged = 0,
+    readonly creditsCharged: number | null = null,
     options?: ErrorOptions,
   ) {
     super(message, options);
@@ -75,6 +75,7 @@ export class AppTweakKeywordMetricsClient {
         "configuration",
         false,
         true,
+        0,
       );
     }
   }
@@ -105,6 +106,7 @@ export class AppTweakKeywordMetricsClient {
         "credits",
         false,
         true,
+        0,
       );
     }
 
@@ -133,10 +135,12 @@ export class AppTweakKeywordMetricsClient {
       "AppTweak keyword metrics collection started",
     );
 
+    let observedCredits: number | null = null;
     try {
       const response = await this.request(
         `${KEYWORD_METRICS_PATH}?${parameters.toString()}`,
       );
+      observedCredits = response.creditsCharged;
       const parsed = KeywordMetricsResponseSchema.safeParse(response.body);
       if (!parsed.success) {
         throw new AppTweakError(
@@ -197,7 +201,7 @@ export class AppTweakKeywordMetricsClient {
               "transport",
               true,
               false,
-              0,
+              observedCredits,
               { cause: error },
             );
       this.logger?.error(
@@ -217,7 +221,7 @@ export class AppTweakKeywordMetricsClient {
 
   private async request(path: string): Promise<{
     body: unknown;
-    creditsCharged: number;
+    creditsCharged: number | null;
   }> {
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
@@ -237,7 +241,7 @@ export class AppTweakKeywordMetricsClient {
         "transport",
         true,
         false,
-        0,
+        null,
         { cause: error },
       );
     }
@@ -318,20 +322,27 @@ async function readBoundedJson(
       "invalid_response",
       false,
       true,
-      0,
+      null,
       { cause: error },
     );
   }
 }
 
-function providerCredits(body: unknown): number {
+function providerCredits(body: unknown): number | null {
   const parsed = z
-    .looseObject({ metadata: ProviderMetadataSchema })
+    .looseObject({
+      metadata: z.looseObject({
+        request: z.looseObject({ cost: z.number().int().nonnegative() }),
+      }),
+    })
     .safeParse(body);
-  return parsed.success ? parsed.data.metadata.request.cost : 0;
+  return parsed.success ? parsed.data.metadata.request.cost : null;
 }
 
-function statusError(status: number, creditsCharged: number): AppTweakError {
+function statusError(
+  status: number,
+  creditsCharged: number | null,
+): AppTweakError {
   if (status === 401) {
     return new AppTweakError(
       "AppTweak rejected the API credential",

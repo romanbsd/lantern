@@ -5,6 +5,7 @@ import {
   ExternalActionAutonomyUnsupportedError,
 } from "@lantern/agent-runtime";
 import {
+  AppTweakCreditError,
   CapabilityAutonomyAuthorityError,
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyRequestConflictError,
@@ -194,6 +195,13 @@ export type HttpErrorClassification = {
 export function classifyHttpError(
   error: unknown,
 ): HttpErrorClassification | null {
+  if (error instanceof AppTweakCreditError)
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "AppTweak credit accounting refused",
+      body: { error: error.code },
+    };
   if (error instanceof ZodError) {
     return {
       status: 400,

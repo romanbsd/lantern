@@ -10,6 +10,7 @@ export * from "./app-market.js";
 export * from "./app-market-ranks.js";
 export * from "./aso-connect.js";
 export * from "./aso-intelligence.js";
+export * from "./apptweak-credits.js";
 export * from "./campaigns.js";
 export * from "./common.js";
 export * from "./content-review.js";

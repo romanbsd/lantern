@@ -3,7 +3,11 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
 import type { IntegrationConnection, Run } from "@lantern/company-model";
-import { PostgresEvidenceStore, PostgresLifecycleStore } from "@lantern/db";
+import {
+  PostgresEvidenceStore,
+  PostgresLifecycleStore,
+  PostgresAppTweakCreditStore,
+} from "@lantern/db";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -55,6 +59,13 @@ if (!databaseUrl) {
       'aso.keyword_metrics.collect.apptweak', 'running', '{}',
       'apptweak-integration', ${runId}, 'human', 'operator-1', now()
     )`;
+    await sql`INSERT INTO application_controls(application_id, external_actions_enabled) VALUES (${applicationId},true)`;
+    await sql`INSERT INTO application_configurations(application_id,configuration) VALUES (${applicationId},'{"productSummary":"AppTweak credit integration fixture","appTweakMonthlyCreditLimit":200}')`;
+    await sql`INSERT INTO integration_connections(id,company_id,application_id,scope,provider,display_name,
+      capabilities,secret_ref,granted_scopes,account_identity,manifest_revision,created_by,enabled,health_status)
+      VALUES (${connectionId},${companyId},${applicationId},'application','apptweak','AppTweak',
+        '["aso.keyword_metrics.collect.apptweak"]','LANTERN_APPTWEAK_API_KEY','["apptweak.keyword_metrics.read"]',
+        'accounts/lantern','apptweak-keyword-metrics-v1','operator-1',true,'healthy')`;
   });
 
   afterAll(async () => {
@@ -65,6 +76,8 @@ if (!databaseUrl) {
   it("persists and replays one scoped evidence batch with two observations", async () => {
     const evidenceStore = new PostgresEvidenceStore(sql);
     const lifecycleStore = new PostgresLifecycleStore(sql);
+    let providerCalls = 0;
+    let failEvidenceOnce = true;
     const connection: IntegrationConnection = {
       id: connectionId,
       type: "integration_connection",
@@ -91,34 +104,46 @@ if (!databaseUrl) {
       updatedAt: "2026-09-08T10:00:00.000Z",
     };
     const handler = createAppTweakKeywordMetricsHandler({
+      credits: new PostgresAppTweakCreditStore(sql),
       connections: { get: async () => connection },
-      evidence: evidenceStore,
+      evidence: {
+        record: async (evidence) => {
+          if (failEvidenceOnce) {
+            failEvidenceOnce = false;
+            throw new Error("Evidence fixture unavailable after billing");
+          }
+          return evidenceStore.record(evidence);
+        },
+      },
       lifecycle: lifecycleStore,
-      collect: async () => ({
-        provider: "apptweak",
-        observedAt: "2026-09-08T10:01:00.000Z",
-        country: "us",
-        language: "en",
-        device: "iphone",
-        metrics: [
-          {
-            keyword: "microdosing",
-            volume: { value: 42, date: "2026-09-08" },
-            searchPopularity: { value: 37, date: "2026-09-08" },
-            difficulty: { value: 61, date: "2026-09-08" },
-            results: { value: 1540, date: "2026-09-08" },
-          },
-          {
-            keyword: "mushroom growing",
-            volume: { value: null, date: "2026-09-08" },
-            searchPopularity: null,
-            difficulty: { value: 28, date: "2026-09-08" },
-            results: null,
-          },
-        ],
-        creditsCharged: 61,
-        maximumCredits: 81,
-      }),
+      collect: async () => {
+        providerCalls += 1;
+        return {
+          provider: "apptweak",
+          observedAt: "2026-09-08T10:01:00.000Z",
+          country: "us",
+          language: "en",
+          device: "iphone",
+          metrics: [
+            {
+              keyword: "microdosing",
+              volume: { value: 42, date: "2026-09-08" },
+              searchPopularity: { value: 37, date: "2026-09-08" },
+              difficulty: { value: 61, date: "2026-09-08" },
+              results: { value: 1540, date: "2026-09-08" },
+            },
+            {
+              keyword: "mushroom growing",
+              volume: { value: null, date: "2026-09-08" },
+              searchPopularity: null,
+              difficulty: { value: 28, date: "2026-09-08" },
+              results: null,
+            },
+          ],
+          creditsCharged: 61,
+          maximumCredits: 81,
+        };
+      },
       now: () => new Date("2026-09-08T10:02:00.000Z"),
     });
     const run = {
@@ -153,6 +178,7 @@ if (!databaseUrl) {
       output: null,
       error: null,
     } satisfies Run;
+    await sql`UPDATE agent_runs SET input=${sql.json(run.input)} WHERE id=${runId}`;
     const execute = () =>
       handler({
         run,
@@ -160,12 +186,22 @@ if (!databaseUrl) {
         isCancellationRequested: async () => false,
       });
 
+    await expect(execute()).rejects.toThrow(
+      "Evidence fixture unavailable after billing",
+    );
+    expect(
+      await new PostgresAppTweakCreditStore(sql).summary(applicationId),
+    ).toMatchObject({ usedCredits: "61", heldCredits: "0" });
+    // Historical repair never rechecks credentials or invokes the provider.
+    connection.enabled = false;
+    await sql`UPDATE integration_connections SET enabled=false WHERE id=${connectionId}`;
     await expect(execute()).resolves.toMatchObject({
       observationIds: expect.any(Array),
     });
     await expect(execute()).resolves.toMatchObject({
       observationIds: expect.any(Array),
     });
+    expect(providerCalls).toBe(1);
     const counts = await sql<
       Array<{
         evidence: string;

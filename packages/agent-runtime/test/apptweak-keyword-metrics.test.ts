@@ -10,6 +10,7 @@ import {
   appTweakKeywordMetricsReadScope,
   appTweakProvider,
   type Observation,
+  type AppTweakCreditCall,
 } from "@lantern/contracts";
 import { canonicalSha256, type LifecycleSnapshot } from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
@@ -130,6 +131,19 @@ function harness(connectionPatch: Partial<IntegrationConnection> = {}) {
     maximumCredits: 81,
   }));
   const handler = createAppTweakKeywordMetricsHandler({
+    credits: {
+      admit: async () => ({
+        replayed: false,
+        call: {
+          companyId,
+          reservedCredits: "100",
+          outcome: null,
+        } as AppTweakCreditCall,
+      }),
+      recordOutcome: async (_app, _run, outcome) =>
+        ({ outcome }) as AppTweakCreditCall,
+      settle: async () => undefined,
+    },
     connections: {
       get: async () => ({ ...connection, ...connectionPatch }),
     },
@@ -237,9 +251,9 @@ describe("AppTweak keyword metrics capability", () => {
 
   it.each([
     [false, true],
-    [true, false],
+    [true, true],
   ])(
-    "maps provider retryability (retryable=%s)",
+    "never retries a dispatched billed failure (provider retryable=%s)",
     async (retryable, permanent) => {
       const state = harness();
       state.collect.mockRejectedValueOnce(

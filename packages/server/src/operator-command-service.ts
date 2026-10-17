@@ -37,6 +37,7 @@ import type { PaidMediaReconciliationService } from "./paid-media-reconciliation
 import type { PaidMediaDraftService } from "./paid-media-draft-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 import type { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
+import type { AppTweakCreditService } from "./apptweak-credit-service.js";
 import type { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
 import type { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 import type { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
@@ -47,6 +48,7 @@ export type { ExternalActionCommandStore } from "./operator-command-types.js";
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  appTweakCredits?: AppTweakCreditService;
   mastodonDispatchGaps?: MastodonDispatchGapService;
   mastodonRecoveryAcceptances?: MastodonRecoveryAcceptanceService;
   mastodonRecoveryAttributions?: MastodonRecoveryAttributionService;
@@ -274,6 +276,11 @@ function buildOperatorCommandHandlers(
       posthog().apply(command.applicationId, command.input, actorId),
     "application.create": (command, actorId) =>
       services.applications.createApplication(command.input, actorId),
+    "apptweak.credits.reconcile": (command, actorId) =>
+      requireService(
+        services.appTweakCredits,
+        "AppTweak credit reconciliation is not configured",
+      ).reconcile(command.applicationId, command.input, actorId),
     "application.budget_limit.update": (command, actorId) =>
       services.applications.updateBudgetLimit(
         command.applicationId,

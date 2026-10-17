@@ -13,6 +13,8 @@ import { PostgresMastodonRecoveryAcceptanceStore } from "@lantern/db";
 import { PostgresMastodonDispatchGapStore } from "@lantern/db";
 import { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
 import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
+import { AppTweakCreditService } from "./apptweak-credit-service.js";
+import { PostgresAppTweakCreditStore } from "@lantern/db";
 import {
   BilledToolCallService,
   CapabilityAutonomyService,
@@ -902,6 +904,10 @@ export function createApp(options: {
       : {}),
     billedToolRecovery: new BilledToolRecoveryService(
       new PostgresBilledToolRecoveryStore(options.database.sql),
+      recordAudit,
+    ),
+    appTweakCredits: new AppTweakCreditService(
+      new PostgresAppTweakCreditStore(options.database.sql),
       recordAudit,
     ),
     applications: applicationCommands,

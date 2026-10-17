@@ -72,6 +72,7 @@ import { submitLanternCommand } from "../lantern-command-endpoint";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
 import { EmptyState } from "../operator-ui/empty-state";
+import { AppTweakCredits } from "./AppTweakCredits.js";
 
 type FormStatus =
   | { kind: "idle" }
@@ -1402,6 +1403,7 @@ function AppTweakKeywordMetricsControls({
           AppTweak estimates are stored as expiring source claims, never as
           facts.
         </p>
+        <AppTweakCredits summary={setup.appTweakCredits} />
       </div>
       {connections.length === 0 ? (
         <EmptyState>
