@@ -135,6 +135,9 @@ describe("operator listing collection controls", () => {
     submit();
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
     expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(first);
+    expect(container.textContent).not.toContain(
+      "A retry retains that exact binding",
+    );
     flushSync(() =>
       Array.from(container.querySelectorAll("button"))
         .find((node) => node.textContent === "Start another collection")!
@@ -188,6 +191,9 @@ describe("operator listing collection controls", () => {
     submit();
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
     expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(first);
+    expect(container.textContent).not.toContain(
+      "original connection is no longer offered",
+    );
     flushSync(() =>
       Array.from(container.querySelectorAll("button"))
         .find((node) => node.textContent === "Start another collection")!
@@ -231,6 +237,29 @@ describe("operator listing collection controls", () => {
     expect(container.textContent).toContain(
       "Choose a currently available connection",
     );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
+  it("does not silently restore a pre-submit selection when its binding returns", () => {
+    render();
+    select();
+    flushSync(() =>
+      root!.render(
+        <StoreListingCollectionControls
+          applicationId={applicationId}
+          connections={[]}
+        />,
+      ),
+    );
+    flushSync(() =>
+      root!.render(
+        <StoreListingCollectionControls
+          applicationId={applicationId}
+          connections={[connection]}
+        />,
+      ),
+    );
+    expect(container.querySelector("select")?.value).toBe("");
+    expect(container.querySelector("button")?.disabled).toBe(true);
     expect(submitLanternCommand).not.toHaveBeenCalled();
   });
   it.each([
