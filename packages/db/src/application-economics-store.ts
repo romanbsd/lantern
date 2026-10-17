@@ -2,6 +2,8 @@ import {
   ApplicationIdSchema,
   EconomicsQuerySchema,
   appleAppStoreConnectProvider,
+  type EconomicsAdvertisingBinding,
+  type EconomicsAdvertisingRevision,
   type ApplicationEconomicsReader,
   type EconomicsQuery,
 } from "@lantern/contracts";
@@ -25,6 +27,58 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
         >`
         SELECT name, company_id, transaction_timestamp() AS now FROM applications WHERE id = ${id}`;
         if (!application) return null;
+        const bindingRows = await sql<
+          {
+            id: string;
+            provider: EconomicsAdvertisingBinding["provider"];
+            currency: string;
+            reporting_timezone: string;
+            enabled: boolean;
+          }[]
+        >`
+          SELECT id, upstream_provider AS provider, currency, reporting_timezone, enabled
+          FROM paid_media_bindings WHERE application_id = ${id} AND company_id = ${application.company_id}
+          ORDER BY (id = ${query.paidMediaBindingId ?? null}::uuid) DESC NULLS LAST, id LIMIT 501`;
+        const bindings = bindingRows.slice(0, 500).map((row) => ({
+          id: row.id,
+          provider: row.provider,
+          currency: row.currency,
+          reportingTimezone: row.reporting_timezone,
+          enabled: row.enabled,
+        }));
+        if (
+          query.paidMediaBindingId &&
+          !bindings.some((row) => row.id === query.paidMediaBindingId)
+        )
+          return null;
+        const advertisingRows = query.paidMediaBindingId
+          ? await sql<
+              {
+                id: string;
+                raw_artifact_id: string;
+                report_date: string;
+                content_sha256: string;
+                collected_at_exact: string;
+                report_state: EconomicsAdvertisingRevision["reportState"];
+                currency: string;
+                reporting_timezone: string;
+                row_count: number;
+                no_data: boolean;
+                spend_micros: string | null;
+                has_unbound_campaigns: boolean;
+                source_provider: string;
+              }[]
+            >`
+          SELECT r.id, r.raw_artifact_id, r.report_date::text, r.content_sha256,
+            to_char(r.collected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS collected_at_exact,
+            r.report_state, r.currency, r.reporting_timezone, r.row_count, r.no_data, r.spend_micros::text,
+            jsonb_array_length(r.unbound_campaign_ids) > 0 AS has_unbound_campaigns, a.provider AS source_provider
+          FROM paid_media_report_revisions r
+          JOIN raw_artifacts a ON a.application_id = r.application_id AND a.id = r.raw_artifact_id AND a.company_id = r.company_id
+          WHERE r.application_id = ${id} AND r.company_id = ${application.company_id} AND r.binding_id = ${query.paidMediaBindingId}
+            AND r.report_date >= ${query.from}::date AND r.report_date < ${query.to}::date
+          ORDER BY r.report_date, r.collected_at DESC, r.id LIMIT ${economicsSourceRowLimit + 1}`
+          : [];
         const metric =
           query.provider === appleAppStoreConnectProvider
             ? "store_proceeds_usd"
@@ -83,6 +137,28 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
           applicationName: application.name,
           query,
           now: application.now,
+          advertising: {
+            bindings,
+            catalogTruncated: bindingRows.length > 500,
+            reportsTruncated: advertisingRows.length > economicsSourceRowLimit,
+            reports: advertisingRows
+              .slice(0, economicsSourceRowLimit)
+              .map((row) => ({
+                id: row.id,
+                rawArtifactId: row.raw_artifact_id,
+                reportDate: row.report_date,
+                contentSha256: row.content_sha256,
+                collectedAt: row.collected_at_exact,
+                reportState: row.report_state,
+                currency: row.currency,
+                reportingTimezone: row.reporting_timezone,
+                rowCount: row.row_count,
+                noData: row.no_data,
+                spendMicros: row.spend_micros,
+                hasUnboundCampaigns: row.has_unbound_campaigns,
+                sourceProvider: row.source_provider,
+              })),
+          },
           observationsTruncated: observations.length > economicsSourceRowLimit,
           costsTruncated: costs.length > economicsSourceRowLimit,
           observations: observations

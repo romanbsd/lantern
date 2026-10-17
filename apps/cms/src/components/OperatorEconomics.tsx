@@ -1,6 +1,7 @@
 import type {
   ApplicationEconomicsReport,
   EconomicsQuery,
+  EconomicsAdvertisingBinding,
 } from "@lantern/contracts";
 import { formatEconomicsMicros } from "@lantern/core";
 import {
@@ -8,7 +9,13 @@ import {
   googlePlayCloudStorageProvider,
 } from "@lantern/contracts";
 
-export function EconomicsFilters({ query }: { query: EconomicsQuery }) {
+export function EconomicsFilters({
+  query,
+  bindings = [],
+}: {
+  query: EconomicsQuery;
+  bindings?: readonly EconomicsAdvertisingBinding[];
+}) {
   return (
     <form
       method="get"
@@ -60,6 +67,23 @@ export function EconomicsFilters({ query }: { query: EconomicsQuery }) {
           required
         />
       </label>
+      <label>
+        Advertising account (one binding)
+        <select
+          className="block border p-2"
+          name="paidMediaBindingId"
+          defaultValue={query.paidMediaBindingId ?? ""}
+        >
+          <option value="">Do not include advertising</option>
+          {bindings.map((binding) => (
+            <option key={binding.id} value={binding.id}>
+              {binding.provider} · {binding.currency} ·{" "}
+              {binding.reportingTimezone} · {binding.id}
+              {binding.enabled ? "" : " (disabled)"}
+            </option>
+          ))}
+        </select>
+      </label>
       <button
         className="rounded bg-lantern-moss px-4 py-2 text-white"
         type="submit"
@@ -85,7 +109,78 @@ export function OperatorEconomics({
           {report.applicationName} · read-only · generated {report.generatedAt}
         </p>
       </div>
-      <EconomicsFilters query={report.query} />
+      <EconomicsFilters
+        query={report.query}
+        bindings={report.advertising.bindings}
+      />
+      <section
+        aria-label="Advertising spend"
+        className="space-y-3 rounded-lg border bg-white p-4"
+      >
+        <h2>Collected advertising spend — selected binding only</h2>
+        <p>
+          Only fully priced, closed UTC-day reports can be combined with UTC
+          store proceeds.
+        </p>
+        <p>
+          {formatEconomicsMicros(
+            report.advertising.spendMicros,
+            report.advertising.currency ?? report.query.currency,
+          )}{" "}
+          · {report.advertising.status}
+        </p>
+        <p>
+          Proceeds less automation and selected advertising:{" "}
+          {formatEconomicsMicros(
+            report.observedAfterAdvertisingMicros,
+            report.query.currency,
+          )}
+        </p>
+        <p>
+          Not profit or a total across all advertising accounts.{" "}
+          {report.advertising.selectedBindingId ??
+            "No advertising account selected."}
+        </p>
+        {report.advertising.currency !== null &&
+          report.advertising.currency !== report.query.currency && (
+            <p role="alert">
+              Advertising and proceeds currencies differ; no FX or combined
+              comparison.
+            </p>
+          )}
+        {report.advertising.catalogTruncated && (
+          <p role="alert">
+            Account choices are truncated; this is not a complete account
+            catalog.
+          </p>
+        )}
+        {report.advertising.issues.length > 0 && (
+          <p role="alert">{report.advertising.issues.join(", ")}</p>
+        )}
+        <p>
+          Missing priced advertising days (not zero):{" "}
+          {report.advertising.status === "not_selected"
+            ? "Not evaluated"
+            : report.advertising.missingDays.join(", ") || "None"}
+        </p>
+        <details>
+          <summary>
+            Advertising report evidence ({report.advertising.reports.length})
+          </summary>
+          <ul>
+            {report.advertising.reports.map((row) => (
+              <li key={row.id}>
+                {row.reportDate} ({row.reportingTimezone}) · {row.reportState} ·{" "}
+                {row.noData
+                  ? "No data"
+                  : formatEconomicsMicros(row.spendMicros, row.currency)}{" "}
+                · collected {row.collectedAt} · report <code>{row.id}</code> ·
+                artifact <code>{row.rawArtifactId}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </section>
       <div className="grid gap-4 md:grid-cols-3">
         <article className="rounded-lg border bg-white p-4">
           <h2>Observed store proceeds</h2>

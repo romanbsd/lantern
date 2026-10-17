@@ -37,7 +37,7 @@ const result = () =>
     costsTruncated: false,
   });
 function page(
-  search: Record<string, string | string[]> = query,
+  search: Record<string, string | string[] | undefined> = query,
   id = applicationId,
 ) {
   return EconomicsPage({
@@ -46,6 +46,80 @@ function page(
   });
 }
 describe("operator economics workspace", () => {
+  it("preserves explicit binding selection and renders selected-source costs and provenance", async () => {
+    const data = result();
+    const bindingId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    data.query.paidMediaBindingId = bindingId;
+    data.advertising = {
+      ...data.advertising,
+      status: "covered",
+      currency: "USD",
+      spendMicros: "2000000",
+      selectedBindingId: bindingId,
+      bindings: [
+        {
+          id: bindingId,
+          provider: "google",
+          currency: "USD",
+          reportingTimezone: "UTC",
+          enabled: false,
+        },
+      ],
+      reports: [
+        {
+          id: bindingId,
+          rawArtifactId: applicationId,
+          reportDate: query.from,
+          contentSha256: "a".repeat(64),
+          collectedAt: data.generatedAt,
+          reportState: "closed",
+          currency: "USD",
+          reportingTimezone: "UTC",
+          rowCount: 1,
+          noData: false,
+          spendMicros: "2000000",
+          hasUnboundCampaigns: false,
+          sourceProvider: "adport",
+        },
+      ],
+    };
+    data.observedAfterAdvertisingMicros = "7000000";
+    report.mockResolvedValueOnce(data);
+    const markup = renderToStaticMarkup(
+      await page({ ...query, paidMediaBindingId: bindingId }),
+    );
+    expect(report).toHaveBeenLastCalledWith(applicationId, {
+      ...query,
+      paidMediaBindingId: bindingId,
+    });
+    expect(markup).toContain('name="paidMediaBindingId"');
+    expect(markup).toContain("(disabled)");
+    expect(markup).toContain("USD 2.000000");
+    expect(markup).toContain("USD 7.000000");
+    expect(markup).toContain("Advertising report evidence (1)");
+    expect(markup).toContain(
+      "Not profit or a total across all advertising accounts",
+    );
+  });
+  it("shows currency disagreement, catalog limits, unavailable totals and missing-day explanations", () => {
+    const data = result();
+    data.advertising = {
+      ...data.advertising,
+      status: "blocked",
+      currency: "EUR",
+      catalogTruncated: true,
+      missingDays: [query.from],
+      issues: ["advertising_non_utc_window"],
+    };
+    const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(markup).toContain("no FX or combined comparison");
+    expect(markup).toContain("not a complete account catalog");
+    expect(markup).toContain("advertising_non_utc_window");
+    expect(markup).toContain(
+      "Missing priced advertising days (not zero): 2026-10-01",
+    );
+    expect(markup).toContain("Unavailable");
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     report.mockResolvedValue(result());

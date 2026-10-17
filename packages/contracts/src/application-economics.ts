@@ -4,6 +4,7 @@ import {
   googlePlayCloudStorageProvider,
 } from "./store-reports.js";
 import { ApplicationIdSchema } from "./identifiers.js";
+import { EconomicsAdvertisingSchema } from "./economics-advertising.js";
 import {
   CurrencyCodeSchema,
   IsoDateSchema,
@@ -18,6 +19,13 @@ export const EconomicsQuerySchema = z
       googlePlayCloudStorageProvider,
     ]),
     currency: CurrencyCodeSchema,
+    paidMediaBindingId: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z
+        .uuid()
+        .transform((value) => value.toLowerCase())
+        .optional(),
+    ),
   })
   .strict()
   .superRefine((value, context) => {
@@ -75,6 +83,8 @@ export const ApplicationEconomicsReportSchema = z.object({
     truncated: z.boolean(),
   }),
   observedContributionMicros: SignedMicrosSchema.nullable(),
+  advertising: EconomicsAdvertisingSchema,
+  observedAfterAdvertisingMicros: SignedMicrosSchema.nullable(),
   caveats: z.array(z.string()),
 });
 export type ApplicationEconomicsReport = z.infer<

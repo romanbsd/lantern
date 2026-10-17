@@ -53,6 +53,34 @@ function fixture(authenticated = true) {
   };
 }
 describe("mounted application economics API", () => {
+  it("relays an explicit advertising binding, rejects malformed ids and hides unavailable bindings", async () => {
+    const f = fixture();
+    const bindingId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const selected = { ...query, paidMediaBindingId: bindingId };
+    f.report.mockResolvedValueOnce({
+      ...f.result,
+      query: selected,
+      advertising: {
+        ...f.result.advertising,
+        selectedBindingId: bindingId,
+        status: "missing",
+      },
+    });
+    const response = await request(f.app).get(f.path).query(selected);
+    expect(response.status).toBe(200);
+    expect(f.report).toHaveBeenLastCalledWith(applicationId, selected);
+    f.report.mockResolvedValueOnce(null);
+    expect((await request(f.app).get(f.path).query(selected)).status).toBe(404);
+    expect(
+      (
+        await request(f.app)
+          .get(f.path)
+          .query({ ...query, paidMediaBindingId: "invalid" })
+      ).status,
+    ).toBe(400);
+    expect(f.report).toHaveBeenCalledTimes(2);
+    expect(f.sql).not.toHaveBeenCalled();
+  });
   it("treats malformed or wrong-window internal reports as server faults, not bad requests", async () => {
     const f = fixture();
     f.report.mockResolvedValueOnce({ ...f.result, costs: {} } as never);
