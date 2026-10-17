@@ -25,6 +25,8 @@ import {
 import type { AuditRecorder } from "@lantern/observability";
 
 const DEFAULT_EXPERIMENT_DECISION_MAX_AGE_HOURS = 24 * 7;
+export const EXPERIMENT_EVALUATOR_ACTOR_ID = "lantern-experiment-evaluator";
+export const SCHEDULED_EXPERIMENT_POLICY_SUFFIX = ":scheduled";
 
 export function experimentDecisionMaxAgeHoursFromEnv(
   value: string | undefined,
@@ -162,7 +164,7 @@ export class ExperimentDecisionService {
       measurementObservedAt: measurement.observedAt,
       policyVersion:
         actorKind === "service"
-          ? `${EXPERIMENT_DECISION_POLICY_VERSION}:scheduled`
+          ? `${EXPERIMENT_DECISION_POLICY_VERSION}${SCHEDULED_EXPERIMENT_POLICY_SUFFIX}`
           : EXPERIMENT_DECISION_POLICY_VERSION,
       maxSnapshotAgeHours: this.maxSnapshotAgeHours,
       experimentStatus: context.experiment.status,

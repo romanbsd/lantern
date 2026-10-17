@@ -23,7 +23,11 @@ import {
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
 import { z } from "zod";
-import { ExperimentDecisionService } from "./experiment-decision-service.js";
+import {
+  ExperimentDecisionService,
+  EXPERIMENT_EVALUATOR_ACTOR_ID,
+  SCHEDULED_EXPERIMENT_POLICY_SUFFIX,
+} from "./experiment-decision-service.js";
 import { NonRetryableAgentError } from "./execution-error.js";
 import type {
   AgentCapabilityHandler,
@@ -119,7 +123,7 @@ export function createExperimentEvaluationHandler(
         applicationId: run.applicationId,
         companyId: run.companyId,
         runId: run.id,
-        actor: { kind: "service", id: "lantern-experiment-evaluator" },
+        actor: { kind: "service", id: EXPERIMENT_EVALUATOR_ACTOR_ID },
         metadata: {
           experimentId: input.experimentId,
           planId: plan.id,
@@ -188,8 +192,8 @@ export function createExperimentEvaluationHandler(
     if (
       prior &&
       (prior.requestId !== requestId ||
-        prior.createdBy !== "lantern-experiment-evaluator" ||
-        !prior.policyVersion.endsWith(":scheduled"))
+        prior.createdBy !== EXPERIMENT_EVALUATOR_ACTOR_ID ||
+        !prior.policyVersion.endsWith(SCHEDULED_EXPERIMENT_POLICY_SUFFIX))
     )
       return finish("already_decided", measurement.evidenceId, prior);
     const action = verdictActions[measurement.decision.decision];
@@ -219,7 +223,7 @@ export function createExperimentEvaluationHandler(
           action,
           rationale: `Scheduled precommitted look ${String(input.collection.lookIndex)} of ${plan.planKey} revision ${String(plan.revision)}; lifecycle and provider changes require explicit authorization.`,
         },
-        "lantern-experiment-evaluator",
+        EXPERIMENT_EVALUATOR_ACTOR_ID,
         "service",
       );
     } catch (error) {
