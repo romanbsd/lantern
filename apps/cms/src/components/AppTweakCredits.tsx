@@ -2,13 +2,31 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { z } from "zod";
 import {
   AppTweakCreditReconciliationInputSchema,
+  AppTweakCreditReconciliationReceiptSchema,
   ApplicationIdSchema,
   type AppTweakCreditSummary,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
-import { submitLanternCommand } from "../lantern-command-endpoint.js";
+import { submitLanternCommand } from "../lantern-command-endpoint";
+
+type Command = Extract<
+  PayloadOperatorCommand,
+  { type: "apptweak.credits.reconcile" }
+>;
+const Receipt = z.object({ result: AppTweakCreditReconciliationReceiptSchema });
+const Refusal = z.object({ error: z.string().min(1).max(200) });
+const reasonLabels = {
+  in_flight: "Call in progress or awaiting settlement",
+  unknown_usage: "Usage unknown",
+  credit_overrun: "Provider credit overrun",
+  reconciliation_conflict: "Accounting evidence changed",
+} satisfies Record<
+  AppTweakCreditSummary["unresolvedCalls"][number]["reason"],
+  string
+>;
 
 export function AppTweakCredits({
   summary,
@@ -43,7 +61,7 @@ export function AppTweakCredits({
       )}
       {summary.unresolvedCalls.map((call) => (
         <CreditReconciliation
-          key={`${call.runId}:${call.expectedSha256}`}
+          key={call.runId}
           call={call}
           applicationId={summary.applicationId}
         />
@@ -67,39 +85,69 @@ function CreditReconciliation({
   applicationId: string;
 }) {
   const router = useRouter();
-  const operation = useRef<PayloadOperatorCommand | null>(null);
+  const operation = useRef<Command | null>(null);
   const inFlight = useRef(false);
+  const [retained, setRetained] = useState<Command | null>(null);
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
   const [message, setMessage] = useState("");
   let buttonLabel = "Record verified accounting";
-  if (operation.current) buttonLabel = "Retry same attestation";
+  if (retained) buttonLabel = "Retry same attestation";
   if (pending) buttonLabel = "Recording…";
+  if (sent) buttonLabel = "Accounting recorded";
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || sent) return;
     const form = new FormData(event.currentTarget);
+    let acknowledged = false;
     try {
-      if (!operation.current)
+      if (!operation.current) {
+        const input = AppTweakCreditReconciliationInputSchema.safeParse({
+          requestId: crypto.randomUUID(),
+          runId: call.runId,
+          expectedSha256: call.expectedSha256,
+          actualCredits: form.get("actualCredits"),
+          sourceReference: form.get("sourceReference"),
+          reason: form.get("reason"),
+        });
+        if (!input.success)
+          throw new Error(
+            "Enter a whole credit count, a usage statement reference, and a non-empty accounting reason within the documented limits.",
+          );
         operation.current = {
           type: "apptweak.credits.reconcile",
           applicationId: ApplicationIdSchema.parse(applicationId),
-          input: AppTweakCreditReconciliationInputSchema.parse({
-            requestId: crypto.randomUUID(),
-            runId: call.runId,
-            expectedSha256: call.expectedSha256,
-            actualCredits: form.get("actualCredits"),
-            sourceReference: form.get("sourceReference"),
-            reason: form.get("reason"),
-          }),
+          input: input.data,
         };
+        setRetained(operation.current);
+      }
+      const command = operation.current;
       inFlight.current = true;
       setPending(true);
-      const response = await submitLanternCommand(operation.current);
-      if (!response.ok)
+      const response = await submitLanternCommand(command);
+      if (!response.ok) {
+        const refusal = Refusal.safeParse(await response.json());
+        if (response.status >= 400 && response.status < 500) {
+          operation.current = null;
+          setRetained(null);
+        }
         throw new Error(
-          `Credit reconciliation refused (${response.status}). Refresh to inspect current accounting before starting a new attestation.`,
+          refusal.success
+            ? `${refusal.data.error}. Review current accounting before submitting.`
+            : `Credit reconciliation refused (${response.status}).`,
         );
+      }
+      const receipt = Receipt.safeParse(await response.json());
+      if (
+        !receipt.success ||
+        receipt.data.result.runId !== command.input.runId ||
+        receipt.data.result.requestId !== command.input.requestId ||
+        receipt.data.result.actualCredits !== command.input.actualCredits
+      )
+        throw new Error(
+          "Accounting acknowledgement could not be verified. Retry the same attestation.",
+        );
+      acknowledged = true;
       setSent(true);
       setMessage(
         "Accounting attestation recorded. The original paid call will not be retried.",
@@ -112,15 +160,16 @@ function CreditReconciliation({
           : "Credit reconciliation unavailable",
       );
     } finally {
-      inFlight.current = false;
+      inFlight.current = acknowledged;
       setPending(false);
     }
   }
   return (
     <div className="rounded border p-3">
       <p>
-        Run {call.runId}: {call.reason}; reserved {call.reservedCredits},
-        reported {call.reportedCredits ?? "unknown"} credits.
+        Run {call.runId}: {reasonLabels[call.reason]}; reserved{" "}
+        {call.reservedCredits}, reported {call.reportedCredits ?? "unknown"}{" "}
+        credits.
       </p>
       {call.reconciliationAllowed ? (
         <form
@@ -128,7 +177,7 @@ function CreditReconciliation({
           aria-label={`Reconcile credits for ${call.runId}`}
         >
           <fieldset
-            disabled={pending || sent || operation.current !== null}
+            disabled={pending || sent || retained !== null}
             className="space-y-2"
           >
             <label>
@@ -136,17 +185,15 @@ function CreditReconciliation({
               <input
                 name="actualCredits"
                 required
-                pattern="0|[1-9][0-9]*"
                 defaultValue={call.reportedCredits ?? ""}
               />
             </label>
             <label>
               Usage statement reference{" "}
-              <input name="sourceReference" required maxLength={500} />
+              <input name="sourceReference" required />
             </label>
             <label>
-              Accounting reason{" "}
-              <input name="reason" required maxLength={2000} />
+              Accounting reason <input name="reason" required />
             </label>
             <label>
               <input type="checkbox" required />I verified the charge

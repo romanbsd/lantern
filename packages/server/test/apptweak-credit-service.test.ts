@@ -19,14 +19,23 @@ const input = {
 };
 
 describe("AppTweak credit reconciliation service", () => {
+  it.each([
+    "apptweak.credit_application_not_found",
+    "apptweak.credit_call_not_found",
+  ])("classifies missing accounting scope as404 (%s)", (code) => {
+    expect(classifyHttpError(new AppTweakCreditError(code))).toMatchObject({
+      status: 404,
+      eventType: "http.request.not_found",
+      body: { error: code },
+    });
+  });
   it("relays trusted actor/scope and audits metadata without billing content", async () => {
-    const reconcile = vi
-      .fn()
-      .mockResolvedValue({
-        runId: input.runId,
-        actualCredits: "25",
-        replayed: false,
-      });
+    const reconcile = vi.fn().mockResolvedValue({
+      runId: input.runId,
+      requestId: input.requestId,
+      actualCredits: "25",
+      replayed: false,
+    });
     const audit = vi.fn();
     const service = new AppTweakCreditService({ reconcile }, audit);
     expect(
@@ -87,13 +96,12 @@ describe("AppTweak credit reconciliation service", () => {
       expect(classifyHttpError(error)).toMatchObject({ status: 409 });
   });
   it("does not mislabel a committed attestation when secondary audit fails", async () => {
-    const reconcile = vi
-      .fn()
-      .mockResolvedValue({
-        runId: input.runId,
-        actualCredits: "25",
-        replayed: false,
-      });
+    const reconcile = vi.fn().mockResolvedValue({
+      runId: input.runId,
+      requestId: input.requestId,
+      actualCredits: "25",
+      replayed: false,
+    });
     const audit = vi.fn().mockRejectedValue(new Error("audit unavailable"));
     await expect(
       new AppTweakCreditService({ reconcile }, audit).reconcile(
@@ -106,13 +114,12 @@ describe("AppTweak credit reconciliation service", () => {
     expect(audit).toHaveBeenCalledTimes(1);
   });
   it("requires the authenticated Payload relay before accounting mutation", async () => {
-    const reconcile = vi
-      .fn()
-      .mockResolvedValue({
-        runId: input.runId,
-        actualCredits: "25",
-        replayed: false,
-      });
+    const reconcile = vi.fn().mockResolvedValue({
+      runId: input.runId,
+      requestId: input.requestId,
+      actualCredits: "25",
+      replayed: false,
+    });
     const app = express();
     app.use(express.json());
     const secret = "credit-command-secret-at-least-32-chars";

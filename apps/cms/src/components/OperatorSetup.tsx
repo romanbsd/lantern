@@ -72,7 +72,7 @@ import { submitLanternCommand } from "../lantern-command-endpoint";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
 import { EmptyState } from "../operator-ui/empty-state";
-import { AppTweakCredits } from "./AppTweakCredits.js";
+import { AppTweakCredits } from "./AppTweakCredits";
 
 type FormStatus =
   | { kind: "idle" }

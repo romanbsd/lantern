@@ -24,6 +24,7 @@ import {
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
+  appTweakProvider,
   githubProvider,
   githubRepositoryReadScope,
   googlePlayOpenTestingPromotionCapability,
@@ -1692,7 +1693,9 @@ export class PostgresDashboardStore {
       "activation",
     );
     return {
-      appTweakCredits: connectionRows.some((row) => row.provider === "apptweak")
+      appTweakCredits: connectionRows.some(
+        (row) => row.provider === appTweakProvider,
+      )
         ? await new PostgresAppTweakCreditStore(this.sql).summary(applicationId)
         : null,
       id: identity.id,

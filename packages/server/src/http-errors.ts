@@ -195,13 +195,20 @@ export type HttpErrorClassification = {
 export function classifyHttpError(
   error: unknown,
 ): HttpErrorClassification | null {
-  if (error instanceof AppTweakCreditError)
+  if (error instanceof AppTweakCreditError) {
+    const notFound = [
+      "apptweak.credit_application_not_found",
+      "apptweak.credit_call_not_found",
+    ].includes(error.code);
     return {
-      status: 409,
-      eventType: "http.request.policy_rejected",
+      status: notFound ? 404 : 409,
+      eventType: notFound
+        ? "http.request.not_found"
+        : "http.request.policy_rejected",
       logMessage: "AppTweak credit accounting refused",
       body: { error: error.code },
     };
+  }
   if (error instanceof ZodError) {
     return {
       status: 400,

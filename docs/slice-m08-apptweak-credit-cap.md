@@ -67,6 +67,10 @@ the greater known charge wins and collection blocks until a fresh attestation
 acknowledges that exact outcome. Raw billing references and reasons stay out of
 operational/audit metadata. UI retries retain the exact intent and request key;
 an ambiguous response does not create another accounting operation.
+Successful UI acknowledgement checks the exact request/run/amount receipt.
+Network errors, server faults and unverifiable acknowledgements retain the intent,
+including across refreshed diagnostic digests. Definitive 4xx refusals unlock
+the form so a corrected, newly identified attestation can be submitted.
 
 ## Verification and limits
 

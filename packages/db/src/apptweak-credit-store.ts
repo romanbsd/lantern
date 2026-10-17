@@ -16,6 +16,7 @@ import {
   type AppTweakCreditCall,
   type AppTweakCreditOutcome,
   type AppTweakCreditReconciliationInput,
+  type AppTweakCreditReconciliationReceipt,
   type AppTweakCreditSummary,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
@@ -239,15 +240,21 @@ export class PostgresAppTweakCreditStore {
         throw new AppTweakCreditError("apptweak.credit_outcome_missing");
       if (call.outcome.creditsCharged === null) return;
       const sha = canonicalSha256(call.outcome);
+      const requestSha = canonicalSha256({
+        kind: "provider",
+        runId,
+        requestSha256: call.requestSha256,
+        outcomeSha256: sha,
+      });
       await tx`INSERT INTO apptweak_credit_settlements
         (application_id,run_id,request_id,request_sha256,actual_credits,kind,outcome_sha256,actor_id,source_reference,reason)
-        VALUES (${applicationId},${runId},${`provider:${runId}`},${sha},${call.outcome.creditsCharged},'provider',${sha},
+        VALUES (${applicationId},${runId},${`provider:${runId}`},${requestSha},${call.outcome.creditsCharged},'provider',${sha},
           'apptweak-credit-service','apptweak:reported-usage','Provider-reported request charge') ON CONFLICT DO NOTHING`;
       const [receipt] = await tx<
         { request_sha256: string }[]
       >`SELECT request_sha256 FROM apptweak_credit_settlements
         WHERE application_id=${applicationId} AND request_id=${`provider:${runId}`}`;
-      if (receipt?.request_sha256 !== sha)
+      if (receipt?.request_sha256 !== requestSha)
         throw new AppTweakCreditError("apptweak.credit_settlement_conflict");
     });
   }
@@ -281,7 +288,7 @@ export class PostgresAppTweakCreditStore {
     applicationId: string,
     raw: AppTweakCreditReconciliationInput,
     actorId: string,
-  ) {
+  ): Promise<AppTweakCreditReconciliationReceipt> {
     ApplicationIdSchema.parse(applicationId);
     z.string().min(1).max(200).parse(actorId);
     const input = AppTweakCreditReconciliationInputSchema.parse(raw);
@@ -298,6 +305,7 @@ export class PostgresAppTweakCreditStore {
             "apptweak.credit_reconciliation_conflict",
           );
         return {
+          requestId: input.requestId,
           runId: input.runId,
           actualCredits: prior.actual_credits,
           replayed: true,
@@ -320,6 +328,7 @@ export class PostgresAppTweakCreditStore {
         (application_id,run_id,request_id,request_sha256,actual_credits,kind,outcome_sha256,actor_id,source_reference,reason)
         VALUES (${applicationId},${input.runId},${input.requestId},${sha},${input.actualCredits},'operator',${state.outcome_sha256},${actorId},${input.sourceReference},${input.reason})`;
       return {
+        requestId: input.requestId,
         runId: input.runId,
         actualCredits: input.actualCredits,
         replayed: false,

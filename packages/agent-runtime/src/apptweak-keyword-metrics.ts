@@ -30,7 +30,8 @@ import {
   type IntegrationConnectionStore,
   type LifecycleSnapshot,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
+import { ZodError } from "zod";
 
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
@@ -42,6 +43,7 @@ import type {
 const SOURCE_URL =
   "https://public-api.apptweak.com/api/public/store/keywords/metrics/current.json";
 const CONFIDENCE = 0.7;
+const ACTOR = { kind: "service", id: "apptweak-keyword-metrics" } as const;
 
 type CollectionInput = ReturnType<
   typeof AppTweakKeywordMetricsCollectionInputSchema.parse
@@ -61,7 +63,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     PostgresAppTweakCreditStore,
     "admit" | "recordOutcome" | "settle"
   >;
-  timeoutMs?: number;
+  timeoutMs: number;
   connections: Pick<IntegrationConnectionStore, "get">;
   evidence: AppTweakKeywordMetricsEvidenceStore;
   lifecycle: AppTweakKeywordMetricsLifecycleStore;
@@ -73,6 +75,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
+  const logger = dependencies.logger?.child({ actor: ACTOR });
   return async ({ run, progress }) => {
     const input = AppTweakKeywordMetricsCollectionInputSchema.parse(run.input);
     const connection = await dependencies.connections.get(
@@ -98,17 +101,18 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
         run.id,
         canonicalSha256(input),
         connection.secretRef,
-        dependencies.timeoutMs ?? 30_000,
+        dependencies.timeoutMs,
       );
     } catch (error) {
       if (!(error instanceof AppTweakCreditError)) throw error;
-      dependencies.logger?.warn(
+      logger?.warn(
         {
           eventType: "apptweak.credit_admission_refused",
           applicationId: run.applicationId,
           runId: run.id,
           connectionId: connection.id,
           errorCode: error.code,
+          err: normalizeError(error),
         },
         "AppTweak credit admission refused",
       );
@@ -117,15 +121,15 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     if (admission.call.companyId !== run.companyId)
       throw new NonRetryableAgentError("AppTweak run company mismatch");
     let outcome = admission.call.outcome;
+    let providerError: unknown;
     if (!admission.replayed) {
       assertAuthorizedConnection(run, connection, input);
-      dependencies.logger?.info(
+      logger?.info(
         {
           eventType: "apptweak.credits_reserved",
           applicationId: run.applicationId,
           runId: run.id,
           connectionId: connection.id,
-          actor: { kind: "service", id: "apptweak-keyword-metrics" },
           reservedCredits: admission.call.reservedCredits,
         },
         "AppTweak credits reserved before provider dispatch",
@@ -141,6 +145,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
           errorCode: null,
         };
       } catch (error) {
+        providerError = error;
         outcome = {
           success: false,
           creditsCharged:
@@ -149,11 +154,13 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
           errorCode:
             error instanceof AppTweakError
               ? `apptweak.${error.kind}`
-              : "apptweak.unavailable",
+              : error instanceof ZodError
+                ? "apptweak.invalid_response"
+                : "apptweak.unavailable",
         };
         // Only provider execution belongs in this catch. Persistence faults must
         // leave the intent unresolved, never masquerade as zero-credit failures.
-        dependencies.logger?.warn(
+        logger?.warn(
           {
             eventType: "apptweak.keyword_metrics_failed",
             applicationId: run.applicationId,
@@ -161,6 +168,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
             connectionId: connection.id,
             errorCode: outcome.errorCode,
             creditsCharged: outcome.creditsCharged,
+            err: normalizeError(error),
           },
           "AppTweak keyword metrics collection failed",
         );
@@ -174,7 +182,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     if (!outcome)
       throw new NonRetryableAgentError("AppTweak call has no retained outcome");
     await dependencies.credits.settle(run.applicationId, run.id);
-    dependencies.logger?.info(
+    logger?.info(
       {
         eventType: "apptweak.credit_outcome_retained",
         applicationId: run.applicationId,
@@ -187,9 +195,9 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     );
     if (
       outcome.creditsCharged === null ||
-      outcome.creditsCharged > Number(admission.call.reservedCredits)
+      BigInt(outcome.creditsCharged) > BigInt(admission.call.reservedCredits)
     ) {
-      dependencies.logger?.warn(
+      logger?.warn(
         {
           eventType: "apptweak.credit_accounting_unresolved",
           applicationId: run.applicationId,
@@ -197,12 +205,13 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
           connectionId: connection.id,
           creditsCharged: outcome.creditsCharged,
         },
-        "AppTweak collection blocked pending credit accounting review",
+        "Further AppTweak collection blocked pending credit accounting review",
       );
     }
     if (!outcome.success || !outcome.result)
       throw new NonRetryableAgentError(
         outcome.errorCode ?? "apptweak.invalid_response",
+        { cause: providerError },
       );
     const result = outcome.result;
 
@@ -237,7 +246,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
       companyId: run.companyId,
       applicationId: run.applicationId,
       createdAt: createdAt.toISOString(),
-      createdBy: { kind: "service", id: "apptweak-keyword-metrics" },
+      createdBy: ACTOR,
       traceId: run.traceId,
       causationId: run.id,
       correlationId: run.correlationId ?? run.id,
@@ -332,7 +341,11 @@ export function registerAppTweakKeywordMetricsCapability(
           connection,
           environment,
           timeoutMs,
-          logger,
+          logger.child({
+            applicationId: connection.applicationId,
+            companyId: connection.companyId,
+            actor: ACTOR,
+          }),
         ).collect(input);
       },
     }),

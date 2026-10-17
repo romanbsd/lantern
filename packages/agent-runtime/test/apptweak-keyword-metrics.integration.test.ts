@@ -104,6 +104,7 @@ if (!databaseUrl) {
       updatedAt: "2026-09-08T10:00:00.000Z",
     };
     const handler = createAppTweakKeywordMetricsHandler({
+      timeoutMs: 30_000,
       credits: new PostgresAppTweakCreditStore(sql),
       connections: { get: async () => connection },
       evidence: {
