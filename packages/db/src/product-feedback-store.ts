@@ -18,6 +18,10 @@ import {
 import type { Sql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import { recordCustomerVoiceItemInTransaction } from "./customer-voice-store.js";
+import {
+  hydrateSupportSources,
+  supportSourceRecallBlocked,
+} from "./support-product-signal-store.js";
 
 export class ProductFeedbackNotFoundError extends Error {
   override readonly name = "ProductFeedbackNotFoundError";
@@ -86,7 +90,7 @@ export class PostgresProductFeedbackStore implements ProductFeedbackStore {
        WHERE feedback.application_id = ${applicationId}
        ORDER BY feedback.updated_at DESC, feedback.id LIMIT 500
     `;
-    return rows.map(mapFeedback);
+    return mapFeedbackRows(this.sql, applicationId, rows);
   }
 
   async submit(
@@ -262,12 +266,51 @@ async function requireFeedback(
        AND evidence.id = voice.current_evidence_id
      WHERE feedback.application_id = ${applicationId} AND feedback.id = ${feedbackId}
   `;
-  if (!rows[0])
+  const feedback = (await mapFeedbackRows(sql, applicationId, rows))[0];
+  if (!feedback)
     throw new ProductFeedbackNotFoundError("Product feedback not found");
-  return mapFeedback(rows[0]);
+  return feedback;
 }
 
-function mapFeedback(row: FeedbackRow): ProductFeedback {
+async function mapFeedbackRows(
+  sql: Sql,
+  applicationId: string,
+  rows: readonly FeedbackRow[],
+): Promise<ProductFeedback[]> {
+  if (rows.length === 0) return [];
+  // Batch the exact original cluster sources, not the independently retained
+  // summary evidence. Direct operator feedback has no materialization link.
+  const links = await sql<
+    Array<{ feedback_id: string; evidence_ids: string[] }>
+  >`
+    SELECT materialization.feedback_id::text,
+           COALESCE(array_agg(source.evidence_id) FILTER (WHERE source.evidence_id IS NOT NULL), '{}') AS evidence_ids
+      FROM support_product_materializations materialization
+      LEFT JOIN support_product_signal_cluster_evidence source
+        ON source.application_id = materialization.application_id
+       AND source.cluster_id = materialization.cluster_id
+     WHERE materialization.application_id = ${applicationId}
+       AND materialization.feedback_id = ANY(${rows.map((row) => row.id)}::uuid[])
+     GROUP BY materialization.feedback_id
+  `;
+  const sources = (
+    await hydrateSupportSources(sql, [
+      ...new Set(links.flatMap((link) => link.evidence_ids)),
+    ])
+  ).filter((source) => source.applicationId === applicationId);
+  const blocked = new Set(
+    links
+      .filter(
+        (link) =>
+          link.evidence_ids.length === 0 ||
+          supportSourceRecallBlocked(link.evidence_ids, sources),
+      )
+      .map((link) => link.feedback_id),
+  );
+  return rows.map((row) => mapFeedback(row, blocked.has(row.id)));
+}
+
+function mapFeedback(row: FeedbackRow, blocked: boolean): ProductFeedback {
   const content = CustomerVoiceEvidenceContentSchema.parse(row.content);
   return ProductFeedbackSchema.parse({
     id: row.id,
@@ -286,7 +329,7 @@ function mapFeedback(row: FeedbackRow): ProductFeedback {
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     lifecycle: row.lifecycle,
-    text: content.text,
+    text: blocked ? null : content.text,
     redactions: content.redactions,
   });
 }

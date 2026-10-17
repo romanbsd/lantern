@@ -579,6 +579,23 @@ describe("OperatorLearning", () => {
     root.unmount();
   });
 
+  it("explains unavailable feedback without inventing a deleted lifecycle", () => {
+    const html = renderToStaticMarkup(
+      <OperatorLearning
+        learning={{
+          ...emptyLearning,
+          productFeedback: [
+            feedback({ id: activeFeedbackId, lifecycle: "active", text: null }),
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain(
+      "Feedback unavailable: source evidence was withdrawn or expired.",
+    );
+    expect(html).toContain(`data-feedback-id="${activeFeedbackId}"`);
+  });
+
   it("does not render redacted or deleted rows as triage targets", () => {
     const html = renderToStaticMarkup(
       <OperatorLearning
