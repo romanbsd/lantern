@@ -148,6 +148,8 @@ export class ExperimentDecisionService {
         measurementEvidenceId: request.measurementEvidenceId,
         action: request.action,
         rationale: request.rationale,
+        actorKind,
+        actorId,
       }),
       action: request.action,
       rationale: request.rationale,

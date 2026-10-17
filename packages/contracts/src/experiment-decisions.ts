@@ -14,6 +14,10 @@ import { IsoDateTimeSchema } from "./common.js";
 import { ExperimentStatusSchema } from "./experiments.js";
 
 export const experimentEvaluationCapability = "experiment.evaluate";
+export const ExperimentDecisionVerdictSchema = z.enum(["accepted", "refused"]);
+export type ExperimentDecisionVerdict = z.infer<
+  typeof ExperimentDecisionVerdictSchema
+>;
 export const ExperimentEvaluationDispositionSchema = z.enum([
   "recorded",
   "replayed",
@@ -37,7 +41,7 @@ export const ExperimentEvaluationOutputSchema = z
     evidenceId: EvidenceIdSchema.nullable(),
     measurementSnapshotId: z.uuid().nullable(),
     decisionId: z.uuid().nullable(),
-    verdict: z.enum(["accepted", "refused"]).nullable(),
+    verdict: ExperimentDecisionVerdictSchema.nullable(),
   })
   .strict();
 export const ExperimentEvaluationInputSchema = z
@@ -46,6 +50,12 @@ export const ExperimentEvaluationInputSchema = z
     collection: LifecycleMeasurementCollectionInputSchema,
   })
   .strict();
+export type ExperimentEvaluationInput = z.infer<
+  typeof ExperimentEvaluationInputSchema
+>;
+export type ExperimentEvaluationOutput = z.infer<
+  typeof ExperimentEvaluationOutputSchema
+>;
 
 export const ExperimentMeasurementBindingRequestSchema = z
   .object({
@@ -80,11 +90,6 @@ export const ExperimentDecisionActionSchema = z.enum([
 ]);
 export type ExperimentDecisionAction = z.infer<
   typeof ExperimentDecisionActionSchema
->;
-
-export const ExperimentDecisionVerdictSchema = z.enum(["accepted", "refused"]);
-export type ExperimentDecisionVerdict = z.infer<
-  typeof ExperimentDecisionVerdictSchema
 >;
 
 export const ExperimentDecisionReasonCodeSchema = z.enum([

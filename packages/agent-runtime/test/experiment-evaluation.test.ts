@@ -301,6 +301,8 @@ describe("scheduled precommitted experiment evaluation", () => {
       id: decisionId,
       requestId: request.requestId,
       verdict: "accepted",
+      createdBy: "lantern-experiment-evaluator",
+      policyVersion: "1.1.0:scheduled",
     } as ExperimentDecisionRecord);
     f.decide.mockResolvedValueOnce({
       decision: {
@@ -314,6 +316,24 @@ describe("scheduled precommitted experiment evaluation", () => {
       decisionId,
     });
     expect(f.decide.mock.calls[1]![2]).toEqual(request);
+  });
+  it("preserves a human decision even when its request ID matches the scheduled identity", async () => {
+    const f = fixture();
+    await f.execute();
+    const requestId = f.decide.mock.calls[0]![2].requestId;
+    f.decide.mockClear();
+    f.decisions.getBySnapshot.mockResolvedValueOnce({
+      id: decisionId,
+      requestId,
+      verdict: "accepted",
+      createdBy: "operator-1",
+      policyVersion: "1.1.0",
+    } as ExperimentDecisionRecord);
+    expect(await f.execute()).toMatchObject({
+      disposition: "already_decided",
+      decisionId,
+    });
+    expect(f.decide).not.toHaveBeenCalled();
   });
   it("retains collection output on observed cancellation without creating a decision", async () => {
     const f = fixture();

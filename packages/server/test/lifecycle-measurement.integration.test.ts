@@ -42,6 +42,7 @@ import {
 } from "@lantern/adapters";
 import {
   EvidenceIdempotencyConflictError,
+  ExperimentDecisionRequestConflictError,
   IntegrationConnectionNotFoundError,
   LifecycleMeasurementConnectionOwnershipError,
   LifecycleMeasurementExperimentMismatchError,
@@ -73,6 +74,7 @@ import {
 } from "@lantern/db";
 import { createAuditRecorder, createLogger } from "@lantern/observability";
 import {
+  deterministicUuid,
   lifecycleMeasurementExperimentSha256,
   lifecycleMeasurementLookWindow,
   lifecycleMeasurementReadoutSha256,
@@ -4859,9 +4861,10 @@ if (!databaseUrl) {
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
   });
 
-  it.each(["automatic", "human", "harm"] as const)(
+  it.each(["automatic", "human", "harm", "collision"] as const)(
     "evaluates a scheduled pinned look with %s decision ownership without applying it",
     async (mode) => {
+      const humanOwns = mode === "human" || mode === "collision";
       const applicationId = applications.main;
       const planKey = `scheduled-${mode}`;
       const connectionId = await createConnection(applicationId, planKey);
@@ -4968,26 +4971,45 @@ if (!databaseUrl) {
       run.capability = experimentEvaluationCapability;
       run.input = { experimentId, collection: run.input };
       await sql`UPDATE agent_runs SET capability=${run.capability},input=${sql.json(run.input)} WHERE id=${run.id} AND application_id=${applicationId}`;
-      if (mode === "human") {
+      if (humanOwns) {
         const collected = await collect({
           run: { ...run, input: collectionInput },
           progress: async () => {},
           isCancellationRequested: async () => false,
         });
-        await service.decide(
-          applicationId,
-          experimentId,
-          {
-            requestId: randomUUID(),
-            measurementEvidenceId: EvidenceIdSchema.parse(
-              (collected as { evidenceId: string }).evidenceId,
-            ),
-            action: "stop",
-            rationale:
-              "Operator selected stop before automatic look evaluation",
-          },
-          operator.id,
+        const measurementEvidenceId = EvidenceIdSchema.parse(
+          (collected as { evidenceId: string }).evidenceId,
         );
+        const snapshot = await measurements.findAdmittedSnapshotByEvidence(
+          applicationId,
+          measurementEvidenceId,
+        );
+        if (!snapshot) throw new Error("Missing collision fixture snapshot");
+        const request = {
+          requestId:
+            mode === "collision"
+              ? deterministicUuid(
+                  `experiment-evaluation:${applicationId}:${experimentId}:${snapshot.id}`,
+                )
+              : randomUUID(),
+          measurementEvidenceId,
+          action: mode === "collision" ? ("scale" as const) : ("stop" as const),
+          rationale:
+            mode === "collision"
+              ? `Scheduled precommitted look 1 of ${planKey} revision ${String(plan.revision)}; lifecycle and provider changes require explicit authorization.`
+              : "Operator selected stop before automatic look evaluation",
+        };
+        await service.decide(applicationId, experimentId, request, operator.id);
+        if (mode === "collision")
+          await expect(
+            service.decide(
+              applicationId,
+              experimentId,
+              request,
+              "lantern-experiment-evaluator",
+              "service",
+            ),
+          ).rejects.toBeInstanceOf(ExperimentDecisionRequestConflictError);
       }
       const invoke = (value: Run) =>
         handler({
@@ -5013,7 +5035,7 @@ if (!databaseUrl) {
       };
       const output = await execute(run);
       expect(output).toMatchObject({
-        disposition: mode === "human" ? "already_decided" : "recorded",
+        disposition: humanOwns ? "already_decided" : "recorded",
         verdict: "accepted",
         experimentId,
         planId: revision.id,
@@ -5021,10 +5043,9 @@ if (!databaseUrl) {
       const ledger = await decisions.list(applicationId, experimentId);
       expect(ledger).toHaveLength(1);
       expect(ledger[0]).toMatchObject({
-        action: mode === "automatic" ? "scale" : "stop",
+        action: mode === "automatic" || mode === "collision" ? "scale" : "stop",
         verdict: "accepted",
-        createdBy:
-          mode === "human" ? operator.id : "lantern-experiment-evaluator",
+        createdBy: humanOwns ? operator.id : "lantern-experiment-evaluator",
       });
       const record = ledger[0]!;
       const admitted = await measurements.findAdmittedSnapshotByEvidence(
@@ -5062,11 +5083,11 @@ if (!databaseUrl) {
       ]);
       expect(retried).toEqual([
         expect.objectContaining({
-          disposition: mode === "human" ? "already_decided" : "replayed",
+          disposition: humanOwns ? "already_decided" : "replayed",
           decisionId: record.id,
         }),
         expect.objectContaining({
-          disposition: mode === "human" ? "already_decided" : "replayed",
+          disposition: humanOwns ? "already_decided" : "replayed",
           decisionId: record.id,
         }),
       ]);
@@ -5085,7 +5106,7 @@ if (!databaseUrl) {
         { status: string }[]
       >`SELECT status FROM experiments WHERE application_id=${applicationId} AND id=${experimentId}`;
       expect(unchanged?.status).toBe("running");
-      expect(reads).toHaveLength(mode === "human" ? 4 : 3);
+      expect(reads).toHaveLength(humanOwns ? 4 : 3);
       const auditRows = await sql<
         { metadata: { decisionId: string } }[]
       >`SELECT metadata FROM audit_events WHERE application_id=${applicationId} AND event_type='experiment.evaluation.completed' AND metadata->>'experimentId'=${experimentId}`;
@@ -5096,7 +5117,7 @@ if (!databaseUrl) {
       await expect(
         invoke({ ...run, applicationId: applications.other }),
       ).rejects.toThrow(/scoped measurement binding/);
-      expect(reads).toHaveLength(mode === "human" ? 4 : 3);
+      expect(reads).toHaveLength(humanOwns ? 4 : 3);
     },
   );
 

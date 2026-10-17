@@ -7,6 +7,7 @@ import type {
 } from "@lantern/contracts";
 import {
   ExperimentDecisionInvariantError,
+  ExperimentDecisionRequestConflictError,
   type ExperimentDecisionContext,
   type ExperimentDecisionStore,
   type LifecycleMeasurementRecord,
@@ -68,7 +69,7 @@ function binding(): ExperimentMeasurementBinding {
 }
 
 function measurement(
-  decision: "continue" | "candidate_win" = "candidate_win",
+  decision: "continue" | "candidate_win" | "stop_harm" = "candidate_win",
   observedAt = "2026-09-20T10:00:00.000Z",
 ): LifecycleMeasurementRecord {
   return {
@@ -113,6 +114,18 @@ class MemoryDecisionStore implements ExperimentDecisionStore {
     return this.contextValue;
   }
   async create(value: ExperimentDecisionRecord) {
+    const prior = this.decisions.find(
+      (record) =>
+        record.applicationId === value.applicationId &&
+        record.requestId === value.requestId,
+    );
+    if (prior) {
+      if (prior.requestSha256 !== value.requestSha256)
+        throw new ExperimentDecisionRequestConflictError(
+          "Changed request identity",
+        );
+      return { decision: prior, replayed: true };
+    }
     this.decisions.push(value);
     return { decision: value, replayed: false };
   }
@@ -128,6 +141,20 @@ class MemoryDecisionStore implements ExperimentDecisionStore {
       this.decisions.find(
         (value) =>
           value.applicationId === application && value.id === decisionKey,
+      ) ?? null
+    );
+  }
+  async getBySnapshot(
+    application: string,
+    experimentKey: string,
+    snapshotKey: string,
+  ) {
+    return (
+      this.decisions.find(
+        (record) =>
+          record.applicationId === application &&
+          record.experimentId === experimentKey &&
+          record.measurementSnapshotId === snapshotKey,
       ) ?? null
     );
   }
@@ -295,6 +322,39 @@ describe("ExperimentDecisionService", () => {
       policyVersion: "1.1.0:scheduled",
       createdBy: "lantern-experiment-evaluator",
     });
+  });
+
+  it("never reattributes an idempotent decision across actor kind or identity", async () => {
+    const { service, store } = harness();
+    const request = {
+      requestId: randomUUID(),
+      measurementEvidenceId: evidenceId,
+      action: "scale" as const,
+      rationale: "Same logical request.",
+    };
+    const first = await service.decide(
+      applicationId,
+      experimentId,
+      request,
+      "operator-1",
+    );
+    expect(
+      (await service.decide(applicationId, experimentId, request, "operator-1"))
+        .replayed,
+    ).toBe(true);
+    await expect(
+      service.decide(
+        applicationId,
+        experimentId,
+        request,
+        "operator-1",
+        "service",
+      ),
+    ).rejects.toBeInstanceOf(ExperimentDecisionRequestConflictError);
+    await expect(
+      service.decide(applicationId, experimentId, request, "operator-2"),
+    ).rejects.toBeInstanceOf(ExperimentDecisionRequestConflictError);
+    expect(store.decisions).toEqual([first.decision]);
   });
 
   it("materializes an accepted scale decision as a won outcome with evidence causation", async () => {
