@@ -140,12 +140,15 @@ describe("operator listing collection controls", () => {
         .find((node) => node.textContent === "Start another collection")!
         .click(),
     );
+    select();
     submit();
     await vi.waitFor(() =>
       expect(submitLanternCommand).toHaveBeenCalledTimes(3),
     );
     const next = vi.mocked(submitLanternCommand).mock.calls[2]![0];
-    expect(next).toMatchObject({ input: first.input });
+    expect(next).toMatchObject({
+      input: { ...first.input, includeScreenshots: false },
+    });
     expect(
       "requestId" in next &&
         "requestId" in first &&
@@ -161,6 +164,74 @@ describe("operator listing collection controls", () => {
     );
     expect(submitLanternCommand).not.toHaveBeenCalled();
     expect(container.querySelector("fieldset")?.disabled).toBe(false);
+  });
+  it("keeps the original unresolved binding visible and replayable when fresh options disappear", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValueOnce(new Error("lost"));
+    render();
+    select();
+    submit();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("outcome not confirmed"),
+    );
+    const first = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    flushSync(() =>
+      root!.render(
+        <StoreListingCollectionControls
+          applicationId={applicationId}
+          connections={[]}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("no longer offered");
+    expect(container.querySelector("select")?.value).toBe(connection.id);
+    acknowledge();
+    submit();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(first);
+    flushSync(() =>
+      Array.from(container.querySelectorAll("button"))
+        .find((node) => node.textContent === "Start another collection")!
+        .click(),
+    );
+    expect(container.querySelector("form")).toBeNull();
+    expect(container.textContent).toContain("No healthy application-scoped");
+  });
+  it("does not submit a stale selection removed before its first request", () => {
+    render();
+    select();
+    flushSync(() =>
+      root!.render(
+        <StoreListingCollectionControls
+          applicationId={applicationId}
+          connections={[]}
+        />,
+      ),
+    );
+    expect(container.querySelector("form")).toBeNull();
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
+  it("requires a new explicit choice after a pre-submit binding rotation", () => {
+    render();
+    select();
+    const replacement = {
+      ...connection,
+      id: "44444444-4444-4444-8444-444444444444",
+    };
+    flushSync(() =>
+      root!.render(
+        <StoreListingCollectionControls
+          applicationId={applicationId}
+          connections={[replacement]}
+        />,
+      ),
+    );
+    expect(container.querySelector("select")?.value).toBe("");
+    expect(container.querySelector("button")?.disabled).toBe(true);
+    submit();
+    expect(container.textContent).toContain(
+      "Choose a currently available connection",
+    );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
   });
   it.each([
     { ...connection, id: "invalid-connection" },
