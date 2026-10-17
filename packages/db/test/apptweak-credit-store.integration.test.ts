@@ -92,6 +92,26 @@ if (!databaseUrl) {
     errorCode: "apptweak.transport",
   });
 
+  it("rejects inconsistent company/application identity in the database itself", async () => {
+    const f = await fixture();
+    const first = await f.run();
+    const other = await f.run();
+    await f.admit(first);
+    await expect(sql`INSERT INTO apptweak_credit_calls(application_id,run_id,company_id,connection_id,account_identity,adapter_revision,
+      request_sha256,period_start,estimated_credits,reserved_credits,limit_at_admission,configuration_version,started_at,deadline_at)
+      SELECT application_id,${other.id},${randomUUID()},connection_id,account_identity,adapter_revision,
+      request_sha256,period_start,estimated_credits,reserved_credits,limit_at_admission,configuration_version,started_at,deadline_at
+      FROM apptweak_credit_calls WHERE application_id=${f.app} AND run_id=${first.id}`).rejects.toMatchObject(
+      {
+        code: "23503",
+        constraint_name: "apptweak_credit_calls_company_application_fk",
+      },
+    );
+    expect(
+      await sql`SELECT run_id FROM apptweak_credit_calls WHERE application_id=${f.app}`,
+    ).toHaveLength(1);
+  });
+
   it("serializes competing last-credit admission and reserves the approved maximum, not the estimate", async () => {
     const f = await fixture();
     const runs = await Promise.all([f.run(), f.run()]);

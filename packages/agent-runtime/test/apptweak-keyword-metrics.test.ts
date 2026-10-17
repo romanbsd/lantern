@@ -131,6 +131,7 @@ function harness(connectionPatch: Partial<IntegrationConnection> = {}) {
     maximumCredits: 81,
   }));
   const handler = createAppTweakKeywordMetricsHandler({
+    timeoutMs: 30_000,
     credits: {
       admit: async () => ({
         replayed: false,
@@ -256,14 +257,34 @@ describe("AppTweak keyword metrics capability", () => {
     "never retries a dispatched billed failure (provider retryable=%s)",
     async (retryable, permanent) => {
       const state = harness();
-      state.collect.mockRejectedValueOnce(
-        new AppTweakError("provider failure", "provider", retryable, true),
+      const providerError = new AppTweakError(
+        "provider failure",
+        "provider",
+        retryable,
+        true,
       );
+      state.collect.mockRejectedValueOnce(providerError);
       const error = await execute(state.handler).catch(
         (caught: unknown) => caught,
       );
       expect(isNonRetryableAgentError(error)).toBe(permanent);
+      expect(error).toHaveProperty("cause", providerError);
       expect(state.record).not.toHaveBeenCalled();
     },
   );
+  it("classifies a malformed normalized result without losing its validation cause", async () => {
+    const state = harness();
+    const valid = await state.collect();
+    state.collect.mockClear();
+    state.collect.mockResolvedValueOnce({ ...valid, country: "invalid" });
+    const error: unknown = await execute(state.handler).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toMatchObject({
+      message: "apptweak.invalid_response",
+      cause: { name: "ZodError" },
+    });
+    expect(state.record).not.toHaveBeenCalled();
+    expect(state.collect).toHaveBeenCalledTimes(1);
+  });
 });

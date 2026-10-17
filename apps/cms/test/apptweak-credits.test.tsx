@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AppTweakCreditSummarySchema } from "@lantern/contracts";
+import {
+  AppTweakCreditSummarySchema,
+  type PayloadOperatorCommand,
+} from "@lantern/contracts";
 import { AppTweakCredits } from "../src/components/AppTweakCredits.js";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -39,6 +42,45 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.clearAllMocks();
 });
+function acknowledgement(command: PayloadOperatorCommand) {
+  if (command.type !== "apptweak.credits.reconcile")
+    throw new Error("Wrong command");
+  return Response.json({
+    result: {
+      requestId: command.input.requestId,
+      runId: command.input.runId,
+      actualCredits: command.input.actualCredits,
+      replayed: true,
+    },
+  });
+}
+function mountForm() {
+  const div = document.createElement("div");
+  document.body.append(div);
+  const root = createRoot(div);
+  flushSync(() => root.render(<AppTweakCredits summary={summary} />));
+  const form = div.querySelector("form");
+  if (!form) throw new Error("Missing form");
+  for (const [name, value] of [
+    ["actualCredits", "25"],
+    ["sourceReference", "statement:42"],
+    ["reason", "Verified charge"],
+  ]) {
+    const input = form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    if (input) input.value = value ?? "";
+  }
+  return {
+    div,
+    root,
+    form,
+    submit: () =>
+      flushSync(() =>
+        form.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+      ),
+  };
+}
 describe("AppTweak credit controls", () => {
   it("distinguishes unknown usage from zero and unavailable accounting from an empty balance", () => {
     const html = renderToStaticMarkup(<AppTweakCredits summary={summary} />);
@@ -103,8 +145,22 @@ describe("AppTweak credit controls", () => {
     await vi.waitFor(() =>
       expect(div.textContent).toContain("connection lost"),
     );
-    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
-      new Response("{}", { status: 200 }),
+    flushSync(() =>
+      root.render(
+        <AppTweakCredits
+          summary={{
+            ...summary,
+            unresolvedCalls: summary.unresolvedCalls.map((c) => ({
+              ...c,
+              expectedSha256: "b".repeat(64),
+            })),
+          }}
+        />,
+      ),
+    );
+    expect(div.querySelector("form")).toBe(form);
+    vi.mocked(submitLanternCommand).mockImplementationOnce(async (command) =>
+      acknowledgement(command),
     );
     flushSync(() =>
       form.dispatchEvent(
@@ -116,6 +172,82 @@ describe("AppTweak credit controls", () => {
     );
     expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toEqual(first);
     expect(div.querySelector("button")?.disabled).toBe(true);
+    expect(div.querySelector("button")?.textContent).toBe(
+      "Accounting recorded",
+    );
     flushSync(() => root.unmount());
   });
+  it("unlocks definitive refusals and uses a new identity for a corrected amount", async () => {
+    const h = mountForm();
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json(
+        { error: "apptweak.credit_known_charge_cannot_decrease" },
+        { status: 409 },
+      ),
+    );
+    h.submit();
+    await vi.waitFor(() =>
+      expect(h.div.textContent).toContain(
+        "apptweak.credit_known_charge_cannot_decrease",
+      ),
+    );
+    expect(h.div.querySelector("fieldset")?.disabled).toBe(false);
+    const first = vi.mocked(submitLanternCommand).mock.calls[0]?.[0];
+    const actual = h.form.querySelector<HTMLInputElement>(
+      'input[name="actualCredits"]',
+    );
+    if (!actual) throw new Error("Missing amount");
+    actual.value = "30";
+    vi.mocked(submitLanternCommand).mockImplementationOnce(async (command) =>
+      acknowledgement(command),
+    );
+    h.submit();
+    await vi.waitFor(() =>
+      expect(h.div.textContent).toContain("attestation recorded"),
+    );
+    const second = vi.mocked(submitLanternCommand).mock.calls[1]?.[0];
+    expect(second).toMatchObject({ input: { actualCredits: "30" } });
+    if (
+      first?.type !== "apptweak.credits.reconcile" ||
+      second?.type !== "apptweak.credits.reconcile"
+    )
+      throw new Error("Missing commands");
+    expect(second.input.requestId).not.toBe(first.input.requestId);
+    flushSync(() => h.root.unmount());
+  });
+  it.each(["wrong_request", "malformed", "provider_failure"])(
+    "retains the intent when acknowledgement is unverified (%s)",
+    async (kind) => {
+      const h = mountForm();
+      vi.mocked(submitLanternCommand).mockImplementationOnce(
+        async (command) => {
+          if (kind === "malformed") return Response.json({});
+          if (kind === "provider_failure")
+            return Response.json({ error: "unavailable" }, { status: 503 });
+          const response = acknowledgement(command);
+          const body = await response.json();
+          body.result.requestId = "wrong-request";
+          return Response.json(body);
+        },
+      );
+      h.submit();
+      await vi.waitFor(() =>
+        expect(h.div.querySelector("button")?.textContent).toBe(
+          "Retry same attestation",
+        ),
+      );
+      expect(h.div.textContent).not.toContain("attestation recorded");
+      expect(h.div.querySelector("fieldset")?.disabled).toBe(true);
+      const first = vi.mocked(submitLanternCommand).mock.calls[0]?.[0];
+      vi.mocked(submitLanternCommand).mockImplementationOnce(async (command) =>
+        acknowledgement(command),
+      );
+      h.submit();
+      await vi.waitFor(() =>
+        expect(h.div.textContent).toContain("attestation recorded"),
+      );
+      expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toEqual(first);
+      flushSync(() => h.root.unmount());
+    },
+  );
 });

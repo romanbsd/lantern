@@ -1,0 +1,12 @@
+ALTER TABLE apptweak_credit_calls
+  ADD CONSTRAINT apptweak_credit_calls_company_application_fk
+  FOREIGN KEY (company_id, application_id) REFERENCES applications(company_id, id);
+
+ALTER TABLE apptweak_credit_calls
+  RENAME CONSTRAINT apptweak_credit_calls_application_id_run_id_fkey TO apptweak_credit_calls_run_fk;
+ALTER TABLE apptweak_credit_calls
+  RENAME CONSTRAINT apptweak_credit_calls_application_id_connection_id_fkey TO apptweak_credit_calls_connection_fk;
+ALTER TABLE apptweak_credit_outcomes
+  RENAME CONSTRAINT apptweak_credit_outcomes_application_id_run_id_fkey TO apptweak_credit_outcomes_call_fk;
+ALTER TABLE apptweak_credit_settlements
+  RENAME CONSTRAINT apptweak_credit_settlements_application_id_run_id_fkey TO apptweak_credit_settlements_call_fk;

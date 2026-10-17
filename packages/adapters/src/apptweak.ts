@@ -18,9 +18,10 @@ const ProviderMetricSchema = z.looseObject({
   date: z.iso.date().nullable().optional(),
 });
 
+const ProviderCreditCostSchema = z.number().int().nonnegative();
 const ProviderMetadataSchema = z.looseObject({
   request: z.looseObject({
-    cost: z.number().int().nonnegative(),
+    cost: ProviderCreditCostSchema,
     max_credit_cost: z.number().int().nonnegative(),
     status: z.number().int(),
   }),
@@ -332,7 +333,7 @@ function providerCredits(body: unknown): number | null {
   const parsed = z
     .looseObject({
       metadata: z.looseObject({
-        request: z.looseObject({ cost: z.number().int().nonnegative() }),
+        request: z.looseObject({ cost: ProviderCreditCostSchema }),
       }),
     })
     .safeParse(body);

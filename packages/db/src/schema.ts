@@ -1431,10 +1431,17 @@ export const appTweakCreditCalls = pgTable(
   (table) => [
     primaryKey({ columns: [table.applicationId, table.runId] }),
     foreignKey({
+      name: "apptweak_credit_calls_company_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }),
+    foreignKey({
+      name: "apptweak_credit_calls_run_fk",
       columns: [table.applicationId, table.runId],
       foreignColumns: [agentRuns.applicationId, agentRuns.id],
     }),
     foreignKey({
+      name: "apptweak_credit_calls_connection_fk",
       columns: [table.applicationId, table.connectionId],
       foreignColumns: [
         integrationConnections.applicationId,
@@ -1482,6 +1489,7 @@ export const appTweakCreditOutcomes = pgTable(
   (table) => [
     primaryKey({ columns: [table.applicationId, table.runId] }),
     foreignKey({
+      name: "apptweak_credit_outcomes_call_fk",
       columns: [table.applicationId, table.runId],
       foreignColumns: [
         appTweakCreditCalls.applicationId,
@@ -1522,6 +1530,7 @@ export const appTweakCreditSettlements = pgTable(
   (table) => [
     primaryKey({ columns: [table.applicationId, table.requestId] }),
     foreignKey({
+      name: "apptweak_credit_settlements_call_fk",
       columns: [table.applicationId, table.runId],
       foreignColumns: [
         appTweakCreditCalls.applicationId,

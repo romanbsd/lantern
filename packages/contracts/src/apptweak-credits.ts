@@ -78,6 +78,15 @@ export const AppTweakCreditReconciliationInputSchema = z
 export type AppTweakCreditReconciliationInput = z.infer<
   typeof AppTweakCreditReconciliationInputSchema
 >;
+export const AppTweakCreditReconciliationReceiptSchema =
+  AppTweakCreditReconciliationInputSchema.pick({
+    requestId: true,
+    runId: true,
+    actualCredits: true,
+  }).extend({ replayed: z.boolean() });
+export type AppTweakCreditReconciliationReceipt = z.infer<
+  typeof AppTweakCreditReconciliationReceiptSchema
+>;
 
 export const AppTweakCreditDiagnosticSchema = z
   .object({
