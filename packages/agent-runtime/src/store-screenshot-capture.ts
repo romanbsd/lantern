@@ -4,6 +4,8 @@ import type { StoreListingScreenshot } from "@lantern/contracts";
 import {
   StoreListingContentSchema,
   GooglePlayListingCollectionInputSchema,
+  googlePlayMcpProvider,
+  MAX_STORE_LISTING_SCREENSHOTS,
 } from "@lantern/contracts";
 import {
   GooglePlayScreenshotSourceSchema,
@@ -43,15 +45,30 @@ export async function captureGooglePlayScreenshots(input: {
 }): Promise<StoreScreenshotCaptureResult> {
   if (
     !input.collected.screenshotSources ||
-    input.collected.screenshotSources.length > 500
+    input.collected.screenshotSources.length > MAX_STORE_LISTING_SCREENSHOTS
   )
     throw new StoreScreenshotError(
       "Complete bounded screenshot enumeration is required",
     );
-  const { expectedAccountIdentity } =
-    GooglePlayListingCollectionInputSchema.parse(input.run.input);
+  const parsedInput = GooglePlayListingCollectionInputSchema.safeParse(
+    input.run.input,
+  );
+  if (!parsedInput.success)
+    throw new StoreScreenshotError(
+      "Screenshot collection input is invalid",
+      false,
+      { cause: parsedInput.error },
+    );
+  const { expectedAccountIdentity } = parsedInput.data;
   const sources = input.collected.screenshotSources.map((source) => {
-    const parsed = GooglePlayScreenshotSourceSchema.parse(source);
+    const result = GooglePlayScreenshotSourceSchema.safeParse(source);
+    if (!result.success)
+      throw new StoreScreenshotError(
+        "Screenshot source contract is invalid",
+        false,
+        { cause: result.error },
+      );
+    const parsed = result.data;
     return {
       source: parsed,
       id: deterministicUuid(
@@ -65,7 +82,7 @@ export async function captureGooglePlayScreenshots(input: {
     };
   });
   // Validate slots/locales before downloading any bytes, not only when persisting.
-  StoreListingContentSchema.parse({
+  const coverage = StoreListingContentSchema.safeParse({
     ...input.collected.content,
     screenshots: sources.map(({ source, id }) => ({
       locale: source.locale,
@@ -75,6 +92,12 @@ export async function captureGooglePlayScreenshots(input: {
       contentSha256: source.sha256,
     })),
   });
+  if (!coverage.success)
+    throw new StoreScreenshotError(
+      "Screenshot source coverage is invalid",
+      false,
+      { cause: coverage.error },
+    );
   const artifactBase = {
     type: "raw_artifact",
     schemaVersion: "1.0.0",
@@ -85,7 +108,7 @@ export async function captureGooglePlayScreenshots(input: {
     traceId: input.run.traceId,
     causationId: input.run.id,
     correlationId: input.run.correlationId ?? input.run.id,
-    provider: "google-play-mcp",
+    provider: googlePlayMcpProvider,
     collectedAt: input.collectedAt,
     sourceUpdatedAt: null,
     sensitivity: "internal",
@@ -107,7 +130,7 @@ export async function captureGooglePlayScreenshots(input: {
     receipt &&
     (receipt.applicationId !== input.run.applicationId ||
       receipt.companyId !== input.run.companyId ||
-      receipt.provider !== "google-play-mcp" ||
+      receipt.provider !== googlePlayMcpProvider ||
       receipt.stream !== "listing-screenshot-receipts" ||
       receipt.sourceId !== input.run.id ||
       receipt.contentSha256 !== receiptSha256 ||
@@ -124,7 +147,7 @@ export async function captureGooglePlayScreenshots(input: {
         provenance: [
           {
             kind: "tool",
-            source: "google-play-mcp:screenshot-receipt",
+            source: `${googlePlayMcpProvider}:screenshot-receipt`,
             observedAt: input.collectedAt,
             contentSha256: receiptSha256,
           },
@@ -163,7 +186,7 @@ export async function captureGooglePlayScreenshots(input: {
       existing &&
       (existing.applicationId !== input.run.applicationId ||
         existing.companyId !== input.run.companyId ||
-        existing.provider !== "google-play-mcp" ||
+        existing.provider !== googlePlayMcpProvider ||
         existing.stream !== "listing-screenshots" ||
         existing.sourceId !==
           `${expectedAccountIdentity}:images/${source.id}` ||
@@ -182,7 +205,7 @@ export async function captureGooglePlayScreenshots(input: {
         provenance: [
           {
             kind: "tool",
-            source: `google-play-mcp:screenshot:${source.id}`,
+            source: `${googlePlayMcpProvider}:screenshot:${source.id}`,
             observedAt: input.collectedAt,
             contentSha256: source.sha256,
           },

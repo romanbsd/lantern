@@ -46,12 +46,27 @@ The verified local native executable is:
 /opt/homebrew/lib/node_modules/@alibaba-group/open-code-review/node_modules/@alibaba-group/ocr-darwin-arm64/bin/opencodereview
 ```
 
-`ocr --version` should report `v1.13.0+lantern.2`. Its SHA-256 is
-`b0758eb2fd5beacff868aa774957c085629bf892ba04afae17665cff8c4c325b`.
-The original executable is retained locally at
+`ocr --version` should now report `v1.13.1+lantern.1`. Its SHA-256 is
+`196ae2b7e62d9a7eaedd987f256aa1f5ea70d1a1f36148f9432bfce559caf4cd`.
+The previous 1.13.0 original executable is retained locally at
 `.lantern-dev/d12-local-ocr/original-ocr-v1.13.0`, SHA-256
 `ccc1f3c14395313332451cb1c6a7c91616a9f36058412ac502eada7394d3c5ec`.
 That private artifact is not distributed with Git.
+
+During task 98, the installed binary was stock v1.13.1, not the repaired 1.13.0.
+An unchanged review resume reproduced the same HTTP 400 reasoning replay failure.
+The existing PR repair applied cleanly to upstream tag v1.13.1 (`8eb8334`), with
+`make check`, full `make test` and `make coverage` passing (91.5%, threshold 90%).
+The replacement was built with
+`-X main.Version=v1.13.1+lantern.1 -X main.GitCommit=8eb8334+reasoning-replay`.
+The stock v1.13.1 backup is `.lantern-dev/d12-local-ocr/original-ocr-v1.13.1`,
+SHA-256 `0813c8d41309e00018c28c94a6979280dfb53fae805cc927df0f530941d378b5`;
+the repaired binary is retained beside it as `patched-ocr-v1.13.1-lantern.1`.
+The global configuration was byte-identical before and after installation.
+The unchanged task-98 resume then completed all ten selected source files with
+zero failed tools; its six findings still required application fixes. This is
+local recovery evidence, not upstream acceptance of the draft PR. No new PR or
+upstream submission was needed for the unchanged repair.
 
 To restore, verify the backup hash and exact installed target, copy the backup to
 a sibling temporary executable, preserve executable permissions, then atomically
@@ -77,7 +92,8 @@ personal contributor inspection before requesting maintainer review.
 Global `max_tokens` is a **per-group context ceiling**, not cumulative review
 spending. The user changed it from 1,000,000 to 500,000. Compression starts around
 60% of that ceiling (300,000 context tokens), while Lantern separately uses
-`--max-tokens-budget 1000000` for cumulative tokens per invocation. A prior costly
+`--max-tokens-budget 5000000` for cumulative tokens per invocation (raised by the
+user in `1fec26f`). A prior costly
 review reached only about 54k context, so halving the global ceiling is not proof
 of halved spending. Preserve the user's setting; budget exhaustion and timeout
 remain incomplete review.

@@ -24,6 +24,7 @@ import {
   googlePlayMcpReleaseSubmissionMethods,
   googlePlayMcpReadSessionMethods,
   googlePlayMcpScreenshotReadMethods,
+  MAX_STORE_LISTING_SCREENSHOTS,
   type GooglePlayOpenTestingResult,
   type GooglePlayProviderReleaseLifecycle,
   type GooglePlayReleaseLifecycleObservation,
@@ -252,7 +253,7 @@ export class GooglePlayMcpListingCollector {
                 position,
               })),
             );
-            if (screenshots.length > 500)
+            if (screenshots.length > MAX_STORE_LISTING_SCREENSHOTS)
               throw new GooglePlayMcpError(
                 "Screenshot collection exceeds its image limit",
                 "contract",

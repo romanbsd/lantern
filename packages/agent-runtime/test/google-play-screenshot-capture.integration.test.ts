@@ -188,13 +188,13 @@ if (!databaseUrl) {
       async (_connection: IntegrationConnection, include?: boolean) =>
         collector.collect("com.example.spore", include),
     );
-    const handler = (withCapture = true) =>
+    const handler = (withCapture = true, observedAt = now) =>
       createGooglePlayListingCollectionHandler({
         connections: new PostgresIntegrationConnectionStore(sql),
         store,
         collect,
         expectedManifestRevision: "fixture-v1",
-        now: () => new Date(now),
+        now: () => new Date(observedAt),
         loadConfiguration: async () => ({
           productSummary: "Screenshot fixture",
           stores: { googlePlayPackage: "com.example.spore" },
@@ -265,11 +265,49 @@ if (!databaseUrl) {
     await expect(
       h.artifacts.getArtifact(otherApplicationId, id),
     ).resolves.toBeNull();
-    await h.capture(
-      run(),
-      await h.collector.collect("com.example.spore", true),
-      "2026-10-18T01:00:00.000Z",
+    const first = snapshots[0]!;
+    const proposal = await h.store.createProposal(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        platform: first.platform,
+        externalAppId: first.externalAppId,
+        expectedBaseRevisionSha256: first.revisionSha256,
+        evidenceIds: [...first.evidenceIds],
+        opportunityIds: [],
+        targetContent: {
+          ...first.content,
+          localizations: first.content.localizations.map((locale) => ({
+            ...locale,
+            shortDescription: "Future proposal",
+          })),
+        },
+      },
+      "operator",
     );
+    const nextRun = run();
+    const repeated = await h.handler(
+      true,
+      "2026-10-18T01:00:00.000Z",
+    )({
+      run: nextRun,
+      progress: async () => {},
+      isCancellationRequested: async () => false,
+    });
+    expect(repeated).toMatchObject({ version: 2, screenshotCount: 2 });
+    const fresh = await h.store.listSnapshots(applicationId);
+    expect(fresh).toHaveLength(2);
+    expect(fresh[0]).toMatchObject({
+      version: 2,
+      revisionSha256: first.revisionSha256,
+      collectedAt: "2026-10-18T01:00:00.000Z",
+      content: first.content,
+    });
+    expect(fresh[0]?.evidenceIds).not.toEqual(first.evidenceIds);
+    expect(fresh.find((snapshot) => snapshot.id === first.id)).toEqual(first);
+    await expect(
+      h.store.requireCurrentProposal(applicationId, proposal.id),
+    ).resolves.toEqual(proposal);
     expect(h.fetch).toHaveBeenCalledTimes(2);
     expect(
       h.put.mock.calls.filter(

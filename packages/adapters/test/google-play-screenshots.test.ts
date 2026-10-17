@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   downloadGooglePlayScreenshot,
   inspectStoreScreenshot,
+  GooglePlayScreenshotPageSchema,
   type GooglePlayScreenshotSource,
 } from "../src/google-play-screenshots.js";
 
@@ -28,6 +29,46 @@ const response = () =>
   });
 
 describe("Google Play screenshot downloads", () => {
+  it("tolerates ordinary provider fields without accepting continuation signals", () => {
+    expect(
+      GooglePlayScreenshotPageSchema.parse({ kind: "imagesList", images: [] }),
+    ).toMatchObject({ images: [] });
+    for (const extra of [
+      { nextPageToken: "more" },
+      { tokenPagination: { nextPageToken: "more" } },
+      { nextCursor: "more" },
+      { hasMore: true },
+      { truncated: true },
+      { links: { next: "https://example.test" } },
+    ]) {
+      expect(() =>
+        GooglePlayScreenshotPageSchema.parse({ images: [], ...extra }),
+      ).toThrow(/pagination/);
+    }
+  });
+
+  it.each([408, 429, 503])(
+    "classifies transient CDN status %i as retryable",
+    async (status) => {
+      await expect(
+        downloadGooglePlayScreenshot(source, {
+          timeoutMs: 1000,
+          fetch: async () => new Response(null, { status }),
+        }),
+      ).rejects.toMatchObject({ retryable: true });
+    },
+  );
+
+  it("classifies malformed source contracts as permanent before dispatch", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    await expect(
+      downloadGooglePlayScreenshot(
+        { ...source, sha256: "bad" },
+        { timeoutMs: 1000, fetch },
+      ),
+    ).rejects.toMatchObject({ retryable: false });
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("verifies exact provider bytes, format and dimensions without forwarding credentials", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => response());
     const result = await downloadGooglePlayScreenshot(source, {

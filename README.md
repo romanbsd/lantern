@@ -309,19 +309,23 @@ adapter therefore runs on Lantern's normal Node 26 runtime in Docker and native
 Linux; no second Node installation is required.
 Run `./scripts/aso-connect-smoke.mjs` to exercise the credential-free validation
 tool. The script prints only the normalized result kind, validity, and digest.
-The worker permits only `edits_insert`, `edits_details_get`,
+The metadata collector permits only `edits_insert`, `edits_details_get`,
 `edits_listings_list`, and `edits_delete`: it creates an expiring read session,
 normalizes textual localizations, deletes the edit without validating or
 committing it, then atomically records evidence and the versioned snapshot.
-Screenshot bytes remain deferred to the S3-backed asset slice. Native reads
+Opt-in `includeScreenshots` adds only `edits_images_list`, verifies bounded
+PNG/JPEG bytes against the provider hash, and stores images plus source receipts
+through the shared object backend before recording a snapshot. See
+[screenshot capture](docs/slice-m08-google-play-screenshot-capture.md) for limits
+and the separate live-proof requirement. Native reads
 remain the parity oracle, and Cloud Storage exports remain separate. Apple
 textual snapshots reuse the official JWT boundary through a separate
 application-scoped `apple-app-store-connect` connection with capability
 `store_listing.collect.apple`, grant `appstoreconnect.app_metadata.read`, and
 identity `apps/<apple-app-id>`. The worker merges localized app-level and
-selected-version text. Store writes remain unimplemented and must later use
-exact-digest external actions, approval, audit, and resulting-state
-reconciliation.
+selected-version text. Collection connections remain read-only; existing metadata
+publication uses separate exact-digest external actions, approval, audit, and
+resulting-state reconciliation. Screenshot writes are not enabled by capture.
 
 AppTweak keyword intelligence uses an application-scoped `apptweak`
 connection with capability `aso.keyword_metrics.collect.apptweak`, grant

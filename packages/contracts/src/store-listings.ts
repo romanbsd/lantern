@@ -63,6 +63,7 @@ export type GooglePlayListingCollectionInput = z.infer<
 >;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+export const MAX_STORE_LISTING_SCREENSHOTS = 500;
 const NullableText = (maximum: number) =>
   z.string().max(maximum).nullable().default(null);
 
@@ -128,7 +129,9 @@ export const StoreListingContentSchema = z
   .object({
     defaultLocale: ContentLocaleSchema,
     localizations: StoreListingLocalizationSchema.array().min(1).max(200),
-    screenshots: StoreListingScreenshotSchema.array().max(500).default([]),
+    screenshots: StoreListingScreenshotSchema.array()
+      .max(MAX_STORE_LISTING_SCREENSHOTS)
+      .default([]),
     rating: StoreListingRatingSchema.nullable().default(null),
     reviews: StoreListingReviewSchema.array().max(500).default([]),
   })

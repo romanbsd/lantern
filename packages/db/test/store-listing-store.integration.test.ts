@@ -120,7 +120,7 @@ if (!databaseUrl) {
         },
         "collector",
       ),
-    ).rejects.toThrow(/reused with different evidence/);
+    ).rejects.toThrow(/evidence must belong to the application/);
 
     const proposal = await store.createProposal(
       applicationId,
