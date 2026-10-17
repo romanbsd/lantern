@@ -70,8 +70,8 @@ describe("operator economics workspace", () => {
       ],
     };
     const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
-    expect(markup).toContain("Unknown source rows");
-    expect(markup).toContain("1 more artifact IDs in the Economics API");
+    expect(markup).toContain("source row count: Unknown");
+    expect(markup).toContain("Additional artifact IDs in the Economics API: 1");
     expect(markup).not.toContain("11111111-1111-4111-8111-000000000010");
   });
   it("renders source mismatch evidence without claiming revenue completeness", () => {
