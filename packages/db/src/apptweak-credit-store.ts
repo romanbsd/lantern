@@ -22,10 +22,20 @@ import {
 import { canonicalSha256 } from "./canonical-json.js";
 import { lockKill } from "./capability-autonomy-store.js";
 
+const missingCreditResources = {
+  application: "apptweak.credit_application_not_found",
+  call: "apptweak.credit_call_not_found",
+} as const;
+
 export class AppTweakCreditError extends Error {
   override readonly name = "AppTweakCreditError";
   constructor(readonly code: string) {
     super(code);
+  }
+  get resourceMissing(): boolean {
+    return Object.values(missingCreditResources).some(
+      (code) => code === this.code,
+    );
   }
 }
 
@@ -268,9 +278,7 @@ export class PostgresAppTweakCreditStore {
           { configuration: unknown }[]
         >`SELECT configuration FROM application_configurations WHERE application_id=${applicationId}`;
         if (!config)
-          throw new AppTweakCreditError(
-            "apptweak.credit_application_not_found",
-          );
+          throw new AppTweakCreditError(missingCreditResources.application);
         const parsed = ApplicationConfigurationSchema.parse(
           config.configuration,
         );
@@ -342,8 +350,7 @@ async function lockApplication(tx: TransactionSql, id: string) {
   const [app] = await tx<
     { company_id: string; status: string }[]
   >`SELECT company_id::text,status FROM applications WHERE id=${id} FOR NO KEY UPDATE`;
-  if (!app)
-    throw new AppTweakCreditError("apptweak.credit_application_not_found");
+  if (!app) throw new AppTweakCreditError(missingCreditResources.application);
   return app;
 }
 async function clock(tx: TransactionSql): Promise<Date> {
@@ -373,7 +380,7 @@ async function requireCall(
   runId: string,
 ) {
   const call = await readCall(tx, applicationId, runId);
-  if (!call) throw new AppTweakCreditError("apptweak.credit_call_not_found");
+  if (!call) throw new AppTweakCreditError(missingCreditResources.call);
   return call;
 }
 function states(tx: TransactionSql, applicationId: string, now: Date) {
