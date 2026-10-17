@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   PostgresStoreListingStore,
   StoreListingConflictError,
+  StoreListingNotFoundError,
 } from "../src/store-listing-store.js";
 import { canonicalSha256 } from "../src/canonical-json.js";
 
@@ -100,6 +101,12 @@ if (!databaseUrl) {
       version: 1,
       evidenceIds: [evidenceId],
     });
+    await expect(
+      store.requireSnapshot(applicationId, first.id),
+    ).resolves.toEqual(first);
+    await expect(
+      store.requireSnapshot(otherApplicationId, first.id),
+    ).rejects.toBeInstanceOf(StoreListingNotFoundError);
     await expect(
       store.recordSnapshot(
         applicationId,

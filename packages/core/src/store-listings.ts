@@ -2,11 +2,53 @@ import microdiff from "microdiff";
 import {
   JsonDiffEntrySchema,
   StoreListingContentSchema,
+  StoreListingProposalSchema,
+  StoreListingSnapshotSchema,
   type JsonDiffEntry,
   type StoreListingContent,
   type StorePlatform,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
+
+export class StoreListingPlanError extends Error {
+  override readonly name = "StoreListingPlanError";
+}
+
+/** Integrity only: callers still enforce current authority and evidence policy. */
+export function validateStoreListingProposalBase(
+  rawProposal: unknown,
+  rawBase: unknown,
+) {
+  const proposal = StoreListingProposalSchema.safeParse(rawProposal);
+  const base = StoreListingSnapshotSchema.safeParse(rawBase);
+  if (!proposal.success || !base.success)
+    throw new StoreListingPlanError(
+      "Invalid store listing proposal or base snapshot",
+    );
+  const plan = { proposal: proposal.data, baseSnapshot: base.data };
+  if (
+    plan.proposal.status !== "current" ||
+    plan.proposal.baseSnapshotId !== plan.baseSnapshot.id ||
+    plan.proposal.applicationId !== plan.baseSnapshot.applicationId ||
+    plan.proposal.platform !== plan.baseSnapshot.platform ||
+    plan.proposal.externalAppId !== plan.baseSnapshot.externalAppId ||
+    plan.proposal.baseRevisionSha256 !== plan.baseSnapshot.revisionSha256 ||
+    storeListingRevisionSha256(plan.baseSnapshot) !==
+      plan.baseSnapshot.revisionSha256 ||
+    storeListingContentSha256(plan.proposal.targetContent) !==
+      plan.proposal.targetContentSha256 ||
+    canonicalSha256(
+      diffStoreListingContent(
+        plan.baseSnapshot.content,
+        plan.proposal.targetContent,
+      ),
+    ) !== canonicalSha256(plan.proposal.diff)
+  )
+    throw new StoreListingPlanError(
+      "Store listing proposal does not match its immutable base and approved diff",
+    );
+  return plan;
+}
 
 export function storeListingContentSha256(
   content: StoreListingContent,

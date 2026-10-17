@@ -31,11 +31,16 @@ import {
 import {
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
+  StoreListingNotFoundError,
   canonicalSha256,
   type DatabaseClient,
   type IntegrationConnectionStore,
   type StoreListingStore,
 } from "@lantern/db";
+import {
+  StoreListingPlanError,
+  validateStoreListingProposalBase,
+} from "@lantern/core";
 import type { LanternLogger } from "@lantern/observability";
 import { loadApplicationExecutionState } from "./application-execution-state.js";
 import { deterministicUuid } from "./deterministic-id.js";
@@ -54,7 +59,7 @@ type ApplicationExecutionState = {
 
 type PublicationStore = Pick<
   StoreListingStore,
-  "requireCurrentProposal" | "recordCollectedSnapshot"
+  "requireCurrentProposal" | "requireSnapshot" | "recordCollectedSnapshot"
 >;
 
 export function createGooglePlayPublicationActionAdapter(dependencies: {
@@ -66,6 +71,7 @@ export function createGooglePlayPublicationActionAdapter(dependencies: {
   loadSecret(reference: string): string;
   publish(input: {
     proposal: StoreListingProposal;
+    baseSnapshot: StoreListingSnapshot;
     packageName: string;
     secretJson: string;
   }): Promise<GooglePlayPublicationResult>;
@@ -126,6 +132,28 @@ export function createGooglePlayPublicationActionAdapter(dependencies: {
         );
       }
 
+      let baseSnapshot: StoreListingSnapshot;
+      try {
+        const base = await dependencies.listings.requireSnapshot(
+          action.applicationId,
+          currentProposal.baseSnapshotId,
+        );
+        baseSnapshot = validateStoreListingProposalBase(
+          currentProposal,
+          base,
+        ).baseSnapshot;
+      } catch (error) {
+        if (
+          !(error instanceof StoreListingNotFoundError) &&
+          !(error instanceof StoreListingPlanError)
+        )
+          throw error;
+        throw permanent(
+          "invalid_publication_base",
+          "Approved listing base or metadata delta is invalid",
+        );
+      }
+
       let secretJson: string;
       try {
         secretJson = dependencies.loadSecret(authorizedConnection.secretRef);
@@ -143,6 +171,7 @@ export function createGooglePlayPublicationActionAdapter(dependencies: {
       try {
         publication = await dependencies.publish({
           proposal: currentProposal,
+          baseSnapshot,
           packageName: request.packageName,
           secretJson,
         });
@@ -248,7 +277,7 @@ export function registerGooglePlayPublicationActionAdapter(
           name: reference,
           maxBytes: 65_536,
         }).reveal(),
-      publish: async ({ proposal, packageName, secretJson }) =>
+      publish: async ({ proposal, baseSnapshot, packageName, secretJson }) =>
         withStdioGooglePlayMcp(
           {
             command: options.command,
@@ -258,7 +287,8 @@ export function registerGooglePlayPublicationActionAdapter(
             ...(options.configPath ? { configPath: options.configPath } : {}),
             logger,
           },
-          async (client) => client.publishProposal(proposal, packageName),
+          async (client) =>
+            client.publishProposal(proposal, packageName, baseSnapshot),
         ),
     }),
     { policyAdmission: "approval_only" },
