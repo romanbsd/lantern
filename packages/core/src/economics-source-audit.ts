@@ -1,6 +1,8 @@
 import {
   StoreProceedsSnapshotSchema,
   googlePlayCloudStorageProvider,
+  storeProceedsStreamPrefix,
+  storeProceedsDayMilliseconds,
   type EconomicsQuery,
   type EconomicsSourceAudit,
 } from "@lantern/contracts";
@@ -19,6 +21,7 @@ export function reconcileEconomicsSource(input: {
   query: EconomicsQuery;
   snapshots: readonly EconomicsSourceSnapshot[];
   truncated: boolean;
+  ledgerTruncated?: boolean;
   ledger: readonly {
     id: string;
     rawArtifactId: string;
@@ -31,12 +34,15 @@ export function reconcileEconomicsSource(input: {
   if (input.query.provider !== googlePlayCloudStorageProvider)
     return { status: "unsupported", issues: [], days: [] };
   if (input.truncated) issues.add("source_snapshot_limit_exceeded");
+  if (input.ledgerTruncated) issues.add("source_ledger_limit_exceeded");
+  if (issues.size)
+    return { status: "blocked", issues: [...issues].sort(), days: [] };
   const valid = input.snapshots.flatMap((snapshot) => {
     const parsed = StoreProceedsSnapshotSchema.safeParse(snapshot.manifest);
     if (
       !parsed.success ||
       !snapshot.digestValid ||
-      !snapshot.stream.startsWith("store.purchases.")
+      !snapshot.stream.startsWith(storeProceedsStreamPrefix)
     ) {
       issues.add("invalid_source_snapshot");
       return [];
@@ -47,7 +53,7 @@ export function reconcileEconomicsSource(input: {
   for (
     let time = Date.parse(input.query.from);
     time < Date.parse(input.query.to);
-    time += 86400000
+    time += storeProceedsDayMilliseconds
   ) {
     const day = new Date(time).toISOString().slice(0, 10);
     const candidates = valid.filter(
@@ -97,20 +103,18 @@ export function reconcileEconomicsSource(input: {
     days.push({
       day,
       status,
-      sourceMicros: source?.valueMicros ?? null,
+      sourceMicros: conflict ? null : (source?.valueMicros ?? null),
       ledgerMicros,
-      sourceRowCount: source?.rowCount ?? 0,
+      sourceRowCount: conflict ? null : (source?.rowCount ?? null),
       artifactIds: latest.map((row) => row.rawArtifactId).sort(),
     });
   }
+  let status: EconomicsSourceAudit["status"] = "partial";
+  if (issues.size) status = "blocked";
+  else if (!valid.length) status = "unverified";
+  else if (days.every((day) => day.status === "matched")) status = "matched";
   return {
-    status: issues.size
-      ? "blocked"
-      : !valid.length
-        ? "unverified"
-        : days.every((day) => day.status === "matched")
-          ? "matched"
-          : "partial",
+    status,
     issues: [...issues].sort(),
     days,
   };

@@ -11,6 +11,41 @@ const accountIdentity =
   "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore";
 
 describe("GooglePlayCloudStorageCollector", () => {
+  it.each(["", "not-a-date", "Feb 30, 2026"])(
+    "refuses invalid raw transaction date %s via typed integrity",
+    async (date) => {
+      await expect(
+        collector(
+          exportFetch(
+            "earnings/earnings_202609.zip",
+            earningsArchive([`"${date}",Charge,com.example.spore,USD,10`]),
+          ),
+        ).collect(request("purchases")),
+      ).rejects.toMatchObject({
+        name: "GooglePlayCloudStorageCollectorError",
+        kind: "integrity",
+        retryable: false,
+      });
+    },
+  );
+  it("maps manifest schema errors to typed integrity and rejects invalid request dates before I/O", async () => {
+    await expect(
+      collector(
+        exportFetch(
+          "earnings/earnings_202609.zip",
+          earningsArchive(['"Sep 1, 2026",Charge,com.example.spore,usd,10']),
+        ),
+      ).collect(request("purchases")),
+    ).rejects.toMatchObject({ kind: "integrity", retryable: false });
+    const fetchImplementation = vi.fn<typeof fetch>();
+    await expect(
+      collector(fetchImplementation).collect({
+        ...request("purchases"),
+        endDate: "bad",
+      }),
+    ).rejects.toMatchObject({ kind: "configuration", retryable: false });
+    expect(fetchImplementation).not.toHaveBeenCalled();
+  });
   it("audits raw source sums and partition counts independently of normalized coalescing", async () => {
     const report = await collector(
       exportFetch(

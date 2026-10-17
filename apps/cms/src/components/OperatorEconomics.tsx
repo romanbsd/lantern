@@ -131,12 +131,21 @@ export function OperatorEconomics({
             Daily source reconciliation (
             {report.revenue.sourceAudit.days.length})
           </summary>
+          {report.revenue.sourceAudit.days.length === 0 && (
+            <p>
+              No daily comparisons are available for this selection; check the
+              audit status and issues above.
+            </p>
+          )}
           <ul>
             {report.revenue.sourceAudit.days.map((day) => (
               <li key={day.day}>
                 {day.day} · {day.status} · source {money(day.sourceMicros)} ·
-                ledger {money(day.ledgerMicros)} · {day.sourceRowCount} source
-                rows · artifacts {day.artifactIds.join(", ") || "Unavailable"}
+                ledger {money(day.ledgerMicros)} ·{" "}
+                {day.sourceRowCount ?? "Unknown"} source rows · artifacts{" "}
+                {day.artifactIds.slice(0, 10).join(", ") || "Unavailable"}
+                {day.artifactIds.length > 10 &&
+                  ` · ${day.artifactIds.length - 10} more artifact IDs in the Economics API`}
               </li>
             ))}
           </ul>

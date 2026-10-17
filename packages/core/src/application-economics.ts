@@ -211,6 +211,7 @@ export function buildApplicationEconomicsReport(input: {
     query,
     snapshots: input.sourceSnapshots ?? [],
     truncated: input.sourceSnapshotsTruncated ?? false,
+    ledgerTruncated: input.observationsTruncated,
     ledger: observations,
     streams: new Map(
       input.observations.map((row) => [row.id, row.stream ?? "unknown"]),

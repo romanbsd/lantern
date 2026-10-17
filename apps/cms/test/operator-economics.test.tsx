@@ -46,6 +46,34 @@ function page(
   });
 }
 describe("operator economics workspace", () => {
+  it("renders unknown source counts, empty states and explicitly bounded artifact previews", () => {
+    const data = result();
+    expect(renderToStaticMarkup(<OperatorEconomics report={data} />)).toContain(
+      "No daily comparisons are available",
+    );
+    data.revenue.sourceAudit = {
+      status: "partial",
+      issues: [],
+      days: [
+        {
+          day: query.from,
+          status: "missing",
+          sourceMicros: null,
+          ledgerMicros: null,
+          sourceRowCount: null,
+          artifactIds: Array.from(
+            { length: 11 },
+            (_, index) =>
+              `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
+          ),
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(markup).toContain("Unknown source rows");
+    expect(markup).toContain("1 more artifact IDs in the Economics API");
+    expect(markup).not.toContain("11111111-1111-4111-8111-000000000010");
+  });
   it("renders source mismatch evidence without claiming revenue completeness", () => {
     const data = result();
     data.revenue.sourceAudit = {

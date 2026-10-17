@@ -9,6 +9,8 @@ import { parseCompanyDefinition } from "@lantern/company-model";
 import {
   StoreProceedsSnapshotSchema,
   googlePlayCloudStorageProvider,
+  storeProceedsStreamPrefix,
+  storeProceedsDayMilliseconds,
   type StoreProceedsSnapshot,
   type ArtifactBlobStore,
 } from "@lantern/contracts";
@@ -557,15 +559,16 @@ export function validateMeasurementIngestion(
     const metadata = cursor.cursor;
     if (
       artifact.provider !== googlePlayCloudStorageProvider ||
-      !artifact.stream.startsWith("store.purchases.") ||
+      !artifact.stream.startsWith(storeProceedsStreamPrefix) ||
       !metadata ||
       typeof metadata !== "object" ||
       Array.isArray(metadata) ||
       !("windowStart" in metadata) ||
       !("windowEnd" in metadata) ||
+      typeof metadata.windowStart !== "string" ||
       metadata.windowStart !== proceedsSnapshot.from ||
       typeof metadata.windowEnd !== "string" ||
-      Date.parse(metadata.windowEnd) + 86400000 !==
+      Date.parse(metadata.windowEnd) + storeProceedsDayMilliseconds !==
         Date.parse(proceedsSnapshot.to)
     ) {
       throw new MeasurementIntegrityError(
