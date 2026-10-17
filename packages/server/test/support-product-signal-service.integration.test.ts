@@ -27,6 +27,7 @@ import {
 } from "@lantern/core";
 import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { SupportProductSignalService } from "../src/support-product-signal-service.js";
+import { hydrateSupportSources } from "../../db/src/support-product-signal-store.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -485,6 +486,25 @@ if (!databaseUrl) {
     expect(recalled.recallBlocked).toBe(true);
     expect(recalled.statement).toBeNull();
     expect(recalled.sourceEvidenceIds).toEqual([]);
+  });
+
+  it("projects availability without source content and installs the feedback lookup index", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const full = await hydrateSupportSources(sql, [evidenceId]);
+    const metadata = await hydrateSupportSources(sql, [evidenceId], {
+      metadataOnly: true,
+    });
+    expect(full[0]?.content).toMatchObject({ kind: "support_event" });
+    expect(metadata).toEqual(
+      full.map((source) => ({ ...source, content: null })),
+    );
+    const indexes = await sql<
+      Array<{ indexdef: string }>
+    >`SELECT indexdef FROM pg_indexes
+      WHERE schemaname = ${schema} AND tablename = 'support_product_materializations'
+        AND indexname = 'support_product_materializations_feedback_lookup'`;
+    expect(indexes).toHaveLength(1);
+    expect(indexes[0]?.indexdef).toContain("(application_id, feedback_id)");
   });
 
   async function materializeSource(evidenceId: string) {

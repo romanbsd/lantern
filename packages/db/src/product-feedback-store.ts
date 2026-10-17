@@ -294,9 +294,11 @@ async function mapFeedbackRows(
      GROUP BY materialization.feedback_id
   `;
   const sources = (
-    await hydrateSupportSources(sql, [
-      ...new Set(links.flatMap((link) => link.evidence_ids)),
-    ])
+    await hydrateSupportSources(
+      sql,
+      [...new Set(links.flatMap((link) => link.evidence_ids))],
+      { metadataOnly: true },
+    )
   ).filter((source) => source.applicationId === applicationId);
   const blocked = new Set(
     links
