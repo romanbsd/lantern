@@ -29,10 +29,27 @@ export function StoreListingCollectionControls({
   const [confirmed, setConfirmed] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const send = useCollectionSubmission(setStatus);
+  const bindingAvailable = connections.some(
+    (item) => item.id === connection?.id,
+  );
+  let submitLabel = "Queue listing read";
+  if (status.kind === "loading") submitLabel = "Queuing…";
+  else if (locked && !confirmed) submitLabel = "Retry same request";
+  let feedback = "";
+  if (status.kind === "loading") feedback = "Submitting request…";
+  else if (status.kind === "error" || status.kind === "success")
+    feedback = status.message;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!connection || confirmed) return;
+    if (!locked && !bindingAvailable) {
+      setStatus({
+        kind: "error",
+        message: "Choose a currently available connection; no request sent.",
+      });
+      return;
+    }
     const app = ApplicationIdSchema.safeParse(applicationId);
     if (!app.success) {
       setStatus({
@@ -78,7 +95,7 @@ export function StoreListingCollectionControls({
         Queue a read of the configured app. This does not publish or change its
         listing.
       </p>
-      {connections.length === 0 && !connection ? (
+      {connections.length === 0 && !locked ? (
         <p>
           No healthy application-scoped Google Play MCP connection matches the
           configured package. Check application setup.
@@ -92,7 +109,7 @@ export function StoreListingCollectionControls({
             <select
               id={`${id}-connection`}
               required
-              value={connection?.id ?? ""}
+              value={locked || bindingAvailable ? (connection?.id ?? "") : ""}
               onChange={(event) =>
                 setConnection(
                   connections.find((item) => item.id === event.target.value) ??
@@ -102,6 +119,11 @@ export function StoreListingCollectionControls({
               className="rounded-md border p-2"
             >
               <option value="">Choose a connection</option>
+              {locked && connection && !bindingAvailable ? (
+                <option value={connection.id}>
+                  {connection.displayName} — original request binding
+                </option>
+              ) : null}
               {connections.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.displayName} — {item.accountIdentity}
@@ -119,6 +141,13 @@ export function StoreListingCollectionControls({
               Include verified screenshot bytes
             </label>
           </fieldset>
+          {locked && !bindingAvailable ? (
+            <p>
+              This request's original connection is no longer offered. A retry
+              retains that exact binding; Lantern rechecks current
+              authorization.
+            </p>
+          ) : null}
           <p className="text-sm text-lantern-ink/65">
             Metadata-only by default. Screenshots require the worker's
             configured object storage; invalid or incomplete image reads refuse
@@ -126,21 +155,18 @@ export function StoreListingCollectionControls({
           </p>
           <button
             type="submit"
-            disabled={!connection || status.kind === "loading" || confirmed}
+            disabled={
+              !connection ||
+              (!locked && !bindingAvailable) ||
+              status.kind === "loading" ||
+              confirmed
+            }
             className="rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
-            {status.kind === "loading"
-              ? "Queuing…"
-              : locked && !confirmed
-                ? "Retry same request"
-                : "Queue listing read"}
+            {submitLabel}
           </button>
           <p role="status" aria-live="polite">
-            {status.kind === "loading"
-              ? "Submitting request…"
-              : status.kind === "error" || status.kind === "success"
-                ? status.message
-                : ""}
+            {feedback}
           </p>
           {locked && !confirmed ? (
             <p className="text-sm">
@@ -155,6 +181,8 @@ export function StoreListingCollectionControls({
               onClick={() => {
                 setConfirmed(false);
                 setLocked(false);
+                setConnection(null);
+                setIncludeScreenshots(false);
                 setStatus({ kind: "idle" });
               }}
             >

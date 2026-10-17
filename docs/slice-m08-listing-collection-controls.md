@@ -28,6 +28,10 @@ an HTTP success alone cannot clear an unresolved operation.
 3. Add a bounded listing collection form and wire the existing page's setup read
    to it. Disable edited settings while an operation is unresolved; expose
    uncertainty and queued run feedback, plus the application's Runs link.
+   If refreshed options remove the selected binding, an unresolved operation
+   keeps its original disabled option and exact retry; the server still checks
+   current authorization. A stale pre-submit choice cannot dispatch. Starting
+   another confirmed operation clears the binding and screenshot opt-in.
 4. Test production command, queue/coordinator/PgBoss persistence, shared hook and
    actual DOM interactions. Inspect excluded tests/docs locally, then committed
    OCR and full serialized acceptance before master integration.
