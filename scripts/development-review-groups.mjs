@@ -2,8 +2,11 @@
 import { reviewDependencies } from "./opencodereview-skill.mjs";
 import { repositoryRoot, isMain } from "./development-lib.mjs";
 import * as shared from "../skills/opencodereview/scripts/development-review-groups.mjs";
-export const { literalExclude, expectedGroupItems, combineReviewGroups } =
-  shared;
+export {
+  literalExclude,
+  expectedGroupItems,
+  combineReviewGroups,
+} from "../skills/opencodereview/scripts/development-review-groups.mjs";
 export function readGroupArtifact(root, path) {
   reviewDependencies(root);
   return shared.readGroupArtifact(root, path);

@@ -7,20 +7,25 @@ import {
   openSync,
   closeSync,
   lstatSync,
+  realpathSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const repositoryRoot = () =>
   git(process.cwd(), ["rev-parse", "--show-toplevel"]);
+const DEFAULT_ARTIFACT_DIRECTORY = ".ocr-review";
 const artifactNames = new Map();
 export function useArtifactDirectory(root, name) {
-  if (![".ocr-review", ".lantern-dev"].includes(name))
+  if (![DEFAULT_ARTIFACT_DIRECTORY, ".lantern-dev"].includes(name))
     throw new Error("Unsupported review artifact directory");
   artifactNames.set(resolve(root), name);
 }
 export function artifactBase(root) {
-  return join(root, artifactNames.get(resolve(root)) ?? ".ocr-review");
+  return join(
+    root,
+    artifactNames.get(resolve(root)) ?? DEFAULT_ARTIFACT_DIRECTORY,
+  );
 }
 export function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -72,6 +77,16 @@ export function fingerprint(root) {
 }
 export function artifactDirectory(root, kind) {
   const directory = join(artifactBase(root), `${kind}-${randomUUID()}`);
+  try {
+    git(root, ["check-ignore", "--quiet", "--", relative(root, directory)]);
+  } catch (error) {
+    if (error.status === 1)
+      throw new Error(
+        "Review artifact directory must be Git-ignored before review",
+        { cause: error },
+      );
+    throw error;
+  }
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   return directory;
 }
@@ -110,7 +125,16 @@ export async function runPhase(
   }
 }
 export function isMain(url) {
-  return process.argv[1] && fileURLToPath(url) === resolve(process.argv[1]);
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(fileURLToPath(url)) ===
+      realpathSync(resolve(process.argv[1]))
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 export function fail(error) {
   process.stderr.write(`${errorMessage(error)}\n`);

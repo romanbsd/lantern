@@ -2,13 +2,13 @@
 import { reviewDependencies } from "./opencodereview-skill.mjs";
 import { repositoryRoot, isMain } from "./development-lib.mjs";
 import * as shared from "../skills/opencodereview/scripts/review-slice.mjs";
-export const {
+export {
   createReviewContext,
   validateReviewContext,
   classifyReview,
   parseReviewOptions,
   reviewExitCode,
-} = shared;
+} from "../skills/opencodereview/scripts/review-slice.mjs";
 /**
  * @param {Parameters<typeof shared.reviewSlice>[0]} options
  * @param {NonNullable<Parameters<typeof shared.reviewSlice>[1]>} dependencies
