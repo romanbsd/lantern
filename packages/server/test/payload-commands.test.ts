@@ -1049,6 +1049,7 @@ describe("Payload command boundary", () => {
         command: {
           type: "google_play_listing_collection.queue",
           applicationId,
+          requestId: "30303030-3030-4030-8030-303030303030",
           input,
         },
       });
@@ -1066,8 +1067,28 @@ describe("Payload command boundary", () => {
       expect.objectContaining({
         eventType: "store_listing.google_play.queued",
         applicationId,
+        metadata: expect.objectContaining({
+          requestId: "30303030-3030-4030-8030-303030303030",
+        }),
       }),
     );
+
+    for (const requestId of [undefined, "invalid"]) {
+      const invalid = await request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({
+          actor: { id: "payload-user:7" },
+          command: {
+            type: "google_play_listing_collection.queue",
+            applicationId,
+            input,
+            requestId,
+          },
+        });
+      expect(invalid.status).toBe(400);
+    }
 
     const refusedConnections: IntegrationConnection[] = [
       { ...connection, provider: "google-play-console" },
@@ -1096,6 +1117,7 @@ describe("Payload command boundary", () => {
           command: {
             type: "google_play_listing_collection.queue",
             applicationId,
+            requestId: "30303030-3030-4030-8030-303030303030",
             input,
           },
         });

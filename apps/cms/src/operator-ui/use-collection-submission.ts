@@ -6,14 +6,54 @@ import {
   ga4CollectionCapability,
   SearchConsoleCollectionInputSchema,
   searchConsoleCollectionCapability,
+  GooglePlayListingCollectionInputSchema,
+  googlePlayListingCollectionCapability,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 
 type QueueCommand = Extract<
   PayloadOperatorCommand,
-  { type: "ga4_collection.queue" | "search_console_collection.queue" }
+  {
+    type:
+      | "ga4_collection.queue"
+      | "search_console_collection.queue"
+      | "google_play_listing_collection.queue";
+  }
 >;
+const capabilities = {
+  "ga4_collection.queue": ga4CollectionCapability,
+  "search_console_collection.queue": searchConsoleCollectionCapability,
+  "google_play_listing_collection.queue": googlePlayListingCollectionCapability,
+} as const;
+
+function normalizeIntent(intent: {
+  type: QueueCommand["type"];
+  applicationId: QueueCommand["applicationId"];
+  input: unknown;
+}) {
+  const base = { applicationId: intent.applicationId };
+  switch (intent.type) {
+    case "ga4_collection.queue":
+      return {
+        ...base,
+        type: intent.type,
+        input: Ga4CollectionInputSchema.parse(intent.input),
+      };
+    case "search_console_collection.queue":
+      return {
+        ...base,
+        type: intent.type,
+        input: SearchConsoleCollectionInputSchema.parse(intent.input),
+      };
+    case "google_play_listing_collection.queue":
+      return {
+        ...base,
+        type: intent.type,
+        input: GooglePlayListingCollectionInputSchema.parse(intent.input),
+      };
+  }
+}
 type Status =
   { kind: "idle" | "loading" } | { kind: "success" | "error"; message: string };
 const Ack = z.object({
@@ -34,19 +74,9 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
   } | null>(null);
   return async (intent: Omit<QueueCommand, "requestId">): Promise<boolean> => {
     if (flight.current) return false;
+    let rejectedStatus: number | null = null;
     try {
-      const normalized =
-        intent.type === "ga4_collection.queue"
-          ? {
-              ...intent,
-              type: "ga4_collection.queue" as const,
-              input: Ga4CollectionInputSchema.parse(intent.input),
-            }
-          : {
-              ...intent,
-              type: "search_console_collection.queue" as const,
-              input: SearchConsoleCollectionInputSchema.parse(intent.input),
-            };
+      const normalized = normalizeIntent(intent);
       const fingerprint = JSON.stringify(normalized);
       if (retained.current && retained.current.fingerprint !== fingerprint) {
         setStatus({
@@ -64,18 +94,15 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       flight.current = true;
       setStatus({ kind: "loading" });
       const response = await submitLanternCommand(command);
-      if (!response.ok) throw new Error("Collection not acknowledged");
+      if (!response.ok) {
+        rejectedStatus = response.status;
+        throw new Error("Collection not acknowledged");
+      }
       const { result } = Ack.parse(await response.json());
-      const input =
-        command.type === "ga4_collection.queue"
-          ? Ga4CollectionInputSchema.parse(result.input)
-          : SearchConsoleCollectionInputSchema.parse(result.input);
+      const { input } = normalizeIntent({ ...command, input: result.input });
       if (
         result.applicationId !== command.applicationId ||
-        result.capability !==
-          (command.type === "ga4_collection.queue"
-            ? ga4CollectionCapability
-            : searchConsoleCollectionCapability) ||
+        result.capability !== capabilities[command.type] ||
         // Both values have fixed schema key order and normalized arrays, not raw JSONB order.
         JSON.stringify(input) !== JSON.stringify(command.input)
       )
@@ -83,7 +110,7 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       retained.current = null;
       setStatus({
         kind: "success",
-        message: `Collection request acknowledged: run ${result.id}. Queuing is not a completed measurement.`,
+        message: `Collection request acknowledged: run ${result.id}. Queuing is not a completed measurement or listing capture.`,
       });
       return true;
     } catch {
@@ -91,7 +118,7 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       setStatus({
         kind: "error",
         message: retained.current
-          ? `Collection outcome not confirmed (request ${retained.current.command.requestId}). Retry with the same settings to recover the same request; do not reload or queue a replacement.`
+          ? `Collection outcome not confirmed (request ${retained.current.command.requestId}).${rejectedStatus === null ? "" : ` Server returned HTTP ${rejectedStatus}; inspect the binding and Runs.`} Retry with the same settings to recover the same request; do not reload or queue a replacement.`
           : "Invalid collection settings; no request sent.",
       });
       return false;

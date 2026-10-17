@@ -3,6 +3,7 @@ import { OperatorListing } from "../../../../../components/OperatorListing";
 import { requireOperatorUser } from "../../../../../operator-auth";
 import { getLanternDashboardStore } from "../../../../../lantern-dashboard-store";
 import { asoConnectProvider, googlePlayMcpProvider } from "@lantern/contracts";
+import { listingCollectionOptions } from "../../../../../listing-collection-options";
 
 export default async function ListingPage({
   params,
@@ -34,6 +35,7 @@ export default async function ListingPage({
   return (
     <OperatorListing
       listing={listing}
+      collectionConnections={listingCollectionOptions(setup, applicationId)}
       publicationConnectionId={publicationConnection?.id ?? null}
       googlePlayPublicationConnectionId={
         googlePlayPublicationConnection?.id ?? null

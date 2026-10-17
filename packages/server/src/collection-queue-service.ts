@@ -93,7 +93,8 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
 
 // Application and capability namespaces are enforced by the existing run ledger.
 // Actor binding prevents another operator's UUID from replaying this request.
-function measurementQueueKey(actorId: string, requestId: string): string {
+// Preserve the existing measurement: prefix for outstanding GA4/GSC requests.
+function collectionQueueKey(actorId: string, requestId: string): string {
   const id = z.uuid().parse(requestId).toLowerCase();
   const actor = z.string().min(1).max(200).parse(actorId);
   return `measurement:${createHash("sha256").update(actor).digest("hex")}:${id}`;
@@ -129,7 +130,7 @@ export class CollectionQueueService {
   ): Promise<Run> {
     applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
     input = Ga4CollectionInputSchema.parse(input);
-    const idempotencyKey = measurementQueueKey(actorId, requestId);
+    const idempotencyKey = collectionQueueKey(actorId, requestId);
     const { run } = await queueCapabilityRunFromConnection({
       runControl: this.runControl,
       connections: this.connections,
@@ -173,7 +174,7 @@ export class CollectionQueueService {
   ): Promise<Run> {
     applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
     input = SearchConsoleCollectionInputSchema.parse(input);
-    const idempotencyKey = measurementQueueKey(actorId, requestId);
+    const idempotencyKey = collectionQueueKey(actorId, requestId);
     const { run } = await queueCapabilityRunFromConnection({
       runControl: this.runControl,
       connections: this.connections,
@@ -263,8 +264,11 @@ export class CollectionQueueService {
     applicationId: string,
     rawInput: GooglePlayListingCollectionInput,
     actorId: string,
+    requestId: string,
   ): Promise<Run> {
+    applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
     const input = GooglePlayListingCollectionInputSchema.parse(rawInput);
+    const idempotencyKey = collectionQueueKey(actorId, requestId);
     const application = await this.requireApplication(applicationId);
     const { packageName } = parseGooglePlayAccountIdentity(
       input.expectedAccountIdentity,
@@ -293,10 +297,11 @@ export class CollectionQueueService {
       role: "aso-release-manager",
       capability: googlePlayListingCollectionCapability,
       input,
-      idempotencyKey: `google-play-listing:${input.connectionId}:${randomUUID()}`,
+      idempotencyKey,
       auditEventType: "store_listing.google_play.queued",
       auditMessage: "Google Play listing collection queued",
       auditMetadata: (connection) => ({
+        requestId: requestId.toLowerCase(),
         connectionId: connection.id,
         accountIdentity: connection.accountIdentity,
         manifestRevision: connection.manifestRevision,

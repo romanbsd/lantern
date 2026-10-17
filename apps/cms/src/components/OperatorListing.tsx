@@ -10,15 +10,19 @@ import { EmptyState } from "../operator-ui/empty-state";
 import { FieldDiff } from "../operator-ui/field-diff";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
 import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
+import { StoreListingCollectionControls } from "./StoreListingCollectionControls";
+import type { ListingCollectionConnection } from "../listing-collection-options";
 
 export function OperatorListing({
   listing,
   publicationConnectionId = null,
   googlePlayPublicationConnectionId = null,
+  collectionConnections = [],
 }: {
   listing: ApplicationListing;
   publicationConnectionId?: string | null;
   googlePlayPublicationConnectionId?: string | null;
+  collectionConnections?: readonly ListingCollectionConnection[];
 }) {
   const platforms = listingPlatforms(listing);
   const empty =
@@ -26,6 +30,10 @@ export function OperatorListing({
 
   return (
     <main className="space-y-8">
+      <StoreListingCollectionControls
+        applicationId={listing.id}
+        connections={collectionConnections}
+      />
       {listing.marketScans.length > 0 ? (
         <MarketScanHealth scans={listing.marketScans} />
       ) : null}

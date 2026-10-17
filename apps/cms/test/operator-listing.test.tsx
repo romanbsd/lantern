@@ -6,6 +6,7 @@ import type { ApplicationListing } from "@lantern/db";
 import {
   StoreListingProposalSchema,
   StoreListingSnapshotSchema,
+  ApplicationConfigurationSchema,
 } from "@lantern/contracts";
 import { OperatorListing } from "../src/components/OperatorListing.js";
 import ListingPage from "../src/app/(operator)/applications/[applicationId]/listing/page.js";
@@ -368,6 +369,68 @@ describe("OperatorListing", () => {
     expect(html).toContain(
       "No store listing snapshots or proposals are available.",
     );
+  });
+
+  it("offers only matching healthy app bindings and strips all private connection fields", async () => {
+    const good = {
+      id: "16161616-1616-4616-8616-161616161616",
+      displayName: "App Play",
+      scope: "application",
+      provider: "google-play-mcp",
+      accountIdentity: "applications/com.example.spore",
+      enabled: true,
+      healthStatus: "healthy",
+      secretRef: "PRIVATE_FIXTURE_REFERENCE",
+    };
+    applicationListing.mockResolvedValue(emptyListing);
+    const setup = {
+      id: applicationId,
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "Fixture",
+        stores: { googlePlayPackage: "com.example.spore" },
+      }),
+      integrationConnections: [
+        good,
+        { ...good, id: "disabled", enabled: false },
+        {
+          ...good,
+          id: "foreign",
+          accountIdentity: "applications/com.example.other",
+        },
+        { ...good, id: "portfolio", scope: "portfolio" },
+        { ...good, id: "unhealthy", healthStatus: "degraded" },
+        { ...good, id: "secretless", secretRef: null },
+        { ...good, id: "wrong-provider", provider: "google-play-console" },
+      ],
+    };
+    applicationSetup.mockResolvedValue(setup);
+    const page = await ListingPage({
+      params: Promise.resolve({ applicationId }),
+    });
+    expect(page.props.collectionConnections).toEqual([
+      {
+        id: good.id,
+        displayName: good.displayName,
+        accountIdentity: good.accountIdentity,
+      },
+    ]);
+    const html = renderToStaticMarkup(page);
+    expect(html).toContain("App Play");
+    expect(html).not.toContain("PRIVATE_FIXTURE_REFERENCE");
+    for (const patch of [
+      { id: "foreign-app" },
+      {
+        configuration: ApplicationConfigurationSchema.parse({
+          productSummary: "Unconfigured",
+        }),
+      },
+    ]) {
+      applicationSetup.mockResolvedValue({ ...setup, ...patch });
+      const unavailable = await ListingPage({
+        params: Promise.resolve({ applicationId }),
+      });
+      expect(unavailable.props.collectionConnections).toEqual([]);
+    }
   });
 
   it("returns a scoped 404 when the application does not exist", async () => {
