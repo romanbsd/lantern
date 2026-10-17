@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +7,15 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { PostgresApplicationEconomicsStore } from "../src/application-economics-store.js";
 import { PostgresIntegrationConnectionStore } from "../src/integration-connection-store.js";
 import { PostgresPaidMediaReconciliationStore } from "../src/paid-media-reconciliation-store.js";
+import { PostgresMeasurementStore } from "../src/measurement-store.js";
+import { canonicalSha256 } from "../src/canonical-json.js";
+import { GooglePlayCloudStorageCollector } from "../../adapters/src/google-play-cloud-storage.js";
+import type { Run } from "@lantern/company-model";
+import {
+  StoreReportCollectorRegistry,
+  createStoreReportCollectionHandler,
+} from "../../agent-runtime/src/store-report-collection.js";
+import { earningsArchive } from "../../adapters/test/google-play-export-fixture.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -114,6 +123,299 @@ if (!databaseUrl) {
       VALUES (${app}, ${id}, ${id}, ${"a".repeat(64)}, ${randomUUID()}, 'fixture', 'fixture.tool', '2026-10', 2000000, ${actual}, ${status}, ${occurred})`;
     return id;
   }
+
+  async function earningsHarness() {
+    const identity =
+      "buckets/pubsite_prod_rev_123456789/applications/com.example.spore";
+    const connection = await new PostgresIntegrationConnectionStore(sql).create(
+      applicationId,
+      {
+        scope: "application",
+        provider: "google-play-cloud-storage",
+        displayName: "Earnings fixture",
+        capabilities: ["measurement.collect.store_reports"],
+        secretRef: "FIXTURE_EXPORT",
+        grantedScopes: ["https://www.googleapis.com/auth/devstorage.read_only"],
+        accountIdentity: identity,
+        manifestRevision: "v1",
+      },
+      "fixture",
+    );
+    const measurements = new PostgresMeasurementStore(sql);
+    return {
+      measurements,
+      async collect(rows: string[], clock = "2026-10-06T06:00:00.000Z") {
+        const archive = earningsArchive(rows);
+        const name = "earnings/earnings_202610.zip";
+        const collector = new GooglePlayCloudStorageCollector(
+          { getAccessToken: async () => "fixture" },
+          1000,
+          async (input) => {
+            const url = new URL(String(input));
+            if (url.pathname.includes("/download/"))
+              return new Response(archive);
+            return Response.json({
+              items:
+                url.searchParams.get("prefix") === "earnings/earnings_202610"
+                  ? [
+                      {
+                        name,
+                        generation: "7",
+                        size: String(archive.length),
+                        updated: clock,
+                        md5Hash: createHash("md5")
+                          .update(archive)
+                          .digest("base64"),
+                      },
+                    ]
+                  : [],
+            });
+          },
+        );
+        const registry = new StoreReportCollectorRegistry();
+        registry.register("google-play-cloud-storage", () => collector);
+        const run: Run = {
+          id: randomUUID(),
+          type: "run",
+          schemaVersion: "1.0.0",
+          applicationId,
+          companyId,
+          createdAt: clock,
+          createdBy: { kind: "human", id: "fixture" },
+          traceId: randomUUID(),
+          causationId: null,
+          correlationId: null,
+          provenance: [],
+          role: "analytics-collector",
+          capability: "measurement.collect.store_reports",
+          status: "running",
+          parentRunId: null,
+          startedAt: clock,
+          completedAt: null,
+          output: null,
+          error: null,
+          input: {
+            connectionId: connection.id,
+            provider: "google-play-cloud-storage",
+            expectedAccountIdentity: identity,
+            reportKind: "purchases",
+            freshnessHours: 168,
+            coverageConfidence: 1,
+            attributionConfidence: 0,
+            privacyCaveat: "Fixture",
+            coverageCaveat: "Snapshot only",
+          },
+        };
+        const handler = createStoreReportCollectionHandler({
+          connections: new PostgresIntegrationConnectionStore(sql),
+          measurements,
+          collectors: registry,
+          now: () => new Date(clock),
+          loadConfiguration: async () => ({
+            productSummary: "Fixture",
+            platforms: ["android"],
+            packageIdentifiers: {
+              iosBundleId: null,
+              androidPackageName: "com.example.spore",
+            },
+            hosts: { primary: null, additional: [] },
+            stores: {
+              appleAppId: null,
+              googlePlayPackage: "com.example.spore",
+            },
+            analytics: {
+              ga4PropertyId: null,
+              searchConsoleSiteUrl: null,
+              firstPartyAnalyticsId: null,
+            },
+            locales: { primary: "en-US", supported: ["en-US"] },
+            repositories: [],
+            goals: [],
+            rolePackVersions: {},
+            policyVersions: {},
+          }),
+        });
+        await sql`INSERT INTO agent_runs (id, company_id, application_id, role, capability, status, input,
+          idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at)
+          VALUES (${run.id}, ${companyId}, ${applicationId}, ${run.role}, ${run.capability}, 'running', ${sql.json(run.input)},
+            ${run.id}, ${run.traceId}, 'human', 'fixture', ${clock})`;
+        return handler({
+          run,
+          progress: async () => undefined,
+          isCancellationRequested: async () => false,
+        });
+      },
+    };
+  }
+  const charge = '"Oct 1, 2026",Charge,com.example.spore,USD,10.000001';
+  const refund = '"Oct 1, 2026",Refund,com.example.spore,USD,-2';
+  const sourceQuery = {
+    ...query,
+    provider: "google-play-cloud-storage" as const,
+    to: "2026-10-02",
+  };
+
+  it("audits actual export CSV through collector, atomic store and scoped economics", async () => {
+    const harness = await earningsHarness();
+    await harness.collect([
+      charge,
+      refund,
+      '"Oct 1, 2026",Charge,com.example.other,USD,999',
+    ]);
+    // Fixture clock controls collection; independent SQL expiry avoids wall-clock dependency.
+    await sql`UPDATE metric_observations SET fresh_until = '2099-01-01' WHERE application_id = ${applicationId}`;
+    const report = await store.report(applicationId, sourceQuery);
+    expect(report?.revenue.sourceAudit).toMatchObject({
+      status: "matched",
+      days: [
+        { sourceMicros: "8000001", ledgerMicros: "8000001", sourceRowCount: 2 },
+      ],
+    });
+    expect(report?.observedContributionMicros).toBe("8000001");
+    expect(
+      (await store.report(foreignApplicationId, sourceQuery))?.revenue
+        .sourceAudit.status,
+    ).toBe("unverified");
+    const [row] = await sql<
+      { manifest: unknown; manifest_sha256: string }[]
+    >`SELECT manifest, manifest_sha256 FROM store_proceeds_snapshots WHERE application_id = ${applicationId}`;
+    expect(row?.manifest_sha256).toBe(canonicalSha256(row?.manifest));
+    expect(row?.manifest).toMatchObject({
+      sourcePartCount: 1,
+      totals: [{ rowCount: 2, partitionCount: 2, valueMicros: "8000001" }],
+    });
+    const [artifact] = await sql<
+      { raw_artifact_id: string }[]
+    >`SELECT raw_artifact_id FROM store_proceeds_snapshots WHERE application_id = ${applicationId}`;
+    if (!artifact) throw new Error("Missing fixture source artifact");
+    await proceeds({
+      app: foreignApplicationId,
+      day: query.from,
+      currency: "USD",
+      value: "999",
+      artifactId: artifact.raw_artifact_id,
+    });
+    const foreignManifest = {
+      version: 1,
+      from: query.from,
+      to: sourceQuery.to,
+      sourcePartCount: 1,
+      totals: [
+        {
+          day: query.from,
+          currency: "USD",
+          rowCount: 1,
+          partitionCount: 1,
+          valueMicros: "999000000",
+        },
+      ],
+    };
+    await sql`INSERT INTO store_proceeds_snapshots (application_id, company_id, raw_artifact_id, window_from, window_to, manifest, manifest_sha256)
+      VALUES (${foreignApplicationId}, ${companyId}, ${artifact.raw_artifact_id}, ${query.from}, ${sourceQuery.to}, ${sql.json(foreignManifest)}, ${canonicalSha256(foreignManifest)})`;
+    expect(
+      (await store.report(applicationId, sourceQuery))?.revenue.sourceAudit,
+    ).toEqual(report?.revenue.sourceAudit);
+  });
+
+  it("blocks removed partitions and then empty corrections without deleting historical evidence", async () => {
+    const harness = await earningsHarness();
+    await harness.collect([charge, refund]);
+    await harness.collect([charge], "2026-10-06T07:00:00.000Z");
+    await sql`UPDATE raw_artifacts SET collected_at = CASE WHEN collected_at = '2026-10-06T06:00:00Z'
+      THEN '2026-10-06T00:00:00.000001Z'::timestamptz ELSE '2026-10-06T00:00:00.000002Z'::timestamptz END
+      WHERE application_id = ${applicationId}`;
+    await sql`UPDATE metric_observations SET fresh_until = '2099-01-01' WHERE application_id = ${applicationId}`;
+    expect(
+      (await store.report(applicationId, sourceQuery))?.revenue,
+    ).toMatchObject({
+      status: "blocked",
+      observedMicros: null,
+      sourceAudit: { status: "blocked", issues: ["source_ledger_mismatch"] },
+    });
+    await harness.collect([], "2026-10-06T08:00:00.000Z");
+    expect(
+      (await store.report(applicationId, sourceQuery))?.revenue.sourceAudit
+        .days[0],
+    ).toMatchObject({ status: "mismatch", sourceMicros: null });
+    expect(
+      await sql`SELECT raw_artifact_id FROM store_proceeds_snapshots WHERE application_id = ${applicationId}`,
+    ).toHaveLength(3);
+    expect(
+      await sql`SELECT id FROM metric_observations WHERE application_id = ${applicationId}`,
+    ).toHaveLength(3);
+    await expect(
+      sql`UPDATE store_proceeds_snapshots SET manifest_sha256 = ${"b".repeat(64)} WHERE application_id = ${applicationId}`,
+    ).rejects.toThrow(/immutable/);
+    await expect(
+      sql`DELETE FROM store_proceeds_snapshots WHERE application_id = ${applicationId}`,
+    ).rejects.toThrow(/immutable/);
+  });
+
+  it("rolls back the snapshot with the measurement transaction and supports exact replay", async () => {
+    const harness = await earningsHarness();
+    const captured: Parameters<PostgresMeasurementStore["ingest"]>[0][] = [];
+    const ingest = harness.measurements.ingest.bind(harness.measurements);
+    harness.measurements.ingest = async (input) => {
+      captured.push(input);
+      return ingest(input, async () => {
+        throw new Error("fixture transaction fault");
+      });
+    };
+    await expect(harness.collect([charge])).rejects.toThrow(
+      "fixture transaction fault",
+    );
+    expect(
+      await sql`SELECT id FROM raw_artifacts WHERE application_id = ${applicationId}`,
+    ).toHaveLength(0);
+    expect(
+      await sql`SELECT raw_artifact_id FROM store_proceeds_snapshots WHERE application_id = ${applicationId}`,
+    ).toHaveLength(0);
+    const input = captured[0]!;
+    // Failure recording advanced the cursor independently; use its exact current version.
+    const current = await harness.measurements.getCursor(
+      applicationId,
+      input.cursor.provider,
+      input.cursor.stream,
+    );
+    input.cursor.version = (current?.version ?? 0) + 1;
+    await ingest(input);
+    await ingest(input);
+    expect(
+      await sql`SELECT raw_artifact_id FROM store_proceeds_snapshots WHERE application_id = ${applicationId}`,
+    ).toHaveLength(1);
+    expect(
+      await sql`SELECT id FROM metric_observations WHERE application_id = ${applicationId}`,
+    ).toHaveLength(1);
+    await expect(
+      ingest({
+        ...input,
+        proceedsSnapshot: {
+          ...input.proceedsSnapshot!,
+          totals: [{ ...input.proceedsSnapshot!.totals[0]!, valueMicros: "0" }],
+        },
+      }),
+    ).rejects.toThrow(/immutable/);
+  });
+
+  it("refuses a truncated source snapshot catalog rather than certifying a prefix", async () => {
+    const harness = await earningsHarness();
+    await harness.collect([charge]);
+    await sql`INSERT INTO raw_artifacts (application_id, id, company_id, provider, stream, source_id, media_type, encoding,
+      content, content_sha256, byte_size, collected_at, sensitivity, trace_id, created_by_kind, created_by_id)
+      SELECT a.application_id, gen_random_uuid(), a.company_id, a.provider, a.stream, a.source_id || ':' || n,
+        a.media_type, a.encoding, a.content, a.content_sha256, a.byte_size, a.collected_at, a.sensitivity, a.trace_id, a.created_by_kind, a.created_by_id
+      FROM raw_artifacts a CROSS JOIN generate_series(1, 500) AS n WHERE a.application_id = ${applicationId}`;
+    await sql`INSERT INTO store_proceeds_snapshots (application_id, company_id, raw_artifact_id, window_from, window_to, manifest, manifest_sha256)
+      SELECT a.application_id, a.company_id, a.id, p.window_from, p.window_to, p.manifest, p.manifest_sha256
+      FROM raw_artifacts a JOIN store_proceeds_snapshots p ON p.application_id = a.application_id
+      WHERE a.application_id = ${applicationId} ON CONFLICT DO NOTHING`;
+    const result = await store.report(applicationId, sourceQuery);
+    expect(result?.revenue.sourceAudit.issues).toContain(
+      "source_snapshot_limit_exceeded",
+    );
+    expect(result?.revenue.status).toBe("blocked");
+    expect(result?.observedContributionMicros).toBeNull();
+  });
 
   it("returns missing rather than zero, validates scope and query before SQL", async () => {
     expect((await store.report(applicationId, query))?.revenue).toMatchObject({

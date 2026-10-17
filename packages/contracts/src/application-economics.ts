@@ -5,6 +5,7 @@ import {
 } from "./store-reports.js";
 import { ApplicationIdSchema } from "./identifiers.js";
 import { EconomicsAdvertisingSchema } from "./economics-advertising.js";
+import { EconomicsSourceAuditSchema } from "./store-proceeds.js";
 import {
   CurrencyCodeSchema,
   IsoDateSchema,
@@ -72,6 +73,7 @@ export const ApplicationEconomicsReportSchema = z.object({
     issues: z.array(z.string()),
     observations: z.array(EconomicsObservationSchema),
     supersededCount: z.number().int().nonnegative(),
+    sourceAudit: EconomicsSourceAuditSchema,
   }),
   costs: z.object({
     currency: z.literal("USD"),

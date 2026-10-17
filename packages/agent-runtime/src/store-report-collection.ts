@@ -591,6 +591,9 @@ function measurementIngestion(
     series: [...seriesByDigest.values()],
     observations: [...observationsByKey.values()],
     cursor,
+    ...(report.proceedsSnapshot
+      ? { proceedsSnapshot: report.proceedsSnapshot }
+      : {}),
   };
 }
 

@@ -6,7 +6,12 @@ import type {
   RawArtifact,
 } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
-import type { ArtifactBlobStore } from "@lantern/contracts";
+import {
+  StoreProceedsSnapshotSchema,
+  googlePlayCloudStorageProvider,
+  type StoreProceedsSnapshot,
+  type ArtifactBlobStore,
+} from "@lantern/contracts";
 import type { Sql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
@@ -22,6 +27,7 @@ export type MeasurementIngestion = {
   series: readonly MetricSeries[];
   observations: readonly MetricObservation[];
   cursor: CollectionCursor;
+  proceedsSnapshot?: StoreProceedsSnapshot;
 };
 
 export type MeasurementIngestionResult = {
@@ -234,6 +240,21 @@ export class PostgresMeasurementStore {
         observations.push(await insertObservation(transaction, item));
       }
       const cursor = await upsertCursor(transaction, ingestion.cursor);
+      if (ingestion.proceedsSnapshot) {
+        const snapshot = ingestion.proceedsSnapshot;
+        const digest = canonicalSha256(snapshot);
+        await transaction`
+          INSERT INTO store_proceeds_snapshots (application_id, company_id, raw_artifact_id, window_from, window_to, manifest, manifest_sha256)
+          VALUES (${ingestion.artifact.applicationId}, ${ingestion.artifact.companyId}, ${ingestion.artifact.id},
+            ${snapshot.from}::date, ${snapshot.to}::date, ${transaction.json(snapshot)}, ${digest})
+          ON CONFLICT (application_id, raw_artifact_id) DO NOTHING`;
+        const [stored] = await transaction<{ manifest_sha256: string }[]>`
+          SELECT manifest_sha256 FROM store_proceeds_snapshots
+          WHERE application_id = ${ingestion.artifact.applicationId} AND company_id = ${ingestion.artifact.companyId}
+            AND raw_artifact_id = ${ingestion.artifact.id}`;
+        if (stored?.manifest_sha256 !== digest)
+          throw new MeasurementIntegrityError("Source snapshot is immutable");
+      }
       await inTransaction?.(transaction);
       await insertCompanyEvent(transaction, {
         companyId: cursor.companyId,
@@ -246,6 +267,7 @@ export class PostgresMeasurementStore {
         payload: {
           artifactId: ingestion.artifact.id,
           observations: observations.length,
+          proceedsSnapshotRecorded: ingestion.proceedsSnapshot !== undefined,
           provider: cursor.provider,
           stream: cursor.stream,
           watermarkAt: cursor.watermarkAt,
@@ -527,7 +549,37 @@ export function validateMeasurementIngestion(
       );
     }
   }
-  return { artifact, series, observations, cursor };
+  const proceedsSnapshot =
+    raw.proceedsSnapshot === undefined
+      ? undefined
+      : StoreProceedsSnapshotSchema.parse(raw.proceedsSnapshot);
+  if (proceedsSnapshot) {
+    const metadata = cursor.cursor;
+    if (
+      artifact.provider !== googlePlayCloudStorageProvider ||
+      !artifact.stream.startsWith("store.purchases.") ||
+      !metadata ||
+      typeof metadata !== "object" ||
+      Array.isArray(metadata) ||
+      !("windowStart" in metadata) ||
+      !("windowEnd" in metadata) ||
+      metadata.windowStart !== proceedsSnapshot.from ||
+      typeof metadata.windowEnd !== "string" ||
+      Date.parse(metadata.windowEnd) + 86400000 !==
+        Date.parse(proceedsSnapshot.to)
+    ) {
+      throw new MeasurementIntegrityError(
+        "Source snapshot does not match the authorized proceeds window",
+      );
+    }
+  }
+  return {
+    artifact,
+    series,
+    observations,
+    cursor,
+    ...(proceedsSnapshot ? { proceedsSnapshot } : {}),
+  };
 }
 
 export function validateRawArtifact(

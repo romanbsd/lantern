@@ -29,6 +29,71 @@ const seriesId = "33333333-3333-4333-8333-333333333333";
 const cursorId = "44444444-4444-4444-8444-444444444444";
 
 describe("measurement contracts", () => {
+  it("validates a source manifest against its scoped provider and authorized window", () => {
+    const original = ingestion();
+    const provider = "google-play-cloud-storage";
+    const stream = `store.purchases.${applicationId}`;
+    const position = { windowStart: "2026-09-01", windowEnd: "2026-09-01" };
+    const metric = series({ provider, stream });
+    const scoped = {
+      ...original,
+      artifact: artifact({ provider, stream }),
+      series: [metric],
+      cursor: cursor({
+        provider,
+        stream,
+        cursor: position,
+        cursorSha256: canonicalSha256(position),
+      }),
+      proceedsSnapshot: {
+        version: 1 as const,
+        from: "2026-09-01",
+        to: "2026-09-02",
+        sourcePartCount: 1,
+        totals: [
+          {
+            day: "2026-09-01",
+            currency: "USD",
+            rowCount: 1,
+            partitionCount: 1,
+            valueMicros: "10000000",
+          },
+        ],
+      },
+    };
+    expect(validateMeasurementIngestion(scoped).proceedsSnapshot).toEqual(
+      scoped.proceedsSnapshot,
+    );
+    expect(() =>
+      validateMeasurementIngestion({
+        ...original,
+        proceedsSnapshot: scoped.proceedsSnapshot,
+      }),
+    ).toThrow(/authorized proceeds window/);
+    expect(() =>
+      validateMeasurementIngestion({
+        ...scoped,
+        proceedsSnapshot: { ...scoped.proceedsSnapshot, to: "2026-09-03" },
+      }),
+    ).toThrow(/authorized proceeds window/);
+    for (const badPosition of [
+      null,
+      [],
+      {},
+      { windowStart: "2026-09-01", windowEnd: "bad" },
+    ]) {
+      expect(() =>
+        validateMeasurementIngestion({
+          ...scoped,
+          cursor: {
+            ...scoped.cursor,
+            cursor: badPosition,
+            cursorSha256: canonicalSha256(badPosition),
+          },
+        }),
+      ).toThrow(/authorized proceeds window/);
+    }
+  });
   it("validates exact artifact bytes for UTF-8 and canonical base64", () => {
     expect(validateRawArtifact(artifact()).byteSize).toBe(18);
     const base64 = artifact({

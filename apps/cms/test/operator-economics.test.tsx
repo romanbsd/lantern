@@ -46,6 +46,32 @@ function page(
   });
 }
 describe("operator economics workspace", () => {
+  it("renders source mismatch evidence without claiming revenue completeness", () => {
+    const data = result();
+    data.revenue.sourceAudit = {
+      status: "blocked",
+      issues: ["source_ledger_mismatch"],
+      days: [
+        {
+          day: query.from,
+          status: "mismatch",
+          sourceMicros: "5000000",
+          ledgerMicros: "4000000",
+          sourceRowCount: 2,
+          artifactIds: [applicationId],
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(markup).toContain("source_ledger_mismatch");
+    expect(markup).toContain("source USD 5.000000");
+    expect(markup).toContain("ledger USD 4.000000");
+    expect(markup).toContain(applicationId);
+    expect(markup).toContain(
+      "not provider finality or complete business revenue",
+    );
+    expect(markup).toContain("Missing source rows are not zero");
+  });
   it("preserves explicit binding selection and renders selected-source costs and provenance", async () => {
     const data = result();
     const bindingId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

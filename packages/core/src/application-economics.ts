@@ -11,6 +11,10 @@ import {
   reconcileEconomicsAdvertising,
   type EconomicsAdvertisingInput,
 } from "./economics-advertising.js";
+import {
+  reconcileEconomicsSource,
+  type EconomicsSourceSnapshot,
+} from "./economics-source-audit.js";
 
 export type EconomicsObservation = {
   id: string;
@@ -24,6 +28,7 @@ export type EconomicsObservation = {
   wholeUtcDay: boolean;
   normalizedAt: string;
   freshUntil: string;
+  stream?: string;
 };
 export type EconomicsCost = {
   id: string;
@@ -71,6 +76,8 @@ export function buildApplicationEconomicsReport(input: {
   observationsTruncated: boolean;
   costsTruncated: boolean;
   advertising?: EconomicsAdvertisingInput;
+  sourceSnapshots?: readonly EconomicsSourceSnapshot[];
+  sourceSnapshotsTruncated?: boolean;
 }): ApplicationEconomicsReport {
   const applicationId = ApplicationIdSchema.parse(input.applicationId);
   const query = EconomicsQuerySchema.parse(input.query);
@@ -200,6 +207,16 @@ export function buildApplicationEconomicsReport(input: {
     } else if (cost.actualMicros === null) unresolvedCount++;
     else settled += BigInt(cost.actualMicros);
   }
+  const sourceAudit = reconcileEconomicsSource({
+    query,
+    snapshots: input.sourceSnapshots ?? [],
+    truncated: input.sourceSnapshotsTruncated ?? false,
+    ledger: observations,
+    streams: new Map(
+      input.observations.map((row) => [row.id, row.stream ?? "unknown"]),
+    ),
+  });
+  for (const issue of sourceAudit.issues) issues.add(issue);
   const blocked = issues.size > 0;
   let status: ApplicationEconomicsReport["revenue"]["status"] = "covered";
   if (blocked) status = "blocked";
@@ -234,6 +251,7 @@ export function buildApplicationEconomicsReport(input: {
       issues: [...issues].sort(),
       observations,
       supersededCount: input.observations.length - latest.size,
+      sourceAudit,
     },
     costs: {
       currency: "USD",
