@@ -422,14 +422,20 @@ export class PostgresMeasurementStore {
         "Asset must belong to an existing application and company",
       );
     const key = artifactObjectKey(artifact);
-    await this.blobStore.put({
-      applicationId: artifact.applicationId,
-      key,
-      bytes: rawArtifactBytes(artifact),
-      mediaType: artifact.mediaType,
-      sha256: artifact.contentSha256,
-      sensitivity: artifact.sensitivity,
-    });
+    try {
+      await this.blobStore.put({
+        applicationId: artifact.applicationId,
+        key,
+        bytes: rawArtifactBytes(artifact),
+        mediaType: artifact.mediaType,
+        sha256: artifact.contentSha256,
+        sensitivity: artifact.sensitivity,
+      });
+    } catch (error) {
+      throw new ArtifactUnavailableError("Asset object could not be stored", {
+        cause: error,
+      });
+    }
     await this.sql.begin(async (transaction) => {
       await insertArtifact(transaction as unknown as Sql, artifact, key);
     });

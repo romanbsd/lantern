@@ -1234,9 +1234,15 @@ sequenceDiagram
   T-->>E: canonical references, never raw authority
 ```
 
-The MCP connection is pinned by adapter revision. The implemented read adapter
-can invoke only `edits_insert`, `edits_details_get`, `edits_listings_list`, and
-`edits_delete`, irrespective of the server's larger tool surface. The temporary
+The MCP connection is pinned by adapter revision. Metadata-only collection
+invokes `edits_insert`, `edits_details_get`, `edits_listings_list`, and
+`edits_delete`. Opt-in screenshot capture additionally invokes only
+`edits_images_list`; the server's other methods do not gain collection authority.
+Verified images and raw source receipts use the existing object store, with scoped
+PostgreSQL metadata and exact snapshot references. Fresh immutable observations
+can share a state revision without rewriting historical evidence or invalidating
+unchanged-state proposals. See [capture limits and proof boundaries](slice-m08-google-play-screenshot-capture.md).
+The temporary
 edit is never validated or committed, and ambiguous cleanup fails closed.
 Read-only collection can migrate from the existing native Google Play adapter
 only after fixture parity and a

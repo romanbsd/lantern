@@ -2760,12 +2760,6 @@ export const storeListingSnapshots = pgTable(
       table.externalAppId,
       table.version,
     ),
-    unique("store_listing_snapshots_revision_unique").on(
-      table.applicationId,
-      table.platform,
-      table.externalAppId,
-      table.revisionSha256,
-    ),
     unique("store_listing_snapshots_request_unique").on(
       table.applicationId,
       table.requestId,

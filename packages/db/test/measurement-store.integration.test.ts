@@ -382,6 +382,28 @@ if (!databaseUrl) {
     );
   });
 
+  it("classifies object write failures and retains their cause without recording metadata", async () => {
+    const cause = new Error("Fixture object transport failed");
+    const store = new PostgresMeasurementStore(sql, {
+      blobStore: {
+        backend: "s3",
+        put: async () => {
+          throw cause;
+        },
+        get: async () => new Uint8Array(),
+      },
+    });
+    const artifact = rawArtifact("b3434343-4343-4343-8343-434343434343");
+    await expect(store.recordBlobArtifact(artifact)).rejects.toMatchObject({
+      name: "ArtifactUnavailableError",
+      message: "Asset object could not be stored",
+      cause,
+    });
+    const rows =
+      await sql`SELECT id FROM raw_artifacts WHERE application_id = ${applicationId} AND id = ${artifact.id}`;
+    expect(rows).toHaveLength(0);
+  });
+
   function ingestion(
     version: number,
     value: string,

@@ -28,7 +28,34 @@ export const GooglePlayScreenshotPageSchema = z
   .object({
     images: z.array(SourceSchema).max(100).default([]),
   })
-  .strict();
+  .loose()
+  .superRefine((value, context) => {
+    // Benign provider extensions are fine; unrecognized continuation metadata is not.
+    const continuation = Object.entries(value).some(([key, item]) => {
+      if (key === "images") return false;
+      if (
+        key === "links" &&
+        item !== null &&
+        typeof item === "object" &&
+        "next" in item
+      )
+        return (
+          item.next !== null && item.next !== undefined && item.next !== ""
+        );
+      return (
+        /page|paginat|cursor|continuation|next|hasmore|truncat/i.test(key) &&
+        item !== null &&
+        item !== undefined &&
+        item !== "" &&
+        item !== false
+      );
+    });
+    if (continuation)
+      context.addIssue({
+        code: "custom",
+        message: "Screenshot pagination is unsupported",
+      });
+  });
 
 export const GooglePlayScreenshotSourceSchema = SourceSchema.safeExtend({
   locale: ContentLocaleSchema,
@@ -102,7 +129,14 @@ export async function downloadGooglePlayScreenshot(
   raw: GooglePlayScreenshotSource,
   options: { timeoutMs: number; maxBytes?: number; fetch?: typeof fetch },
 ) {
-  const source = GooglePlayScreenshotSourceSchema.parse(raw);
+  const parsedSource = GooglePlayScreenshotSourceSchema.safeParse(raw);
+  if (!parsedSource.success)
+    throw new StoreScreenshotError(
+      "Screenshot source contract is invalid",
+      false,
+      { cause: parsedSource.error },
+    );
+  const source = parsedSource.data;
   const url = new URL(source.url);
   if (
     url.protocol !== "https:" ||
@@ -142,7 +176,9 @@ export async function downloadGooglePlayScreenshot(
     if (!response.ok || response.redirected)
       throw new StoreScreenshotError(
         "Screenshot download did not return a successful direct response",
-        response.status >= 500,
+        response.status === 408 ||
+          response.status === 429 ||
+          response.status >= 500,
       );
     const declaredLength = response.headers.get("content-length");
     if (

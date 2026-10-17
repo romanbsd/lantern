@@ -214,29 +214,8 @@ export class PostgresStoreListingStore implements StoreListingStore {
         }
         return requireSnapshot(tx, applicationId, requestRows[0].id);
       }
-      const sameRevision = await tx<Array<{ id: string }>>`
-        SELECT id::text FROM store_listing_snapshots
-         WHERE application_id = ${applicationId}
-           AND platform = ${input.platform}
-           AND external_app_id = ${input.externalAppId}
-           AND revision_sha256 = ${revisionSha256}
-      `;
-      if (sameRevision[0]) {
-        const existing = await requireSnapshot(
-          tx,
-          applicationId,
-          sameRevision[0].id,
-        );
-        if (
-          JSON.stringify(existing.evidenceIds) !==
-          JSON.stringify(input.evidenceIds)
-        ) {
-          throw new StoreListingConflictError(
-            "Store listing revision was reused with different evidence",
-          );
-        }
-        return existing;
-      }
+      // A new request is a fresh immutable observation even when provider state
+      // is unchanged. Its state digest stays stable, so proposals are not stale.
       await assertReferences(
         tx,
         applicationId,

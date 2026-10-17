@@ -1,8 +1,10 @@
 # Bounded OCR review groups
 
 An incomplete group is not acceptance. No source file is waived. Provider/model,
-medium effort, concurrency 3, timeout 4 minutes, and the one-million-token bound
-per provider invocation are unchanged. One command dispatches at most one group
+medium effort, concurrency 3 and timeout 4 minutes remain configured. The current
+cumulative bound is five million tokens per provider invocation (raised by the
+user in `1fec26f`); this is separate from the 500,000-token context ceiling.
+One command dispatches at most one group
 of two files by default, or one file with `--group-size 1`; aggregate cost can exceed one invocation and is retained in the
 attempt artifacts. Inspect progress before continuing; stop zero-progress loops.
 

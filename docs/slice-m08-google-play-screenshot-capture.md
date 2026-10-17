@@ -63,6 +63,11 @@ raw artifacts/receipt history but cannot advance the snapshot. Application
 configuration, connection identity/grants and manifest revision remain enforced
 by the existing queue/worker boundary.
 
+A new collection request creates a fresh immutable observation even when the
+provider state is unchanged. The state digest remains identical, so existing
+proposals do not become stale solely because a later run observed the same state.
+Request IDs still bind exact input; reusing one with changed data is refused.
+
 ## Inspect and troubleshoot
 
 The listing dashboard shows recorded IDs, digests and dimensions without loading

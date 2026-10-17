@@ -144,7 +144,10 @@ describe("store screenshot capture", () => {
             ...(sources === undefined ? {} : { screenshotSources: sources }),
           },
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({
+        name: "StoreScreenshotError",
+        retryable: false,
+      });
       expect(h.download).not.toHaveBeenCalled();
       expect(h.artifacts.recordBlobArtifact).not.toHaveBeenCalled();
     },
