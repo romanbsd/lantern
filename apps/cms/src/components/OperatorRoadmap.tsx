@@ -8,6 +8,7 @@ import {
   IdempotencyKeySchema,
   RoadmapDecisionRequestSchema,
   RoadmapItemCreateInputSchema,
+  ProductFeedbackPrioritySchema,
   productFeedbackProvider,
   type ApplicationId,
   type IdempotencyKey,
@@ -243,6 +244,10 @@ function CreateRoadmapItemForm({
               setSelectedFeedback(chosen);
               setOriginEvidenceId(chosen?.currentEvidenceId ?? "");
               setPriority(chosen?.priority ?? "normal");
+              setGoalCommitmentId("");
+              setPrediction("");
+              setAlternatives("");
+              setUncertainty("");
             }}
           >
             <option value="">Generic evidence-backed draft</option>
@@ -276,13 +281,17 @@ function CreateRoadmapItemForm({
                 <option value="">Select a stored goal commitment</option>
                 {goalCommitments.map((goal) => (
                   <option key={goal.id} value={goal.id}>
-                    {goal.goalTitle}: {goal.targetDirection}{" "}
-                    {goal.series.metric} to {goal.targetValue}{" "}
-                    {goal.series.unit} in {goal.evaluationWindowDays} days
+                    {formatGoalTarget(goal)}
                   </option>
                 ))}
               </select>
             </label>
+            {goalCommitments.length >= 500 ? (
+              <p role="note">
+                Showing the latest 500 stored targets. Older targets may be
+                omitted; use the goal-commitment API to inspect their history.
+              </p>
+            ) : null}
             {goalCommitments.length === 0 ? (
               <p role="note">
                 Create an acceptance target through the goal-commitment API
@@ -297,7 +306,7 @@ function CreateRoadmapItemForm({
                 value={priority}
                 onChange={(event) => setPriority(event.target.value)}
               >
-                {["low", "normal", "high", "urgent"].map((value) => (
+                {ProductFeedbackPrioritySchema.options.map((value) => (
                   <option key={value} value={value}>
                     {value}
                   </option>
@@ -719,7 +728,7 @@ function FeedbackProposalSummary({
       <p>
         Acceptance target:{" "}
         {goal
-          ? `${goal.goalTitle} — ${goal.targetDirection} ${goal.series.metric} to ${goal.targetValue} ${goal.series.unit} in ${goal.evaluationWindowDays} days`
+          ? formatGoalTarget(goal)
           : `Unavailable (${proposal.goalCommitmentId})`}
       </p>
       <p className="text-xs">
@@ -728,6 +737,10 @@ function FeedbackProposalSummary({
       </p>
     </section>
   );
+}
+
+function formatGoalTarget(goal: GoalCommitment): string {
+  return `${goal.goalTitle} — ${goal.targetDirection} ${goal.series.metric} to ${goal.targetValue} ${goal.series.unit} in ${goal.evaluationWindowDays} days`;
 }
 
 function nextSubmission(): {

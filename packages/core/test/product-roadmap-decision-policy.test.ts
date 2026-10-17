@@ -30,6 +30,7 @@ describe("evaluateRoadmapDecision", () => {
       evaluateRoadmapDecision({
         supersedesDecisionId: null,
         activeDecisionId: null,
+        admissionReasons: [],
       }),
     ).toEqual({ verdict: "accepted", reasonCodes: [] });
   });
@@ -39,6 +40,7 @@ describe("evaluateRoadmapDecision", () => {
       evaluateRoadmapDecision({
         supersedesDecisionId: null,
         activeDecisionId: decisionId,
+        admissionReasons: [],
       }),
     ).toEqual({
       verdict: "refused",
@@ -51,6 +53,7 @@ describe("evaluateRoadmapDecision", () => {
       evaluateRoadmapDecision({
         supersedesDecisionId: decisionId,
         activeDecisionId: decisionId,
+        admissionReasons: [],
       }),
     ).toEqual({ verdict: "accepted", reasonCodes: [] });
   });
@@ -60,6 +63,7 @@ describe("evaluateRoadmapDecision", () => {
       evaluateRoadmapDecision({
         supersedesDecisionId: otherDecisionId,
         activeDecisionId: decisionId,
+        admissionReasons: [],
       }),
     ).toEqual({
       verdict: "refused",

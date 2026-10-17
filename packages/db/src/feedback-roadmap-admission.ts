@@ -120,7 +120,9 @@ async function goalAvailable(
   >`SELECT specification FROM product_goal_commitments
     WHERE application_id = ${item.applicationId} AND id = ${proposal.goalCommitmentId} FOR SHARE`;
   if (!rows[0]) return false;
-  const goal = GoalCommitmentSchema.parse(rows[0].specification);
+  const parsed = GoalCommitmentSchema.safeParse(rows[0].specification);
+  if (!parsed.success) return false;
+  const goal = parsed.data;
   if (
     goal.applicationId !== item.applicationId ||
     goal.id !== proposal.goalCommitmentId

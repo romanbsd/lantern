@@ -30,6 +30,9 @@ export class ProductRoadmapDecisionService {
   ) {
     const companyId = await this.requireCompany(applicationId);
     const request = RoadmapItemCreateInputSchema.parse(raw);
+    const proposalFields = request.feedbackProposal
+      ? { feedbackProposal: request.feedbackProposal }
+      : {};
     const item = RoadmapItemSchema.parse({
       id: randomUUID(),
       applicationId,
@@ -40,17 +43,13 @@ export class ProductRoadmapDecisionService {
         problem: request.problem,
         originEvidenceId: request.originEvidenceId,
         originOpportunityId: request.originOpportunityId,
-        ...(request.feedbackProposal
-          ? { feedbackProposal: request.feedbackProposal }
-          : {}),
+        ...proposalFields,
       }),
       title: request.title,
       problem: request.problem,
       originEvidenceId: request.originEvidenceId,
       originOpportunityId: request.originOpportunityId,
-      ...(request.feedbackProposal
-        ? { feedbackProposal: request.feedbackProposal }
-        : {}),
+      ...proposalFields,
       createdBy: actorId,
       createdAt: this.now().toISOString(),
     });

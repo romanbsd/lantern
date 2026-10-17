@@ -563,6 +563,10 @@ if (!databaseUrl) {
       await expect(roadmap.createItem(changed)).rejects.toBeInstanceOf(
         RoadmapItemRequestConflictError,
       );
+      // A new request identity cannot bypass unchanged admission facts.
+      await expect(
+        roadmap.createItem({ ...changed, requestId: randomUUID() }),
+      ).rejects.toThrow("Roadmap proposal refused:");
       const counts = await sql<
         Array<{ items: string; links: string; decisions: string }>
       >`
@@ -682,6 +686,26 @@ if (!databaseUrl) {
         "DROP TRIGGER refuse_fixture_goal_link ON product_roadmap_item_goal_commitment_links",
       );
       await sql.unsafe("DROP FUNCTION refuse_fixture_goal_link()");
+    }
+  });
+
+  it("records a refusal for a malformed stored acceptance target", async () => {
+    const { item, goal, roadmap } = await proposalFixture();
+    await roadmap.createItem(item);
+    const proposed = (await roadmap.listDecisions(applicationId, item.id))[0]!;
+    try {
+      await sql`UPDATE product_goal_commitments SET specification = specification - 'goalTitle'
+        WHERE application_id = ${applicationId} AND id = ${goal.id}`;
+      expect(
+        (await roadmap.createDecision(decisionRequest(item, proposed.id)))
+          .decision,
+      ).toMatchObject({
+        verdict: "refused",
+        reasonCodes: ["feedback_goal_unavailable"],
+      });
+    } finally {
+      await sql`UPDATE product_goal_commitments SET specification = ${sql.json(goal)}
+        WHERE application_id = ${applicationId} AND id = ${goal.id}`;
     }
   });
 
