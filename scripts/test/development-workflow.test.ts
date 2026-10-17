@@ -383,7 +383,7 @@ describe("fail-closed OCR evidence", () => {
     const options = parseReviewOptions(["--from", f.range.base]);
     const first = await reviewSlice(options, { root: f.root, runner });
     expect(first.result.status).toBe("incomplete");
-    expect(calls[1]).toContain("1000000");
+    expect(calls[1]).toContain("5000000");
     expect(calls.flat()).not.toContain("--provider");
     expect(calls.flat()).not.toContain("--model");
     partial = false;

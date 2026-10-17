@@ -97,7 +97,8 @@ and update the installed copy together.
 The wrapper requires a clean checkout at the target commit. It resolves immutable
 SHA endpoints, previews before the first review, uses configured provider/model,
 and preserves medium effort, concurrency 3, timeout 4. It never accepts
-`--provider` or `--model`. The default per-run token budget is 1,000,000; budget
+`--provider` or `--model`. The default per-run token budget is 5,000,000 (including
+cache-read tokens), shared with grouped recovery; budget
 exhaustion is incomplete review, **not** acceptance. Increase a budget explicitly
 only after inspecting the reported coverage and cost.
 Successful previews return exit code **2**, not the clean-review acceptance code

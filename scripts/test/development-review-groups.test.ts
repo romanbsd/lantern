@@ -538,7 +538,7 @@ describe("bounded group execution", () => {
     for (const args of reviews) {
       expect(args).not.toContain("--provider");
       expect(args).not.toContain("--model");
-      expect(args[args.indexOf("--max-tokens-budget") + 1]).toBe("1000000");
+      expect(args[args.indexOf("--max-tokens-budget") + 1]).toBe("5000000");
     }
   });
   it("refuses widening an unfinished native group without a provider call", async () => {
@@ -655,7 +655,7 @@ describe("bounded group execution", () => {
     for (const args of reviews) {
       expect(args).not.toContain("--provider");
       expect(args).not.toContain("--model");
-      expect(args[args.indexOf("--max-tokens-budget") + 1]).toBe("1000000");
+      expect(args[args.indexOf("--max-tokens-budget") + 1]).toBe("5000000");
       expect(args[args.indexOf("--timeout") + 1]).toBe("4");
       expect(args[args.indexOf("--concurrency") + 1]).toBe("3");
     }
