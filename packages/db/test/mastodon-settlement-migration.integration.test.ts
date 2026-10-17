@@ -33,7 +33,9 @@ if (!databaseUrl) {
         await copyFile(join(directory, name), join(stagedMigrations, name));
     }
     await applyMigrations(sql, stagedMigrations);
-  });
+    // Replays 85 historical migrations in separate transactions on Docker;
+    // this is fixture setup, not a production performance assertion.
+  }, 30_000);
 
   afterAll(async () => {
     try {
@@ -48,7 +50,7 @@ if (!databaseUrl) {
       if (stagedMigrations)
         await rm(stagedMigrations, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it("upgrades applied 0085 without rewriting checksums and removes the competing guard", async () => {
     if (!sql) throw new Error("PostgreSQL fixture was not initialized");
