@@ -980,6 +980,74 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
     );
   });
 
+  it.each([
+    { failure: "changed", message: "approved locale en-US" },
+    { failure: "missing", message: "approved locale fr-FR" },
+    { failure: "extra", message: "unexpected locale membership" },
+  ])(
+    "identifies $failure readback without exposing listing text",
+    async ({ failure, message }) => {
+      let reads = 0;
+      const target = publicationProposal.targetContent.localizations.map(
+        (item) => ({
+          language: item.locale,
+          title: item.name,
+          shortDescription: item.shortDescription ?? "",
+          fullDescription: item.fullDescription ?? "",
+        }),
+      );
+      const callTool = vi.fn(async (name: string) => {
+        if (name === "edits_insert") return { id: "edit-1" };
+        if (name !== "edits_listings_list") return {};
+        reads += 1;
+        if (reads === 1)
+          return {
+            listings: publicationBase.content.localizations.map((item) => ({
+              language: item.locale,
+              title: item.name,
+              shortDescription: item.shortDescription ?? "",
+              fullDescription: item.fullDescription ?? "",
+            })),
+          };
+        return {
+          listings:
+            failure === "changed"
+              ? target.map((item) =>
+                  item.language === "en-US"
+                    ? { ...item, fullDescription: "PRIVATE PROVIDER TEXT" }
+                    : item,
+                )
+              : failure === "missing"
+                ? target.filter((item) => item.language !== "fr-FR")
+                : [...target, { ...target[0]!, language: "es-ES" }],
+        };
+      });
+      const transport = invoker({
+        listTools: vi.fn(async () =>
+          googlePlayMcpPublicationMethods.map((name) => ({ name })),
+        ),
+        callTool,
+      });
+      const error = await new GooglePlayMcpListingCollector(transport)
+        .publishProposal(publicationProposal, "com.example.spore", publicationBase)
+        .catch((cause: unknown) => cause);
+      expect(error).toMatchObject({
+        kind: "reconciliation_required",
+        retryable: false,
+        message: expect.stringContaining(message),
+      });
+      expect((error as Error).message).not.toContain("PRIVATE PROVIDER TEXT");
+      expect(callTool).not.toHaveBeenCalledWith(
+        "edits_commit",
+        expect.anything(),
+      );
+      expect(callTool).toHaveBeenCalledWith("edits_delete", {
+        packageName: "com.example.spore",
+        editId: "edit-1",
+      });
+    },
+  );
+
   it("requires reconciliation when commit outcome or committed readback is uncertain", async () => {
     let listingReads = 0;
     const callTool = vi.fn(async (name: string) => {
