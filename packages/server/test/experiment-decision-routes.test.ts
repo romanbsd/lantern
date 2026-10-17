@@ -3,7 +3,7 @@ import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { ExperimentDecisionNotFoundError } from "@lantern/db";
-import type { ExperimentDecisionService } from "../src/experiment-decision-service.js";
+import type { ExperimentDecisionService } from "@lantern/agent-runtime";
 import { classifyHttpError } from "../src/http-errors.js";
 import { createExperimentDecisionsRouter } from "../src/routes/experiment-decisions.js";
 

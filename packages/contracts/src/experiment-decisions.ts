@@ -3,6 +3,7 @@ import {
   LifecycleMeasurementDecisionKindSchema,
   LifecycleMeasurementAllowedUseSchema,
   LifecycleMeasurementIssueSchema,
+  LifecycleMeasurementCollectionInputSchema,
 } from "./lifecycle-measurement.js";
 import {
   EvidenceIdSchema,
@@ -11,6 +12,40 @@ import {
 } from "./identifiers.js";
 import { IsoDateTimeSchema } from "./common.js";
 import { ExperimentStatusSchema } from "./experiments.js";
+
+export const experimentEvaluationCapability = "experiment.evaluate";
+export const ExperimentEvaluationDispositionSchema = z.enum([
+  "recorded",
+  "replayed",
+  "already_decided",
+  "inconclusive",
+  "inadmissible",
+  "stale",
+  "cancelled",
+  "experiment_inactive",
+  "window_not_closed",
+]);
+export type ExperimentEvaluationDisposition = z.infer<
+  typeof ExperimentEvaluationDispositionSchema
+>;
+export const ExperimentEvaluationOutputSchema = z
+  .object({
+    experimentId: ExperimentIdSchema,
+    planId: z.uuid(),
+    lookIndex: z.number().int().positive(),
+    disposition: ExperimentEvaluationDispositionSchema,
+    evidenceId: EvidenceIdSchema.nullable(),
+    measurementSnapshotId: z.uuid().nullable(),
+    decisionId: z.uuid().nullable(),
+    verdict: z.enum(["accepted", "refused"]).nullable(),
+  })
+  .strict();
+export const ExperimentEvaluationInputSchema = z
+  .object({
+    experimentId: ExperimentIdSchema,
+    collection: LifecycleMeasurementCollectionInputSchema,
+  })
+  .strict();
 
 export const ExperimentMeasurementBindingRequestSchema = z
   .object({

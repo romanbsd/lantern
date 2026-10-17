@@ -103,6 +103,7 @@ export class ExperimentDecisionService {
     experimentId: string,
     raw: ExperimentDecisionRequest,
     actorId: string,
+    actorKind: "human" | "service" = "human",
   ) {
     const request = ExperimentDecisionRequestSchema.parse(raw);
     const context = await this.decisions.context(applicationId, experimentId);
@@ -131,6 +132,7 @@ export class ExperimentDecisionService {
       measurementObservedAt: measurement.observedAt,
       decidedAt: createdAt,
       maxSnapshotAgeHours: this.maxSnapshotAgeHours,
+      requireFreshStop: actorKind === "service",
     });
     const record = ExperimentDecisionRecordSchema.parse({
       id: randomUUID(),
@@ -156,7 +158,10 @@ export class ExperimentDecisionService {
       measurementIssues: measurement.decision.issues,
       measurementAllowedUses: measurement.decision.allowedUses,
       measurementObservedAt: measurement.observedAt,
-      policyVersion: EXPERIMENT_DECISION_POLICY_VERSION,
+      policyVersion:
+        actorKind === "service"
+          ? `${EXPERIMENT_DECISION_POLICY_VERSION}:scheduled`
+          : EXPERIMENT_DECISION_POLICY_VERSION,
       maxSnapshotAgeHours: this.maxSnapshotAgeHours,
       experimentStatus: context.experiment.status,
       createdBy: actorId,
@@ -165,9 +170,10 @@ export class ExperimentDecisionService {
     const stored = await this.decisions.create(record);
     await this.audit({
       eventType: "experiment.decision_recorded",
+      level: stored.decision.verdict === "accepted" ? "info" : "warn",
       message: "Experiment decision evaluated and recorded",
       applicationId,
-      actor: { kind: "human", id: actorId },
+      actor: { kind: actorKind, id: actorId },
       metadata: {
         experimentId,
         decisionId: stored.decision.id,

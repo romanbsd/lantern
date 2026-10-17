@@ -7,7 +7,7 @@ import {
 } from "@lantern/contracts";
 import { Router } from "express";
 import { z } from "zod";
-import type { ExperimentDecisionService } from "../experiment-decision-service.js";
+import type { ExperimentDecisionService } from "@lantern/agent-runtime";
 import { operatorFrom } from "../http.js";
 
 const ListQuerySchema = z.object({

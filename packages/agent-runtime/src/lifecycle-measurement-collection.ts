@@ -375,102 +375,96 @@ export function registerLifecycleMeasurementCollectionCapability(
   environment: NodeJS.ProcessEnv,
   timeoutMs: number,
   logger: LanternLogger,
-): void {
+): AgentCapabilityHandler {
   const connections = new PostgresIntegrationConnectionStore(database.sql);
   const measurements = new PostgresLifecycleMeasurementStore(database.sql);
-  runtime.register(
-    lifecycleMeasurementCollectionCapability,
-    createLifecycleMeasurementCollectionHandler({
-      connections,
-      plans: {
-        getPlanRevision: (applicationId, planKey, revision) =>
-          loadPlanRevisionWithSql(
-            database.sql,
-            applicationId,
-            planKey,
-            revision,
-          ),
-      },
-      measurementResults: (connection) => {
-        if (!connection.secretRef) {
+  const handler = createLifecycleMeasurementCollectionHandler({
+    connections,
+    plans: {
+      getPlanRevision: (applicationId, planKey, revision) =>
+        loadPlanRevisionWithSql(database.sql, applicationId, planKey, revision),
+    },
+    measurementResults: (connection) => {
+      if (!connection.secretRef) {
+        logger.warn(
+          {
+            eventType: "lifecycle_measurement.credential_unavailable",
+            applicationId: connection.applicationId ?? undefined,
+            connectionId: connection.id,
+            provider: connection.provider,
+            reason: "missing_secret_ref",
+          },
+          "Lifecycle measurement results client unavailable",
+        );
+        return null;
+      }
+      let raw: string;
+      try {
+        raw = resolveSecret(environment, {
+          name: connection.secretRef,
+        }).reveal();
+      } catch (error) {
+        if (error instanceof SecretResolutionError) {
           logger.warn(
             {
               eventType: "lifecycle_measurement.credential_unavailable",
               applicationId: connection.applicationId ?? undefined,
               connectionId: connection.id,
               provider: connection.provider,
-              reason: "missing_secret_ref",
+              reason: "secret_unresolvable",
             },
             "Lifecycle measurement results client unavailable",
           );
           return null;
         }
-        let raw: string;
-        try {
-          raw = resolveSecret(environment, {
-            name: connection.secretRef,
-          }).reveal();
-        } catch (error) {
-          if (error instanceof SecretResolutionError) {
-            logger.warn(
-              {
-                eventType: "lifecycle_measurement.credential_unavailable",
-                applicationId: connection.applicationId ?? undefined,
-                connectionId: connection.id,
-                provider: connection.provider,
-                reason: "secret_unresolvable",
-              },
-              "Lifecycle measurement results client unavailable",
-            );
-            return null;
-          }
-          throw error;
-        }
-        try {
-          return createLifecycleMeasurementResultsClient({
-            provider: connection.provider,
-            credentialRaw: raw,
-            timeoutMs,
-            fetchImplementation: fetch,
-            logger: logger.child({
-              component: `${connection.provider}-measurement-results`,
-            }),
-          });
-        } catch (error) {
-          if (error instanceof LifecycleMeasurementResultsCredentialError) {
-            logger.warn(
-              {
-                eventType: "lifecycle_measurement.credential_unavailable",
-                applicationId: connection.applicationId ?? undefined,
-                connectionId: connection.id,
-                provider: connection.provider,
-                reason: "credential_invalid",
-              },
-              "Lifecycle measurement results client unavailable",
-            );
-            return null;
-          }
-          throw error;
-        }
-      },
-      ingest: (input) =>
-        ingestLifecycleMeasurementResult(
-          { measurements },
-          {
-            applicationId: input.applicationId,
-            request: {
-              idempotencyKey: input.idempotencyKey,
-              snapshot: input.snapshot,
-              traceId: input.traceId,
-              causationId: input.causationId,
-              correlationId: input.correlationId,
+        throw error;
+      }
+      try {
+        return createLifecycleMeasurementResultsClient({
+          provider: connection.provider,
+          credentialRaw: raw,
+          timeoutMs,
+          fetchImplementation: fetch,
+          logger: logger.child({
+            component: `${connection.provider}-measurement-results`,
+          }),
+        });
+      } catch (error) {
+        if (error instanceof LifecycleMeasurementResultsCredentialError) {
+          logger.warn(
+            {
+              eventType: "lifecycle_measurement.credential_unavailable",
+              applicationId: connection.applicationId ?? undefined,
+              connectionId: connection.id,
+              provider: connection.provider,
+              reason: "credential_invalid",
             },
-            actor: input.actor,
-            sourceRecords: input.sourceRecords,
+            "Lifecycle measurement results client unavailable",
+          );
+          return null;
+        }
+        throw error;
+      }
+    },
+    ingest: (input) =>
+      ingestLifecycleMeasurementResult(
+        { measurements },
+        {
+          applicationId: input.applicationId,
+          request: {
+            idempotencyKey: input.idempotencyKey,
+            snapshot: input.snapshot,
+            traceId: input.traceId,
+            causationId: input.causationId,
+            correlationId: input.correlationId,
           },
-        ),
-    }),
-  );
+          actor: input.actor,
+          sourceRecords: input.sourceRecords,
+        },
+      ),
+  });
+  runtime.register(lifecycleMeasurementCollectionCapability, handler);
+  return handler;
 }
 
 function assertUsableConnection(

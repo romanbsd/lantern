@@ -311,6 +311,18 @@ export class PostgresExperimentDecisionStore implements ExperimentDecisionStore 
     return rows[0] ? mapDecision(rows[0]) : null;
   }
 
+  async getBySnapshot(
+    applicationId: string,
+    experimentId: string,
+    snapshotId: string,
+  ) {
+    const rows = await this.sql<DecisionRow[]>`
+      SELECT specification FROM experiment_decisions
+      WHERE application_id=${applicationId} AND experiment_id=${experimentId}
+        AND measurement_snapshot_id=${snapshotId}`;
+    return rows[0] ? mapDecision(rows[0]) : null;
+  }
+
   async recordMaterialization(
     materialization: ExperimentDecisionMaterialization,
   ) {

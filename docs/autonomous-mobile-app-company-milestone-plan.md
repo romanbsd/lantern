@@ -1575,7 +1575,7 @@ products provide.
 Status: **decision ledger, accepted-decision materialization, authenticated
 operator bind/decide/materialize controls, native GrowthBook result ingestion,
 and PostHog daily event totals and bounded D1–D14 retention implemented;
-PostHog funnels, automatic decision scheduling, and GrowthBook flag mutation
+credentialed provider and closed-loop proof
 remain**. See
 [M10-S01a experiment decision ledger](experiment-decision-ledger-plan.md) and
 [M10-S01b accepted decision materialization](experiment-decision-materialization-plan.md).
@@ -1583,6 +1583,13 @@ remain**. See
 [M10-S01c native GrowthBook result ingestion](growthbook-measurement-adapter.md).
 
 [M10-S01d PostHog aggregate observation adapter](posthog-aggregate-observation-adapter.md).
+
+[Scheduled precommitted evaluations](slice-m10-s01-scheduled-evaluation.md)
+compose durable schedules with provider collection, canonical readout admission
+and explicit stop/continue/scale ledger decisions. Jobs pin a plan revision and
+look, reject early/stale/unsafe readouts, and preserve prior decisions. Applying a
+decision or mutating GrowthBook flags remains a separate authorized workflow;
+this is not a credentialed or production evaluation certificate.
 
 M10-S01e extends that adapter with complete D1 cohort retention counts; a
 credentialed PostHog canary is still pending.

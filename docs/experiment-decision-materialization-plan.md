@@ -1,7 +1,8 @@
 # M10-S01b — Accepted experiment decision materialization
 
 Status: implemented and exposed through authenticated Payload operator
-controls; automatic decision scheduling, provider proof, and the separate
+controls; [scheduled evaluation](slice-m10-s01-scheduled-evaluation.md) records
+decisions without automatic materialization. Provider proof and the separate
 `won → scaled` rollout action remain future work.
 
 ## Purpose
