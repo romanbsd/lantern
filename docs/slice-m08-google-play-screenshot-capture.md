@@ -7,6 +7,13 @@ Play/CDN/object-store canary is separate work.
 
 ## Queue a collection
 
+Open the application's listing workspace, choose a healthy matching Play MCP
+connection and select **Include verified screenshot bytes**. Metadata-only is
+the default. The form retains the same logical request through uncertain retries;
+keep it open and inspect Runs rather than reloading or submitting a replacement.
+A confirmed acknowledgement means queued, not completed. See the
+[operator collection controls](slice-m08-listing-collection-controls.md).
+
 Use the existing authenticated Payload command relay with this command shape,
 using the application's actual UUID and bound connection UUID:
 
@@ -14,6 +21,7 @@ using the application's actual UUID and bound connection UUID:
 {
   "type": "google_play_listing_collection.queue",
   "applicationId": "11111111-1111-4111-8111-111111111111",
+  "requestId": "33333333-3333-4333-8333-333333333333",
   "input": {
     "connectionId": "22222222-2222-4222-8222-222222222222",
     "expectedAccountIdentity": "applications/org.gugl.spore",
@@ -29,6 +37,10 @@ storage configuration. The worker refuses screenshot mode before any provider
 read if object storage is not configured. Reuse the existing
 [artifact storage configuration](artifact-s3-live-smoke.md); no second database,
 credentials, worker or timer is introduced.
+
+The command's top-level `requestId` is required and excluded from worker input.
+Reuse it with the exact same command to recover an uncertain queue acknowledgement;
+changing screenshot settings under that UUID refuses instead of creating a new run.
 
 ## Collection and evidence
 

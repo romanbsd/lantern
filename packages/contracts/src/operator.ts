@@ -781,6 +781,7 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("google_play_listing_collection.queue"),
       applicationId: ApplicationIdSchema,
+      requestId: z.uuid(),
       input: GooglePlayListingCollectionInputSchema,
     })
     .strict(),

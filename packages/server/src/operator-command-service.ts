@@ -376,6 +376,7 @@ function buildOperatorCommandHandlers(
         command.applicationId,
         command.input,
         actorId,
+        command.requestId,
       ),
     "apple_store_listing_collection.queue": (command, actorId) =>
       collectionQueues().queueAppleStoreListingCollection(

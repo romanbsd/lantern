@@ -8,6 +8,7 @@ import {
   ApplicationIdSchema,
   Ga4CollectionInputSchema,
   SearchConsoleCollectionInputSchema,
+  GooglePlayListingCollectionInputSchema,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
@@ -17,7 +18,12 @@ vi.mock("../src/lantern-command-endpoint.js", () => ({
 }));
 type Command = Extract<
   PayloadOperatorCommand,
-  { type: "ga4_collection.queue" | "search_console_collection.queue" }
+  {
+    type:
+      | "ga4_collection.queue"
+      | "search_console_collection.queue"
+      | "google_play_listing_collection.queue";
+  }
 >;
 type Intent = Omit<Command, "requestId">;
 const app = ApplicationIdSchema.parse("11111111-1111-4111-8111-111111111111");
@@ -50,6 +56,15 @@ const intents: Intent[] = [
       coverageCaveat: "top rows",
     }),
   },
+  {
+    type: "google_play_listing_collection.queue",
+    applicationId: app,
+    input: GooglePlayListingCollectionInputSchema.parse({
+      connectionId,
+      expectedAccountIdentity: "applications/com.example.spore",
+      includeScreenshots: true,
+    }),
+  },
 ];
 function ack(command: PayloadOperatorCommand, patch: object = {}) {
   return Response.json({
@@ -59,7 +74,9 @@ function ack(command: PayloadOperatorCommand, patch: object = {}) {
       capability:
         command.type === "ga4_collection.queue"
           ? "measurement.collect.ga4"
-          : "measurement.collect.search_console",
+          : command.type === "google_play_listing_collection.queue"
+            ? "store_listing.collect.google_play"
+            : "measurement.collect.search_console",
       input: "input" in command ? command.input : null,
       ...patch,
     },
@@ -100,7 +117,8 @@ describe("logical measurement queue submission", () => {
       vi.mocked(submitLanternCommand).mockImplementation(async (command) => {
         if (
           command.type !== "ga4_collection.queue" &&
-          command.type !== "search_console_collection.queue"
+          command.type !== "search_console_collection.queue" &&
+          command.type !== "google_play_listing_collection.queue"
         )
           throw new Error("Unexpected fixture command");
         return ack(command, {
@@ -196,41 +214,61 @@ describe("logical measurement queue submission", () => {
       expect(container.textContent).toContain("Restore its original settings");
     },
   );
-  it.each([
-    "invalid-json",
-    "http-error",
-    "foreign-app",
-    "foreign-capability",
-    "wrong-input",
-    "missing-id",
-  ])("does not clear the request after %s", async (kind) => {
-    const intent = intents[0]!;
-    vi.mocked(submitLanternCommand).mockImplementationOnce(async (command) => {
-      if (kind === "invalid-json") return new Response("not-json");
-      if (kind === "http-error")
-        return new Response("unavailable", { status: 503 });
-      return ack(
-        command,
-        kind === "foreign-app"
-          ? { applicationId: connectionId }
-          : kind === "foreign-capability"
-            ? { capability: "other" }
-            : kind === "wrong-input"
-              ? { input: { ...intent.input, stream: "other" } }
-              : { id: null },
-      );
-    });
+  it("refuses changed screenshot intent while a Play request is unresolved", async () => {
+    const intent = intents[2]!;
+    vi.mocked(submitLanternCommand).mockRejectedValue(new Error("lost"));
     render(intent);
     click();
     await settle();
-    expect(container.textContent).toContain("outcome not confirmed");
-    vi.mocked(submitLanternCommand).mockImplementation(async (command) =>
-      ack(command),
-    );
+    render({
+      ...intent,
+      input: { ...intent.input, includeScreenshots: false },
+    });
     click();
     await settle();
-    expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(
-      vi.mocked(submitLanternCommand).mock.calls[0]![0],
-    );
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Restore its original settings");
+  });
+  describe.each(intents)("$type acknowledgement", (intent) => {
+    it.each([
+      "invalid-json",
+      "http-error",
+      "foreign-app",
+      "foreign-capability",
+      "wrong-input",
+      "missing-id",
+    ])("does not clear the request after %s", async (kind) => {
+      vi.mocked(submitLanternCommand).mockImplementationOnce(
+        async (command) => {
+          if (kind === "invalid-json") return new Response("not-json");
+          if (kind === "http-error")
+            return new Response("unavailable", { status: 503 });
+          return ack(
+            command,
+            kind === "foreign-app"
+              ? { applicationId: connectionId }
+              : kind === "foreign-capability"
+                ? { capability: "other" }
+                : kind === "wrong-input"
+                  ? { input: { ...intent.input, stream: "other" } }
+                  : { id: null },
+          );
+        },
+      );
+      render(intent);
+      click();
+      await settle();
+      expect(container.textContent).toContain("outcome not confirmed");
+      if (kind === "http-error")
+        expect(container.textContent).toContain("HTTP 503");
+      vi.mocked(submitLanternCommand).mockImplementation(async (command) =>
+        ack(command),
+      );
+      click();
+      await settle();
+      expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(
+        vi.mocked(submitLanternCommand).mock.calls[0]![0],
+      );
+    });
   });
 });
