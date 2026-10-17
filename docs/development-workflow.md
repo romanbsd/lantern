@@ -82,6 +82,18 @@ it is not permission to omit files or accept partial results.
 ./scripts/review-slice.sh --from HEAD~1
 ```
 
+The review implementation now lives in the versioned
+[`opencodereview` skill](../skills/opencodereview/SKILL.md). A copy is installed at
+`${CODEX_HOME:-$HOME/.codex}/skills/opencodereview` for other projects; Lantern
+imports its versioned source directly so a fresh checkout/CI does not depend on
+a user-machine installation. Run `npm ci --ignore-scripts --prefix <skill-directory>`
+if the global copy's pinned dependency is missing. Lantern's scripts remain
+compatibility adapters: they retain `.lantern-dev/` and mandatory graph
+readiness/log checks; use these adapters in Lantern. Other projects invoke the
+installed skill scripts directly from their own clean checkout and ignore
+`.ocr-review/` locally. When maintaining the skill, test the versioned package
+and update the installed copy together.
+
 The wrapper requires a clean checkout at the target commit. It resolves immutable
 SHA endpoints, previews before the first review, uses configured provider/model,
 and preserves medium effort, concurrency 3, timeout 4. It never accepts
@@ -106,13 +118,14 @@ are never clean evidence, even when OCR otherwise claims completion. A nonzero
 OCR exit stays failed; malformed evidence or a different committed range cannot
 provide a resumable session. Original reports are never overwritten on resume.
 
-The wrapper prepends compact source-only retrieval guidance to review context:
+The shared wrapper prepends source-only retrieval guidance to review context:
 ignored `node_modules`/`dist` files are unavailable through Git-backed file reads.
 This guidance does not guarantee reviewer compliance or waive tool failures.
-For pinned Workflow dependency context, the configured read-only
+For pinned Workflow dependency context, Lantern's configured read-only
 [`lantern_read_dependency_source` tool](development-dependency-review.md) supplies
-bounded installed-source windows with version/hash provenance. It is not Git
-review coverage and cannot close an incomplete report by itself.
+bounded installed-source windows with version/hash provenance; name it in the
+supplied requirements brief when that context is needed. It is not Git review
+coverage and cannot close an incomplete report by itself.
 The combined supplied brief and guidance must fit the 8000-character limit.
 The wrapper records that effective background and its digest. On resume, omitting
 `--background-file` inherits the recorded context; supplying a file must reproduce
