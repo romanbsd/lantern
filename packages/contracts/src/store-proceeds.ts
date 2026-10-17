@@ -4,6 +4,9 @@ import {
   IsoDateSchema,
 } from "./paid-media-reconciliation.js";
 
+export const storeProceedsStreamPrefix = "store.purchases.";
+export const storeProceedsDayMilliseconds = 86_400_000;
+
 /** Totals of the collected source rows, not a provider finality certificate. */
 export const StoreProceedsSnapshotSchema = z
   .object({
@@ -28,25 +31,49 @@ export const StoreProceedsSnapshotSchema = z
   .strict()
   .superRefine((snapshot, context) => {
     const days =
-      (Date.parse(snapshot.to) - Date.parse(snapshot.from)) / 86400000;
-    const keys = snapshot.totals.map((row) => `${row.day}:${row.currency}`);
-    if (
-      !(days >= 1 && days <= 93) ||
-      snapshot.totals.some(
-        (row) =>
-          row.day < snapshot.from ||
-          row.day >= snapshot.to ||
-          row.partitionCount > row.rowCount,
-      ) ||
-      new Set(keys).size !== keys.length ||
-      snapshot.totals.reduce((sum, row) => sum + row.rowCount, 0) > 1250 ||
-      (snapshot.sourcePartCount === 0 && snapshot.totals.length > 0)
-    ) {
+      (Date.parse(snapshot.to) - Date.parse(snapshot.from)) /
+      storeProceedsDayMilliseconds;
+    if (!(days >= 1 && days <= 93))
       context.addIssue({
         code: "custom",
-        message: "Invalid source snapshot coverage or row counts",
+        path: ["to"],
+        message: "Require 1–93 source report days",
       });
-    }
+    if (snapshot.totals.reduce((sum, row) => sum + row.rowCount, 0) > 1250)
+      context.addIssue({
+        code: "custom",
+        path: ["totals"],
+        message: "Source row limit exceeded",
+      });
+    if (snapshot.sourcePartCount === 0 && snapshot.totals.length > 0)
+      context.addIssue({
+        code: "custom",
+        path: ["sourcePartCount"],
+        message: "Source totals require a downloaded part",
+      });
+    const keys = new Set<string>();
+    snapshot.totals.forEach((row, index) => {
+      if (row.day < snapshot.from || row.day >= snapshot.to)
+        context.addIssue({
+          code: "custom",
+          path: ["totals", index, "day"],
+          message: "Day is outside the source window",
+        });
+      if (row.partitionCount > row.rowCount)
+        context.addIssue({
+          code: "custom",
+          path: ["totals", index, "partitionCount"],
+          message: "Partitions exceed source rows",
+        });
+      const key = `${row.day}:${row.currency}`;
+      if (keys.has(key))
+        context.addIssue({
+          code: "custom",
+          path: ["totals", index],
+          message: "Duplicate day/currency total",
+        });
+      keys.add(key);
+    });
   });
 export type StoreProceedsSnapshot = z.infer<typeof StoreProceedsSnapshotSchema>;
 
@@ -71,7 +98,7 @@ export const EconomicsSourceAuditSchema = z.object({
         .string()
         .regex(/^-?\d+$/)
         .nullable(),
-      sourceRowCount: z.number().int().nonnegative(),
+      sourceRowCount: z.number().int().positive().nullable(),
       artifactIds: z.array(z.uuid()),
     }),
   ),

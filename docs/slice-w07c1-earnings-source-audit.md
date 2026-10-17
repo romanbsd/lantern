@@ -50,3 +50,26 @@ comparison. Unsupported/unmanifested history remains labelled unverified.
 This slice is a prerequisite under W07c, not closure of W07c or W07. Provider
 coverage/finality must be established separately from actual source guarantees;
 no operator assertion can fabricate a completeness certificate.
+
+## Retention and review decisions
+
+Snapshots intentionally prevent ordinary row updates/deletes, cascaded application
+deletion and truncation. Retire an application; do not erase its financial evidence
+through a generic delete. A future explicit retention/privacy-erasure workflow
+must reconcile evidence references before destructive removal. Test resets use
+fresh, owned schemas and drop only those schemas, not truncation of shared data.
+
+The source audit suppresses daily comparisons when source or ledger reads are
+truncated; it does not misdiagnose a query limit as a source inconsistency.
+Unknown/conflicting source amounts and row counts remain null. The dashboard
+shows all requested days (at most 93), caps each artifact-ID preview at ten with
+an explicit remainder, and retains full evidence in the scoped Economics API.
+
+Review concerns about missing transaction-date validation and raw manifest-schema
+exceptions were checked against `earningsDate`, `requiredDate` and the collector's
+outer error normalization. Request dates already refused before I/O, but their
+raw validation errors now map to typed non-retryable configuration errors.
+Focused regressions exercise the production parser/error taxonomy. The shared ZIP builder uses the adapter's existing pinned
+dependency; PostgreSQL cross-layer fixtures dynamically import the real parser
+and handler only when SQL testing is enabled. No production package dependency
+cycle or new test-only production export is introduced.

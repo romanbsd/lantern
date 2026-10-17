@@ -9,13 +9,7 @@ import { PostgresIntegrationConnectionStore } from "../src/integration-connectio
 import { PostgresPaidMediaReconciliationStore } from "../src/paid-media-reconciliation-store.js";
 import { PostgresMeasurementStore } from "../src/measurement-store.js";
 import { canonicalSha256 } from "../src/canonical-json.js";
-import { GooglePlayCloudStorageCollector } from "../../adapters/src/google-play-cloud-storage.js";
 import type { Run } from "@lantern/company-model";
-import {
-  StoreReportCollectorRegistry,
-  createStoreReportCollectionHandler,
-} from "../../agent-runtime/src/store-report-collection.js";
-import { earningsArchive } from "../../adapters/test/google-play-export-fixture.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -125,6 +119,14 @@ if (!databaseUrl) {
   }
 
   async function earningsHarness() {
+    // Cross-layer PostgreSQL proof, not a production DB -> adapter dependency.
+    // Do not load the integration-only graph in an ordinary skipped unit run.
+    const { GooglePlayCloudStorageCollector } =
+      await import("../../adapters/src/google-play-cloud-storage.js");
+    const { StoreReportCollectorRegistry, createStoreReportCollectionHandler } =
+      await import("../../agent-runtime/src/store-report-collection.js");
+    const { earningsArchive } =
+      await import("../../adapters/test/google-play-export-fixture.js");
     const identity =
       "buckets/pubsite_prod_rev_123456789/applications/com.example.spore";
     const connection = await new PostgresIntegrationConnectionStore(sql).create(

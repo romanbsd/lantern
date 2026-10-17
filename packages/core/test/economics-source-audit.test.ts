@@ -68,6 +68,29 @@ function audit(
   });
 }
 describe("collected earnings source audit", () => {
+  it("never diagnoses a bounded query prefix as a source inconsistency", () => {
+    expect(audit({ ledger: [], ledgerTruncated: true })).toEqual({
+      status: "blocked",
+      issues: ["source_ledger_limit_exceeded"],
+      days: [],
+    });
+    expect(audit({ truncated: true })).toEqual({
+      status: "blocked",
+      issues: ["source_snapshot_limit_exceeded"],
+      days: [],
+    });
+    expect(
+      audit({ ledger: [], snapshots: [] }).days[0]?.sourceRowCount,
+    ).toBeNull();
+    const conflict = audit({
+      snapshots: [snapshot(), snapshot({ contentSha256: "b".repeat(64) })],
+    });
+    expect(conflict.days[0]).toMatchObject({
+      status: "conflict",
+      sourceMicros: null,
+      sourceRowCount: null,
+    });
+  });
   it("matches exact totals beyond safe Number range with retained evidence", () => {
     expect(audit()).toEqual({
       status: "matched",
@@ -241,5 +264,21 @@ describe("collected earnings source audit", () => {
     expect(report.revenue.observedMicros).toBeNull();
     expect(report.observedContributionMicros).toBeNull();
     expect(report.observedAfterAdvertisingMicros).toBeNull();
+    const truncated = buildApplicationEconomicsReport({
+      applicationId: id,
+      applicationName: "App",
+      query,
+      now: new Date("2026-10-05T00:00:00Z"),
+      observations: [],
+      costs: [],
+      observationsTruncated: true,
+      costsTruncated: false,
+      sourceSnapshots: [snapshot()],
+    });
+    expect(truncated.revenue.sourceAudit).toEqual({
+      status: "blocked",
+      issues: ["source_ledger_limit_exceeded"],
+      days: [],
+    });
   });
 });

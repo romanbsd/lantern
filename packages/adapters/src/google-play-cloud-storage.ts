@@ -4,6 +4,7 @@ import {
   googlePlayCloudStorageReadScope,
   parseGooglePlayCloudStorageAccountIdentity,
   StoreProceedsSnapshotSchema,
+  storeProceedsDayMilliseconds,
   type StoreProceedsSnapshot,
   type StoreReportKind,
 } from "@lantern/contracts";
@@ -150,6 +151,7 @@ export class GooglePlayCloudStorageCollector {
       const token = await this.tokenProvider.getAccessToken();
       const listPages: unknown[] = [];
       const listed = new Map<string, ListedObject>();
+      const generationByName = new Map<string, string>();
       let listingSegments = 0;
       for (const month of monthsBetween(request.startDate, request.endDate)) {
         const prefix = objectPrefix(request.reportKind, packageName, month);
@@ -178,17 +180,16 @@ export class GooglePlayCloudStorageCollector {
                 "Storage listing returned an object outside the requested prefix",
               );
             const key = `${item.name}#${item.generation}`;
+            const previousGeneration = generationByName.get(item.name);
             if (
-              [...listed.values()].some(
-                (other) =>
-                  other.name === item.name &&
-                  other.generation !== item.generation,
-              )
+              previousGeneration !== undefined &&
+              previousGeneration !== item.generation
             )
               throw integrity(
                 "Storage listing contains conflicting object generations",
               );
             listed.set(key, item);
+            generationByName.set(item.name, item.generation);
             if (listed.size > request.segmentLimit)
               throw cardinality("report object");
           }
@@ -311,7 +312,9 @@ export class GooglePlayCloudStorageCollector {
               proceedsSnapshot: StoreProceedsSnapshotSchema.parse({
                 version: 1,
                 from: request.startDate,
-                to: new Date(Date.parse(request.endDate) + 86400000)
+                to: new Date(
+                  Date.parse(request.endDate) + storeProceedsDayMilliseconds,
+                )
                   .toISOString()
                   .slice(0, 10),
                 sourcePartCount: objects.length,
@@ -447,8 +450,19 @@ export class GooglePlayCloudStorageCollector {
 
 function validateRequest(request: StoreReportRequest): StoreReportRequest {
   parseGooglePlayCloudStorageAccountIdentity(request.accountIdentity);
-  DateSchema.parse(request.startDate);
-  DateSchema.parse(request.endDate);
+  try {
+    DateSchema.parse(request.startDate);
+    DateSchema.parse(request.endDate);
+  } catch (error) {
+    throw new GooglePlayCloudStorageCollectorError(
+      "Export request requires valid ISO dates",
+      "configuration",
+      false,
+      null,
+      undefined,
+      { cause: error },
+    );
+  }
   if (request.startDate > request.endDate)
     throw new GooglePlayCloudStorageCollectorError(
       "Collection startDate must not exceed endDate",
