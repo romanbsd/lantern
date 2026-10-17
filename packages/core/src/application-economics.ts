@@ -4,6 +4,7 @@ import {
   EconomicsQuerySchema,
   appleAppStoreConnectProvider,
   googlePlayCloudStorageProvider,
+  storeProceedsStreamPrefix,
   type ApplicationEconomicsReport,
   type EconomicsQuery,
 } from "@lantern/contracts";
@@ -13,6 +14,7 @@ import {
 } from "./economics-advertising.js";
 import {
   reconcileEconomicsSource,
+  selectEconomicsSourceDays,
   type EconomicsSourceSnapshot,
 } from "./economics-source-audit.js";
 
@@ -78,16 +80,40 @@ export function buildApplicationEconomicsReport(input: {
   advertising?: EconomicsAdvertisingInput;
   sourceSnapshots?: readonly EconomicsSourceSnapshot[];
   sourceSnapshotsTruncated?: boolean;
+  earningsConnections?: ApplicationEconomicsReport["revenue"]["sourceSelection"]["connections"];
+  earningsCatalogTruncated?: boolean;
 }): ApplicationEconomicsReport {
   const applicationId = ApplicationIdSchema.parse(input.applicationId);
   const query = EconomicsQuerySchema.parse(input.query);
   const issues = new Set<string>();
   if (input.observationsTruncated) issues.add("observation_limit_exceeded");
+  let candidates = input.observations;
+  if (query.earningsConnectionId) {
+    const selectedStream = `${storeProceedsStreamPrefix}${query.earningsConnectionId}`;
+    const selection = selectEconomicsSourceDays(
+      query,
+      input.sourceSnapshots ?? [],
+    );
+    for (const issue of selection.issues) issues.add(issue);
+    const artifacts = new Map(
+      selection.days.map(({ day, latest, conflict }) => {
+        if (conflict) issues.add("conflicting_source_snapshots");
+        return [day, conflict ? undefined : latest[0]?.rawArtifactId];
+      }),
+    );
+    if (selection.days.some((day) => !day.latest.length))
+      issues.add("current_source_snapshot_unavailable");
+    candidates = input.observations.filter(
+      (row) =>
+        row.rawArtifactId === artifacts.get(row.windowStart.slice(0, 10)) &&
+        row.stream === selectedStream,
+    );
+  }
   const latest = new Map<
     string,
     { row: EconomicsObservation; revisions: EconomicsObservation[] }
   >();
-  for (const row of input.observations) {
+  for (const row of candidates) {
     const key = `${row.seriesId}:${row.windowStart}`;
     const previous = latest.get(key);
     if (!previous || row.normalizedAt > previous.row.normalizedAt)
@@ -186,6 +212,7 @@ export function buildApplicationEconomicsReport(input: {
     (a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id),
   );
   const observedDays = new Set(observations.map((row) => row.day));
+  const selectedObservationIds = new Set(observations.map((row) => row.id));
   const missingDays: string[] = [];
   for (
     let time = Date.parse(query.from);
@@ -218,6 +245,9 @@ export function buildApplicationEconomicsReport(input: {
     ),
   });
   for (const issue of sourceAudit.issues) issues.add(issue);
+  const selectedArtifactIds = new Set(
+    sourceAudit.days.flatMap((day) => day.artifactIds),
+  );
   const blocked = issues.size > 0;
   let status: ApplicationEconomicsReport["revenue"]["status"] = "covered";
   if (blocked) status = "blocked";
@@ -253,6 +283,23 @@ export function buildApplicationEconomicsReport(input: {
       observations,
       supersededCount: input.observations.length - latest.size,
       sourceAudit,
+      sourceSelection: {
+        mode: query.earningsConnectionId ? "current_snapshot" : "historical",
+        selectedConnectionId: query.earningsConnectionId ?? null,
+        connections: input.earningsConnections ?? [],
+        catalogTruncated: input.earningsCatalogTruncated ?? false,
+        excludedObservationIds: input.observations
+          .filter((row) => !selectedObservationIds.has(row.id))
+          .map((row) => row.id)
+          .sort(),
+        excludedArtifactIds: [
+          ...new Set(
+            (input.sourceSnapshots ?? [])
+              .filter((row) => !selectedArtifactIds.has(row.rawArtifactId))
+              .map((row) => row.rawArtifactId),
+          ),
+        ].sort(),
+      },
     },
     costs: {
       currency: "USD",

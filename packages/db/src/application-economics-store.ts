@@ -2,6 +2,8 @@ import {
   ApplicationIdSchema,
   EconomicsQuerySchema,
   appleAppStoreConnectProvider,
+  googlePlayCloudStorageProvider,
+  storeProceedsStreamPrefix,
   type EconomicsAdvertisingBinding,
   type EconomicsAdvertisingRevision,
   type ApplicationEconomicsReader,
@@ -28,6 +30,28 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
         >`
         SELECT name, company_id, transaction_timestamp() AS now FROM applications WHERE id = ${id}`;
         if (!application) return null;
+        const connectionRows = await sql<
+          { id: string; display_name: string; enabled: boolean }[]
+        >`
+          SELECT id, display_name, enabled FROM integration_connections
+          WHERE application_id = ${id} AND company_id = ${application.company_id}
+            AND scope = 'application' AND provider = ${googlePlayCloudStorageProvider}
+          ORDER BY (id = ${query.earningsConnectionId ?? null}::uuid) DESC NULLS LAST, id LIMIT 501`;
+        const earningsConnections = connectionRows.slice(0, 500).map((row) => ({
+          id: row.id,
+          displayName: row.display_name,
+          enabled: row.enabled,
+        }));
+        if (
+          query.earningsConnectionId &&
+          !earningsConnections.some(
+            (row) => row.id === query.earningsConnectionId,
+          )
+        )
+          return null;
+        const selectedStream = query.earningsConnectionId
+          ? `${storeProceedsStreamPrefix}${query.earningsConnectionId}`
+          : null;
         const snapshots = await sql<
           {
             raw_artifact_id: string;
@@ -45,6 +69,7 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
           JOIN raw_artifacts a ON a.application_id = p.application_id AND a.company_id = p.company_id AND a.id = p.raw_artifact_id
           WHERE p.application_id = ${id} AND p.company_id = ${application.company_id}
             AND a.provider = ${query.provider} AND p.window_from < ${query.to}::date AND p.window_to > ${query.from}::date
+            AND (${selectedStream}::text IS NULL OR a.stream = ${selectedStream})
           ORDER BY a.collected_at DESC, a.id LIMIT 501`;
         const bindingRows = await sql<
           {
@@ -135,6 +160,7 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
           AND a.company_id = o.company_id AND a.provider = s.provider
         WHERE o.application_id = ${id} AND o.company_id = ${application.company_id}
           AND s.provider = ${query.provider} AND s.metric = ${metric}
+          AND (${selectedStream}::text IS NULL OR (s.stream = ${selectedStream} AND a.stream = ${selectedStream}))
           AND (${query.provider} = ${appleAppStoreConnectProvider} OR s.dimensions->>'currency' = ${query.currency})
           AND o.window_start < ${to}::timestamptz AND o.window_end > ${from}::timestamptz
         ORDER BY o.window_start, o.series_id, o.normalized_at DESC, o.id
@@ -157,6 +183,8 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
           applicationName: application.name,
           query,
           now: application.now,
+          earningsConnections,
+          earningsCatalogTruncated: connectionRows.length > 500,
           sourceSnapshotsTruncated: snapshots.length > 500,
           sourceSnapshots: snapshots.slice(0, 500).map((row) => ({
             rawArtifactId: row.raw_artifact_id,

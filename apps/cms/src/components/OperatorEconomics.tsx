@@ -15,9 +15,11 @@ const sourceArtifactPreviewLimit = 10;
 export function EconomicsFilters({
   query,
   bindings = [],
+  earningsConnections = [],
 }: {
   query: EconomicsQuery;
   bindings?: readonly EconomicsAdvertisingBinding[];
+  earningsConnections?: ApplicationEconomicsReport["revenue"]["sourceSelection"]["connections"];
 }) {
   return (
     <form
@@ -71,6 +73,24 @@ export function EconomicsFilters({
         />
       </label>
       <label>
+        Google earnings connection
+        <select
+          className="block border p-2"
+          name="earningsConnectionId"
+          defaultValue={query.earningsConnectionId ?? ""}
+        >
+          <option value="">
+            Historical observations (not current snapshots)
+          </option>
+          {earningsConnections.map((connection) => (
+            <option key={connection.id} value={connection.id}>
+              {connection.displayName} · {connection.id}
+              {connection.enabled ? "" : " (disabled)"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
         Advertising account (one binding)
         <select
           className="block border p-2"
@@ -115,7 +135,47 @@ export function OperatorEconomics({
       <EconomicsFilters
         query={report.query}
         bindings={report.advertising.bindings}
+        earningsConnections={report.revenue.sourceSelection.connections}
       />
+      <p>
+        Earnings view:{" "}
+        {report.revenue.sourceSelection.mode === "current_snapshot"
+          ? `Current collected snapshots · ${report.revenue.sourceSelection.selectedConnectionId}`
+          : "Historical observations — no current source selected"}
+        .
+      </p>
+      {report.revenue.sourceSelection.catalogTruncated && (
+        <p role="alert">
+          Earnings connection choices are truncated; this is not a complete
+          source catalog.
+        </p>
+      )}
+      <details>
+        <summary>
+          Excluded earnings history · observation count:{" "}
+          {report.revenue.sourceSelection.excludedObservationIds.length}
+        </summary>
+        <p>
+          Immutable history is retained; these records are not included in the
+          displayed amount.
+        </p>
+        <p>
+          Observation IDs:{" "}
+          {report.revenue.sourceSelection.excludedObservationIds
+            .slice(0, sourceArtifactPreviewLimit)
+            .join(", ") || "None"}
+        </p>
+        <p>
+          Artifact IDs:{" "}
+          {report.revenue.sourceSelection.excludedArtifactIds
+            .slice(0, sourceArtifactPreviewLimit)
+            .join(", ") || "None"}
+        </p>
+        <p>
+          Returned excluded IDs are available in the Economics API; read limits
+          still apply.
+        </p>
+      </details>
       <section
         aria-label="Source-to-ledger audit"
         className="space-y-3 rounded-lg border bg-white p-4"

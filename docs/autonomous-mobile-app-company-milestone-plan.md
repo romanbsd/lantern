@@ -2275,6 +2275,12 @@ withholds comparisons on mismatches or ambiguous revisions. Snapshot integrity
 is not source finality: W07c still needs provider-backed coverage guarantees,
 Apple source reconciliation, and independent report-total certification.
 
+[W07c2 current earnings snapshots](slice-w07c2-current-earnings-snapshots.md)
+defines explicit application-scoped Google source selection and a coherent
+latest-batch projection. Corrections replace removed partitions while preserving
+excluded evidence; empty/missing current rows remain unknown. This is the next
+bounded step under W07c, not provider completeness or closure of W07.
+
 ### M16-S03 — Governed self-improvement
 
 Build: department evaluation datasets/scorecards; proposed role/prompt/policy/

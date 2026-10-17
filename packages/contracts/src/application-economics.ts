@@ -20,6 +20,13 @@ export const EconomicsQuerySchema = z
       googlePlayCloudStorageProvider,
     ]),
     currency: CurrencyCodeSchema,
+    earningsConnectionId: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z
+        .uuid()
+        .transform((value) => value.toLowerCase())
+        .optional(),
+    ),
     paidMediaBindingId: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z
@@ -30,6 +37,17 @@ export const EconomicsQuerySchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (
+      value.earningsConnectionId &&
+      value.provider !== googlePlayCloudStorageProvider
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["earningsConnectionId"],
+        message:
+          "Select a Google earnings connection only with Google Play earnings",
+      });
+    }
     const days = (Date.parse(value.to) - Date.parse(value.from)) / 86_400_000;
     if (!(days >= 1 && days <= 93)) {
       context.addIssue({
@@ -74,6 +92,20 @@ export const ApplicationEconomicsReportSchema = z.object({
     observations: z.array(EconomicsObservationSchema),
     supersededCount: z.number().int().nonnegative(),
     sourceAudit: EconomicsSourceAuditSchema,
+    sourceSelection: z.object({
+      mode: z.enum(["historical", "current_snapshot"]),
+      selectedConnectionId: z.uuid().nullable(),
+      connections: z.array(
+        z.object({
+          id: z.uuid(),
+          displayName: z.string(),
+          enabled: z.boolean(),
+        }),
+      ),
+      catalogTruncated: z.boolean(),
+      excludedObservationIds: z.array(z.uuid()),
+      excludedArtifactIds: z.array(z.uuid()),
+    }),
   }),
   costs: z.object({
     currency: z.literal("USD"),
