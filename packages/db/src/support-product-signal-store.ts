@@ -1226,11 +1226,24 @@ export async function hydrateSupportSources(
            (
              COALESCE(evidence.content->>'lifecycle', '') IN ('deleted', 'redacted')
              OR EXISTS (
+               SELECT 1 FROM customer_voice_privacy_requests privacy
+                WHERE privacy.application_id = evidence.application_id
+                  AND privacy.target_evidence_id = evidence.id
+             )
+             OR EXISTS (
                SELECT 1 FROM customer_voice_items item
                 WHERE item.application_id = evidence.application_id
                   AND item.provider = evidence.content->>'provider'
                   AND item.external_key_sha256 = evidence.content->>'externalKeySha256'
                   AND (item.lifecycle <> 'active' OR item.current_evidence_id <> evidence.id)
+                  -- A same-key item in another stream must not invalidate an
+                  -- evidence record that is still current and active.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM customer_voice_items current_item
+                     WHERE current_item.application_id = evidence.application_id
+                       AND current_item.current_evidence_id = evidence.id
+                       AND current_item.lifecycle = 'active'
+                  )
              )
              OR (
                evidence.content->>'kind' = 'support_investigation'
