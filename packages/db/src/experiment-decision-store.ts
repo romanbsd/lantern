@@ -66,6 +66,11 @@ export interface ExperimentDecisionStore {
     applicationId: string,
     decisionId: string,
   ): Promise<ExperimentDecisionRecord | null>;
+  getBySnapshot(
+    applicationId: string,
+    experimentId: string,
+    snapshotId: string,
+  ): Promise<ExperimentDecisionRecord | null>;
   recordMaterialization(
     materialization: ExperimentDecisionMaterialization,
   ): Promise<{

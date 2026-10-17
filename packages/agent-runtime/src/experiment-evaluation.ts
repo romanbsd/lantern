@@ -6,6 +6,7 @@ import {
   EvidenceIdSchema,
   experimentEvaluationCapability,
   type ExperimentDecisionAction,
+  type LifecycleMeasurementDecisionKind,
 } from "@lantern/contracts";
 import {
   deterministicUuid,
@@ -18,6 +19,7 @@ import {
   PostgresLifecycleStore,
   loadPlanRevisionWithSql,
   type DatabaseClient,
+  type ExperimentDecisionStore,
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
 import { z } from "zod";
@@ -30,7 +32,7 @@ import type {
 import type { LifecycleMeasurementPlanReader } from "./lifecycle-measurement-collection.js";
 
 type EvaluationDependencies = {
-  decisions: Pick<PostgresExperimentDecisionStore, "context" | "getBySnapshot">;
+  decisions: Pick<ExperimentDecisionStore, "context" | "getBySnapshot">;
   measurements: Pick<
     PostgresLifecycleMeasurementStore,
     "findAdmittedSnapshotByEvidence"
@@ -44,6 +46,15 @@ type EvaluationDependencies = {
 };
 const CollectedEvidenceSchema = z.object({ evidenceId: z.uuid() });
 const CancelledCollectionSchema = z.object({ cancelled: z.literal(true) });
+const verdictActions: Record<
+  LifecycleMeasurementDecisionKind,
+  ExperimentDecisionAction | null
+> = {
+  candidate_win: "scale",
+  stop_harm: "stop",
+  continue: "continue",
+  inconclusive: null,
+};
 
 /** A schedule chooses a committed look, never statistics, dates or an action. */
 export function createExperimentEvaluationHandler(
@@ -174,16 +185,14 @@ export function createExperimentEvaluationHandler(
       input.experimentId,
       measurement.id,
     );
-    if (prior && prior.requestId !== requestId)
+    if (
+      prior &&
+      (prior.requestId !== requestId ||
+        prior.createdBy !== "lantern-experiment-evaluator" ||
+        !prior.policyVersion.endsWith(":scheduled"))
+    )
       return finish("already_decided", measurement.evidenceId, prior);
-    const action: ExperimentDecisionAction | null =
-      measurement.decision.decision === "candidate_win"
-        ? "scale"
-        : measurement.decision.decision === "stop_harm"
-          ? "stop"
-          : measurement.decision.decision === "continue"
-            ? "continue"
-            : null;
+    const action = verdictActions[measurement.decision.decision];
     if (!action) return finish("inconclusive", measurement.evidenceId);
     // Existing requests must replay even after freshness has changed, repairing audit confirmation.
     if (!prior) {
