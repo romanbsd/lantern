@@ -5,6 +5,35 @@ Chatwoot proof and not production proof.
 
 ## Boundary
 
+### Keep current feedback tied to available sources
+
+Materialization retains immutable evidence and provenance; it does not grant
+the summary an independent right to remain visible after its source expires or
+is withdrawn. Canonical feedback list and mutation responses reuse the signal
+source-availability check, batching original cluster evidence across the result.
+Unavailable feedback returns `text: null` while preserving its ID, evidence ID,
+triage state and history. The dashboard explains the withheld text. Direct
+operator feedback continues to use its own customer-voice privacy lifecycle.
+
+For customer-voice inputs, check the stable provider/external-key identity: a
+privacy tombstone or newer correction moves the current evidence pointer away
+from the old immutable source. Never rewrite the old evidence to hide it.
+Superseding a cluster alone does not withdraw its historical materialization;
+source availability, not cluster status, controls this read projection.
+
+Regression evidence is in
+`packages/server/test/support-product-signal-service.integration.test.ts`:
+materialize an explicitly validated source, expire/delete/redact/correct it,
+then check signal, cluster and canonical feedback reads. Tests also retain the
+original evidence and verify materialization replay and foreign-app isolation.
+`packages/db/test/product-feedback-store.integration.test.ts` covers unchanged
+direct-feedback intake, triage and privacy behavior.
+
+This is a current-read guard, not a generic recursive lineage engine or a
+roadmap authorization change. The feedback-to-roadmap bridge must independently
+refuse unavailable evidence at new commitment admission. No automatic roadmap,
+code or release authority is granted here.
+
 ```text
 Chatwoot/support evidence
   -> proposed derived signal

@@ -88,7 +88,7 @@ export class PostgresSupportProductSignalStore {
         input.signalKind,
         input.releaseId,
       );
-      const sources = await hydrateSources(sql, input.sourceEvidenceIds);
+      const sources = await hydrateSupportSources(sql, input.sourceEvidenceIds);
       acceptSupportSources({
         applicationId,
         sourceEvidenceIds: input.sourceEvidenceIds,
@@ -162,7 +162,7 @@ export class PostgresSupportProductSignalStore {
             start: current.occurred_start.toISOString(),
             end: current.occurred_end.toISOString(),
           },
-          sources: await hydrateSources(sql, evidenceIds),
+          sources: await hydrateSupportSources(sql, evidenceIds),
           now: new Date().toISOString(),
         });
       }
@@ -237,7 +237,10 @@ export class PostgresSupportProductSignalStore {
         applicationId,
         sourceEvidenceIds: replacement.sourceEvidenceIds,
         occurredAt: replacement.occurredAt,
-        sources: await hydrateSources(sql, replacement.sourceEvidenceIds),
+        sources: await hydrateSupportSources(
+          sql,
+          replacement.sourceEvidenceIds,
+        ),
         now: new Date().toISOString(),
       });
       await sql`
@@ -294,7 +297,7 @@ export class PostgresSupportProductSignalStore {
       const evidenceIds = [
         ...new Set(members.flatMap((member) => member.evidenceIds)),
       ];
-      const sources = await hydrateSources(sql, evidenceIds);
+      const sources = await hydrateSupportSources(sql, evidenceIds);
       const start = members
         .map((member) => member.occurred_start.toISOString())
         .sort()[0];
@@ -469,7 +472,7 @@ export class PostgresSupportProductSignalStore {
           applicationId,
           sourceEvidenceIds: evidenceIds,
           occurredAt: { start, end },
-          sources: await hydrateSources(sql, evidenceIds),
+          sources: await hydrateSupportSources(sql, evidenceIds),
           now: new Date().toISOString(),
         });
         if (
@@ -591,7 +594,7 @@ export class PostgresSupportProductSignalStore {
         applicationId,
         clusterId,
       );
-      const sources = await hydrateSources(sql, evidenceIds);
+      const sources = await hydrateSupportSources(sql, evidenceIds);
       const accepted = acceptSupportSources({
         applicationId,
         sourceEvidenceIds: evidenceIds,
@@ -1200,7 +1203,9 @@ async function clusterEvidenceIds(
   return rows.map((row) => row.evidence_id);
 }
 
-async function hydrateSources(
+// Shared by the canonical feedback projection; keep source availability identical
+// before and after a validated cluster is materialized.
+export async function hydrateSupportSources(
   sql: Sql,
   evidenceIds: readonly string[],
 ): Promise<HydratedSupportSource[]> {
@@ -1223,8 +1228,9 @@ async function hydrateSources(
              OR EXISTS (
                SELECT 1 FROM customer_voice_items item
                 WHERE item.application_id = evidence.application_id
-                  AND item.current_evidence_id = evidence.id
-                  AND item.lifecycle <> 'active'
+                  AND item.provider = evidence.content->>'provider'
+                  AND item.external_key_sha256 = evidence.content->>'externalKeySha256'
+                  AND (item.lifecycle <> 'active' OR item.current_evidence_id <> evidence.id)
              )
              OR (
                evidence.content->>'kind' = 'support_investigation'
@@ -1298,8 +1304,8 @@ async function mapSignal(
   row: SignalRow,
 ): Promise<SupportProductSignal> {
   const evidenceIds = await signalEvidenceIds(sql, row.application_id, row.id);
-  const sources = await hydrateSources(sql, evidenceIds);
-  const blocked = recallBlocked(evidenceIds, sources);
+  const sources = await hydrateSupportSources(sql, evidenceIds);
+  const blocked = supportSourceRecallBlocked(evidenceIds, sources);
   return SupportProductSignalSchema.parse({
     id: row.id,
     applicationId: row.application_id,
@@ -1355,8 +1361,8 @@ async function mapCluster(
      ORDER BY signal_id
   `;
   const evidenceIds = await clusterEvidenceIds(sql, row.application_id, row.id);
-  const sources = await hydrateSources(sql, evidenceIds);
-  const blocked = recallBlocked(evidenceIds, sources);
+  const sources = await hydrateSupportSources(sql, evidenceIds);
+  const blocked = supportSourceRecallBlocked(evidenceIds, sources);
   return SupportProductClusterSchema.parse({
     id: row.id,
     applicationId: row.application_id,
@@ -1384,7 +1390,7 @@ async function mapCluster(
   });
 }
 
-function recallBlocked(
+export function supportSourceRecallBlocked(
   evidenceIds: readonly string[],
   sources: readonly HydratedSupportSource[],
 ): boolean {

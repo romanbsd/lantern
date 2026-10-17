@@ -13,13 +13,18 @@ import {
 import {
   PostgresApplicationStore,
   PostgresAuditStore,
+  PostgresCustomerVoiceStore,
+  PostgresProductFeedbackStore,
   PostgresSupportEventStore,
   PostgresSupportProductSignalStore,
   SupportProductSignalConflictError,
   type ResolvedSupportEndpoint,
   type SupportEventReceiptInput,
 } from "@lantern/db";
-import { SupportProductSignalPolicyError } from "@lantern/core";
+import {
+  SupportProductSignalPolicyError,
+  canonicalSha256,
+} from "@lantern/core";
 import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { SupportProductSignalService } from "../src/support-product-signal-service.js";
 
@@ -481,6 +486,221 @@ if (!databaseUrl) {
     expect(recalled.statement).toBeNull();
     expect(recalled.sourceEvidenceIds).toEqual([]);
   });
+
+  async function materializeSource(evidenceId: string) {
+    const proposed = await service.proposeSignal(
+      applicationId,
+      proposeInput(evidenceId),
+      "operator-1",
+    );
+    const signal = await service.dispositionSignal(
+      applicationId,
+      proposed.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: proposed.version,
+        status: "validated",
+        reason: "Confirmed source summary",
+      },
+      "operator-1",
+    );
+    const cluster = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "Export failure",
+        summary: "Calendar export fails after the latest update",
+        memberSignalIds: [signal.id],
+        extractor: { kind: "human", id: "operator-1", revision: "1" },
+      },
+      "operator-1",
+    );
+    const validated = await service.dispositionCluster(
+      applicationId,
+      cluster.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: cluster.version,
+        status: "validated",
+        reason: "Confirmed the explicit group",
+      },
+      "operator-1",
+    );
+    const input = {
+      requestId: randomUUID(),
+      expectedVersion: validated.version,
+    };
+    const materialized = await service.materializeCluster(
+      applicationId,
+      cluster.id,
+      input,
+      "operator-1",
+    );
+    return { cluster, input, materialized, signal };
+  }
+
+  it("withholds materialized feedback when its original source expires without rewriting history", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const { cluster, input, materialized } =
+      await materializeSource(evidenceId);
+    const feedback = new PostgresProductFeedbackStore(sql);
+    const before = (await feedback.list(applicationId)).find(
+      (item) => item.id === materialized.feedbackId,
+    );
+    expect(before?.text).toBe("Calendar export fails after the latest update");
+    await sql`UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00Z'
+      WHERE application_id = ${applicationId} AND id = ${evidenceId}`;
+    expect(
+      (await service.getCluster(applicationId, cluster.id)).recallBlocked,
+    ).toBe(true);
+    const after = (await feedback.list(applicationId)).find(
+      (item) => item.id === materialized.feedbackId,
+    );
+    expect(after?.text).toBeNull();
+    expect(after?.id).toBe(before?.id);
+    expect(after?.currentEvidenceId).toBe(before?.currentEvidenceId);
+    expect(await feedback.list(otherApplicationId)).not.toContainEqual(
+      expect.objectContaining({ id: materialized.feedbackId }),
+    );
+    await expect(
+      service.materializeCluster(
+        applicationId,
+        cluster.id,
+        input,
+        "operator-1",
+      ),
+    ).resolves.toEqual(materialized);
+    const evidence = await sql<
+      Array<{ content: { text: string } }>
+    >`SELECT content FROM evidence_records
+      WHERE application_id = ${applicationId} AND id = ${materialized.evidenceId}`;
+    expect(evidence[0]?.content.text).toBe(before?.text);
+    const triaged = await feedback.triage(
+      applicationId,
+      materialized.feedbackId,
+      {
+        requestId: randomUUID(),
+        expectedVersion: before!.version,
+        status: "dismissed",
+        priority: "normal",
+        reason: "Source expired",
+      },
+      "operator-1",
+    );
+    expect(triaged.text).toBeNull();
+  });
+
+  it.each(["delete", "redact", "correct"] as const)(
+    "withholds materialized feedback after a customer-voice source %s",
+    async (action) => {
+      const voice = new PostgresCustomerVoiceStore(sql);
+      const evidenceId = randomUUID();
+      const externalKeySha256 = createHash("sha256")
+        .update(evidenceId)
+        .digest("hex");
+      const content = {
+        kind: "customer_voice",
+        schemaVersion: "1.0.0",
+        sourceKind: "support_summary",
+        provider: "chatwoot",
+        externalKeySha256,
+        lifecycle: "active",
+        rating: null,
+        locale: null,
+        text: "Calendar export fails after the latest update",
+        redactions: {},
+        untrusted: true,
+      };
+      const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+        id: evidenceId,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        createdAt: "2026-09-01T12:00:00.000Z",
+        createdBy: { kind: "service", id: "test" },
+        traceId: randomUUID(),
+        causationId: null,
+        correlationId: null,
+        provenance: [],
+        source: "customer_voice:chatwoot:support_summary",
+        observedAt: "2026-09-01T12:00:00.000Z",
+        content,
+        contentSha256: canonicalSha256(content),
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+      });
+      const item = {
+        companyId,
+        applicationId,
+        provider: "chatwoot",
+        stream: "support_summary",
+        connectionId,
+        externalKeySha256,
+        evidence,
+        lifecycle: "active" as const,
+        sourceUpdatedAt: evidence.observedAt,
+        seenAt: evidence.observedAt,
+      };
+      await voice.recordItem(item);
+      const { signal, cluster, materialized } =
+        await materializeSource(evidenceId);
+      const feedback = new PostgresProductFeedbackStore(sql);
+      expect(
+        (await feedback.list(applicationId)).find(
+          (row) => row.id === materialized.feedbackId,
+        )?.text,
+      ).not.toBeNull();
+      if (action === "correct") {
+        const correctedContent = {
+          ...content,
+          text: "The export works; the calendar label is confusing",
+        };
+        await voice.recordItem({
+          ...item,
+          evidence: {
+            ...evidence,
+            id: randomUUID(),
+            content: correctedContent,
+            contentSha256: canonicalSha256(correctedContent),
+          },
+          sourceUpdatedAt: "2026-09-02T12:00:00.000Z",
+          seenAt: "2026-09-02T12:00:00.000Z",
+        });
+      } else {
+        await voice.requestPrivacyAction({
+          companyId,
+          applicationId,
+          requestedBy: "operator-1",
+          request: {
+            requestId: randomUUID(),
+            evidenceId,
+            action,
+            reason: "Owner requested withdrawal",
+          },
+        });
+      }
+      expect(
+        (await service.getSignal(applicationId, signal.id)).statement,
+      ).toBeNull();
+      expect(
+        (await service.getCluster(applicationId, cluster.id)).summary,
+      ).toBeNull();
+      expect(
+        (await feedback.list(applicationId)).find(
+          (row) => row.id === materialized.feedbackId,
+        )?.text,
+      ).toBeNull();
+      const original = await sql<
+        Array<{ content: { text: string } }>
+      >`SELECT content FROM evidence_records
+      WHERE application_id = ${applicationId} AND id = ${evidenceId}`;
+      expect(original[0]?.content.text).toBe(content.text);
+    },
+  );
 
   it("does not map language signals onto bug reports", async () => {
     const evidenceId = await recordSupportEvidence(
