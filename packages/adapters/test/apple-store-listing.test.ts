@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   AppleStoreListingCollector,
   appleStoreListingSourceRevision,
+  appleStoreListingSourceRevisionMode,
   type AppleTokenProvider,
 } from "../src/index.js";
 
@@ -12,6 +14,25 @@ describe("AppleStoreListingCollector", () => {
     expect(appleStoreListingSourceRevision({})).toBe(
       "apple-store-listings-v1:asc:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     );
+    expect(
+      appleStoreListingSourceRevisionMode(appleStoreListingSourceRevision({})),
+    ).toBe("metadata");
+  });
+  it("marks screenshot receipts and hashes their complete raw provider response", () => {
+    const receipt = {
+      version: { id: "draft" },
+      screenshotPages: [{ id: "locale", pages: [{ data: [] }] }],
+    };
+    const expected = `apple-store-listings-v1:asc-screenshots:${createHash("sha256").update(JSON.stringify(receipt)).digest("hex")}`;
+    const revision = appleStoreListingSourceRevision(receipt);
+    expect(revision).toBe(expected);
+    expect(appleStoreListingSourceRevisionMode(revision)).toBe("screenshots");
+    expect(
+      appleStoreListingSourceRevisionMode(
+        "apple-store-listings-v1:asc-screenshots:not-a-digest",
+      ),
+    ).toBeNull();
+    expect(appleStoreListingSourceRevisionMode(`${revision}:extra`)).toBeNull();
   });
   it("verifies the exact app resource through the same bounded client", async () => {
     const collector = new AppleStoreListingCollector(
