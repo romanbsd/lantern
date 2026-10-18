@@ -2,6 +2,7 @@ import {
   AsoConnectError,
   AppleStoreListingCollector,
   AppleStoreListingError,
+  AppleStoreCollectorError,
   createAppleTokenProvider,
   withStdioAsoConnect,
 } from "@lantern/adapters";
@@ -294,10 +295,14 @@ export function registerAsoConnectPublicationActionAdapter(
           ).collect(proposal.externalAppId, "IOS");
           receipt = native.providerResultSha256Input;
         } catch (error) {
-          if (!(error instanceof AppleStoreListingError)) throw error;
+          if (
+            !(error instanceof AppleStoreListingError) &&
+            !(error instanceof AppleStoreCollectorError)
+          )
+            throw error;
           throw new AsoConnectError(
             "Native Apple publication preflight failed",
-            "unavailable",
+            error.kind === "configuration" ? "configuration" : "unavailable",
             error.retryable,
             { cause: error },
           );

@@ -551,6 +551,60 @@ describe("AsoConnectClient", () => {
     ).toBe(false);
   });
 
+  it("refuses comma-containing keyword items before provider use", async () => {
+    const targetContent = StoreListingContentSchema.parse({
+      ...baseContent,
+      localizations: [
+        { ...baseContent.localizations[0]!, keywords: ["microdose,journal"] },
+      ],
+    });
+    const approved: StoreListingProposal = {
+      ...proposal,
+      targetContent,
+      targetContentSha256: storeListingContentSha256(targetContent),
+      diff: diffStoreListingContent(baseContent, targetContent),
+    };
+    const transport = invoker(async () => {
+      throw new Error("must not dispatch");
+    });
+    await expect(
+      new AsoConnectClient(transport).publishProposal(
+        approved,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
+    ).rejects.toThrow("cannot contain commas");
+    expect(transport.callTool).not.toHaveBeenCalled();
+  });
+
+  it("consumes schema-normalized defaults before publication checks", async () => {
+    const raw = structuredClone(proposal);
+    Reflect.deleteProperty(
+      raw.targetContent.localizations[0]!,
+      "shortDescription",
+    );
+    const transport = invoker(async (name) =>
+      name === "validate_metadata"
+        ? validPublication
+        : writableMetadata("Mindful microdosing"),
+    );
+    const result = await new AsoConnectClient(transport).publishProposal(
+      raw,
+      "com.example.spore",
+      baseSnapshot,
+      nativeReceipt,
+    );
+    expect(
+      result.operations.every((item) => item.operation === "unchanged"),
+    ).toBe(true);
+    expect(
+      vi
+        .mocked(transport.callTool)
+        .mock.calls.some(([name]) => name.startsWith("asc_update_")),
+    ).toBe(false);
+  });
+
   it("refuses subtitle-only approval when editable description drifted", async () => {
     const callTool = vi.fn(async (name: string) => {
       if (name === "validate_metadata")
@@ -1129,7 +1183,7 @@ describe("AsoConnectClient", () => {
         baseSnapshot,
         nativeReceipt,
       ),
-    ).rejects.toMatchObject({ kind: "configuration", retryable: false });
+    ).rejects.toMatchObject({ kind: "contract", retryable: false });
     expect(neverCalled.callTool).not.toHaveBeenCalled();
 
     const versionChange: StoreListingProposal = {

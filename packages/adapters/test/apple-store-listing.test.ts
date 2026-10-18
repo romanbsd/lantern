@@ -1,12 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   AppleStoreListingCollector,
+  appleStoreListingSourceRevision,
   type AppleTokenProvider,
 } from "../src/index.js";
 
 const tokenProvider: AppleTokenProvider = { getToken: async () => "token" };
 
 describe("AppleStoreListingCollector", () => {
+  it("uses one stable complete revision for a known receipt digest", () => {
+    expect(appleStoreListingSourceRevision({})).toBe(
+      "apple-store-listings-v1:asc:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    );
+  });
   it("verifies the exact app resource through the same bounded client", async () => {
     const collector = new AppleStoreListingCollector(
       tokenProvider,
@@ -133,7 +139,9 @@ describe("AppleStoreListingCollector", () => {
       rating: null,
       reviews: [],
     });
-    expect(listing.sourceRevision).toMatch(/^asc:[a-f0-9]{64}$/);
+    expect(listing.sourceRevision).toMatch(
+      /^apple-store-listings-v1:asc:[a-f0-9]{64}$/,
+    );
     expect(requested).toHaveLength(5);
     expect(
       requested.every((url) =>
