@@ -15,6 +15,7 @@ const tones: Record<OwnedReviewCoverage["state"], StatusTone> = {
   degraded: "warning",
   stale: "warning",
 };
+const evidenceIdPreviewLimit = 20;
 
 function cursorDescription(partial: boolean | null): string {
   if (partial === null) return "unknown";
@@ -142,15 +143,17 @@ export function OwnedReviewCoveragePanel({
             <details>
               <summary>
                 Evidence identifiers (first{" "}
-                {Math.min(20, coverage.evidenceIds.length)} of{" "}
-                {coverage.evidenceIds.length})
+                {Math.min(evidenceIdPreviewLimit, coverage.evidenceIds.length)}{" "}
+                of {coverage.evidenceIds.length})
               </summary>
               <ul>
-                {coverage.evidenceIds.slice(0, 20).map((id) => (
-                  <li key={id}>
-                    <code>{id}</code>
-                  </li>
-                ))}
+                {coverage.evidenceIds
+                  .slice(0, evidenceIdPreviewLimit)
+                  .map((id) => (
+                    <li key={id}>
+                      <code>{id}</code>
+                    </li>
+                  ))}
               </ul>
             </details>
           ) : null}

@@ -25,6 +25,20 @@ export const CustomerVoiceSourceKindSchema = z.enum([
   "competitor_claim",
 ]);
 
+export const customerVoiceCollectorId = "customer-voice-collector";
+export function customerVoiceItemStream(
+  kind: CustomerVoiceSourceKind,
+  connectionId: string,
+): string {
+  return `customer_voice.${kind}.${connectionId}`;
+}
+export function customerVoiceEvidenceSource(
+  provider: CustomerVoiceProvider,
+  kind: CustomerVoiceSourceKind,
+): string {
+  return `customer_voice:${provider}:${kind}`;
+}
+
 export const CustomerVoiceFeedUrlSchema = z
   .url()
   .max(500)

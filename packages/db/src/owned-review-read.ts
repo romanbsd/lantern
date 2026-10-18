@@ -2,6 +2,9 @@ import {
   ApplicationConfigurationSchema,
   ApplicationIdSchema,
   customerVoiceCollectionCapability,
+  customerVoiceCollectorId,
+  customerVoiceItemStream,
+  customerVoiceEvidenceSource,
   googlePlayConsoleProvider,
   googlePlayPublisherScope,
   ownedReviewSampleLimit,
@@ -31,30 +34,33 @@ export async function readOwnedReviewCoverage(
   rawApplicationId: string,
   now: Date,
 ) {
-  const applicationId = ApplicationIdSchema.parse(rawApplicationId.trim());
-  return sql.begin(async (rawTransaction) => {
-    const tx = rawTransaction as unknown as Sql;
-    await tx`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`;
-    const [app] = await tx<{ company_id: string; configuration: unknown }[]>`
+  const applicationId = ApplicationIdSchema.parse(
+    rawApplicationId.trim(),
+  ).toLowerCase();
+  return sql.begin(
+    "isolation level repeatable read read only",
+    async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const [app] = await tx<{ company_id: string; configuration: unknown }[]>`
       SELECT app.company_id::text, configuration.configuration
       FROM applications app LEFT JOIN application_configurations configuration ON configuration.application_id = app.id
       WHERE app.id = ${applicationId}`;
-    const configuration = ApplicationConfigurationSchema.safeParse(
-      app?.configuration,
-    );
-    const externalAppId = configuration.success
-      ? configuration.data.stores.googlePlayPackage
-      : null;
-    if (!app || !externalAppId)
-      return summarizeOwnedReviewCoverage({
-        applicationId,
-        externalAppId: null,
-        now,
-        source: null,
-        reviews: [],
-      });
-    const identity = `applications/${externalAppId}`;
-    const [source] = await tx<SourceRow[]>`
+      const configuration = ApplicationConfigurationSchema.safeParse(
+        app?.configuration,
+      );
+      const externalAppId = configuration.success
+        ? configuration.data.stores.googlePlayPackage
+        : null;
+      if (!app || !externalAppId)
+        return summarizeOwnedReviewCoverage({
+          applicationId,
+          externalAppId: null,
+          now,
+          source: null,
+          reviews: [],
+        });
+      const identity = `applications/${externalAppId}`;
+      const [source] = await tx<SourceRow[]>`
       SELECT connection.id::text AS connection_id, connection.display_name AS name,
         (connection.enabled AND connection.health_status = 'healthy'
           AND NULLIF(connection.secret_ref, '') IS NOT NULL
@@ -67,21 +73,21 @@ export async function readOwnedReviewCoverage(
         AND connection.scope = 'application' AND connection.provider = ${googlePlayConsoleProvider}
         AND connection.account_identity = ${identity}
       LIMIT 1`;
-    if (source) {
-      const stream = customerVoiceCheckpointStream(
-        `customer_voice.app_review.${source.connection_id}`,
-        identity,
-      );
-      const [checkpoint] = await tx<
-        Pick<
-          SourceRow,
-          | "cursor_status"
-          | "checkpoint"
-          | "last_attempt_at"
-          | "last_success_at"
-          | "fresh_until"
-        >[]
-      >`
+      if (source) {
+        const stream = customerVoiceCheckpointStream(
+          customerVoiceItemStream("app_review", source.connection_id),
+          identity,
+        );
+        const [checkpoint] = await tx<
+          Pick<
+            SourceRow,
+            | "cursor_status"
+            | "checkpoint"
+            | "last_attempt_at"
+            | "last_success_at"
+            | "fresh_until"
+          >[]
+        >`
         SELECT checkpoint.status AS cursor_status, checkpoint.cursor AS checkpoint,
           checkpoint.last_attempt_at, checkpoint.last_success_at, checkpoint.fresh_until
         FROM collection_cursors checkpoint
@@ -94,14 +100,14 @@ export async function readOwnedReviewCoverage(
           AND run.input ->> 'connectionId' = ${source.connection_id}
           AND run.input ->> 'expectedAccountIdentity' = ${identity}
         LIMIT 1`;
-      if (checkpoint) Object.assign(source, checkpoint);
-    }
-    const from = new Date(
-      now.getTime() - ownedReviewWindowDays * 86_400_000,
-    ).toISOString();
-    const reviews = !source?.usable
-      ? []
-      : await tx<{ evidence_id: string; rating: unknown }[]>`
+        if (checkpoint) Object.assign(source, checkpoint);
+      }
+      const from = new Date(
+        now.getTime() - ownedReviewWindowDays * 86_400_000,
+      ).toISOString();
+      const reviews = !source?.usable
+        ? []
+        : await tx<{ evidence_id: string; rating: unknown }[]>`
         SELECT evidence.id::text AS evidence_id, evidence.content -> 'rating' AS rating
         FROM customer_voice_items item
         JOIN evidence_records evidence ON evidence.id = item.current_evidence_id
@@ -115,13 +121,13 @@ export async function readOwnedReviewCoverage(
           AND (evidence.expires_at IS NULL OR evidence.expires_at > ${now.toISOString()}::timestamptz)
           AND item.source_updated_at >= ${from}::timestamptz AND item.source_updated_at <= ${now.toISOString()}::timestamptz
           AND item.connection_id = ${source.connection_id}
-          AND item.stream = 'customer_voice.app_review.' || item.connection_id::text
+          AND item.stream = ${customerVoiceItemStream("app_review", source.connection_id)}
           AND run.capability = ${customerVoiceCollectionCapability}
           AND run.input ->> 'provider' = ${googlePlayConsoleProvider}
           AND run.input ->> 'connectionId' = item.connection_id::text
           AND run.input ->> 'expectedAccountIdentity' = ${identity}
-          AND evidence.source = ${`customer_voice:${googlePlayConsoleProvider}:app_review`}
-          AND evidence.created_by_kind = 'service' AND evidence.created_by_id = 'customer-voice-collector'
+          AND evidence.source = ${customerVoiceEvidenceSource(googlePlayConsoleProvider, "app_review")}
+          AND evidence.created_by_kind = 'service' AND evidence.created_by_id = ${customerVoiceCollectorId}
           AND evidence.content ->> 'kind' = 'customer_voice' AND evidence.content ->> 'schemaVersion' = '1.0.0'
           AND evidence.content ->> 'sourceKind' = 'app_review' AND evidence.content ->> 'provider' = ${googlePlayConsoleProvider}
           AND evidence.content -> 'untrusted' = 'true'::jsonb
@@ -130,26 +136,27 @@ export async function readOwnedReviewCoverage(
             WHERE privacy.application_id = item.application_id AND privacy.provider = item.provider
               AND privacy.external_key_sha256 = item.external_key_sha256)
         ORDER BY item.source_updated_at DESC, evidence.id DESC LIMIT ${ownedReviewSampleLimit + 1}`;
-    return summarizeOwnedReviewCoverage({
-      applicationId,
-      externalAppId,
-      now,
-      source: source
-        ? {
-            connectionId: source.connection_id,
-            name: source.name,
-            usable: source.usable,
-            cursorStatus: source.cursor_status,
-            checkpoint: source.checkpoint,
-            lastAttemptAt: source.last_attempt_at?.toISOString() ?? null,
-            lastSuccessAt: source.last_success_at?.toISOString() ?? null,
-            freshUntil: source.fresh_until?.toISOString() ?? null,
-          }
-        : null,
-      reviews: reviews.map((review): OwnedReviewSample => ({
-        evidenceId: review.evidence_id,
-        rating: review.rating,
-      })),
-    });
-  });
+      return summarizeOwnedReviewCoverage({
+        applicationId,
+        externalAppId,
+        now,
+        source: source
+          ? {
+              connectionId: source.connection_id,
+              name: source.name,
+              usable: source.usable,
+              cursorStatus: source.cursor_status,
+              checkpoint: source.checkpoint,
+              lastAttemptAt: source.last_attempt_at?.toISOString() ?? null,
+              lastSuccessAt: source.last_success_at?.toISOString() ?? null,
+              freshUntil: source.fresh_until?.toISOString() ?? null,
+            }
+          : null,
+        reviews: reviews.map((review): OwnedReviewSample => ({
+          evidenceId: review.evidence_id,
+          rating: review.rating,
+        })),
+      });
+    },
+  );
 }

@@ -228,6 +228,11 @@ if (!databaseUrl) {
         f.applicationId,
       );
       expect(listing?.ownedReviews.reviewCount).toBe(3);
+      const uppercase = await new PostgresDashboardStore(
+        sql,
+      ).applicationListing(f.applicationId.toUpperCase());
+      expect(uppercase?.ownedReviews.applicationId).toBe(uppercase?.id);
+      expect(uppercase?.ownedReviews.reviewCount).toBe(3);
     });
     it("distinguishes never-collected and provider-pagination coverage", async () => {
       const f = await fixture();

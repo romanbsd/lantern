@@ -438,6 +438,12 @@ describe("PostgresDashboardStore", () => {
       snapshots: [],
       proposals: [],
       marketScans: expect.any(Array),
+      ownedReviews: expect.objectContaining({
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        state: "unavailable",
+        reviewCount: 0,
+        averageRating: null,
+      }),
     });
     expect(listing?.marketScans.map((scan) => scan.state)).toEqual([
       "healthy",
@@ -1059,6 +1065,14 @@ function listingSql(): { sql: Sql; queries: string[] } {
   const sql = ((strings: TemplateStringsArray) => {
     const query = strings.join("");
     queries.push(query);
+    if (query.includes("LEFT JOIN application_configurations")) {
+      return Promise.resolve([
+        {
+          company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          configuration: null,
+        },
+      ]);
+    }
     if (
       query.includes("SELECT app.id::text, app.name") &&
       !query.includes("application_controls")
@@ -1144,6 +1158,8 @@ function listingSql(): { sql: Sql; queries: string[] } {
     }
     throw new Error(`Unexpected listing query: ${query}`);
   }) as unknown as Sql;
+  sql.begin = ((_options: string, callback: (tx: Sql) => Promise<unknown>) =>
+    callback(sql)) as unknown as Sql["begin"];
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
   return { sql, queries };
 }

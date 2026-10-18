@@ -54,7 +54,7 @@ export const OwnedReviewCoverageSchema = z
   .refine(
     (value) => {
       const rated = Object.values(value.ratingCounts).reduce(
-        (sum, count) => sum + count,
+        (sum, bucket) => sum + bucket,
         0,
       );
       const weighted =
@@ -71,7 +71,9 @@ export const OwnedReviewCoverageSchema = z
         value.evidenceIds.length === value.reviewCount &&
         new Set(value.evidenceIds).size === value.reviewCount &&
         value.averageRating === (rated === 0 ? null : weighted / rated) &&
-        Date.parse(value.windowStart) <= Date.parse(value.windowEnd)
+        Date.parse(value.windowEnd) - Date.parse(value.windowStart) ===
+          ownedReviewWindowDays * 86_400_000 &&
+        value.windowEnd === value.sampledAt
       );
     },
     { message: "Owned-review counts, mean, evidence and window must agree" },

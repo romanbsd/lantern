@@ -78,6 +78,8 @@ describe("retained official owned-review projection", () => {
   });
   it.each([
     [{ ...source, cursorStatus: "failed" }, "degraded", "failed"],
+    [{ ...source, cursorStatus: "stale" }, "stale", "stale"],
+    [{ ...source, cursorStatus: "never", checkpoint: {} }, "partial", "never"],
     [{ ...source, checkpoint: {} }, "degraded", "failed"],
     [{ ...source, checkpoint: { nextPageToken: "" } }, "degraded", "failed"],
     [{ ...source, freshUntil: now.toISOString() }, "stale", "stale"],
@@ -130,6 +132,8 @@ describe("retained official owned-review projection", () => {
       { ...good, reviewCount: 4 },
       { ...good, evidenceIds: [id(200), id(200), id(200)] },
       { ...good, author: "private" },
+      { ...good, windowStart: "2026-09-17T00:00:00.000Z" },
+      { ...good, sampledAt: "2026-10-17T00:00:00.000Z" },
     ]) {
       expect(OwnedReviewCoverageSchema.safeParse(bad).success).toBe(false);
     }
