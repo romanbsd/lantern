@@ -29,7 +29,7 @@ const providerCopy = {
     emptyState:
       "No healthy application-scoped App Store Connect connection matches the configured Apple app. Check application setup.",
     footer:
-      "Native iOS metadata only; no screenshot bytes or store writes. If publication refused source drift, wait for collection to complete, then review a new proposal and approval.",
+      "Native iOS metadata by default, with opt-in rendered screenshot capture; no store writes. If publication refused source drift, wait for collection to complete, then review a new proposal and approval.",
   },
 };
 
@@ -99,6 +99,7 @@ export function StoreListingCollectionControls({
         ? AppleStoreListingCollectionInputSchema.safeParse({
             ...binding,
             platform: "IOS",
+            ...(includeScreenshots ? { includeScreenshots: true } : {}),
           })
         : GooglePlayListingCollectionInputSchema.safeParse({
             ...binding,
@@ -176,17 +177,21 @@ export function StoreListingCollectionControls({
                   </option>
                 ))}
             </select>
-            {provider === "google_play" ? (
-              <label className="block">
-                <input
-                  type="checkbox"
-                  checked={includeScreenshots}
-                  onChange={(event) =>
-                    setIncludeScreenshots(event.target.checked)
-                  }
-                />{" "}
-                Include verified screenshot bytes
-              </label>
+            <label className="block">
+              <input
+                type="checkbox"
+                checked={includeScreenshots}
+                onChange={(event) =>
+                  setIncludeScreenshots(event.target.checked)
+                }
+              />{" "}
+              Include verified screenshot bytes
+            </label>
+            {provider === "apple" ? (
+              <p className="text-sm">
+                Apple capture verifies rendered image bytes and dimensions, not
+                an original-upload checksum.
+              </p>
             ) : null}
           </fieldset>
           {originalBindingMissing && !confirmed ? (

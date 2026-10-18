@@ -326,6 +326,12 @@ identity `apps/<apple-app-id>`. The worker merges localized app-level and
 selected-version text. Collection connections remain read-only; existing metadata
 publication uses separate exact-digest external actions, approval, audit, and
 resulting-state reconciliation. Screenshot writes are not enabled by capture.
+Apple's optional `includeScreenshots` reads current App Asset Library placements,
+captures rendered PNG/JPEG bytes from the Apple CDN, and stores image artifacts
+and a source receipt before the listing snapshot. Metadata-only remains the
+default. This verifies observed bytes and dimensions, not an original-upload
+checksum; see [Apple screenshot capture](docs/slice-m08-apple-screenshot-capture.md)
+for bounds, refusal cases and the separate live-account proof requirement.
 The listing workspace can queue native iOS refreshes with retained request IDs;
 see [Apple refresh controls](docs/slice-m08-apple-listing-collection-controls.md)
 for retry behavior and the renewed-proposal workflow after source drift.
