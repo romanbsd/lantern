@@ -48,7 +48,15 @@ as complete. Preserve the processing/parent-state evidence in the manifest.
 - Keep source normalization in the adapter. Use a small typed Apple source
   representation, not Apple JSON in the shared listing domain. Include source
   IDs, locale/group/order, image dimensions/template and source revision in the
-  bounded receipt used for provenance.
+  bounded receipt used for provenance. Metadata-only revisions retain the
+  `apple-store-listings-v1:asc:<sha256>` form. Screenshot-enabled revisions use
+  `apple-store-listings-v1:asc-screenshots:<sha256>` and fingerprint the entire
+  raw provider receipt, including placement/image pages and their original
+  ordering and attributes. An empty screenshot enumeration still carries the
+  screenshot-mode marker. Publication preflight uses that exact marker to
+  re-enumerate the same screenshot placements before writing metadata, without
+  downloading image bytes; any changed raw receipt fails the immutable base
+  check. The metadata-only request and hash behavior remain unchanged.
 - Share low-level PNG/JPEG inspection where useful without making Google's
   expected digest optional. Apple's separate path validates header, dimensions
   and a locally computed SHA-256; its provenance says observed rendered bytes,
@@ -75,16 +83,17 @@ screenshot references and does not gain screenshot-write authority.
 
 ## Adverse cases and acceptance
 
-| Case                                                               | Required outcome                                         |
-| ------------------------------------------------------------------ | -------------------------------------------------------- |
-| Metadata-only refresh                                              | Existing calls and normalized listing remain unchanged   |
-| Ordered pages, dynamic groups, reused image                        | Exact scoped slots and stable digest-backed artifacts    |
-| Foreign/missing parent or image, duplicate placement, bad locale   | Refuse before snapshot                                   |
-| Processing/failed/unknown state, partial enumeration, cap/cycle    | Explicit failure, never a complete-empty fallback        |
-| Unsafe URL/redirect, malformed template, oversized/truncated bytes | No unsafe fetch or snapshot                              |
-| Wrong format or dimensions                                         | No screenshot artifact accepted as verified              |
-| Blob persistence or later capture failure                          | No complete listing snapshot; immutable history retained |
-| Unknown UI request result                                          | Retain the original account, flag and operation identity |
+| Case                                                               | Required outcome                                                                                                                |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| Metadata-only refresh                                              | Existing calls and normalized listing remain unchanged                                                                          |
+| Screenshot baseline publication                                    | Re-enumerate placements without downloading bytes; allow a matching full receipt and refuse any raw receipt drift before writes |
+| Ordered pages, dynamic groups, reused image                        | Exact scoped slots and stable digest-backed artifacts                                                                           |
+| Foreign/missing parent or image, duplicate placement, bad locale   | Refuse before snapshot                                                                                                          |
+| Processing/failed/unknown state, partial enumeration, cap/cycle    | Explicit failure, never a complete-empty fallback                                                                               |
+| Unsafe URL/redirect, malformed template, oversized/truncated bytes | No unsafe fetch or snapshot                                                                                                     |
+| Wrong format or dimensions                                         | No screenshot artifact accepted as verified                                                                                     |
+| Blob persistence or later capture failure                          | No complete listing snapshot; immutable history retained                                                                        |
+| Unknown UI request result                                          | Retain the original account, flag and operation identity                                                                        |
 
 First add fixture-driven adapter and capture regressions. Exercise the actual
 native adapter through worker, blob storage, PostgreSQL and listing read; test

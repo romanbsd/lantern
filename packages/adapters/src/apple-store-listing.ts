@@ -22,8 +22,34 @@ const MAX_PAGES = 10;
 const MAX_RESOURCES = 500;
 export const appleStoreListingAdapterRevision = "apple-store-listings-v1";
 
+export type AppleStoreListingSourceRevisionMode = "metadata" | "screenshots";
+
 export function appleStoreListingSourceRevision(receipt: unknown): string {
-  return `${appleStoreListingAdapterRevision}:asc:${createHash("sha256").update(JSON.stringify(receipt)).digest("hex")}`;
+  const mode =
+    typeof receipt === "object" &&
+    receipt !== null &&
+    Object.hasOwn(receipt, "screenshotPages")
+      ? "screenshots"
+      : "metadata";
+  const marker = mode === "screenshots" ? "asc-screenshots" : "asc";
+  return `${appleStoreListingAdapterRevision}:${marker}:${createHash("sha256").update(JSON.stringify(receipt)).digest("hex")}`;
+}
+
+export function appleStoreListingSourceRevisionMode(
+  sourceRevision: unknown,
+): AppleStoreListingSourceRevisionMode | null {
+  if (typeof sourceRevision !== "string") return null;
+  for (const [mode, marker] of [
+    ["metadata", "asc"],
+    ["screenshots", "asc-screenshots"],
+  ] as const) {
+    const prefix = `${appleStoreListingAdapterRevision}:${marker}:`;
+    const digest = sourceRevision.startsWith(prefix)
+      ? sourceRevision.slice(prefix.length)
+      : null;
+    if (digest && /^[a-f0-9]{64}$/.test(digest)) return mode;
+  }
+  return null;
 }
 
 type ApplePlatform = z.infer<typeof AppleStoreListingPlatformSchema>;
@@ -253,30 +279,7 @@ export class AppleStoreListingCollector {
         versionLocalizations,
       );
       const sourceRevision = appleStoreListingSourceRevision(
-        options.includeScreenshots
-          ? {
-              ...listingReceipt,
-              screenshotSources: screenshotSources?.map(
-                ({
-                  id,
-                  assetId,
-                  locale,
-                  deviceClass,
-                  position,
-                  width,
-                  height,
-                }) => ({
-                  id,
-                  assetId,
-                  locale,
-                  deviceClass,
-                  position,
-                  width,
-                  height,
-                }),
-              ),
-            }
-          : listingReceipt,
+        providerResultSha256Input,
       );
       this.logger?.info(
         {
