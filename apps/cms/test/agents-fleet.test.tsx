@@ -338,9 +338,7 @@ describe("AgentsFleetContent", () => {
 
 describe("legacy Payload agent views", () => {
   it("redirects the fleet view to the canonical operator route", () => {
-    expect(() => AgentsFleetView({} as AdminViewServerProps)).toThrow(
-      "redirect:/agents",
-    );
+    expect(() => AgentsFleetView()).toThrow("redirect:/agents");
   });
 
   it("preserves the agent key when redirecting a detail view", () => {

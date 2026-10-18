@@ -40,7 +40,7 @@ export function createLanternAgentsEndpoints(options: {
   function agentKey(request: Parameters<PayloadHandler>[0]): string {
     const params = request.routeParams as
       Record<string, string | string[] | undefined> | undefined;
-    const raw = params?.["key"];
+    const raw = params?.key;
     if (Array.isArray(raw)) return raw[0] ?? "";
     return raw ?? "";
   }

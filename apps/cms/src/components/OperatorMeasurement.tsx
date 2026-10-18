@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import type {
   ApplicationChartWindow,
@@ -106,7 +106,7 @@ function CollectionsSection({
                   </div>
                   <StatusPill
                     label={collection.status}
-                    tone={collectionTone[collection.status] ?? "neutral"}
+                    tone={collectionTone[collection.status]}
                   />
                 </div>
                 {collection.errorMessage ? (
@@ -325,7 +325,7 @@ function Ga4CollectionControls({
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const submitCollection = useCollectionSubmission(setStatus);
 
-  async function collect(event: FormEvent<HTMLFormElement>) {
+  async function collect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const conversions = commaSeparatedValues(conversionEvents);
     const metrics: Ga4CollectionInput["metrics"] =
@@ -384,7 +384,9 @@ function Ga4CollectionControls({
 
   return (
     <form
-      onSubmit={collect}
+      onSubmit={(event) => {
+        void collect(event);
+      }}
       className="space-y-3"
       aria-label={`Collect GA4 for ${connection.displayName}`}
     >
@@ -484,7 +486,7 @@ function SearchConsoleCollectionControls({
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const submitCollection = useCollectionSubmission(setStatus);
 
-  async function collect(event: FormEvent<HTMLFormElement>) {
+  async function collect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const coverage = Number(coverageConfidence);
     const attribution = Number(attributionConfidence);
@@ -536,7 +538,9 @@ function SearchConsoleCollectionControls({
 
   return (
     <form
-      onSubmit={collect}
+      onSubmit={(event) => {
+        void collect(event);
+      }}
       className="space-y-3"
       aria-label={`Collect Search Console for ${connection.displayName}`}
     >
@@ -635,7 +639,7 @@ function StoreReportCollectionControls({
   const [attributionConfidence, setAttributionConfidence] = useState("0.9");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function collect(event: FormEvent<HTMLFormElement>) {
+  async function collect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const coverage = Number(coverageConfidence);
     const attribution = Number(attributionConfidence);
@@ -695,7 +699,9 @@ function StoreReportCollectionControls({
 
   return (
     <form
-      onSubmit={collect}
+      onSubmit={(event) => {
+        void collect(event);
+      }}
       className="space-y-3"
       aria-label={`Collect store reports for ${connection.displayName}`}
     >
@@ -795,7 +801,7 @@ function CustomerVoiceCollectionControls({
   const [themeLabels, setThemeLabels] = useState("");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function collect(event: FormEvent<HTMLFormElement>) {
+  async function collect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const terms = [
       ...new Set(
@@ -846,7 +852,9 @@ function CustomerVoiceCollectionControls({
 
   return (
     <form
-      onSubmit={collect}
+      onSubmit={(event) => {
+        void collect(event);
+      }}
       className="space-y-3"
       aria-label={`Collect customer voice for ${connection.displayName}`}
     >
@@ -1043,7 +1051,7 @@ async function executeCommand(
   }
 
   if (!response.ok) {
-    let body: unknown = null;
+    let body: unknown;
     try {
       body = await response.json();
     } catch {
@@ -1069,7 +1077,9 @@ function messageFromResponseBody(status: number, body: unknown): string {
         const details = issues
           .map((issue) =>
             typeof issue === "object" && issue !== null
-              ? String((issue as { message?: unknown }).message ?? "")
+              ? typeof (issue as { message?: unknown }).message === "string"
+                ? (issue as { message: string }).message
+                : ""
               : "",
           )
           .filter(Boolean)
@@ -1080,5 +1090,5 @@ function messageFromResponseBody(status: number, body: unknown): string {
     if (typeof record.message === "string") return record.message;
     if (typeof record.error === "string") return record.error;
   }
-  return `Command failed with status ${status}`;
+  return `Command failed with status ${String(status)}`;
 }

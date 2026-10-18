@@ -37,7 +37,7 @@ export async function fetchLanternAgentsJson<T>(
     ...init,
   });
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+    throw new Error(`HTTP ${String(response.status)}`);
   }
   return response.json() as Promise<T>;
 }

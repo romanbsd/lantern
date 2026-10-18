@@ -58,7 +58,7 @@ export function OperatorMastodonRecoveryJudgment({
     description =
       "Record an unanswered dispatch intent after lease expiry. The server refuses live leases, changed attempts and any recorded provider result. This cannot prove worker death, provider success or inactivity; it authorizes no retry. A recorded gap can be investigated separately through bounded diagnostic reads; publishing remains blocked.";
   else if (diagnostic)
-    description = `Record a diagnostic attribution for gap ${attributionGapId}. This is a local missing-result inference, not a provider response or proof the writer stopped. Publication acceptance remains blocked; account quarantine and held funds are unchanged.`;
+    description = `Record a diagnostic attribution for gap ${String(attributionGapId)}. This is a local missing-result inference, not a provider response or proof the writer stopped. Publication acceptance remains blocked; account quarantine and held funds are unchanged.`;
   async function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current || confirmed) return;
@@ -173,7 +173,12 @@ export function OperatorMastodonRecoveryJudgment({
   else if (locked && !confirmed)
     buttonLabel = gap ? "Retry saved gap request" : "Retry saved attribution";
   return (
-    <form onSubmit={submit} className="space-y-2 border rounded p-3">
+    <form
+      onSubmit={(event) => {
+        void submit(event);
+      }}
+      className="space-y-2 border rounded p-3"
+    >
       <p>{description}</p>
       <label>
         {gap ? "Gap quarantine reason" : "Attribution reason"}

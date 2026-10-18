@@ -164,13 +164,13 @@ function ApprovalDecisionCard({
           }}
         >
           <label
-            htmlFor={`approval-reason-${identifier}`}
+            htmlFor={`approval-reason-${String(identifier)}`}
             className="block text-sm font-semibold"
           >
             Reason
           </label>
           <textarea
-            id={`approval-reason-${identifier}`}
+            id={`approval-reason-${String(identifier)}`}
             aria-label="Approval reason"
             value={reason}
             onChange={(event) => setReason(event.target.value)}

@@ -1,6 +1,7 @@
 "use client";
+import { formText } from "../operator-ui/form-text";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import {
@@ -70,19 +71,18 @@ export function OperatorAutonomyRevisions({
         : activeRevision?.id === review.target.id &&
           activeRevision.policySha256 === review.target.policySha256));
 
-  function prepare(event: FormEvent<HTMLFormElement>) {
+  function prepare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (review || inFlight.current) return;
     const values = new FormData(event.currentTarget);
-    const targetId = String(values.get("target") ?? "");
+    const targetId = formText(values, "target");
     const retirement = targetId === "retire";
     const entry = activationReviews.find(
       (candidate) => candidate.revision.id === targetId,
     );
     const target = retirement ? activeRevision : entry?.revision;
     if (
-      !target ||
-      target.applicationId !== applicationId ||
+      target?.applicationId !== applicationId ||
       target.policy.capability !== capability ||
       target.policy.actionType !== actionType ||
       (retirement ? target.status !== "active" : target.status !== "draft")
@@ -99,7 +99,7 @@ export function OperatorAutonomyRevisions({
         revisionId: target.id,
         input: {
           requestId: crypto.randomUUID(),
-          reason: String(values.get("reason") ?? ""),
+          reason: formText(values, "reason"),
           ...(!retirement && entry
             ? { expectedActiveRevisionId: entry.expectedActiveRevisionId }
             : {}),
@@ -131,13 +131,13 @@ export function OperatorAutonomyRevisions({
           // A refusal at an authentication/transport gate cannot establish
           // whether the earlier ambiguous dispatch committed.
           setMessage(
-            `Saved request rejected (${response.status}). Earlier outcome remains unknown; preserve this recovery command.`,
+            `Saved request rejected (${String(response.status)}). Earlier outcome remains unknown; preserve this recovery command.`,
           );
         } else {
           setReview(null);
           setPending(false);
           setMessage(
-            `Revision command rejected (${response.status}). Review refreshed state.`,
+            `Revision command rejected (${String(response.status)}). Review refreshed state.`,
           );
           router.refresh();
         }

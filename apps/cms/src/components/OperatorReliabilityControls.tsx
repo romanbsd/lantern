@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   CapabilityReliabilityConfigBodySchema,
@@ -178,8 +178,8 @@ export function OperatorReliabilityControls({
             body?.message ??
             body?.error ??
             (response.status < 500
-              ? `Command rejected (${response.status}).`
-              : `Command failed (${response.status}); outcome uncertain if the server processed it.`),
+              ? `Command rejected (${String(response.status)}).`
+              : `Command failed (${String(response.status)}); outcome uncertain if the server processed it.`),
         );
         return;
       }
@@ -208,7 +208,7 @@ export function OperatorReliabilityControls({
     }
   }
 
-  function createConfig(event: FormEvent<HTMLFormElement>) {
+  function createConfig(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
     try {

@@ -172,7 +172,7 @@ export function OperatorPaidMediaDraftEditor({
             body?.reason ??
             body?.kind ??
             body?.error ??
-            `Command failed (${response.status})`,
+            `Command failed (${String(response.status)})`,
         );
         return null;
       }
@@ -259,11 +259,10 @@ export function OperatorPaidMediaDraftEditor({
   }
 
   async function saveDraft() {
-    if (!currentPreview || currentPreview.simulation.decision !== "eligible")
-      return;
+    if (currentPreview?.simulation.decision !== "eligible") return;
     const spec = parseSpec();
     if (!spec) return;
-    const retryKey = `${target?.draftId ?? "new"}:${target?.revision ?? 0}:${JSON.stringify(spec)}`;
+    const retryKey = `${target?.draftId ?? "new"}:${String(target?.revision ?? 0)}:${JSON.stringify(spec)}`;
     const requestId = requestIdFor(retryKey);
     const command: PayloadOperatorCommand = target
       ? {
@@ -288,7 +287,7 @@ export function OperatorPaidMediaDraftEditor({
 
   async function withdrawDraft() {
     if (!target || !withdrawReason.trim()) return;
-    const retryKey = `withdraw:${target.draftId}:${target.revision}:${withdrawReason.trim()}`;
+    const retryKey = `withdraw:${target.draftId}:${String(target.revision)}:${withdrawReason.trim()}`;
     const requestId = requestIdFor(retryKey);
     if (
       await submit(
@@ -376,7 +375,7 @@ export function OperatorPaidMediaDraftEditor({
       );
     } else {
       setMessage(
-        `Loaded ${result.evidence.length} saved provider preview${result.evidence.length === 1 ? "" : "s"}. Historical records do not approve a current draft.`,
+        `Loaded ${String(result.evidence.length)} saved provider preview${result.evidence.length === 1 ? "" : "s"}. Historical records do not approve a current draft.`,
       );
     }
   }
@@ -637,7 +636,7 @@ function ProviderPreviewChanges({
     <>
       <ul className="mt-2 list-inside list-disc">
         {preview.providerPreview.changes.map((change, index) => (
-          <li key={`${index}:${change}`}>{change}</li>
+          <li key={`${String(index)}:${change}`}>{change}</li>
         ))}
       </ul>
       {preview.providerPreview.coercions.length > 0 ? (
@@ -736,7 +735,7 @@ function isProviderShellPreview(
 ): value is ProviderShellPreviewResponse {
   if (!isPreviewForDraft(value, target.draftId)) return false;
   const state = (value as Partial<ProviderShellPreviewResponse>)
-    .draftStateAtResponse;
+    .draftStateAtResponse as Record<string, unknown> | null | undefined;
   return (
     value.revisionId === target.revisionId &&
     typeof value.evidenceId === "string" &&
@@ -819,6 +818,7 @@ function isPreviewForDraft(
 function isPreview(value: unknown): value is Preview {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<Preview>;
+  const shell: unknown = candidate.providerDraftReadiness?.campaignShell;
   return (
     PaidMediaDraftSpecSchema.safeParse(candidate.spec).success &&
     typeof candidate.previewSha256 === "string" &&
@@ -834,13 +834,14 @@ function isPreview(value: unknown): value is Preview {
     candidate.providerDraftReadiness?.completeDraftRepresentable === false &&
     typeof candidate.providerDraftReadiness.provider === "string" &&
     typeof candidate.providerDraftReadiness.adapterVersion === "string" &&
-    (candidate.providerDraftReadiness.campaignShell === null ||
-      (typeof candidate.providerDraftReadiness.campaignShell?.tool ===
-        "string" &&
-        typeof candidate.providerDraftReadiness.campaignShell.sha256 ===
-          "string" &&
-        typeof candidate.providerDraftReadiness.campaignShell.input ===
-          "object")) &&
+    (shell === null ||
+      (typeof shell === "object" &&
+        "tool" in shell &&
+        typeof shell.tool === "string" &&
+        "sha256" in shell &&
+        typeof shell.sha256 === "string" &&
+        "input" in shell &&
+        typeof shell.input === "object")) &&
     Array.isArray(candidate.providerDraftReadiness.mappedFields) &&
     Array.isArray(candidate.providerDraftReadiness.unmappedFields) &&
     Array.isArray(candidate.providerDraftReadiness.blockers)

@@ -108,7 +108,7 @@ export function OperatorReliability({
                                 {dimension.dimension}: {dimension.coverage}
                                 {measuredOutcome(dimension)}
                                 {dimension.denominator !== null
-                                  ? ` · ${dimension.numerator ?? 0}/${dimension.denominator}`
+                                  ? ` · ${String(dimension.numerator ?? 0)}/${String(dimension.denominator)}`
                                   : ""}
                               </li>
                             ),

@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ApplicationConfigurationSchema,
-  type ApplicationId,
   type MoneyMicros,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
@@ -23,7 +22,7 @@ function parseUsdToMicros(usdText: string): string | null {
   if (value.startsWith("-")) return null;
 
   const [dollarsText = "0", fractionalText = ""] = value.split(".");
-  const fractionalDigits = fractionalText ?? "";
+  const fractionalDigits = fractionalText;
   if (fractionalDigits.length > 6) return null;
 
   const dollars = BigInt(dollarsText);
@@ -33,10 +32,6 @@ function parseUsdToMicros(usdText: string): string | null {
 
 function asMoneyMicros(value: string): MoneyMicros {
   return value as MoneyMicros;
-}
-
-function asApplicationId(value: string): ApplicationId {
-  return value as ApplicationId;
 }
 
 function messageFromResponseBody(status: number, body: unknown): string {
@@ -49,7 +44,9 @@ function messageFromResponseBody(status: number, body: unknown): string {
         const details = issues
           .map((issue) =>
             typeof issue === "object" && issue !== null
-              ? String((issue as { message?: unknown }).message ?? "")
+              ? typeof (issue as { message?: unknown }).message === "string"
+                ? (issue as { message: string }).message
+                : ""
               : "",
           )
           .filter(Boolean)
@@ -60,7 +57,7 @@ function messageFromResponseBody(status: number, body: unknown): string {
     if (typeof record.message === "string") return record.message;
     if (typeof record.error === "string") return record.error;
   }
-  return `Command failed with status ${status}`;
+  return `Command failed with status ${String(status)}`;
 }
 
 async function executeCommand(
@@ -83,7 +80,7 @@ async function executeCommand(
   }
 
   if (!response.ok) {
-    let body: unknown = null;
+    let body: unknown;
     try {
       body = await response.json();
     } catch {
@@ -118,7 +115,7 @@ export function CreateApplicationControls() {
   const [productSummary, setProductSummary] = useState("");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
 
@@ -179,7 +176,9 @@ export function CreateApplicationControls() {
       <form
         className="dashboard-snapshot__command-form"
         data-section="command-create-application"
-        onSubmit={onSubmit}
+        onSubmit={(event) => {
+          void onSubmit(event);
+        }}
       >
         <div className="dashboard-snapshot__field-grid">
           {formLabel("Slug", "command-create-slug")}

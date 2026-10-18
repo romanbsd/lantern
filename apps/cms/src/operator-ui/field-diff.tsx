@@ -42,11 +42,12 @@ function DiffValue({ value }: { value: unknown }) {
   if (value === undefined) return <span className="italic">not present</span>;
   if (value === null) return <span className="italic">null</span>;
   if (Array.isArray(value)) {
+    const items: readonly unknown[] = value;
     return value.length === 0 ? (
       <span>[]</span>
     ) : (
       <ol className="list-decimal space-y-1 pl-4">
-        {value.map((item, index) => (
+        {items.map((item, index) => (
           <li key={index}>
             <DiffValue value={item} />
           </li>
@@ -57,7 +58,7 @@ function DiffValue({ value }: { value: unknown }) {
   if (typeof value === "object") {
     return (
       <dl className="space-y-1">
-        {Object.entries(value).map(([key, item]) => (
+        {Object.entries(value as Record<string, unknown>).map(([key, item]) => (
           <div key={key} className="grid grid-cols-[auto_1fr] gap-2">
             <dt className="font-mono text-xs text-lantern-ink/50">{key}</dt>
             <dd>
@@ -69,6 +70,13 @@ function DiffValue({ value }: { value: unknown }) {
     );
   }
   return (
-    <span className="whitespace-pre-wrap break-words">{String(value)}</span>
+    <span className="whitespace-pre-wrap break-words">
+      {typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean" ||
+      typeof value === "bigint"
+        ? String(value)
+        : "unsupported value"}
+    </span>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { ApplicationLearning } from "@lantern/db";
 import {
@@ -126,7 +126,7 @@ function ExperimentDecisionControls({
     kind: "idle",
   });
 
-  async function bind(event: FormEvent<HTMLFormElement>) {
+  async function bind(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!bindExperimentId || !measurementPlanId) {
       setBindStatus({
@@ -146,7 +146,7 @@ function ExperimentDecisionControls({
         },
       },
       setBindStatus,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) {
       setBindStatus({ kind: "success", message: "Measurement plan bound." });
@@ -154,7 +154,7 @@ function ExperimentDecisionControls({
     }
   }
 
-  async function decide(event: FormEvent<HTMLFormElement>) {
+  async function decide(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!decideExperimentId || !measurementEvidenceId || !rationale.trim()) {
       setDecideStatus({
@@ -176,7 +176,7 @@ function ExperimentDecisionControls({
         },
       },
       setDecideStatus,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) {
       setDecideStatus({ kind: "success", message: "Decision recorded." });
@@ -211,7 +211,12 @@ function ExperimentDecisionControls({
               revision.
             </p>
           ) : (
-            <form onSubmit={bind} className="mt-3 space-y-3">
+            <form
+              onSubmit={(event) => {
+                void bind(event);
+              }}
+              className="mt-3 space-y-3"
+            >
               {formLabel("Experiment", `bind-experiment-${learning.id}`)}
               <select
                 id={`bind-experiment-${learning.id}`}
@@ -260,7 +265,12 @@ function ExperimentDecisionControls({
               Bind a running or insufficient-data experiment first.
             </p>
           ) : (
-            <form onSubmit={decide} className="mt-3 space-y-3">
+            <form
+              onSubmit={(event) => {
+                void decide(event);
+              }}
+              className="mt-3 space-y-3"
+            >
               {formLabel("Experiment", `decide-experiment-${learning.id}`)}
               <select
                 id={`decide-experiment-${learning.id}`}
@@ -421,7 +431,7 @@ function ExperimentDecisionsSection({
                   applicationId={learning.id}
                   experimentId={decision.experimentId}
                   decisionId={decision.id}
-                  onDone={router.refresh}
+                  onDone={() => router.refresh()}
                 />
               ) : null}
               {decision.reasonCodes.length > 0 ? (
@@ -542,7 +552,7 @@ function MemoryQualitySection({ learning }: { learning: ApplicationLearning }) {
 }
 
 function formatRate(value: number | null): string {
-  return value === null ? "No data" : `${Math.round(value * 100)}%`;
+  return value === null ? "No data" : `${String(Math.round(value * 100))}%`;
 }
 
 function OutcomesSection({ learning }: { learning: ApplicationLearning }) {
@@ -615,7 +625,7 @@ function OpportunityPlanningControls({
   );
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function configure(event: FormEvent<HTMLFormElement>) {
+  async function configure(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = OpportunityRankingWeightsSchema.safeParse(
       Object.fromEntries(
@@ -636,7 +646,7 @@ function OpportunityPlanningControls({
         input: { requestId: crypto.randomUUID(), weights: parsed.data },
       },
       setStatus,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) router.refresh();
   }
@@ -652,18 +662,20 @@ function OpportunityPlanningControls({
       <Card>
         <p className="text-sm text-lantern-ink/65">
           {learning.opportunityPlanning.policy
-            ? `Ranking policy v${learning.opportunityPlanning.policy.version}`
+            ? `Ranking policy v${String(learning.opportunityPlanning.policy.version)}`
             : "Default ranking policy will be recorded on first evaluation."}
         </p>
         <form
-          onSubmit={configure}
+          onSubmit={(event) => {
+            void configure(event);
+          }}
           className="mt-4 space-y-4"
           aria-label={`Configure ranking policy for ${learning.name}`}
         >
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {rankingWeightKeys.map((key) => {
               const id = `ranking-weight-${key}-${learning.id}`;
-              const label = rankingWeightLabels[key] ?? key;
+              const label = rankingWeightLabels[key];
               return (
                 <div key={key}>
                   {formLabel(label, id)}
@@ -673,7 +685,7 @@ function OpportunityPlanningControls({
                     type="number"
                     min="0"
                     step="0.1"
-                    value={weights[key] ?? ""}
+                    value={weights[key]}
                     onChange={(event) =>
                       setWeights((current) => ({
                         ...current,
@@ -735,7 +747,7 @@ function OpportunityCard({
     kind: "idle",
   });
 
-  async function evaluate(event: FormEvent<HTMLFormElement>) {
+  async function evaluate(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = OpportunityRankingEvaluationRequestSchema.safeParse({
       requestId: crypto.randomUUID(),
@@ -759,7 +771,7 @@ function OpportunityCard({
         input: input.data,
       },
       setEvaluationStatus,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) router.refresh();
   }
@@ -784,7 +796,7 @@ function OpportunityCard({
         },
       },
       setDispositionStatus,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) {
       setReason("");
@@ -828,7 +840,9 @@ function OpportunityCard({
         )}
 
         <form
-          onSubmit={evaluate}
+          onSubmit={(event) => {
+            void evaluate(event);
+          }}
           className="space-y-4"
           aria-label={`Evaluate ${ranking.opportunity.topic}`}
         >
@@ -841,7 +855,8 @@ function OpportunityCard({
                 fit: setFit,
               }[dimension];
               const id = `${dimension}-${ranking.opportunityId}`;
-              const label = dimension[0]!.toUpperCase() + dimension.slice(1);
+              const label =
+                dimension.charAt(0).toUpperCase() + dimension.slice(1);
               return (
                 <div key={dimension}>
                   {formLabel(label, id)}
@@ -895,7 +910,7 @@ function OpportunityCard({
               disabled={dispositionStatus.kind === "loading"}
               onClick={() => void dispose(status)}
             >
-              {status[0]!.toUpperCase() + status.slice(1)}
+              {status.charAt(0).toUpperCase() + status.slice(1)}
             </button>
           ))}
         </div>
@@ -994,7 +1009,7 @@ function ProductFeedbackControls({
     kind: "idle",
   });
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const ok = await executeCommand(
       {
@@ -1011,7 +1026,7 @@ function ProductFeedbackControls({
         },
       },
       setSubmitStatus,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) {
       setText("");
@@ -1020,7 +1035,7 @@ function ProductFeedbackControls({
     }
   }
 
-  async function triage(event: FormEvent<HTMLFormElement>) {
+  async function triage(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const ok = await executeCommand(
       {
@@ -1036,7 +1051,7 @@ function ProductFeedbackControls({
         },
       },
       setTriageResult,
-      router.refresh,
+      () => router.refresh(),
     );
     if (ok) {
       setReason("");
@@ -1048,7 +1063,9 @@ function ProductFeedbackControls({
     <div className="space-y-4">
       <Card>
         <form
-          onSubmit={submit}
+          onSubmit={(event) => {
+            void submit(event);
+          }}
           className="space-y-4"
           aria-label="Submit product feedback"
         >
@@ -1120,7 +1137,9 @@ function ProductFeedbackControls({
       </Card>
       <Card>
         <form
-          onSubmit={triage}
+          onSubmit={(event) => {
+            void triage(event);
+          }}
           className="space-y-4"
           aria-label="Triage product feedback"
         >
@@ -1234,7 +1253,7 @@ function EvidenceDecisionControls({
     string | null
   >(null);
 
-  async function record(event: FormEvent<HTMLFormElement>) {
+  async function record(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
     const observation = observationId.trim();
@@ -1348,7 +1367,12 @@ function EvidenceDecisionControls({
         Evidence decision
       </h2>
       <Card>
-        <form onSubmit={record} className="space-y-4">
+        <form
+          onSubmit={(event) => {
+            void record(event);
+          }}
+          className="space-y-4"
+        >
           {formLabel("Observation", `decision-observation-${applicationId}`)}
           <input
             id={`decision-observation-${applicationId}`}
@@ -1530,7 +1554,7 @@ async function submitRecord(
     });
     return null;
   }
-  let body: unknown = null;
+  let body: unknown;
   try {
     body = await response.json();
   } catch {
@@ -1615,7 +1639,7 @@ async function executeCommand(
   }
 
   if (!response.ok) {
-    let body: unknown = null;
+    let body: unknown;
     try {
       body = await response.json();
     } catch {
@@ -1641,7 +1665,9 @@ function messageFromResponseBody(status: number, body: unknown): string {
         const details = issues
           .map((issue) =>
             typeof issue === "object" && issue !== null
-              ? String((issue as { message?: unknown }).message ?? "")
+              ? typeof (issue as { message?: unknown }).message === "string"
+                ? (issue as { message: string }).message
+                : ""
               : "",
           )
           .filter(Boolean)
@@ -1652,5 +1678,5 @@ function messageFromResponseBody(status: number, body: unknown): string {
     if (typeof record.message === "string") return record.message;
     if (typeof record.error === "string") return record.error;
   }
-  return `Command failed with status ${status}`;
+  return `Command failed with status ${String(status)}`;
 }

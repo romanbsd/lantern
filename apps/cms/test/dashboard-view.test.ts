@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AdminViewServerProps } from "payload";
 import { LanternDashboard } from "../src/components/LanternDashboard.js";
 
 const { navigationRedirect } = vi.hoisted(() => ({
@@ -14,8 +13,6 @@ vi.mock("next/navigation", () => ({
 
 describe("LanternDashboard", () => {
   it("hands the Payload admin home off to the operator shell", () => {
-    expect(() => LanternDashboard({} as AdminViewServerProps)).toThrow(
-      "redirect:/",
-    );
+    expect(() => LanternDashboard()).toThrow("redirect:/");
   });
 });

@@ -8,6 +8,7 @@
     "build": "next build --webpack && ../../scripts/package-cms.sh",
     "start": "next start --hostname 127.0.0.1 --port 3211",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src --max-warnings 0",
     "payload": "payload"
   },
   "dependencies": {

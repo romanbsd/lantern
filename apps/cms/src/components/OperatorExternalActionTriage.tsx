@@ -186,7 +186,7 @@ export function OperatorExternalActionTriage({
             {d.id} · dispatch {d.dispatchSequence} · {d.recordedAt} ·{" "}
             {checkpointDescription(d)}{" "}
             {d.phase === "provider_result"
-              ? `· ${d.failureKind ?? "no failure"} · HTTP ${d.statusCode ?? "not recorded"} · response digest ${d.responseSha256 ?? "none"}`
+              ? `· ${d.failureKind ?? "no failure"} · HTTP ${String(d.statusCode ?? "not recorded")} · response digest ${d.responseSha256 ?? "none"}`
               : null}
             {d.phase === "dispatch_started" &&
             (c.status === "executing" || c.status === "reconciling") &&

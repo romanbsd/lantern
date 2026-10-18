@@ -30,7 +30,7 @@ function ExcludedEvidenceIds({
         : ids.slice(0, sourceArtifactPreviewLimit).join(", ") || "None"}
       {!withheld &&
         ids.length > sourceArtifactPreviewLimit &&
-        ` · Showing first ${sourceArtifactPreviewLimit} of ${ids.length}; remaining IDs in the Economics API`}
+        ` · Showing first ${String(sourceArtifactPreviewLimit)} of ${String(ids.length)}; remaining IDs in the Economics API`}
     </p>
   );
 }
@@ -244,7 +244,7 @@ export function OperatorEconomics({
                   .slice(0, sourceArtifactPreviewLimit)
                   .join(", ") || "Unavailable"}
                 {day.artifactIds.length > sourceArtifactPreviewLimit &&
-                  ` · Additional artifact IDs in the Economics API: ${day.artifactIds.length - sourceArtifactPreviewLimit}`}
+                  ` · Additional artifact IDs in the Economics API: ${String(day.artifactIds.length - sourceArtifactPreviewLimit)}`}
               </li>
             ))}
           </ul>
@@ -379,7 +379,7 @@ export function OperatorEconomics({
         {report.revenue.missingDays.join(", ") || "None"}.{" "}
         {report.revenue.sourceSelection.historyTruncated
           ? "Revision exclusion count unavailable (history read limit exceeded)."
-          : `${report.revenue.supersededCount} older or equivalent revisions excluded.`}
+          : `${String(report.revenue.supersededCount)} older or equivalent revisions excluded.`}
       </p>
       <details>
         <summary>

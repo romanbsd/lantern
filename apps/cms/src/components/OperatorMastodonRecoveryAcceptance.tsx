@@ -95,7 +95,12 @@ export function OperatorMastodonRecoveryAcceptance({
   if (busy) label = "Verifying…";
   else if (locked && !confirmed) label = "Retry saved acceptance";
   return (
-    <form onSubmit={submit} className="space-y-2 border rounded p-3">
+    <form
+      onSubmit={(event) => {
+        void submit(event);
+      }}
+      className="space-y-2 border rounded p-3"
+    >
       <p>
         After recording attribution, copy that Evidence record's ID and content
         SHA-256. This explicitly accepts the historical publication only if a

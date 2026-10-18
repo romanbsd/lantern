@@ -179,6 +179,37 @@ afterEach(async () => {
 });
 
 describe("paid-media local draft editor", () => {
+  it.each([undefined, "malformed"])(
+    "refuses an incomplete campaign shell (%s) without enabling save",
+    async (campaignShell) => {
+      await render();
+      await setValue(
+        container.querySelector("textarea")!,
+        JSON.stringify(spec),
+      );
+      const preview = eligible();
+      submitLanternCommand.mockResolvedValueOnce(
+        response({
+          ...preview,
+          providerDraftReadiness: {
+            ...preview.providerDraftReadiness,
+            campaignShell,
+          },
+        }),
+      );
+      await click("Preview locally");
+      expect(container.textContent).toContain(
+        "Preview response was incomplete",
+      );
+      expect(
+        [...container.querySelectorAll("button")].find((item) =>
+          item.textContent?.includes("Save eligible"),
+        )?.disabled,
+      ).toBe(true);
+      expect(submitLanternCommand).toHaveBeenCalledOnce();
+      expect(refresh).not.toHaveBeenCalled();
+    },
+  );
   it("previews only the selected saved revision and labels client-side validation honestly", async () => {
     await render([draft]);
     await setValue(

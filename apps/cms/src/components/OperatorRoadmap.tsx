@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ApplicationRoadmap, ApplicationRoadmapItem } from "@lantern/db";
@@ -149,7 +149,7 @@ function CreateRoadmapItemForm({
     );
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
     const input = RoadmapItemCreateInputSchema.safeParse({
@@ -197,7 +197,7 @@ function CreateRoadmapItemForm({
     );
     if (result !== null) {
       const replayed =
-        typeof result === "object" && result !== null && "replayed" in result
+        typeof result === "object" && "replayed" in result
           ? (result as { replayed?: unknown }).replayed === true
           : false;
       setStatus({
@@ -395,7 +395,7 @@ function CreateRoadmapItemForm({
             {evidenceOptions
               .filter(
                 (option) =>
-                  selectedFeedback ||
+                  selectedFeedback !== null ||
                   !option.source.startsWith(
                     `customer_voice:${productFeedbackProvider}:`,
                   ),
@@ -497,7 +497,7 @@ export function OperatorRoadmapItem({
                   </p>
                   <StatusPill
                     label={decision.verdict}
-                    tone={verdictTone[decision.verdict] ?? "neutral"}
+                    tone={verdictTone[decision.verdict]}
                   />
                 </div>
                 <p className="mt-1 text-sm text-lantern-ink/70">
@@ -565,7 +565,7 @@ function DecideRoadmapItemForm({
     );
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
     const input = RoadmapDecisionRequestSchema.safeParse({
@@ -595,7 +595,7 @@ function DecideRoadmapItemForm({
     );
     if (result !== null) {
       const verdict =
-        typeof result === "object" && result !== null && "decision" in result
+        typeof result === "object" && "decision" in result
           ? (result as { decision?: { verdict?: unknown } }).decision?.verdict
           : undefined;
       setStatus({
@@ -720,7 +720,9 @@ function FeedbackProposalSummary({
       <p>Uncertainty: {proposal.uncertainty}</p>
       <ul>
         {proposal.alternatives.map((alternative, index) => (
-          <li key={`${index}:${alternative}`}>Alternative: {alternative}</li>
+          <li key={`${String(index)}:${alternative}`}>
+            Alternative: {alternative}
+          </li>
         ))}
       </ul>
       <p>
@@ -738,7 +740,7 @@ function FeedbackProposalSummary({
 }
 
 function formatGoalTarget(goal: GoalCommitment): string {
-  return `${goal.goalTitle} — ${goal.targetDirection} ${goal.series.metric} to ${goal.targetValue} ${goal.series.unit} in ${goal.evaluationWindowDays} days`;
+  return `${goal.goalTitle} — ${goal.targetDirection} ${goal.series.metric} to ${goal.targetValue} ${goal.series.unit} in ${String(goal.evaluationWindowDays)} days`;
 }
 
 function nextSubmission(): {
@@ -755,7 +757,7 @@ async function runCommand(
   command: PayloadOperatorCommand,
   idempotencyKey: IdempotencyKey,
   setStatus: (status: FormStatus) => void,
-): Promise<unknown | null> {
+): Promise<unknown> {
   setStatus({ kind: "loading" });
   try {
     const response = await submitLanternCommand(command, idempotencyKey);
@@ -777,7 +779,7 @@ async function runCommand(
       });
       return null;
     }
-    return (body as { result: unknown }).result;
+    return body.result;
   } catch (error) {
     setStatus({
       kind: "error",

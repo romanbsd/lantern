@@ -298,9 +298,9 @@ function CampaignPlanCard({ campaign }: { campaign: Campaign }) {
           <div className="flex flex-wrap gap-2">
             <StatusPill
               label={campaign.status}
-              tone={campaignTone[campaign.status] ?? "neutral"}
+              tone={campaignTone[campaign.status]}
             />
-            <StatusPill label={`v${campaign.version}`} />
+            <StatusPill label={`v${String(campaign.version)}`} />
           </div>
         </header>
         <ul className="space-y-3">
@@ -315,7 +315,7 @@ function CampaignPlanCard({ campaign }: { campaign: Campaign }) {
                 </p>
                 <StatusPill
                   label={deliverable.readiness.state}
-                  tone={readinessTone[deliverable.readiness.state] ?? "neutral"}
+                  tone={readinessTone[deliverable.readiness.state]}
                 />
               </div>
               {deliverable.readiness.issues.length > 0 ? (
