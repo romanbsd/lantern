@@ -624,8 +624,11 @@ test("aggregate network failures require bounded same-class leaf codes", async (
     cyclic.errors.push(cyclic);
     const malformed = new AggregateError([leaf("ENOTFOUND")]);
     malformed.errors = null;
-    const tooMany = new AggregateError(
-      Array.from({ length: 33 }, () => leaf("ENOTFOUND")),
+    const atNodeLimit = new AggregateError(
+      Array.from({ length: 31 }, () => leaf("ENOTFOUND")),
+    );
+    const overNodeLimit = new AggregateError(
+      Array.from({ length: 32 }, () => leaf("ENOTFOUND")),
     );
     let tooDeep = leaf("ENOTFOUND");
     for (let depth = 0; depth < 9; depth++)
@@ -645,7 +648,8 @@ test("aggregate network failures require bounded same-class leaf codes", async (
       ["empty", new AggregateError([]), "provider_failure"],
       ["cyclic", cyclic, "provider_failure"],
       ["malformed", malformed, "provider_failure"],
-      ["too-many", tooMany, "provider_failure"],
+      ["at-node-limit", atNodeLimit, "network_dns_failure"],
+      ["over-node-limit", overNodeLimit, "provider_failure"],
       ["too-deep", tooDeep, "provider_failure"],
     ];
     for (const [name, cause, reason] of cases) {

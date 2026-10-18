@@ -627,13 +627,14 @@ function networkReasonForCode(code) {
 }
 function aggregateNetworkReason(error) {
   const maxDepth = 8;
-  const maxEntries = 32;
+  // The bound counts aggregate containers and leaves together.
+  const maxNodes = 32;
   const pending = [{ error, depth: 0 }];
   const seen = new Set();
   let visited = 0;
   let reason = null;
   while (pending.length) {
-    if (++visited > maxEntries) return null;
+    if (++visited > maxNodes) return null;
     const { error: current, depth } = pending.pop();
     if (current instanceof AggregateError) {
       if (
@@ -641,7 +642,7 @@ function aggregateNetworkReason(error) {
         depth >= maxDepth ||
         !Array.isArray(current.errors) ||
         current.errors.length === 0 ||
-        visited + pending.length + current.errors.length > maxEntries
+        visited + pending.length + current.errors.length > maxNodes
       )
         return null;
       seen.add(current);
