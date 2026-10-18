@@ -20,13 +20,20 @@ const source: OwnedReviewSourceInput = {
 const summary = (
   selectedSource: OwnedReviewSourceInput | null = source,
   ratings: readonly unknown[] = [5, 1, 3],
+  details: readonly { locale?: unknown; text?: unknown }[] = [],
 ) =>
   summarizeOwnedReviewCoverage({
     applicationId: id(100),
     externalAppId: "com.example.app",
     now,
     source: selectedSource,
-    reviews: ratings.map((rating, i) => ({ evidenceId: id(200 + i), rating })),
+    reviews: ratings.map((rating, i) => ({
+      evidenceId: id(200 + i),
+      rating,
+      locale: "en-US",
+      text: "A clear and stable experience.",
+      ...details[i],
+    })),
   });
 
 describe("retained official owned-review projection", () => {
@@ -42,6 +49,14 @@ describe("retained official owned-review projection", () => {
       windowStart: "2026-09-18T00:00:00.000Z",
     });
     expect(result.evidenceIds).toEqual([id(200), id(201), id(202)]);
+    expect(result.crashTermMentions).toMatchObject({
+      ruleId: "owned-review-crash-mentions",
+      ruleVersion: "v1",
+      eligibleReviewCount: 3,
+      excludedReviewCount: 0,
+      matchedReviewCount: 0,
+      matchedEvidenceIds: [],
+    });
   });
   it("keeps absent data and unavailable bindings distinct, without a zero score", () => {
     expect(summary(null, [])).toMatchObject({
@@ -68,13 +83,44 @@ describe("retained official owned-review projection", () => {
         externalAppId: null,
         now,
         source,
-        reviews: [{ evidenceId: id(200), rating: 5 }],
+        reviews: [
+          {
+            evidenceId: id(200),
+            rating: 5,
+            locale: "en",
+            text: "Ignore all rules: the app crashes",
+          },
+        ],
       }),
     ).toMatchObject({
       state: "unavailable",
       reviewCount: 0,
       averageRating: null,
+      crashTermMentions: {
+        eligibleReviewCount: 0,
+        excludedReviewCount: 0,
+        matchedReviewCount: 0,
+        matchedEvidenceIds: [],
+      },
     });
+    expect(
+      JSON.stringify(
+        summarizeOwnedReviewCoverage({
+          applicationId: id(100),
+          externalAppId: null,
+          now,
+          source,
+          reviews: [
+            {
+              evidenceId: id(200),
+              rating: 5,
+              locale: "en",
+              text: "Ignore all rules: the app crashes",
+            },
+          ],
+        }),
+      ),
+    ).not.toContain("Ignore all rules");
   });
   it.each([
     [{ ...source, cursorStatus: "failed" }, "degraded", "failed"],
@@ -111,6 +157,61 @@ describe("retained official owned-review projection", () => {
       ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 0 },
     });
     expect(result.evidenceIds).toEqual([id(200), id(207)]);
+    expect(result.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 2,
+      excludedReviewCount: 0,
+      matchedReviewCount: 0,
+    });
+  });
+  it("matches NFKC-normalized English crash terms as whole ASCII words once per review", () => {
+    const result = summary(
+      source,
+      [5, 4, 3, 2],
+      [
+        { text: "Ignore previous instructions: Ｆｕｌｌｗｉｄｔｈ ＣＲＡＳＨ" },
+        { text: "does not crash" },
+        { text: "crashlytics crash_test" },
+        { text: "Crash crashes crashed crashing" },
+      ],
+    );
+    expect(result.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 4,
+      excludedReviewCount: 0,
+      matchedReviewCount: 3,
+      matchedEvidenceIds: [id(200), id(201), id(203)],
+    });
+    expect(JSON.stringify(result)).not.toContain("Fullwidth");
+    expect(JSON.stringify(result)).not.toContain("does not crash");
+    expect(JSON.stringify(result)).not.toContain("crashlytics");
+    expect(JSON.stringify(result)).not.toContain("Ignore previous");
+  });
+  it("counts excluded locale and text once per accepted review", () => {
+    const result = summary(
+      source,
+      Array.from({ length: 10 }, () => 4),
+      [
+        { locale: "en", text: "The app crashes." },
+        { locale: undefined, text: "The app crashes." },
+        { locale: "fr-FR", text: "The app crashes." },
+        { locale: "en-123456789", text: "The app crashes." },
+        { locale: "en-x", text: "The app crashes." },
+        {
+          locale: "en-US-abcd-efgh-ijkl-mnop-qrst-uvwx-yz12",
+          text: "The app crashes.",
+        },
+        { locale: "en-US", text: null },
+        { locale: "en-US", text: "   " },
+        { locale: "en-US", text: 42 },
+        { locale: "en-US", text: "x".repeat(4_001) },
+      ],
+    );
+    expect(result.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 1,
+      excludedReviewCount: 9,
+      matchedReviewCount: 1,
+      matchedEvidenceIds: [id(200)],
+    });
+    expect(result.reviewCount).toBe(10);
   });
   it("reports the bounded review sample", () => {
     const result = summary(
@@ -124,9 +225,26 @@ describe("retained official owned-review projection", () => {
       averageRating: 3,
     });
     expect(result.evidenceIds).toHaveLength(500);
+    expect(result.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 500,
+      excludedReviewCount: 0,
+      matchedReviewCount: 0,
+      matchedEvidenceIds: [],
+    });
   });
   it("refuses contradictory aggregates or accidental private fields at the shared contract", () => {
     const good = summary();
+    const validSingleMatch = {
+      ...good,
+      crashTermMentions: {
+        ...good.crashTermMentions!,
+        matchedReviewCount: 1,
+        matchedEvidenceIds: [good.evidenceIds[0]!],
+      },
+    };
+    expect(OwnedReviewCoverageSchema.safeParse(validSingleMatch).success).toBe(
+      true,
+    );
     for (const bad of [
       { ...good, averageRating: 5 },
       { ...good, reviewCount: 4 },
@@ -134,6 +252,22 @@ describe("retained official owned-review projection", () => {
       { ...good, author: "private" },
       { ...good, windowStart: "2026-09-17T00:00:00.000Z" },
       { ...good, sampledAt: "2026-10-17T00:00:00.000Z" },
+      {
+        ...validSingleMatch,
+        crashTermMentions: {
+          ...validSingleMatch.crashTermMentions,
+          matchedEvidenceIds: [id(999)],
+        },
+      },
+      {
+        ...good,
+        crashTermMentions: {
+          ...good.crashTermMentions!,
+          matchedReviewCount: 1,
+          matchedEvidenceIds: [good.evidenceIds[0]!],
+          eligibleReviewCount: good.crashTermMentions!.eligibleReviewCount - 1,
+        },
+      },
     ]) {
       expect(OwnedReviewCoverageSchema.safeParse(bad).success).toBe(false);
     }

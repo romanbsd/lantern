@@ -120,6 +120,64 @@ export function OwnedReviewCoveragePanel({
               retained reviews are not shown or scored.
             </p>
           ) : null}
+          {coverage.crashTermMentions ? (
+            <section
+              aria-label="English crash-term mentions"
+              className="rounded border border-lantern-ink/10 p-3"
+            >
+              <h3 className="font-medium">English crash-term mentions</h3>
+              <p className="text-sm">
+                Lexical mentions of crash, crashes, crashed, or crashing · rule{" "}
+                {coverage.crashTermMentions.ruleId}/
+                {coverage.crashTermMentions.ruleVersion}. This is not an
+                incident count; sentiment is unclassified and negation is not
+                interpreted.
+              </p>
+              <dl className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <dt>Eligible English reviews</dt>
+                  <dd>{coverage.crashTermMentions.eligibleReviewCount}</dd>
+                </div>
+                <div>
+                  <dt>Reviews excluded from text screen</dt>
+                  <dd>{coverage.crashTermMentions.excludedReviewCount}</dd>
+                </div>
+                <div>
+                  <dt>Reviews with a lexical mention</dt>
+                  <dd>{coverage.crashTermMentions.matchedReviewCount}</dd>
+                </div>
+              </dl>
+              {coverage.crashTermMentions.eligibleReviewCount === 0 ? (
+                <p role="status">
+                  No eligible review evidence for this text screen; this does
+                  not indicate that crash mentions or incidents are absent.
+                </p>
+              ) : coverage.crashTermMentions.matchedReviewCount === 0 ? (
+                <p>No lexical matches in the eligible retained sample.</p>
+              ) : null}
+              {coverage.crashTermMentions.matchedEvidenceIds.length > 0 ? (
+                <details>
+                  <summary>
+                    Matching evidence identifiers (first{" "}
+                    {Math.min(
+                      evidenceIdPreviewLimit,
+                      coverage.crashTermMentions.matchedEvidenceIds.length,
+                    )}{" "}
+                    of {coverage.crashTermMentions.matchedEvidenceIds.length})
+                  </summary>
+                  <ul>
+                    {coverage.crashTermMentions.matchedEvidenceIds
+                      .slice(0, evidenceIdPreviewLimit)
+                      .map((id) => (
+                        <li key={id}>
+                          <code>{id}</code>
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              ) : null}
+            </section>
+          ) : null}
           {source === null ? (
             <p>
               No matching official Google Play review connection is configured.

@@ -9,7 +9,30 @@ import {
 export const ownedReviewWindowDays = 30;
 export const ownedReviewWindowMilliseconds = ownedReviewWindowDays * 86_400_000;
 export const ownedReviewSampleLimit = 500;
+export const ownedReviewCrashMentionsRuleId = "owned-review-crash-mentions";
+export const ownedReviewCrashMentionsRuleVersion = "v1";
 const count = z.number().int().nonnegative();
+export const OwnedReviewCrashMentionsSchema = z
+  .object({
+    ruleId: z.literal(ownedReviewCrashMentionsRuleId),
+    ruleVersion: z.literal(ownedReviewCrashMentionsRuleVersion),
+    eligibleReviewCount: count.max(ownedReviewSampleLimit),
+    excludedReviewCount: count.max(ownedReviewSampleLimit),
+    matchedReviewCount: count.max(ownedReviewSampleLimit),
+    matchedEvidenceIds: EvidenceIdSchema.array().max(ownedReviewSampleLimit),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.matchedReviewCount <= value.eligibleReviewCount &&
+      value.matchedEvidenceIds.length === value.matchedReviewCount &&
+      new Set(value.matchedEvidenceIds).size ===
+        value.matchedEvidenceIds.length,
+    { message: "Crash-term review counts and evidence IDs must agree" },
+  );
+export type OwnedReviewCrashMentions = z.infer<
+  typeof OwnedReviewCrashMentionsSchema
+>;
 export const OwnedReviewSourceSchema = z
   .object({
     connectionId: IntegrationConnectionIdSchema,
@@ -50,6 +73,7 @@ export const OwnedReviewCoverageSchema = z
       .object({ 1: count, 2: count, 3: count, 4: count, 5: count })
       .strict(),
     evidenceIds: EvidenceIdSchema.array().max(ownedReviewSampleLimit),
+    crashTermMentions: OwnedReviewCrashMentionsSchema.optional(),
   })
   .strict()
   .refine(
@@ -69,6 +93,13 @@ export const OwnedReviewCoverageSchema = z
         value.reviewCount === rated + value.unratedReviewCount &&
         value.reviewCount + value.invalidReviewCount <=
           ownedReviewSampleLimit &&
+        (value.crashTermMentions === undefined ||
+          (value.crashTermMentions.eligibleReviewCount +
+            value.crashTermMentions.excludedReviewCount ===
+            value.reviewCount &&
+            value.crashTermMentions.matchedEvidenceIds.every((id) =>
+              value.evidenceIds.includes(id),
+            ))) &&
         value.evidenceIds.length === value.reviewCount &&
         new Set(value.evidenceIds).size === value.reviewCount &&
         value.averageRating === (rated === 0 ? null : weighted / rated) &&
