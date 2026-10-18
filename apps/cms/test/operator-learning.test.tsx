@@ -492,6 +492,44 @@ describe("OperatorLearning", () => {
     root.unmount();
   });
 
+  it("renders malformed recorded timestamps as escaped text without hiding neighboring promotions", () => {
+    const invalidTimestamp = "unparseable <script>window.pwned = true</script>";
+    const validPromotion = learningPromotion(
+      "89999999-9999-4999-8999-999999999991",
+      {
+        status: "promoted",
+        learning: "Valid neighboring promotion remains visible",
+      },
+    );
+    const invalidDatePromotion = {
+      ...learningPromotion("89999999-9999-4999-8999-999999999992"),
+      createdAt: invalidTimestamp,
+    };
+    const { container, root } = renderLearning({
+      ...emptyLearning,
+      learningPromotions: [validPromotion, invalidDatePromotion],
+    });
+
+    const section = container.querySelector<HTMLElement>(
+      'section[aria-labelledby="learning-promotions-heading"]',
+    );
+    const validTime = section?.querySelector<HTMLTimeElement>(
+      'time[datetime="2026-09-20T00:00:00.000Z"]',
+    );
+    expect(validTime?.textContent).toBe("2026-09-20T00:00:00.000Z (UTC)");
+    expect(section?.textContent).toContain(
+      "Valid neighboring promotion remains visible",
+    );
+    expect(section?.textContent).toContain("unparseable");
+    expect(section?.textContent).toContain(
+      "<script>window.pwned = true</script>",
+    );
+    expect(section?.querySelector("script")).toBeNull();
+    expect(section?.querySelectorAll("time[datetime]")).toHaveLength(1);
+    expect(section?.querySelector("button, form, a")).toBeNull();
+    root.unmount();
+  });
+
   it("shows a recorded but unevaluated opportunity from the planning read model", () => {
     const html = renderToStaticMarkup(
       <OperatorLearning learning={{ ...emptyLearning, opportunityPlanning }} />,
