@@ -50,7 +50,9 @@ instructions over these generic defaults.
 Jev supplies **advice** about readiness, splitting, recovery and review escalation.
 Use only an explicitly prepared, sanitized, project-scoped summary. Run
 `node <skill>/scripts/workflow.mjs decide <profile> <state.json> <new-receipt.json>`.
-Treat exit 2 as escalation to Sol. The helper never starts workers or approves
+Review-phase decisions write a local `skipped` receipt routed to `sol_review`,
+without a Jev call or API key. Exit 0 can mean this deterministic local route;
+it never means OCR acceptance. Treat exit 2 as escalation to Sol. The helper never starts workers or approves
 anything. Inspect advice and freshness; record Sol's actual decision and evidence
 reference on the card. Missing credentials/service, uncertainty or bad output must
 never become permission to skip checks. No confidence value proves correctness.

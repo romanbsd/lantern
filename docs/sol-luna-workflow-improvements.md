@@ -6,6 +6,10 @@ The canonical kanban board owns mutable status and claims. This document keeps
 rationale, scope and candidate acceptance cases; select and refine a bounded
 slice before moving implementation to todo.
 
+The user subsequently selected proposals 2 and 6; their bounded contract is
+[frozen review endpoints and local review routing](sol-luna-endpoint-routing.md).
+The other proposals remain deferred.
+
 The existing [workflow](sol-luna-workflow.md) already provides Sol planning, Luna
 workers, isolated worktrees, Jev advice, mandatory OCR, canonical acceptance and
 [accounting shortcuts](sol-luna-accounting-simplification.md). Preserve those

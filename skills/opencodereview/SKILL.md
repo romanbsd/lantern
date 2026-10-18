@@ -14,11 +14,11 @@ Prerequisites: Git, Node.js 24+, configured `ocr` on PATH, and the skill's pinne
 3. Set a concise requirements brief when context matters. Run preview, inspect its file selection, then review:
 
 ```sh
-node <skill-directory>/scripts/review-slice.mjs --from <base> --preview
-node <skill-directory>/scripts/review-slice.mjs --from <base> --background-file <brief>
+node <skill-directory>/scripts/review-slice.mjs --from <base> --to <head> --preview
+node <skill-directory>/scripts/review-slice.mjs --from <base> --to <head> --background-file <brief>
 ```
 
-Run from any directory inside the repository. `--to` defaults to HEAD and must be checked out. The range uses the merge base of `--from` and `--to`; inspect the preview. For one ordinary commit use its parent as `--from`. Root commits need an explicit supported range. Preview exit 2 means preview only, never acceptance. Review exit 0 means complete and clean; findings, failures and stale inputs exit 1. The default total-token budget is 5,000,000 per full-review invocation or group invocation, including cache-read tokens; effort is medium, concurrency 3, timeout 4. A full review can override the limit with `--budget TOKENS`. Change it deliberately after inspecting cost/coverage; do not loop automatically on zero progress or provider/auth failures.
+Capture full base/head SHAs once and reuse the same values for preview and review, including resume. The wrapper rechecks source and HEAD immediately before paid dispatch, after preview and graph readiness. Run from any directory inside the repository. Legacy calls may omit `--to` (it defaults to HEAD), but they do not freeze endpoints across separate invocations. The target must be checked out. The range uses the merge base of `--from` and `--to`; inspect the preview. For one ordinary commit use its parent as `--from`. Root commits need an explicit supported range. Preview exit 2 means preview only, never acceptance. Review exit 0 means complete and clean; findings, failures and stale inputs exit 1. The default total-token budget is 5,000,000 per full-review invocation or group invocation, including cache-read tokens; effort is medium, concurrency 3, timeout 4. A full review can override the limit with `--budget TOKENS`. Change it deliberately after inspecting cost/coverage; do not loop automatically on zero progress or provider/auth failures.
 
 The JSON stdout includes `reportPath`; raw OCR output and logs are siblings. Check the result and actual findings. Clean requires complete status and terminal state, nonempty exact selected identities/path/fingerprints completed or reused exactly once, no failed/waived items, no failed tools, no findings, zero process exit and unchanged source/HEAD. Malformed/missing fields and null comments fail closed. Tests/docs excluded by OCR still need local inspection. Validate suggested findings against current source before changing code.
 
@@ -27,7 +27,7 @@ The JSON stdout includes `reportPath`; raw OCR output and logs are siblings. Che
 Resume the wrapper report, not raw `ocr.json`, against identical source, range and context:
 
 ```sh
-node <skill-directory>/scripts/review-slice.mjs --from <base> --resume <reportPath>
+node <skill-directory>/scripts/review-slice.mjs --from <base> --to <head> --resume <reportPath>
 ```
 
 Omit `--background-file` to inherit its recorded context. A supplied brief must recreate it exactly. Never combine preview/resume. Finish unfinished review before edits when practical, then batch verified fixes, test them and review the new committed fix range.

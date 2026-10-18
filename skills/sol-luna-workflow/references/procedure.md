@@ -63,6 +63,12 @@ No automatic retry or implied total dollar budget is provided. One invocation
 makes at most one capped request. Sol sets an intentional per-slice call budget
 and records calls, returned usage and unavailable cost before further requests.
 
+Review phase has a fixed `sol_review` route: `decide` writes a scoped local
+`skipped` receipt (`deterministic_review_route`) without API-key checks or provider
+dispatch. Its null answers/model/usage do not claim model advice. CLI exit 0
+records this local routing decision, never review acceptance. Planning and
+implementation retain their configured Jev calls and fallback behavior.
+
 Advice is not a command. High confidence with `ready`/`bounded`/`continue` can
 inform Sol's delegation; split/revise/replan routes require Sol to address the
 specific issue; `ask_user` matters only for truly missing user input. Any uncertain
@@ -87,10 +93,14 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    artifacts when required. Commit only owned paths after validation; follow the
    user's commit policy. Without authorization to commit, hand off for that step
    and leave the slice open because committed-range OCR cannot be completed.
-3. Resolve the base and HEAD to fixed SHAs. Run OCR preview and inspect selected
-   files, then review via the project wrapper. A preview is not acceptance.
-   Lantern uses `node scripts/review-slice.mjs --from <base> --preview`, then
-   `node scripts/review-slice.mjs --from <base>`. Other projects use the installed
+3. Capture full base/head SHAs once before preview, replacing the profile
+   placeholders with those same values for both commands. Use a clean isolated
+   coordinator; never recalculate a mutable HEAD between preview and execution.
+   Run OCR preview and inspect selected files. A preview is not acceptance.
+   Lantern uses `node scripts/review-slice.mjs --from <base> --to <head> --preview`,
+   then `node scripts/review-slice.mjs --from <base> --to <head>`. The wrapper
+   rechecks source/HEAD after preview and graph readiness before paid dispatch.
+   Other projects use the installed
    OpenCodeReview skill wrapper. Keep configured provider/model/credentials.
 4. Failed, partial, stale, malformed, empty-coverage or tool-failure reviews leave
    the task open. Inspect the wrapper report. Resume its unchanged report with
