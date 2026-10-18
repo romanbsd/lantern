@@ -57,6 +57,11 @@ as complete. Preserve the processing/parent-state evidence in the manifest.
   re-enumerate the same screenshot placements before writing metadata, without
   downloading image bytes; any changed raw receipt fails the immutable base
   check. The metadata-only request and hash behavior remain unchanged.
+- Apple listing API requests keep redirects in manual mode so an authenticated
+  request cannot silently move to another resource scope. A 3xx response is an
+  explicit, non-retryable contract refusal with a static message and status
+  code; its `Location` value is never exposed. This is an intentional security
+  exception to otherwise unchanged metadata-only request behavior.
 - Share low-level PNG/JPEG inspection where useful without making Google's
   expected digest optional. Apple's separate path validates header, dimensions
   and a locally computed SHA-256; its provenance says observed rendered bytes,

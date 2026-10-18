@@ -248,6 +248,43 @@ describe("AppleStoreListingCollector", () => {
     });
   });
 
+  it("refuses metadata redirects without following or exposing their location", async () => {
+    const fetchImplementation = vi.fn<typeof fetch>(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://secret.example/path?token=private" },
+        }),
+    );
+    const collector = new AppleStoreListingCollector(
+      tokenProvider,
+      5_000,
+      fetchImplementation,
+    );
+
+    let error: unknown;
+    try {
+      await collector.collect("123", "IOS");
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toMatchObject({
+      name: "AppleStoreListingError",
+      message: "App Store Connect redirect was refused",
+      kind: "contract",
+      retryable: false,
+      statusCode: 302,
+    });
+    expect(String(error)).not.toContain("secret.example");
+    expect(String(error)).not.toContain("private");
+    expect(fetchImplementation).toHaveBeenCalledTimes(1);
+    expect(fetchImplementation.mock.calls[0]?.[1]).toMatchObject({
+      method: "GET",
+      redirect: "manual",
+    });
+  });
+
   it("rejects oversized provider pages before normalization", async () => {
     const collector = new AppleStoreListingCollector(
       tokenProvider,
