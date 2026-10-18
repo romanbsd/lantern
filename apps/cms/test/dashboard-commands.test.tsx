@@ -88,6 +88,7 @@ function learningForAlpha(
       latestLearning: null,
     },
     productFeedback: [],
+    learningPromotions: [],
     experimentDecisions: [],
     experimentDecisionMaterializations: [],
     decisionWorkspace: {

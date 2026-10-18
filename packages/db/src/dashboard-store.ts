@@ -35,6 +35,7 @@ import {
   GooglePlayReleaseLifecycleEvidenceContentSchema,
   googlePlayReleaseSubmissionCapability,
   type GooglePlayReleaseLifecycleEvidenceContent,
+  type LearningPromotion,
 } from "@lantern/contracts";
 import type { ExternalAction } from "@lantern/company-model";
 import {
@@ -54,6 +55,7 @@ import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresProductGoalCommitmentStore } from "./product-goal-commitment-store.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
 import { PostgresExperimentDecisionStore } from "./experiment-decision-store.js";
+import { PostgresLearningPromotionStore } from "./learning-promotion-store.js";
 import { PostgresLifecycleMeasurementStore } from "./lifecycle-measurement-store.js";
 import {
   PostgresProductRoadmapDecisionStore,
@@ -309,6 +311,7 @@ export type ApplicationLearning = {
   memoryQuality: MemoryRecallQualitySummary;
   experimentDecisions: readonly ExperimentDecisionRecord[];
   experimentDecisionMaterializations: readonly ExperimentDecisionMaterialization[];
+  learningPromotions: readonly LearningPromotion[];
   decisionWorkspace: {
     experiments: readonly ApplicationLearningExperimentOption[];
     measurementPlans: readonly ApplicationLearningMeasurementPlanOption[];
@@ -1004,6 +1007,7 @@ export class PostgresDashboardStore {
       bindingRows,
       measurementPlans,
       measurementSnapshots,
+      learningPromotions,
     ] = await Promise.all([
       new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
       new PostgresProductFeedbackStore(this.sql).list(applicationId),
@@ -1103,6 +1107,7 @@ export class PostgresDashboardStore {
         applicationId,
         50,
       ),
+      new PostgresLearningPromotionStore(this.sql).list(applicationId),
     ]);
 
     const bindingsByExperiment = new Map(
@@ -1171,6 +1176,7 @@ export class PostgresDashboardStore {
       memoryQuality,
       experimentDecisions,
       experimentDecisionMaterializations,
+      learningPromotions,
       decisionWorkspace: {
         experiments: decisionExperiments,
         measurementPlans: measurementPlanOptions,
