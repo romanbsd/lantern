@@ -19,6 +19,17 @@ const fail = (code) => {
 };
 const object = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+function boundedText(value, maxLength) {
+  return (
+    typeof value === "string" &&
+    Boolean(value.trim()) &&
+    value.length <= maxLength &&
+    ![...value].some((char) => {
+      const code = char.codePointAt(0);
+      return code <= 31 || code === 127;
+    })
+  );
+}
 const inside = (root, path) => {
   const rel = relative(root, path);
   return (
@@ -82,19 +93,7 @@ function artifactSession(wrapper, raw) {
     raw?.session_id,
     raw?.manifest?.run_id,
   ].filter((value) => value !== undefined && value !== null);
-  if (
-    values.some(
-      (value) =>
-        typeof value !== "string" ||
-        !value.trim() ||
-        value.length > 256 ||
-        [...value].some((char) => {
-          const code = char.codePointAt(0);
-          return code <= 31 || code === 127;
-        }),
-    )
-  )
-    fail("invalid_session");
+  if (values.some((value) => !boundedText(value, 256))) fail("invalid_session");
   if (new Set(values).size > 1) fail("foreign_session");
   return values[0] ?? null;
 }
@@ -125,16 +124,7 @@ function validateRange(wrapper, raw) {
 
 function validateRawStatus(raw) {
   if (!raw) return;
-  if (
-    typeof raw.status !== "string" ||
-    !raw.status.trim() ||
-    raw.status.length > 64 ||
-    [...raw.status].some((char) => {
-      const code = char.codePointAt(0);
-      return code <= 31 || code === 127;
-    })
-  )
-    fail("invalid_raw_status");
+  if (!boundedText(raw.status, 64)) fail("invalid_raw_status");
 }
 
 function status(value) {
