@@ -14,12 +14,36 @@ export class StoreScreenshotError extends Error {
   }
 }
 
-export function inspectScreenshotImage(bytes: Uint8Array) {
+export function hashScreenshotBytes(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function parseStoreScreenshotUrl(
+  raw: string,
+  cdnDomain: string,
+): URL | null {
+  try {
+    const url = new URL(raw);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.hash ||
+      !(url.hostname === cdnDomain || url.hostname.endsWith(`.${cdnDomain}`))
+    )
+      return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+export function inspectScreenshotImageHeader(bytes: Uint8Array) {
   if (!(bytes instanceof Uint8Array))
     throw new StoreScreenshotError("Screenshot byte payload is invalid");
   if (bytes.byteLength > MAX_STORE_SCREENSHOT_BYTES)
     throw new StoreScreenshotError("Screenshot exceeds its byte limit");
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
   const isPng = Buffer.from(bytes.subarray(0, 8)).equals(
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
   );
@@ -44,7 +68,6 @@ export function inspectScreenshotImage(bytes: Uint8Array) {
       );
     return {
       bytes,
-      sha256,
       width: dimensions.width,
       height: dimensions.height,
       mediaType: dimensions.type === "png" ? "image/png" : "image/jpeg",
@@ -57,6 +80,11 @@ export function inspectScreenshotImage(bytes: Uint8Array) {
       { cause: error },
     );
   }
+}
+
+export function inspectScreenshotImage(bytes: Uint8Array) {
+  const image = inspectScreenshotImageHeader(bytes);
+  return { ...image, sha256: hashScreenshotBytes(bytes) };
 }
 
 /** Internal transport; provider wrappers must validate their own CDN policy. */
@@ -84,8 +112,12 @@ export async function downloadBoundedScreenshot(
       redirect: "error",
       credentials: "omit",
       signal: controller.signal,
-      headers: { accept: "image/png, image/jpeg" },
+      headers: {
+        accept: "image/png, image/jpeg",
+        "accept-encoding": "identity",
+      },
     });
+    // Injectable fetchers may ignore redirect:error; reject reported redirects too.
     if (!response.ok || response.redirected)
       throw new StoreScreenshotError(
         "Screenshot download did not return a successful direct response",
@@ -94,6 +126,10 @@ export async function downloadBoundedScreenshot(
           response.status >= 500,
       );
     const declaredLength = response.headers.get("content-length");
+    const contentEncoding = response.headers
+      .get("content-encoding")
+      ?.trim()
+      .toLowerCase();
     if (
       declaredLength !== null &&
       (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maxBytes)
@@ -119,7 +155,11 @@ export async function downloadBoundedScreenshot(
         throw new StoreScreenshotError("Screenshot exceeds its byte limit");
       chunks.push(next.value);
     }
-    if (declaredLength !== null && length !== Number(declaredLength))
+    if (
+      declaredLength !== null &&
+      (!contentEncoding || contentEncoding === "identity") &&
+      length !== Number(declaredLength)
+    )
       throw new StoreScreenshotError("Screenshot body length is inconsistent");
     const result = inspect(Buffer.concat(chunks));
     if (result.mediaType !== mediaType)

@@ -7,6 +7,7 @@ import {
   StoreScreenshotError,
   downloadBoundedScreenshot,
   inspectScreenshotImage,
+  parseStoreScreenshotUrl,
 } from "./store-screenshot-image.js";
 
 export const MAX_APPLE_SCREENSHOT_READS = 100;
@@ -68,20 +69,7 @@ const PageSchema = z.object({
 });
 
 export function isAppleScreenshotUrl(raw: string): boolean {
-  try {
-    const url = new URL(raw);
-    return (
-      url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      !url.port &&
-      !url.hash &&
-      (url.hostname === "mzstatic.com" ||
-        url.hostname.endsWith(".mzstatic.com"))
-    );
-  } catch {
-    return false;
-  }
+  return parseStoreScreenshotUrl(raw, "mzstatic.com") !== null;
 }
 
 export const AppleStoreScreenshotSourceSchema = z

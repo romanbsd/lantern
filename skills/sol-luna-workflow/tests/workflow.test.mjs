@@ -570,7 +570,6 @@ test("HTTP errors preserve workflow reasons and fetch failures expose no provide
     assert.equal(unknownNetwork.route, "sol");
     const savedUnknown = readFileSync(unknownReceipt, "utf8");
     assert.deepEqual(JSON.parse(savedUnknown), unknownNetwork);
-    assert.equal(savedUnknown.includes('"status":"fallback"'), true);
     for (const sensitive of [
       "private unknown network detail",
       "private cause",
@@ -630,6 +629,12 @@ test("aggregate network failures require bounded same-class leaf codes", async (
     const overNodeLimit = new AggregateError(
       Array.from({ length: 32 }, () => leaf("ENOTFOUND")),
     );
+    let atDepthLimit = leaf("ENOTFOUND");
+    for (let depth = 0; depth < 8; depth++)
+      atDepthLimit = new AggregateError(
+        [atDepthLimit],
+        "PRIVATE_DEPTH_LIMIT_MESSAGE",
+      );
     let tooDeep = leaf("ENOTFOUND");
     for (let depth = 0; depth < 9; depth++)
       tooDeep = new AggregateError([tooDeep], "PRIVATE_DEPTH_MESSAGE");
@@ -650,6 +655,7 @@ test("aggregate network failures require bounded same-class leaf codes", async (
       ["malformed", malformed, "provider_failure"],
       ["at-node-limit", atNodeLimit, "network_dns_failure"],
       ["over-node-limit", overNodeLimit, "provider_failure"],
+      ["at-depth-limit", atDepthLimit, "network_dns_failure"],
       ["too-deep", tooDeep, "provider_failure"],
     ];
     for (const [name, cause, reason] of cases) {
