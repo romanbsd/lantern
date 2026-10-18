@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  MAX_STORE_LISTING_SCREENSHOTS,
   StoreListingContentSchema,
   type AppleStoreListingPlatformSchema,
   type StoreListingContent,
@@ -372,7 +373,7 @@ export class AppleStoreListingCollector {
       resources.push(...page.data);
       if (budget) {
         budget.resources += page.data.length;
-        if (budget.resources > MAX_RESOURCES)
+        if (budget.resources > MAX_STORE_LISTING_SCREENSHOTS)
           throw new AppleStoreListingError(
             "Apple screenshots exceed their placement limit",
             "contract",
