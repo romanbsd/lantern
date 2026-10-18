@@ -11,9 +11,12 @@ import type { ApplicationLearning, ApplicationOverview } from "@lantern/db";
 import {
   OpportunityPlanningSnapshotSchema,
   ProductFeedbackSchema,
+  LearningPromotionSchema,
+  EvidenceIdSchema,
   ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRecordSchema,
   type ProductFeedback,
+  type LearningPromotion,
 } from "@lantern/contracts";
 import { OperatorLearning } from "../src/components/OperatorLearning.js";
 import { OperatorOverview } from "../src/components/OperatorOverview.js";
@@ -46,6 +49,33 @@ const applicationId = "11111111-1111-4111-8111-111111111111";
 const opportunityId = "11111111-2222-4222-8222-222222222222";
 const activeFeedbackId = "33333333-3333-4333-8333-333333333333";
 const redactedFeedbackId = "44444444-4444-4444-8444-444444444444";
+
+function learningPromotion(
+  id: string,
+  patch: Partial<LearningPromotion> = {},
+): LearningPromotion {
+  return LearningPromotionSchema.parse({
+    applicationId,
+    experimentId: "55555555-5555-4555-8555-555555555555",
+    requestId: "66666666-6666-4666-8666-666666666666",
+    requestSha256: "a".repeat(64),
+    policyRevision: "learning-promotion/v1",
+    status: "pending",
+    reasonCodes: [],
+    applicability: "New users",
+    validUntil: null,
+    supersedesMemoryId: null,
+    memoryId: null,
+    learning: "Short onboarding improved activation",
+    confidence: null,
+    evidenceIds: ["77777777-7777-4777-8777-777777777777"],
+    createdBy: "payload-user:7",
+    createdAt: "2026-09-20T00:00:00.000Z",
+    decidedAt: null,
+    ...patch,
+    id,
+  });
+}
 
 const memoryQuality = {
   windowDays: 30,
@@ -100,6 +130,7 @@ const emptyLearning: ApplicationLearning = {
     latestLearning: null,
   },
   productFeedback: [],
+  learningPromotions: [],
   memoryQuality,
   experimentDecisions: [],
   experimentDecisionMaterializations: [],
@@ -245,6 +276,7 @@ const populatedLearning: ApplicationLearning = {
     },
   },
   productFeedback: [],
+  learningPromotions: [],
   memoryQuality: {
     ...memoryQuality,
     recallCount: 4,
@@ -375,6 +407,89 @@ describe("OperatorLearning", () => {
     expect(html).toContain(
       "Need an unbound experiment and at least one measurement plan",
     );
+  });
+
+  it("shows recorded promotion status, validity, lineage, and nullable fields safely", () => {
+    const promotions = [
+      learningPromotion("81111111-1111-4111-8111-111111111111", {
+        reasonCodes: ["confidence_missing"],
+        learning: null,
+        confidence: null,
+        decidedAt: null,
+      }),
+      learningPromotion("82222222-2222-4222-8222-222222222222", {
+        status: "promoted",
+        learning: "<script>window.pwned = true</script>",
+        confidence: 0,
+        memoryId: "83333333-3333-4333-8333-333333333333",
+        supersedesMemoryId: "84444444-4444-4444-8444-444444444444",
+        validUntil: "2020-01-01T00:00:00.000Z",
+        decidedAt: "2026-09-20T00:01:00.000Z",
+        evidenceIds: [
+          EvidenceIdSchema.parse("85555555-5555-4555-8555-555555555555"),
+        ],
+      }),
+      learningPromotion("86666666-6666-4666-8666-666666666666", {
+        status: "rejected",
+        reasonCodes: ["learning_missing"],
+      }),
+      learningPromotion("87777777-7777-4777-8777-777777777777", {
+        status: "invalidation_pending",
+        invalidationReasonCodes: ["supporting_evidence_unavailable"],
+        invalidationStartedAt: "2026-09-20T00:02:00.000Z",
+      }),
+      learningPromotion("88888888-8888-4888-8888-888888888888", {
+        status: "invalidated",
+        invalidationReasonCodes: ["memory_superseded"],
+        invalidationStartedAt: "2026-09-20T00:02:00.000Z",
+        invalidatedAt: "2026-09-20T00:03:00.000Z",
+      }),
+    ];
+    const { container, root } = renderLearning({
+      ...emptyLearning,
+      learningPromotions: promotions,
+    });
+
+    const section = container.querySelector<HTMLElement>(
+      'section[aria-labelledby="learning-promotions-heading"]',
+    );
+    expect(section).not.toBeNull();
+    expect(section?.textContent).toContain(
+      "At most 100 recent recorded decisions",
+    );
+    for (const status of [
+      "pending",
+      "promoted",
+      "rejected",
+      "invalidation_pending",
+      "invalidated",
+    ]) {
+      expect(section?.textContent).toContain(status);
+    }
+    expect(section?.textContent).toContain("Learning unavailable");
+    expect(section?.textContent).toContain("Unknown");
+    expect(section?.textContent).toContain("Confidence0");
+    expect(section?.textContent).toContain("No expiry recorded");
+    expect(section?.textContent).toContain("2020-01-01T00:00:00.000Z");
+    expect(section?.textContent).toContain("learning_missing");
+    expect(section?.textContent).toContain("supporting_evidence_unavailable");
+    expect(section?.textContent).toContain("memory_superseded");
+    expect(section?.textContent).toContain(
+      "85555555-5555-4555-8555-555555555555",
+    );
+    expect(section?.textContent).toContain(
+      "83333333-3333-4333-8333-333333333333",
+    );
+    expect(section?.textContent).toContain(
+      "84444444-4444-4444-8444-444444444444",
+    );
+    expect(section?.querySelector("script")).toBeNull();
+    expect(section?.textContent).toContain(
+      "<script>window.pwned = true</script>",
+    );
+    expect(section?.querySelectorAll("time[datetime]")).toHaveLength(10);
+    expect(section?.querySelector("button, form, a")).toBeNull();
+    root.unmount();
   });
 
   it("shows a recorded but unevaluated opportunity from the planning read model", () => {
@@ -675,6 +790,8 @@ describe("OperatorLearning", () => {
     );
     expect(applicationLearning).toHaveBeenCalledWith(applicationId);
     expect(html).toContain("No opportunities recorded for this application.");
+    expect(html).toContain("Learning promotions");
+    expect(html).toContain("No learning promotions have been recorded.");
   });
 
   it("returns a scoped 404 when the application does not exist", async () => {

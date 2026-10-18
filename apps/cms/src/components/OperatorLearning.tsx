@@ -31,6 +31,7 @@ import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { Stat } from "../operator-ui/stat";
 import { StatusPill } from "../operator-ui/status-pill";
+import { LearningPromotionsSection } from "./LearningPromotionsSection";
 
 type FormStatus =
   | { kind: "idle" }
@@ -74,6 +75,7 @@ export function OperatorLearning({
       <ExperimentDecisionControls learning={learning} />
       <ExperimentDecisionsSection learning={learning} />
       <MemoryQualitySection learning={learning} />
+      <LearningPromotionsSection promotions={learning.learningPromotions} />
       <EvidenceDecisionControls applicationId={learning.id} />
       <OpportunityPlanningControls learning={learning} />
       <ProductFeedbackSection

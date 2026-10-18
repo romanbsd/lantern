@@ -3,6 +3,8 @@ import type { Sql } from "postgres";
 import {
   ApplicationConfigurationSchema,
   GooglePlayReleaseLifecycleEvidenceContentSchema,
+  LearningPromotionSchema,
+  type LearningPromotion,
 } from "@lantern/contracts";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
@@ -232,7 +234,8 @@ describe("PostgresDashboardStore", () => {
   });
 
   it("assembles learning from page-scoped rankings, outcomes, and feedback", async () => {
-    const { sql, queries } = learningSql();
+    const promotions = [learningPromotion()];
+    const { sql, queries } = learningSql({ promotions });
 
     const learning = await new PostgresDashboardStore(sql).applicationLearning(
       "11111111-1111-4111-8111-111111111111",
@@ -251,6 +254,7 @@ describe("PostgresDashboardStore", () => {
         },
       },
       productFeedback: [],
+      learningPromotions: promotions,
     });
     expect(learning?.decisionWorkspace).toEqual({
       experiments: [],
@@ -264,6 +268,24 @@ describe("PostgresDashboardStore", () => {
     expect(queries.some((query) => query.includes("FROM experiments"))).toBe(
       true,
     );
+    expect(
+      queries.filter((query) => query.includes("FROM learning_promotions")),
+    ).toHaveLength(1);
+    expect(
+      queries.find((query) => query.includes("FROM learning_promotions")),
+    ).toContain("LIMIT 100");
+  });
+
+  it("rejects a learning-promotion read failure instead of returning partial learning", async () => {
+    const { sql } = learningSql({
+      promotionFailure: new Error("promotion read failed"),
+    });
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationLearning(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).rejects.toThrow("promotion read failed");
   });
 
   it("includes blocking reviews only when a failed review sits on a pending asset", async () => {
@@ -830,6 +852,8 @@ function learningSql(
       asset_title: string;
       verdict: "failed";
     }>;
+    promotions?: LearningPromotion[];
+    promotionFailure?: Error;
   } = {},
 ): { sql: Sql; queries: string[] } {
   const queries: string[] = [];
@@ -905,10 +929,46 @@ function learningSql(
     if (query.includes("FROM experiment_decision_materializations")) {
       return Promise.resolve([]);
     }
+    if (query.includes("FROM learning_promotions")) {
+      if (options.promotionFailure) {
+        return Promise.reject(options.promotionFailure);
+      }
+      return Promise.resolve(
+        (options.promotions ?? []).map((promotion) => ({
+          specification: promotion,
+        })),
+      );
+    }
     throw new Error(`Unexpected learning query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
   return { sql, queries };
+}
+
+function learningPromotion(
+  patch: Partial<LearningPromotion> = {},
+): LearningPromotion {
+  return LearningPromotionSchema.parse({
+    id: "61111111-1111-4111-8111-111111111111",
+    applicationId: "11111111-1111-4111-8111-111111111111",
+    experimentId: "62222222-2222-4222-8222-222222222222",
+    requestId: "63333333-3333-4333-8333-333333333333",
+    requestSha256: "a".repeat(64),
+    policyRevision: "learning-promotion/v1",
+    status: "promoted",
+    reasonCodes: [],
+    applicability: "New users",
+    validUntil: null,
+    supersedesMemoryId: null,
+    memoryId: "64444444-4444-4444-8444-444444444444",
+    learning: "Short onboarding improved activation",
+    confidence: 0.82,
+    evidenceIds: ["65555555-5555-4555-8555-555555555555"],
+    createdBy: "operator-1",
+    createdAt: "2026-09-20T00:00:00.000Z",
+    decidedAt: "2026-09-20T00:01:00.000Z",
+    ...patch,
+  });
 }
 
 function roadmapListSql(
