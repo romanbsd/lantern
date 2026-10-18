@@ -633,7 +633,8 @@ function aggregateNetworkReason(error) {
   let visited = 0;
   let reason = null;
   while (pending.length) {
-    // Enqueue checks normally bound the queue; this pop guard stays defensive.
+    // Array iteration can yield more entries than errors.length reports, so
+    // enqueue checks may underestimate the queue and this caps actual visits.
     if (++visited > maxNodes) return null;
     const { error: current, depth } = pending.pop();
     if (current instanceof AggregateError) {
