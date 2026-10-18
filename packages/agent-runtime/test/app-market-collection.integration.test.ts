@@ -2,17 +2,25 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
-import type { IntegrationConnection, Run } from "@lantern/company-model";
 import {
+  parseCompanyDefinition,
+  type Evidence,
+  type IntegrationConnection,
+  type Run,
+} from "@lantern/company-model";
+import {
+  canonicalSha256,
   PostgresAppMarketRankStore,
   PostgresDashboardStore,
   PostgresEvidenceStore,
   PostgresLifecycleStore,
+  PostgresStoreListingStore,
 } from "@lantern/db";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createAppMarketCollectionHandler } from "../src/app-market-collection.js";
+import { isNonRetryableAgentError } from "../src/execution-error.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -323,5 +331,263 @@ if (!databaseUrl) {
         ],
       },
     );
+  });
+
+  it("persists listing-bound evidence lineage and refuses a real foreign snapshot", async () => {
+    const evidenceStore = new PostgresEvidenceStore(sql);
+    const listingStore = new PostgresStoreListingStore(sql);
+    const lifecycleStore = new PostgresLifecycleStore(sql);
+    const rankHistory = new PostgresAppMarketRankStore(sql);
+    const listingEvidenceId = "93939393-9393-4939-8939-939393939393";
+    const listingContent = {
+      defaultLocale: "en-US",
+      localizations: [
+        {
+          locale: "en-US",
+          name: "Mycologist",
+          subtitle: null,
+          shortDescription: null,
+          fullDescription: "A mushroom growing guide.",
+          promotionalText: null,
+          keywords: [],
+          releaseNotes: null,
+        },
+      ],
+      screenshots: [],
+      rating: null,
+      reviews: [],
+    };
+    const createListingEvidence = async (
+      id: string,
+      scopeApplicationId: string,
+      externalAppId: string,
+    ) => {
+      const content = {
+        kind: "store_listing_snapshot",
+        platform: "apple_app_store",
+        externalAppId,
+      };
+      return evidenceStore.record(
+        parseCompanyDefinition<Evidence>("Evidence", {
+          id,
+          type: "evidence",
+          schemaVersion: "1.0.0",
+          companyId,
+          applicationId: scopeApplicationId,
+          createdAt: "2026-09-09T00:00:00.000Z",
+          createdBy: { kind: "service", id: "apple-listing-fixture" },
+          traceId: runId,
+          causationId: null,
+          correlationId: null,
+          provenance: [],
+          source: "aso:apple_store_listing",
+          observedAt: "2026-09-09T00:00:00.000Z",
+          content,
+          contentSha256: canonicalSha256(content),
+          confidence: 1,
+          sensitivity: "public",
+          expiresAt: null,
+        }),
+      );
+    };
+    await createListingEvidence(listingEvidenceId, applicationId, "456");
+    const selected = await listingStore.recordSnapshot(
+      applicationId,
+      {
+        requestId: "listing-context-integration-001",
+        platform: "apple_app_store",
+        externalAppId: "456",
+        sourceRevision: "apple-fixture-v1",
+        sourceUpdatedAt: null,
+        collectedAt: "2026-09-09T00:00:00.000Z",
+        evidenceIds: [listingEvidenceId],
+        content: listingContent,
+      },
+      "fixture-operator",
+    );
+    const connection: IntegrationConnection = {
+      id: connectionId,
+      type: "integration_connection",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-09T00:00:00.000Z",
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: runId,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      scope: "application",
+      provider: "app-market-mcp",
+      displayName: "Public Apple market",
+      capabilities: ["aso.market.collect.app_market"],
+      secretRef: null,
+      grantedScopes: ["app_market.public.read"],
+      accountIdentity: "apple-public-market",
+      manifestRevision:
+        "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+      lastCheckedAt: "2026-09-09T00:00:00.000Z",
+      updatedAt: "2026-09-09T00:00:00.000Z",
+    };
+    const collect = vi.fn(async () => ({
+      provider: "app-market-mcp" as const,
+      adapterRevision:
+        "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c" as const,
+      observedAt: "2026-09-09T00:01:00.000Z",
+      country: "US",
+      kind: "app_store_market_map" as const,
+      coverageLimit: 200,
+      query: { kind: "market_map", keyword: "mushroom growing" },
+      data: {
+        keyword: "mushroom growing",
+        totalResults: 1,
+        topApps: [{ appId: "123", name: "Grow Mushrooms", rank: 1 }],
+      },
+    }));
+    const loadConfiguration = async (requestedApplicationId: string) => {
+      const rows = await sql<Array<{ configuration: unknown }>>`
+        SELECT configuration FROM application_configurations
+        WHERE application_id = ${requestedApplicationId}
+      `;
+      return rows[0]?.configuration;
+    };
+    const handler = createAppMarketCollectionHandler({
+      connections: { get: async () => connection },
+      evidence: evidenceStore,
+      lifecycle: lifecycleStore,
+      rankHistory,
+      listingContext: { listings: listingStore, evidence: evidenceStore },
+      loadConfiguration,
+      collect,
+      now: () => new Date("2026-09-09T00:02:00.000Z"),
+    });
+    const boundRun = {
+      id: runId,
+      type: "run",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-09T00:00:30.000Z",
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: runId,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      role: "growth-analyst",
+      capability: "aso.market.collect.app_market",
+      status: "running",
+      input: {
+        connectionId,
+        idempotencyKey: "app-market-listing-context-integration",
+        country: "US",
+        freshnessDays: 90,
+        operation: { kind: "market_map", keyword: "mushroom growing" },
+        listingContext: { snapshotId: selected.id, locale: "en-US" },
+      },
+      parentRunId: null,
+      startedAt: "2026-09-09T00:00:30.000Z",
+      completedAt: null,
+      output: null,
+      error: null,
+    } satisfies Run;
+    const execute = (requestedRun: Run) =>
+      handler({
+        run: requestedRun,
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      });
+    const output = await execute(boundRun);
+    const lifecycle = await lifecycleStore.snapshot(applicationId);
+    const outputIds = output as {
+      evidenceId: string;
+      observationIds: string[];
+    };
+    const observation = lifecycle.observations.find(
+      (item) => item.id === outputIds.observationIds[0],
+    );
+    expect(observation?.evidenceIds).toEqual([
+      outputIds.evidenceId,
+      listingEvidenceId,
+    ]);
+    expect(observation?.statement).toContain(selected.id);
+    expect(observation?.statement).toContain(selected.revisionSha256);
+    expect(lifecycle.opportunities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          derivation: expect.objectContaining({
+            ruleId: "aso.listing_keyword_visibility_gap",
+          }),
+        }),
+      ]),
+    );
+    await expect(
+      evidenceStore.getManyForModel(
+        applicationId,
+        observation?.evidenceIds ?? [],
+      ),
+    ).resolves.toHaveLength(2);
+
+    const foreignEvidenceId = "95959595-9595-4959-8959-959595959595";
+    await createListingEvidence(foreignEvidenceId, otherApplicationId, "999");
+    const foreign = await listingStore.recordSnapshot(
+      otherApplicationId,
+      {
+        requestId: "listing-context-foreign-integration-001",
+        platform: "apple_app_store",
+        externalAppId: "999",
+        sourceRevision: "foreign-fixture-v1",
+        sourceUpdatedAt: null,
+        collectedAt: "2026-09-09T00:00:00.000Z",
+        evidenceIds: [foreignEvidenceId],
+        content: listingContent,
+      },
+      "fixture-operator",
+    );
+    const counts = () =>
+      sql<
+        Array<{
+          evidence: string;
+          observations: string;
+          ranks: string;
+          opportunities: string;
+        }>
+      >`
+        SELECT
+          (SELECT count(*)::text FROM evidence_records WHERE application_id = ${applicationId}) AS evidence,
+          (SELECT count(*)::text FROM observations WHERE application_id = ${applicationId}) AS observations,
+          (SELECT count(*)::text FROM app_market_rank_checkpoints WHERE application_id = ${applicationId}) AS ranks,
+          (SELECT count(*)::text FROM opportunities WHERE application_id = ${applicationId}) AS opportunities
+      `;
+    const before = await counts();
+    const foreignCollect = vi.fn(async () => collect());
+    const foreignHandler = createAppMarketCollectionHandler({
+      connections: { get: async () => connection },
+      evidence: evidenceStore,
+      lifecycle: lifecycleStore,
+      rankHistory,
+      listingContext: { listings: listingStore, evidence: evidenceStore },
+      loadConfiguration,
+      collect: foreignCollect,
+      now: () => new Date("2026-09-09T00:02:00.000Z"),
+    });
+    await expect(
+      foreignHandler({
+        run: {
+          ...boundRun,
+          id: "96969696-9696-4969-8969-969696969696",
+          input: {
+            ...boundRun.input,
+            idempotencyKey: "app-market-foreign-listing-context",
+            listingContext: { snapshotId: foreign.id, locale: "en-US" },
+          },
+        },
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(foreignCollect).not.toHaveBeenCalled();
+    await expect(counts()).resolves.toEqual(before);
   });
 }

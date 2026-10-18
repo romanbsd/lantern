@@ -190,6 +190,102 @@ if (!databaseUrl) {
     ]);
   });
 
+  it("reads the highest scoped listing version even when it was collected earlier", async () => {
+    const store = new PostgresStoreListingStore(sql);
+    const externalAppId = `com.example.backdated${randomBytes(4).toString("hex")}`;
+    const firstInput = {
+      ...snapshotInput(
+        randomUUID(),
+        "revision-currently-collected",
+        "Recent capture",
+      ),
+      platform: "apple_app_store" as const,
+      externalAppId,
+      collectedAt: "2026-09-08T10:00:00.000Z",
+    };
+    const newerInput = {
+      ...snapshotInput(
+        randomUUID(),
+        "revision-higher-version",
+        "Backdated capture",
+      ),
+      platform: "apple_app_store" as const,
+      externalAppId,
+      collectedAt: "2020-01-01T00:00:00.000Z",
+    };
+    const first = await store.recordSnapshot(
+      applicationId,
+      firstInput,
+      "collector",
+    );
+    const newer = await store.recordSnapshot(
+      applicationId,
+      newerInput,
+      "collector",
+    );
+    expect(newer.version).toBe(first.version + 1);
+    expect(Date.parse(newer.collectedAt)).toBeLessThan(
+      Date.parse(first.collectedAt),
+    );
+
+    await expect(
+      store.latestSnapshot(applicationId, "apple_app_store", externalAppId),
+    ).resolves.toEqual(newer);
+    await expect(
+      store.latestSnapshot(
+        otherApplicationId,
+        "apple_app_store",
+        externalAppId,
+      ),
+    ).resolves.toBeNull();
+    await expect(
+      store.latestSnapshot(applicationId, "google_play", externalAppId),
+    ).resolves.toBeNull();
+  });
+
+  it("finds the latest version beyond the dashboard history page", async () => {
+    const store = new PostgresStoreListingStore(sql);
+    const externalAppId = `com.example.history${randomBytes(4).toString("hex")}`;
+    const content = listingContent("Long listing history");
+    const historyIds = Array.from({ length: 501 }, () => randomUUID());
+    const inserted = await sql<Array<{ id: string }>>`
+      INSERT INTO store_listing_snapshots (
+        application_id, id, platform, external_app_id, version,
+        source_revision, revision_sha256, content, source_updated_at,
+        collected_at, request_sha256, request_id, created_by
+      )
+      SELECT
+        ${applicationId}, history.id,
+        'google_play', ${externalAppId}, history.version,
+        'history-revision-' || history.version,
+        repeat(md5('history-revision-sha-' || history.version), 2), ${sql.json(content)},
+        NULL, CASE WHEN history.version = 501
+          THEN '2019-01-01T00:00:00.000Z'::timestamptz
+          ELSE '2020-01-01T00:00:00.000Z'::timestamptz END,
+        repeat(md5('history-request-sha-' || history.version), 2),
+        'history-request-' || history.version, 'fixture'
+      FROM unnest(${historyIds}::uuid[]) WITH ORDINALITY AS history(id, version)
+      RETURNING id::text
+    `;
+    expect(inserted).toHaveLength(501);
+    await sql`
+      INSERT INTO store_listing_snapshot_evidence
+        (application_id, snapshot_id, evidence_id)
+      SELECT ${applicationId}, history.id, ${evidenceId}
+        FROM unnest(${historyIds}::uuid[]) AS history(id)
+    `;
+
+    const historyPage = await store.listSnapshots(applicationId, {
+      platform: "google_play",
+      externalAppId,
+    });
+    expect(historyPage).toHaveLength(500);
+    expect(historyPage.some(({ id }) => id === historyIds[500])).toBe(false);
+    await expect(
+      store.latestSnapshot(applicationId, "google_play", externalAppId),
+    ).resolves.toMatchObject({ id: historyIds[500], version: 501 });
+  });
+
   it("rejects cross-application evidence and serializes concurrent versions", async () => {
     const store = new PostgresStoreListingStore(sql);
     await expect(

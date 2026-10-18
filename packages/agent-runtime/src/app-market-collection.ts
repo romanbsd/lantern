@@ -9,6 +9,7 @@ import {
   AppMarketCollectionInputSchema,
   AppMarketEvidenceContentSchema,
   AppMarketRankCheckpointSchema,
+  AppMarketResultSchema,
   ApplicationConfigurationSchema,
   ObservationSchema,
   OpportunitySchema,
@@ -21,12 +22,14 @@ import {
   type AppMarketResult,
   type Observation,
   type Opportunity,
+  type StoreListingSnapshot,
 } from "@lantern/contracts";
 import {
   PostgresEvidenceStore,
   PostgresAppMarketRankStore,
   PostgresIntegrationConnectionStore,
   PostgresLifecycleStore,
+  PostgresStoreListingStore,
   canonicalSha256,
   type DatabaseClient,
   type IntegrationConnectionStore,
@@ -35,6 +38,11 @@ import {
   type EnsuredOpportunity,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
+import {
+  loadAppMarketListingBaseline,
+  type AppMarketListingBaseline,
+  type AppMarketListingContextStores,
+} from "./app-market-listing-context.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
 import type {
@@ -48,7 +56,34 @@ const VISIBILITY_THRESHOLD = 10;
 const OPPORTUNITY_COOLDOWN_DAYS = 28;
 const KEYWORD_VISIBILITY_RULE = "aso.keyword_visibility_gap";
 const KEYWORD_VISIBILITY_RULE_VERSION = "1.0.0";
+const LISTING_KEYWORD_VISIBILITY_RULE = "aso.listing_keyword_visibility_gap";
 type CollectionInput = ReturnType<typeof AppMarketCollectionInputSchema.parse>;
+
+export function listingContainsKeywordPhrase(
+  snapshot: StoreListingSnapshot,
+  locale: string,
+  keyword: string,
+): boolean {
+  const normalizedKeyword = normalizeListingKeyword(keyword);
+  if (!normalizedKeyword) return false;
+  const localization = snapshot.content.localizations.find(
+    (item) => item.locale === locale,
+  );
+  if (!localization) return false;
+  return [
+    localization.name,
+    localization.subtitle ?? "",
+    ...localization.keywords,
+  ].some((field) => normalizeListingKeyword(field).includes(normalizedKeyword));
+}
+
+function normalizeListingKeyword(value: string): string {
+  return value
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toLocaleLowerCase("en-US");
+}
 
 export type AppMarketEvidenceStore = {
   record(evidence: Evidence): Promise<Evidence>;
@@ -71,6 +106,7 @@ export function createAppMarketCollectionHandler(dependencies: {
     connection: IntegrationConnection,
     input: CollectionInput,
   ): Promise<AppMarketResult>;
+  listingContext?: AppMarketListingContextStores;
   logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
@@ -93,6 +129,33 @@ export function createAppMarketCollectionHandler(dependencies: {
     }
     const configuration = parsedConfiguration.data;
     const appleAppId = configuration.stores.appleAppId ?? undefined;
+    if (
+      input.listingContext &&
+      input.operation.kind === "keyword_matrix" &&
+      (!appleAppId || !input.operation.appIds.includes(appleAppId))
+    ) {
+      throw new NonRetryableAgentError(
+        "Listing-bound keyword matrix must explicitly include the configured Apple app",
+      );
+    }
+    let listingBaseline: AppMarketListingBaseline | undefined;
+    if (input.listingContext) {
+      if (!isSupportedBoundRankingOperation(input.operation.kind)) {
+        throw new NonRetryableAgentError(
+          "Listing-bound collection requires a supported ranked operation",
+        );
+      }
+      listingBaseline = await loadAppMarketListingBaseline({
+        stores: dependencies.listingContext,
+        applicationId: run.applicationId,
+        companyId: run.companyId,
+        appleAppId,
+        snapshotId: input.listingContext.snapshotId,
+        locale: input.listingContext.locale,
+        freshnessDays: input.freshnessDays,
+        now: now(),
+      });
+    }
 
     await progress({
       stage: "app_market_collection_started",
@@ -121,10 +184,45 @@ export function createAppMarketCollectionHandler(dependencies: {
       throw error;
     }
 
+    if (input.listingContext) {
+      result = validateBoundAppMarketResult({
+        rawResult: result,
+        country: input.country,
+        operation: input.operation,
+        freshnessDays: input.freshnessDays,
+        now: now(),
+      });
+      const currentBaseline = await loadAppMarketListingBaseline({
+        stores: dependencies.listingContext,
+        applicationId: run.applicationId,
+        companyId: run.companyId,
+        appleAppId,
+        snapshotId: input.listingContext.snapshotId,
+        locale: input.listingContext.locale,
+        freshnessDays: input.freshnessDays,
+        now: now(),
+      });
+      if (currentBaseline.fingerprint !== listingBaseline?.fingerprint) {
+        throw new NonRetryableAgentError(
+          "Apple listing snapshot or evidence changed during market collection",
+        );
+      }
+      listingBaseline = currentBaseline;
+    }
+
     const createdAt = now();
-    const expiresAt = new Date(
+    const marketExpiresAt = new Date(
       Date.parse(result.observedAt) + input.freshnessDays * 86_400_000,
     ).toISOString();
+    const expiresAt = listingBaseline
+      ? earliestIsoDate([
+          marketExpiresAt,
+          listingBaseline.freshnessExpiresAt,
+          ...listingBaseline.evidence.flatMap((item) =>
+            item.expiresAt ? [item.expiresAt] : [],
+          ),
+        ])
+      : marketExpiresAt;
     const content = AppMarketEvidenceContentSchema.parse({
       ...result,
       schemaVersion: "1.0.0",
@@ -179,12 +277,19 @@ export function createAppMarketCollectionHandler(dependencies: {
     await dependencies.rankHistory.record(rankCheckpoints);
 
     const observation = ObservationSchema.parse({
-      id: deterministicUuid(`app-market-observation:${evidenceId}`),
+      id: deterministicUuid(
+        listingBaseline
+          ? `app-market-observation:${evidenceId}:${listingBaseline.snapshot.id}:${listingBaseline.snapshot.revisionSha256}:${listingBaseline.locale}`
+          : `app-market-observation:${evidenceId}`,
+      ),
       applicationId: run.applicationId,
       observedAt: result.observedAt,
       sourceType: "web",
-      statement: observationStatement(result),
-      evidenceIds: [evidenceId],
+      statement: observationStatement(result, listingBaseline),
+      evidenceIds: [
+        evidenceId,
+        ...new Set(listingBaseline?.snapshot.evidenceIds ?? []),
+      ],
       confidence: CONFIDENCE,
       expiresAt,
     });
@@ -208,6 +313,7 @@ export function createAppMarketCollectionHandler(dependencies: {
             observation,
             rankCheckpoints,
             subjectAppleAppId: appleAppId,
+            ...(listingBaseline ? { listingBaseline } : {}),
           }).map((opportunity) =>
             dependencies.lifecycle.ensureOpportunityCandidate(opportunity),
           ),
@@ -249,6 +355,10 @@ export function registerAppMarketCollectionCapability(
     createAppMarketCollectionHandler({
       connections,
       evidence: new PostgresEvidenceStore(database.sql),
+      listingContext: {
+        listings: new PostgresStoreListingStore(database.sql),
+        evidence: new PostgresEvidenceStore(database.sql),
+      },
       lifecycle: new PostgresLifecycleStore(database.sql),
       rankHistory: new PostgresAppMarketRankStore(database.sql),
       logger,
@@ -418,6 +528,7 @@ export function deriveAppMarketOpportunities(input: {
   observation: Observation;
   rankCheckpoints: readonly AppMarketRankCheckpoint[];
   subjectAppleAppId: string;
+  listingBaseline?: AppMarketListingBaseline;
 }): Opportunity[] {
   const byKeyword = new Map<string, AppMarketRankCheckpoint[]>();
   for (const checkpoint of input.rankCheckpoints) {
@@ -433,6 +544,19 @@ export function deriveAppMarketOpportunities(input: {
   for (const [keyword, checkpoints] of [...byKeyword].sort(([left], [right]) =>
     left.localeCompare(right),
   )) {
+    const normalizedKeyword = input.listingBaseline
+      ? normalizeListingKeyword(keyword)
+      : keyword.toLocaleLowerCase("en-US");
+    if (
+      input.listingBaseline &&
+      listingContainsKeywordPhrase(
+        input.listingBaseline.snapshot,
+        input.listingBaseline.locale,
+        keyword,
+      )
+    ) {
+      continue;
+    }
     const subject = checkpoints.find(
       (checkpoint) => checkpoint.appleAppId === input.subjectAppleAppId,
     );
@@ -454,14 +578,31 @@ export function deriveAppMarketOpportunities(input: {
     ) {
       continue;
     }
-    const deduplicationKey = [
-      KEYWORD_VISIBILITY_RULE,
-      input.result.country,
-      input.subjectAppleAppId,
-      keyword.toLocaleLowerCase("en-US"),
-    ].join(":");
+    const ruleId = input.listingBaseline
+      ? LISTING_KEYWORD_VISIBILITY_RULE
+      : KEYWORD_VISIBILITY_RULE;
+    const deduplicationKey = input.listingBaseline
+      ? [
+          ruleId,
+          input.result.country,
+          input.subjectAppleAppId,
+          input.listingBaseline.locale,
+          normalizedKeyword,
+        ].join(":")
+      : [
+          ruleId,
+          input.result.country,
+          input.subjectAppleAppId,
+          normalizedKeyword,
+        ].join(":");
     const currentRank =
       subject.status === "observed" ? String(subject.rank) : "not observed";
+    const listingStatement = input.listingBaseline
+      ? ` Listing baseline ${input.listingBaseline.snapshot.id} revision ${input.listingBaseline.snapshot.revisionSha256} locale ${input.listingBaseline.locale}; the locale is an operator assumption for ${input.result.country}.`
+      : "";
+    const productConnection = input.listingBaseline
+      ? `Apple App Store listing ${input.subjectAppleAppId} in ${input.result.country}; snapshot ${input.listingBaseline.snapshot.id}, revision ${input.listingBaseline.snapshot.revisionSha256}, locale ${input.listingBaseline.locale} (operator assumption).`
+      : `Apple App Store listing ${input.subjectAppleAppId} in ${input.result.country}`;
     opportunities.push(
       OpportunitySchema.parse({
         id: deterministicUuid(
@@ -472,15 +613,15 @@ export function deriveAppMarketOpportunities(input: {
         observationIds: [input.observation.id],
         audience: `Apple App Store searchers in ${input.result.country}`,
         topic: `Improve visibility for “${keyword}”`,
-        whyNow: `The configured app ranked ${currentRank} for “${keyword}” while a competitor ranked #${String(bestCompetitorRank)}; the source covers the top ${String(input.result.coverageLimit)} results. This correlation does not attribute rank to a listing change.`,
-        productConnection: `Apple App Store listing ${input.subjectAppleAppId} in ${input.result.country}`,
+        whyNow: `The configured app ranked ${currentRank} for “${keyword}” while a competitor ranked #${String(bestCompetitorRank)}; the source covers the top ${String(input.result.coverageLimit)} results. This correlation does not attribute rank to a listing change.${listingStatement}`,
+        productConnection,
         suggestedHypothesis: `If listing relevance for “${keyword}” improves, the configured app will reach the top ${String(VISIBILITY_THRESHOLD)} within ${String(OPPORTUNITY_COOLDOWN_DAYS)} days; falsify this if two post-change checkpoints show no improvement or the app remains unobserved.`,
         estimatedHalfLifeDays: OPPORTUNITY_COOLDOWN_DAYS,
         confidence: CONFIDENCE,
         risk: "low",
         derivation: {
           method: "deterministic",
-          ruleId: KEYWORD_VISIBILITY_RULE,
+          ruleId,
           ruleVersion: KEYWORD_VISIBILITY_RULE_VERSION,
           deduplicationKey,
           cooldownUntil,
@@ -529,11 +670,104 @@ function assertAuthorizedConnection(
     );
 }
 
-function observationStatement(result: AppMarketResult): string {
+function observationStatement(
+  result: AppMarketResult,
+  listingBaseline?: AppMarketListingBaseline,
+): string {
   const label = result.kind.replace(/^app_store_/, "").replaceAll("_", " ");
   const subject =
     typeof result.query.keyword === "string"
       ? ` for “${result.query.keyword}”`
       : "";
-  return `app-market-mcp source claim: Apple ${label}${subject} in ${result.country}; coverage is bounded to ${String(result.coverageLimit)} results.`;
+  const listingStatement = listingBaseline
+    ? ` Bound to Apple listing snapshot ${listingBaseline.snapshot.id}, revision ${listingBaseline.snapshot.revisionSha256}, locale ${listingBaseline.locale}; that locale is an operator assumption for ${result.country}.`
+    : "";
+  return `app-market-mcp source claim: Apple ${label}${subject} in ${result.country}; coverage is bounded to ${String(result.coverageLimit)} results.${listingStatement}`;
+}
+
+function validateBoundAppMarketResult(input: {
+  rawResult: AppMarketResult;
+  country: string;
+  operation: CollectionInput["operation"];
+  freshnessDays: number;
+  now: Date;
+}): AppMarketResult {
+  const parsed = AppMarketResultSchema.safeParse(input.rawResult);
+  if (!parsed.success) {
+    throw new NonRetryableAgentError("App-market result is invalid", {
+      cause: parsed.error,
+    });
+  }
+  const result = parsed.data;
+  const observedAt = Date.parse(result.observedAt);
+  const nowMs = input.now.getTime();
+  const expectedKind = expectedBoundResultKind(input.operation.kind);
+  if (
+    expectedKind === undefined ||
+    result.country !== input.country ||
+    result.kind !== expectedKind ||
+    canonicalSha256(result.query) !== canonicalSha256(input.operation) ||
+    !matchesBoundResultPayload(result, input.operation) ||
+    !Number.isFinite(observedAt) ||
+    observedAt > nowMs ||
+    observedAt + input.freshnessDays * 86_400_000 <= nowMs
+  ) {
+    throw new NonRetryableAgentError(
+      "App-market result does not match the fresh ranked request",
+    );
+  }
+  return result;
+}
+
+function matchesBoundResultPayload(
+  result: AppMarketResult,
+  operation: CollectionInput["operation"],
+): boolean {
+  if (operation.kind === "market_map" || operation.kind === "share_of_search") {
+    return (
+      typeof result.data.keyword === "string" &&
+      normalizeListingKeyword(result.data.keyword) ===
+        normalizeListingKeyword(operation.keyword)
+    );
+  }
+  if (operation.kind === "keyword_matrix") {
+    if (!Array.isArray(result.data.rows)) return false;
+    const requested = new Set(operation.keywords.map(normalizeListingKeyword));
+    const seen = new Set<string>();
+    for (const rawRow of result.data.rows) {
+      if (!rawRow || typeof rawRow !== "object") return false;
+      const keyword = (rawRow as Record<string, unknown>).keyword;
+      if (typeof keyword !== "string") return false;
+      const normalized = normalizeListingKeyword(keyword);
+      if (!requested.has(normalized) || seen.has(normalized)) return false;
+      seen.add(normalized);
+    }
+    return true;
+  }
+  return false;
+}
+
+function isSupportedBoundRankingOperation(kind: string): boolean {
+  return expectedBoundResultKind(kind) !== undefined;
+}
+
+function expectedBoundResultKind(
+  kind: string,
+): AppMarketResult["kind"] | undefined {
+  switch (kind) {
+    case "market_map":
+      return "app_store_market_map";
+    case "keyword_matrix":
+      return "app_store_keyword_matrix";
+    case "share_of_search":
+      return "app_store_share_of_search";
+    default:
+      return undefined;
+  }
+}
+
+function earliestIsoDate(values: readonly string[]): string {
+  return values.reduce((earliest, candidate) =>
+    Date.parse(candidate) < Date.parse(earliest) ? candidate : earliest,
+  );
 }

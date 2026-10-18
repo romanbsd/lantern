@@ -3,7 +3,9 @@ import { ConfidenceSchema, IsoDateTimeSchema } from "./common.js";
 import {
   IdempotencyKeySchema,
   IntegrationConnectionIdSchema,
+  StoreListingSnapshotIdSchema,
 } from "./identifiers.js";
+import { ContentLocaleSchema } from "./publishing.js";
 
 export const appMarketProvider = "app-market-mcp";
 export const appMarketAccountIdentity = "apple-public-market";
@@ -73,6 +75,13 @@ export const AppMarketCollectionInputSchema = z
     idempotencyKey: IdempotencyKeySchema,
     country: CountrySchema.default("US"),
     freshnessDays: z.number().int().min(1).max(90).default(14),
+    listingContext: z
+      .object({
+        snapshotId: StoreListingSnapshotIdSchema,
+        locale: ContentLocaleSchema,
+      })
+      .strict()
+      .optional(),
     operation: AppMarketOperationSchema,
   })
   .strict();
