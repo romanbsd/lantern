@@ -15,6 +15,8 @@ import {
   GooglePlayAccountIdentitySchema,
 } from "./store-reports.js";
 
+export const MAX_STORE_LISTING_SCREENSHOT_DIMENSION = 100_000;
+
 export const appleStoreListingCollectionCapability =
   "store_listing.collect.apple";
 export const appleAppMetadataReadScope = "appstoreconnect.app_metadata.read";
@@ -94,8 +96,18 @@ export const StoreListingScreenshotSchema = z
     deviceClass: z.string().min(1).max(100),
     position: z.number().int().min(0).max(100),
     contentSha256: Sha256Schema,
-    width: z.number().int().min(1).max(100_000).optional(),
-    height: z.number().int().min(1).max(100_000).optional(),
+    width: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_STORE_LISTING_SCREENSHOT_DIMENSION)
+      .optional(),
+    height: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_STORE_LISTING_SCREENSHOT_DIMENSION)
+      .optional(),
   })
   .strict()
   .refine(

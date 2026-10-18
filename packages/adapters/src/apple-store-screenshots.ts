@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ContentLocaleSchema,
+  MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
   MAX_STORE_LISTING_SCREENSHOTS,
 } from "@lantern/contracts";
 import {
@@ -11,7 +12,11 @@ import {
 } from "./store-screenshot-image.js";
 
 export const MAX_APPLE_SCREENSHOT_READS = 100;
-const dimensions = z.number().int().min(1).max(100_000);
+const dimensions = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_STORE_LISTING_SCREENSHOT_DIMENSION);
 const ImageAssetSchema = z.object({
   templateUrl: z.string().min(1).max(2000),
   width: dimensions,
