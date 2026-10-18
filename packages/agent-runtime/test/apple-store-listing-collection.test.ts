@@ -3,7 +3,10 @@ import type {
   IntegrationConnection,
   Run,
 } from "@lantern/company-model";
-import { AppleStoreListingError } from "@lantern/adapters";
+import {
+  AppleStoreListingError,
+  StoreScreenshotError,
+} from "@lantern/adapters";
 import {
   StoreListingSnapshotSchema,
   appleAppMetadataReadScope,
@@ -165,6 +168,7 @@ describe("App Store listing collection", () => {
 
   it.each([
     ["wrong provider", { provider: "google-play-console" }],
+    ["wrong company", { companyId: "99999999-9999-4999-8999-999999999999" }],
     ["portfolio scope", { scope: "portfolio" }],
     [
       "cross application",
@@ -195,6 +199,77 @@ describe("App Store listing collection", () => {
       }),
     ).rejects.toSatisfy(isNonRetryableAgentError);
     expect(collect).not.toHaveBeenCalled();
+  });
+
+  it("refuses opt-in capture without blob support before provider reads", async () => {
+    const collect = vi.fn();
+    const recordCollectedSnapshot = vi.fn();
+    const execute = createAppleStoreListingCollectionHandler({
+      connections: { get: async () => connection },
+      store: { recordCollectedSnapshot },
+      collect,
+      loadConfiguration: async () => ({
+        productSummary: "Fixture",
+        stores: { appleAppId: "123456789" },
+      }),
+    });
+    await expect(
+      execute({
+        run: {
+          ...run,
+          input: { ...(run.input as object), includeScreenshots: true },
+        },
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(collect).not.toHaveBeenCalled();
+    expect(recordCollectedSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("does not record a snapshot after screenshot materialization fails", async () => {
+    const collect = vi.fn(async () => ({
+      content,
+      sourceRevision: "fixture",
+      providerResultSha256Input: {},
+    }));
+    const recordCollectedSnapshot = vi.fn(),
+      warn = vi.fn();
+    const captureScreenshots = vi.fn(async () => {
+      throw new StoreScreenshotError("invalid screenshot");
+    });
+    const execute = createAppleStoreListingCollectionHandler({
+      connections: { get: async () => connection },
+      store: { recordCollectedSnapshot },
+      collect,
+      captureScreenshots,
+      logger: { warn } as never,
+      loadConfiguration: async () => ({
+        productSummary: "Fixture",
+        stores: { appleAppId: "123456789" },
+      }),
+    });
+    await expect(
+      execute({
+        run: {
+          ...run,
+          input: { ...(run.input as object), includeScreenshots: true },
+        },
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(collect).toHaveBeenCalledWith(connection, "IOS", true);
+    expect(recordCollectedSnapshot).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "apple_store_listing.collection_failed",
+        applicationId,
+        runId: run.id,
+        errorCode: "apple_store_listing.screenshot_capture_failed",
+      }),
+      expect.any(String),
+    );
   });
 
   it.each([

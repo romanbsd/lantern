@@ -355,6 +355,7 @@ export class CollectionQueueService {
         connectionId: connection.id,
         accountIdentity: connection.accountIdentity,
         platform: input.platform,
+        ...(input.includeScreenshots ? { includeScreenshots: true } : {}),
       }),
     });
     return run;
