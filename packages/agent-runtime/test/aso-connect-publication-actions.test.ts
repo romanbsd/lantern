@@ -19,7 +19,11 @@ import {
   type StoreListingSnapshot,
 } from "@lantern/contracts";
 import { AsoConnectError } from "@lantern/adapters";
-import { canonicalSha256 } from "@lantern/db";
+import { canonicalSha256, StoreListingNotFoundError } from "@lantern/db";
+import {
+  diffStoreListingContent,
+  storeListingRevisionSha256,
+} from "@lantern/core";
 import { describe, expect, it, vi } from "vitest";
 import { createAsoConnectPublicationActionAdapter } from "../src/aso-connect-publication-actions.js";
 import { ExternalActionExecutionError } from "../src/external-action-runtime.js";
@@ -56,23 +60,41 @@ const targetContent: StoreListingProposal["targetContent"] = {
   reviews: [],
 };
 
+const baseContent = {
+  ...targetContent,
+  localizations: targetContent.localizations.map((item) => ({
+    ...item,
+    subtitle: "Journal",
+  })),
+};
+const baseInput = {
+  platform: "apple_app_store" as const,
+  externalAppId: appleAppId,
+  sourceRevision: "native-fixture",
+  sourceUpdatedAt: null,
+  content: baseContent,
+};
+const baseSnapshot: StoreListingSnapshot = {
+  ...baseInput,
+  id: "55555555-5555-4555-8555-555555555555",
+  applicationId,
+  version: 1,
+  revisionSha256: storeListingRevisionSha256(baseInput),
+  collectedAt: "2026-09-09T12:00:00Z",
+  createdAt: "2026-09-09T12:00:00Z",
+  createdBy: "operator",
+  evidenceIds: ["66666666-6666-4666-8666-666666666666"],
+};
 const proposal: StoreListingProposal = {
   id: proposalId,
   applicationId,
   platform: "apple_app_store",
   externalAppId: appleAppId,
   baseSnapshotId: "55555555-5555-4555-8555-555555555555",
-  baseRevisionSha256: "a".repeat(64),
+  baseRevisionSha256: baseSnapshot.revisionSha256,
   targetContent,
   targetContentSha256: canonicalSha256(targetContent),
-  diff: [
-    {
-      type: "CHANGE",
-      path: ["localizations", 0, "subtitle"],
-      oldValue: "Journal",
-      value: "Mindful microdosing",
-    },
-  ],
+  diff: diffStoreListingContent(baseContent, targetContent),
   evidenceIds: ["66666666-6666-4666-8666-666666666666"],
   opportunityIds: [],
   status: "current",
@@ -245,6 +267,7 @@ function harness(
       ),
     },
     listings: {
+      requireSnapshot: vi.fn(async () => baseSnapshot),
       requireCurrentProposal: vi.fn(
         async () => overrides.currentProposal ?? proposal,
       ),
@@ -286,6 +309,48 @@ function harness(
 }
 
 describe("ASO Connect publication external action", () => {
+  it.each(["missing", "foreign", "corrupt"])(
+    "refuses %s base before secrets",
+    async (kind) => {
+      const test = harness();
+      if (kind === "missing")
+        test.dependencies.listings.requireSnapshot.mockRejectedValueOnce(
+          new StoreListingNotFoundError("missing"),
+        );
+      else
+        test.dependencies.listings.requireSnapshot.mockResolvedValueOnce(
+          kind === "foreign"
+            ? { ...baseSnapshot, applicationId: companyId }
+            : { ...baseSnapshot, revisionSha256: "f".repeat(64) },
+        );
+      await expect(
+        test.adapter.execute({
+          action: test.action,
+          idempotencyKey: test.action.idempotencyKey,
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_publication_base",
+        retryable: false,
+      });
+      expect(test.dependencies.loadSecret).not.toHaveBeenCalled();
+      expect(test.dependencies.publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves unexpected base storage failures", async () => {
+    const test = harness(),
+      error = new Error("database unavailable");
+    test.dependencies.listings.requireSnapshot.mockRejectedValueOnce(error);
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toBe(error);
+    expect(test.dependencies.loadSecret).not.toHaveBeenCalled();
+  });
   it("rehydrates approved state and persists readback evidence plus snapshot", async () => {
     const test = harness();
     await expect(
@@ -304,6 +369,7 @@ describe("ASO Connect publication external action", () => {
     });
     expect(test.dependencies.publish).toHaveBeenCalledExactlyOnceWith({
       proposal,
+      baseSnapshot,
       bundleId,
       secretJson: "secret-json",
     });

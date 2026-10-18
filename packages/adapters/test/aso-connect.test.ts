@@ -1,7 +1,14 @@
 import {
   StoreListingContentSchema,
+  StoreListingSnapshotSchema,
   type StoreListingProposal,
 } from "@lantern/contracts";
+import { createHash } from "node:crypto";
+import {
+  diffStoreListingContent,
+  storeListingContentSha256,
+  storeListingRevisionSha256,
+} from "@lantern/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   AsoConnectClient,
@@ -52,6 +59,48 @@ const proposal: StoreListingProposal = {
   createdAt: "2026-09-09T10:00:00Z",
 };
 
+const nativeReceipt = {
+  app: { id: proposal.externalAppId },
+  appInfo: { id: "app-info" },
+  version: { id: "editable-version", attributes: { platform: "IOS" } },
+  appInfoLocalizations: [
+    { id: "app-info-locale", attributes: { locale: "en-US" } },
+  ],
+  versionLocalizations: [
+    { id: "editable-locale", attributes: { locale: "en-US" } },
+  ],
+};
+const baseContent = StoreListingContentSchema.parse({
+  ...proposal.targetContent,
+  localizations: proposal.targetContent.localizations.map((item) => ({
+    ...item,
+    subtitle: "Journal",
+  })),
+});
+const baseInput = {
+  platform: proposal.platform,
+  externalAppId: proposal.externalAppId,
+  sourceRevision: `apple-store-listings-v1:asc:${createHash("sha256").update(JSON.stringify(nativeReceipt)).digest("hex")}`,
+  sourceUpdatedAt: null,
+  content: baseContent,
+};
+const baseSnapshot = StoreListingSnapshotSchema.parse({
+  ...baseInput,
+  id: proposal.baseSnapshotId,
+  applicationId: proposal.applicationId,
+  version: 1,
+  revisionSha256: storeListingRevisionSha256(baseInput),
+  collectedAt: proposal.createdAt,
+  createdAt: proposal.createdAt,
+  createdBy: "operator",
+  evidenceIds: proposal.evidenceIds,
+});
+proposal.baseRevisionSha256 = baseSnapshot.revisionSha256;
+proposal.targetContentSha256 = storeListingContentSha256(
+  proposal.targetContent,
+);
+proposal.diff = diffStoreListingContent(baseContent, proposal.targetContent);
+
 function invoker(callTool: AsoConnectInvoker["callTool"]): AsoConnectInvoker {
   return {
     listTools: vi.fn(async () =>
@@ -64,7 +113,7 @@ function invoker(callTool: AsoConnectInvoker["callTool"]): AsoConnectInvoker {
 function writableMetadata(subtitle = "Journal") {
   return {
     app: {
-      id: "app-123",
+      id: proposal.externalAppId,
       bundleId: "com.example.spore",
       primaryLocale: "en-US",
     },
@@ -107,6 +156,440 @@ function writableMetadata(subtitle = "Journal") {
 }
 
 describe("AsoConnectClient", () => {
+  const validPublication = {
+    valid: true,
+    errors: [],
+    warnings: [],
+    charCounts: {
+      title: "5/30",
+      subtitle: "19/30",
+      keywords: "17/100",
+      keywordsRemaining: 83,
+    },
+    keywordCount: 2,
+  };
+  it.each([
+    [
+      "app",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        app: { ...raw.app, id: "999999999" },
+      }),
+    ],
+    [
+      "bundle",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        app: { ...raw.app, bundleId: "other.bundle" },
+      }),
+    ],
+    [
+      "version",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        editableVersion: { id: "new-draft" },
+      }),
+    ],
+    [
+      "app info",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        localizationIds: { ...raw.localizationIds, appInfoId: "new-info" },
+      }),
+    ],
+    [
+      "app info locale",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        localizationIds: { ...raw.localizationIds, appInfo: "new-info-locale" },
+      }),
+    ],
+    [
+      "version locale",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        localizationIds: {
+          ...raw.localizationIds,
+          editableVersion: "new-version-locale",
+        },
+      }),
+    ],
+    [
+      "extra locale",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        localeStatus: {
+          ...raw.localeStatus,
+          existingEditableLocales: ["en-US", "fr-FR"],
+        },
+      }),
+    ],
+    [
+      "name",
+      (raw: ReturnType<typeof writableMetadata>) => ({
+        ...raw,
+        current: { ...raw.current, name: "Independent name" },
+      }),
+    ],
+  ] as const)(
+    "refuses drift in %s before any mutation",
+    async (_name, change) => {
+      const transport = invoker(async (name) =>
+        name === "validate_metadata"
+          ? validPublication
+          : change(writableMetadata()),
+      );
+      await expect(
+        new AsoConnectClient(transport).publishProposal(
+          proposal,
+          "com.example.spore",
+          baseSnapshot,
+          nativeReceipt,
+        ),
+      ).rejects.toMatchObject({ kind: "contract", retryable: false });
+      expect(
+        vi
+          .mocked(transport.callTool)
+          .mock.calls.some(([name]) => name.startsWith("asc_update_")),
+      ).toBe(false);
+    },
+  );
+
+  it("refuses a changed native receipt before using MCP", async () => {
+    const transport = invoker(async () => {
+      throw new Error("must not dispatch");
+    });
+    await expect(
+      new AsoConnectClient(transport).publishProposal(
+        proposal,
+        "com.example.spore",
+        baseSnapshot,
+        {
+          ...nativeReceipt,
+          version: { id: "different", attributes: { platform: "IOS" } },
+        },
+      ),
+    ).rejects.toMatchObject({ kind: "contract", retryable: false });
+    expect(transport.callTool).not.toHaveBeenCalled();
+  });
+
+  it.each(["identity", "membership", "unmodified description"])(
+    "requires reconciliation for postwrite %s drift",
+    async (failure) => {
+      let reads = 0;
+      const transport = invoker(async (name) => {
+        if (name === "validate_metadata") return validPublication;
+        if (name !== "asc_get_current_metadata")
+          return { id: "app-info-locale", locale: "en-US" };
+        reads += 1;
+        const raw = writableMetadata(
+          reads === 1 ? "Journal" : "Mindful microdosing",
+        );
+        if (reads === 1) return raw;
+        if (failure === "identity")
+          return { ...raw, editableVersion: { id: "new-draft" } };
+        if (failure === "membership")
+          return {
+            ...raw,
+            localeStatus: {
+              ...raw.localeStatus,
+              existingEditableLocales: ["en-US", "fr-FR"],
+            },
+          };
+        return {
+          ...raw,
+          editable: {
+            ...raw.editable,
+            description: "Unconfirmed changed text",
+          },
+        };
+      });
+      await expect(
+        new AsoConnectClient(transport).publishProposal(
+          proposal,
+          "com.example.spore",
+          baseSnapshot,
+          nativeReceipt,
+        ),
+      ).rejects.toMatchObject({
+        kind: "reconciliation_required",
+        retryable: false,
+      });
+      expect(
+        vi
+          .mocked(transport.callTool)
+          .mock.calls.filter(([name]) => name.startsWith("asc_update_")),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("refuses unsupported short description hidden in whole-locale creation", async () => {
+    const targetContent = StoreListingContentSchema.parse({
+      ...proposal.targetContent,
+      localizations: [
+        ...proposal.targetContent.localizations,
+        {
+          ...proposal.targetContent.localizations[0]!,
+          locale: "fr-FR",
+          shortDescription: "Play only",
+        },
+      ],
+    });
+    const unsupported: StoreListingProposal = {
+      ...proposal,
+      targetContent,
+      targetContentSha256: storeListingContentSha256(targetContent),
+      diff: diffStoreListingContent(baseContent, targetContent),
+    };
+    const transport = invoker(async () => {
+      throw new Error("must not dispatch");
+    });
+    await expect(
+      new AsoConnectClient(transport).publishProposal(
+        unsupported,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
+    ).rejects.toMatchObject({ kind: "configuration", retryable: false });
+    expect(transport.callTool).not.toHaveBeenCalled();
+  });
+
+  it("creates only an approved new locale under the bound native parents", async () => {
+    const targetContent = StoreListingContentSchema.parse({
+      ...proposal.targetContent,
+      localizations: [
+        ...proposal.targetContent.localizations,
+        { ...proposal.targetContent.localizations[0]!, locale: "fr-FR" },
+      ],
+    });
+    const approved: StoreListingProposal = {
+      ...proposal,
+      targetContent,
+      targetContentSha256: storeListingContentSha256(targetContent),
+      diff: diffStoreListingContent(baseContent, targetContent),
+    };
+    let subtitle = "Journal",
+      appInfoCreated = false,
+      versionCreated = false;
+    const createAppInfoLocalization = vi.fn(async () => {
+      appInfoCreated = true;
+      return { id: "info-fr", locale: "fr-FR" };
+    });
+    const createVersionLocalization = vi.fn(async () => {
+      versionCreated = true;
+      return { id: "version-fr", locale: "fr-FR" };
+    });
+    const transport = invoker(async (name, args) => {
+      if (name === "validate_metadata") return validPublication;
+      if (name === "asc_update_app_info_localization") {
+        subtitle = "Mindful microdosing";
+        return { id: "app-info-locale", locale: "en-US" };
+      }
+      if (name !== "asc_get_current_metadata")
+        throw new Error(`Unexpected mutation ${name}`);
+      const raw = writableMetadata(
+        args.locale === "en-US" ? subtitle : "Mindful microdosing",
+      );
+      const french = args.locale === "fr-FR";
+      return {
+        ...raw,
+        requestedLocale: args.locale,
+        localeStatus: {
+          ...raw.localeStatus,
+          appInfoLocaleExists: !french || appInfoCreated,
+          editableLocaleExists: !french || versionCreated,
+          versionLocaleExists: !french,
+          existingAppInfoLocales: appInfoCreated
+            ? ["en-US", "fr-FR"]
+            : ["en-US"],
+          existingEditableLocales: versionCreated
+            ? ["en-US", "fr-FR"]
+            : ["en-US"],
+        },
+        editable: french && !versionCreated ? null : raw.editable,
+        localizationIds: {
+          ...raw.localizationIds,
+          appInfo: french
+            ? appInfoCreated
+              ? "info-fr"
+              : null
+            : raw.localizationIds.appInfo,
+          editableVersion: french
+            ? versionCreated
+              ? "version-fr"
+              : null
+            : raw.localizationIds.editableVersion,
+          liveVersion: french ? null : raw.localizationIds.liveVersion,
+        },
+      };
+    });
+    const result = await new AsoConnectClient(transport, undefined, undefined, {
+      createAppInfoLocalization,
+      createVersionLocalization,
+    }).publishProposal(
+      approved,
+      "com.example.spore",
+      baseSnapshot,
+      nativeReceipt,
+    );
+    expect(createAppInfoLocalization).toHaveBeenCalledExactlyOnceWith({
+      appInfoId: "app-info",
+      locale: "fr-FR",
+      name: "Spore",
+      subtitle: "Mindful microdosing",
+    });
+    expect(createVersionLocalization).toHaveBeenCalledExactlyOnceWith({
+      versionId: "editable-version",
+      locale: "fr-FR",
+      keywords: "microdose,journal",
+      description: "Private reflection and intentional routines.",
+    });
+    expect(
+      result.operations.filter((item) => item.operation === "created"),
+    ).toHaveLength(2);
+  });
+
+  it("sends approved canonical keyword-array changes as the MCP comma-separated string", async () => {
+    const targetContent = StoreListingContentSchema.parse({
+      ...baseContent,
+      localizations: [
+        { ...baseContent.localizations[0]!, keywords: ["new", "terms"] },
+      ],
+    });
+    const approved: StoreListingProposal = {
+      ...proposal,
+      targetContent,
+      targetContentSha256: storeListingContentSha256(targetContent),
+      diff: diffStoreListingContent(baseContent, targetContent),
+    };
+    let updated = false;
+    const transport = invoker(async (name, args) => {
+      if (name === "validate_metadata") return validPublication;
+      if (name === "asc_update_version_localization") {
+        expect(args).toEqual({
+          localizationId: "editable-locale",
+          bundleId: "com.example.spore",
+          source: "lantern",
+          keywords: "new,terms",
+        });
+        updated = true;
+        return { id: "editable-locale", locale: "en-US" };
+      }
+      if (name !== "asc_get_current_metadata")
+        throw new Error(`Unexpected mutation ${name}`);
+      const raw = writableMetadata();
+      return {
+        ...raw,
+        editable: {
+          ...raw.editable,
+          keywords: updated ? "new,terms" : "microdose,journal",
+        },
+      };
+    });
+    await expect(
+      new AsoConnectClient(transport).publishProposal(
+        approved,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
+    ).resolves.toMatchObject({
+      operations: expect.arrayContaining([
+        {
+          locale: "en-US",
+          target: "version",
+          operation: "updated",
+          changedFields: ["keywords"],
+        },
+      ]),
+    });
+  });
+
+  it("preflights a later locale before dispatching earlier mutations", async () => {
+    const targetContent = StoreListingContentSchema.parse({
+      ...proposal.targetContent,
+      localizations: [
+        ...proposal.targetContent.localizations,
+        { ...proposal.targetContent.localizations[0]!, locale: "fr-FR" },
+      ],
+    });
+    const approved: StoreListingProposal = {
+      ...proposal,
+      targetContent,
+      targetContentSha256: storeListingContentSha256(targetContent),
+      diff: diffStoreListingContent(baseContent, targetContent),
+    };
+    const transport = invoker(async (name, args) => {
+      if (name === "validate_metadata") return validPublication;
+      const raw = writableMetadata();
+      return {
+        ...raw,
+        requestedLocale: args.locale,
+        localizationIds: {
+          ...raw.localizationIds,
+          appInfoId: args.locale === "fr-FR" ? "unapproved-parent" : "app-info",
+        },
+      };
+    });
+    await expect(
+      new AsoConnectClient(transport).publishProposal(
+        approved,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
+    ).rejects.toMatchObject({ kind: "contract", retryable: false });
+    expect(transport.callTool).toHaveBeenCalledWith(
+      "asc_get_current_metadata",
+      { bundleId: "com.example.spore", locale: "fr-FR" },
+    );
+    expect(
+      vi
+        .mocked(transport.callTool)
+        .mock.calls.some(([name]) => name.startsWith("asc_update_")),
+    ).toBe(false);
+  });
+
+  it("refuses subtitle-only approval when editable description drifted", async () => {
+    const callTool = vi.fn(async (name: string) => {
+      if (name === "validate_metadata")
+        return {
+          valid: true,
+          errors: [],
+          warnings: [],
+          charCounts: {
+            title: "5/30",
+            subtitle: "19/30",
+            keywords: "17/100",
+            keywordsRemaining: 83,
+          },
+          keywordCount: 2,
+        };
+      if (name === "asc_get_current_metadata") {
+        const raw = writableMetadata();
+        return {
+          ...raw,
+          editable: {
+            ...raw.editable,
+            description: "Independent operator description",
+          },
+        };
+      }
+      return { id: "app-info-locale", locale: "en-US" };
+    });
+    await expect(
+      new AsoConnectClient(invoker(callTool)).publishProposal(
+        proposal,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
+    ).rejects.toMatchObject({ kind: "contract", retryable: false });
+    expect(
+      callTool.mock.calls.some(([name]) => name.startsWith("asc_update_")),
+    ).toBe(false);
+  });
   it("validates every canonical proposal localization through the sole validation tool", async () => {
     const transport = invoker(async () => ({
       valid: true,
@@ -552,7 +1035,12 @@ describe("AsoConnectClient", () => {
         transport,
         undefined,
         () => new Date("2026-09-09T12:00:00Z"),
-      ).publishProposal(proposal, "com.example.spore"),
+      ).publishProposal(
+        proposal,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
     ).resolves.toMatchObject({
       kind: "metadata_publication",
       proposalId: proposal.id,
@@ -607,6 +1095,8 @@ describe("AsoConnectClient", () => {
     const result = await new AsoConnectClient(transport).publishProposal(
       proposal,
       "com.example.spore",
+      baseSnapshot,
+      nativeReceipt,
     );
     expect(
       result.operations.every(({ operation }) => operation === "unchanged"),
@@ -636,11 +1126,13 @@ describe("AsoConnectClient", () => {
       new AsoConnectClient(neverCalled).publishProposal(
         unsupported,
         "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
       ),
     ).rejects.toMatchObject({ kind: "configuration", retryable: false });
     expect(neverCalled.callTool).not.toHaveBeenCalled();
 
-    const versionChange = {
+    const versionChange: StoreListingProposal = {
       ...proposal,
       targetContent: {
         ...proposal.targetContent,
@@ -660,6 +1152,13 @@ describe("AsoConnectClient", () => {
         },
       ],
     };
+    versionChange.targetContentSha256 = storeListingContentSha256(
+      versionChange.targetContent,
+    );
+    versionChange.diff = diffStoreListingContent(
+      baseContent,
+      versionChange.targetContent,
+    );
     const noEditable = invoker(async (name) => {
       if (name === "validate_metadata") {
         return {
@@ -692,8 +1191,10 @@ describe("AsoConnectClient", () => {
       new AsoConnectClient(noEditable).publishProposal(
         versionChange,
         "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
       ),
-    ).rejects.toThrow("without an editable version localization");
+    ).rejects.toThrow("resource identity differs");
     expect(noEditable.callTool).not.toHaveBeenCalledWith(
       "asc_update_version_localization",
       expect.anything(),
@@ -723,6 +1224,8 @@ describe("AsoConnectClient", () => {
       new AsoConnectClient(transport).publishProposal(
         proposal,
         "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
       ),
     ).rejects.toMatchObject({
       kind: "reconciliation_required",
@@ -755,6 +1258,8 @@ describe("AsoConnectClient", () => {
       new AsoConnectClient(staleReadback).publishProposal(
         proposal,
         "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
       ),
     ).rejects.toMatchObject({ kind: "reconciliation_required" });
     expect(reads).toBe(2);

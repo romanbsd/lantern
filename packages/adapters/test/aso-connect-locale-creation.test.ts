@@ -1,4 +1,14 @@
-import type { StoreListingProposal } from "@lantern/contracts";
+import {
+  StoreListingContentSchema,
+  StoreListingSnapshotSchema,
+  type StoreListingProposal,
+} from "@lantern/contracts";
+import { createHash } from "node:crypto";
+import {
+  diffStoreListingContent,
+  storeListingContentSha256,
+  storeListingRevisionSha256,
+} from "@lantern/core";
 import { exportPKCS8, generateKeyPair } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -35,19 +45,68 @@ const proposal: StoreListingProposal = {
     reviews: [],
   },
   targetContentSha256: "b".repeat(64),
-  diff: [
-    {
-      type: "ADD",
-      path: ["localizations", 0],
-      value: { locale: "de-DE" },
-    },
-  ],
+  diff: [],
   evidenceIds: ["44444444-4444-4444-8444-444444444444"],
   opportunityIds: [],
   status: "current",
   createdBy: "operator",
   createdAt: "2026-09-09T10:00:00Z",
 };
+
+const baseContent = StoreListingContentSchema.parse({
+  defaultLocale: "en-US",
+  localizations: [
+    {
+      locale: "en-US",
+      name: "Spore",
+      subtitle: "Mindful routines",
+      keywords: ["microdose", "journal"],
+      fullDescription: "Primary fallback that must never be copied.",
+    },
+  ],
+});
+const nativeReceipt = {
+  app: { id: proposal.externalAppId },
+  appInfo: { id: "app-info" },
+  version: { id: "editable-version", attributes: { platform: "IOS" } },
+  appInfoLocalizations: [
+    { id: "app-info-en", attributes: { locale: "en-US" } },
+  ],
+  versionLocalizations: [
+    { id: "editable-en", attributes: { locale: "en-US" } },
+  ],
+};
+const baseInput = {
+  platform: proposal.platform,
+  externalAppId: proposal.externalAppId,
+  sourceUpdatedAt: null,
+  sourceRevision: `apple-store-listings-v1:asc:${createHash("sha256").update(JSON.stringify(nativeReceipt)).digest("hex")}`,
+  content: baseContent,
+};
+const baseSnapshot = StoreListingSnapshotSchema.parse({
+  ...baseInput,
+  id: proposal.baseSnapshotId,
+  applicationId: proposal.applicationId,
+  version: 1,
+  revisionSha256: storeListingRevisionSha256(baseInput),
+  evidenceIds: proposal.evidenceIds,
+  collectedAt: proposal.createdAt,
+  createdAt: proposal.createdAt,
+  createdBy: "operator",
+});
+proposal.targetContent = StoreListingContentSchema.parse({
+  ...proposal.targetContent,
+  defaultLocale: "en-US",
+  localizations: [
+    ...baseContent.localizations,
+    ...proposal.targetContent.localizations,
+  ],
+});
+proposal.targetContentSha256 = storeListingContentSha256(
+  proposal.targetContent,
+);
+proposal.baseRevisionSha256 = baseSnapshot.revisionSha256;
+proposal.diff = diffStoreListingContent(baseContent, proposal.targetContent);
 
 function validation() {
   return {
@@ -64,16 +123,16 @@ function validation() {
   };
 }
 
-function metadata(created: boolean) {
-  return {
+function metadata(created: boolean, locale = "de-DE") {
+  const result = {
     app: {
-      id: "app-123",
+      id: proposal.externalAppId,
       bundleId: "com.example.spore",
       primaryLocale: "en-US",
     },
     liveVersion: { id: "live-version" },
     editableVersion: { id: "editable-version" },
-    requestedLocale: "de-DE",
+    requestedLocale: locale,
     localeStatus: {
       versionLocaleExists: created,
       editableLocaleExists: created,
@@ -127,6 +186,36 @@ function metadata(created: boolean) {
       editableVersion: created ? "editable-de" : null,
     },
   };
+  if (locale === "en-US") {
+    const primary = {
+      name: "Spore",
+      subtitle: "Mindful routines",
+      keywords: "microdose,journal",
+      description: "Primary fallback that must never be copied.",
+      whatsNew: null,
+      promotionalText: null,
+      supportUrl: "https://example.com/en/support",
+      marketingUrl: "https://example.com/en",
+    };
+    return {
+      ...result,
+      current: primary,
+      editable: primary,
+      localeStatus: {
+        ...result.localeStatus,
+        versionLocaleExists: true,
+        editableLocaleExists: true,
+        appInfoLocaleExists: true,
+      },
+      localizationIds: {
+        ...result.localizationIds,
+        appInfo: "app-info-en",
+        liveVersion: "live-en",
+        editableVersion: "editable-en",
+      },
+    };
+  }
+  return result;
 }
 
 function invoker(callTool: AsoConnectInvoker["callTool"]): AsoConnectInvoker {
@@ -150,9 +239,10 @@ async function appleCredentials(): Promise<string> {
 describe("ASO Connect exact locale creation", () => {
   it("creates both locale resources from only approved fields and verifies readback", async () => {
     let created = false;
-    const transport = invoker(async (name) => {
+    const transport = invoker(async (name, args) => {
       if (name === "validate_metadata") return validation();
-      if (name === "asc_get_current_metadata") return metadata(created);
+      if (name === "asc_get_current_metadata")
+        return metadata(created, String(args.locale));
       throw new Error(`Unexpected MCP mutation ${name}`);
     });
     const createAppInfoLocalization = vi.fn(async () => ({
@@ -173,9 +263,16 @@ describe("ASO Connect exact locale creation", () => {
       undefined,
       () => new Date("2026-09-09T12:00:00Z"),
       creator,
-    ).publishProposal(proposal, "com.example.spore");
+    ).publishProposal(
+      proposal,
+      "com.example.spore",
+      baseSnapshot,
+      nativeReceipt,
+    );
 
-    expect(result.operations).toEqual([
+    expect(
+      result.operations.filter((item) => item.operation === "created"),
+    ).toEqual([
       {
         locale: "de-DE",
         target: "app_info",
@@ -205,9 +302,10 @@ describe("ASO Connect exact locale creation", () => {
   });
 
   it("fails before mutation when exact locale creation is not configured", async () => {
-    const transport = invoker(async (name) => {
+    const transport = invoker(async (name, args) => {
       if (name === "validate_metadata") return validation();
-      if (name === "asc_get_current_metadata") return metadata(false);
+      if (name === "asc_get_current_metadata")
+        return metadata(false, String(args.locale));
       throw new Error(`Unexpected mutation ${name}`);
     });
 
@@ -215,9 +313,11 @@ describe("ASO Connect exact locale creation", () => {
       new AsoConnectClient(transport).publishProposal(
         proposal,
         "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
       ),
     ).rejects.toThrow("exact locale creator is not configured");
-    expect(transport.callTool).toHaveBeenCalledTimes(2);
+    expect(transport.callTool).toHaveBeenCalledTimes(4);
   });
 
   it("preflights every locale before the first create request", async () => {
@@ -226,20 +326,27 @@ describe("ASO Connect exact locale creation", () => {
       targetContent: {
         ...proposal.targetContent,
         localizations: [
-          proposal.targetContent.localizations[0]!,
+          ...proposal.targetContent.localizations,
           {
-            ...proposal.targetContent.localizations[0]!,
+            ...proposal.targetContent.localizations[1]!,
             locale: "fr-FR",
             name: "Journal Spore",
           },
         ],
       },
     };
+    twoLocaleProposal.targetContentSha256 = storeListingContentSha256(
+      twoLocaleProposal.targetContent,
+    );
+    twoLocaleProposal.diff = diffStoreListingContent(
+      baseContent,
+      twoLocaleProposal.targetContent,
+    );
     const transport = invoker(async (name, args) => {
       if (name === "validate_metadata") return validation();
       if (name === "asc_get_current_metadata") {
-        const raw = metadata(false);
-        if (args.locale === "de-DE") return raw;
+        const raw = metadata(false, String(args.locale));
+        if (args.locale !== "fr-FR") return raw;
         return {
           ...raw,
           requestedLocale: "fr-FR",
@@ -259,8 +366,13 @@ describe("ASO Connect exact locale creation", () => {
       new AsoConnectClient(transport, undefined, () => new Date(), {
         createAppInfoLocalization,
         createVersionLocalization,
-      }).publishProposal(twoLocaleProposal, "com.example.spore"),
-    ).rejects.toThrow("without an app-info parent");
+      }).publishProposal(
+        twoLocaleProposal,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
+    ).rejects.toThrow("resource identity differs");
     expect(createAppInfoLocalization).not.toHaveBeenCalled();
     expect(createVersionLocalization).not.toHaveBeenCalled();
   });
@@ -392,9 +504,10 @@ describe("ASO Connect exact locale creation", () => {
   });
 
   it("marks partial locale creation for reconciliation", async () => {
-    const transport = invoker(async (name) => {
+    const transport = invoker(async (name, args) => {
       if (name === "validate_metadata") return validation();
-      if (name === "asc_get_current_metadata") return metadata(false);
+      if (name === "asc_get_current_metadata")
+        return metadata(false, String(args.locale));
       throw new Error(`Unexpected mutation ${name}`);
     });
     const creator: AsoConnectExactLocaleCreator = {
@@ -413,7 +526,12 @@ describe("ASO Connect exact locale creation", () => {
         undefined,
         () => new Date(),
         creator,
-      ).publishProposal(proposal, "com.example.spore"),
+      ).publishProposal(
+        proposal,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      ),
     ).rejects.toMatchObject({
       kind: "reconciliation_required",
       retryable: false,
