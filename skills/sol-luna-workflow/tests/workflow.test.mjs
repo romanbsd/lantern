@@ -752,7 +752,9 @@ test("real Node child that ignores SIGTERM is killed and timeout remains bounded
       },
       timeoutMs,
     });
-    void result.catch(() => {});
+    // Observe early timeout rejection while readiness assertions are still running.
+    void result.catch(() => undefined);
+    let failure;
     try {
       const readyDeadline = Date.now() + 5000;
       while (!existsSync(ready) && Date.now() < readyDeadline) await sleep(10);
@@ -781,15 +783,18 @@ test("real Node child that ignores SIGTERM is killed and timeout remains bounded
         true,
         "owned process group should be gone after SIGKILL",
       );
+    } catch (error) {
+      failure = error;
     } finally {
       if (childPid) {
         try {
           globalThis.process.kill(-childPid, "SIGKILL");
         } catch (error) {
-          if (error.code !== "ESRCH") throw error;
+          if (error.code !== "ESRCH") failure ??= error;
         }
       }
     }
+    if (failure) throw failure;
   }));
 
 test("board timeout escalates the group even after its leader closes", async () =>
