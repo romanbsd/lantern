@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type SubmitEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -14,6 +14,25 @@ import { useCollectionSubmission } from "../operator-ui/use-collection-submissio
 type Status =
   { kind: "idle" | "loading" } | { kind: "success" | "error"; message: string };
 
+const providerCopy = {
+  google_play: {
+    submitLabel: "Queue listing read",
+    heading: "Collect Google Play listing",
+    emptyState:
+      "No healthy application-scoped Google Play MCP connection matches the configured package. Check application setup.",
+    footer:
+      "Metadata-only by default. Screenshots require the worker's configured object storage; invalid or incomplete image reads refuse the capture.",
+  },
+  apple: {
+    submitLabel: "Queue native iOS read",
+    heading: "Collect native Apple listing",
+    emptyState:
+      "No healthy application-scoped App Store Connect connection matches the configured Apple app. Check application setup.",
+    footer:
+      "Native iOS metadata only; no screenshot bytes or store writes. If publication refused source drift, wait for collection to complete, then review a new proposal and approval.",
+  },
+};
+
 export function StoreListingCollectionControls({
   applicationId,
   connections,
@@ -23,6 +42,7 @@ export function StoreListingCollectionControls({
   connections: readonly ListingCollectionConnection[];
   provider?: "google_play" | "apple";
 }) {
+  const copy = providerCopy[provider];
   const router = useRouter();
   const id = useId();
   const [connection, setConnection] =
@@ -44,8 +64,7 @@ export function StoreListingCollectionControls({
     // Clear discovery choices only; submitted intent must survive binding changes.
     if (!locked && !bindingAvailable) setConnection(null);
   }, [locked, bindingAvailable]);
-  let submitLabel =
-    provider === "apple" ? "Queue native iOS read" : "Queue listing read";
+  let submitLabel = copy.submitLabel;
   if (status.kind === "loading") submitLabel = "Queuing…";
   else if (locked && !confirmed) submitLabel = "Retry same request";
   let feedback = "";
@@ -53,7 +72,7 @@ export function StoreListingCollectionControls({
   else if (status.kind === "error" || status.kind === "success")
     feedback = status.message;
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!connection || confirmed) return;
     if (!connectionUsable) {
@@ -114,20 +133,14 @@ export function StoreListingCollectionControls({
       aria-labelledby={`${id}-heading`}
     >
       <h2 id={`${id}-heading`} className="text-xl font-semibold">
-        {provider === "apple"
-          ? "Collect native Apple listing"
-          : "Collect Google Play listing"}
+        {copy.heading}
       </h2>
       <p className="text-sm text-lantern-ink/65">
         Queue a read of the configured app. This does not publish or change its
         listing.
       </p>
       {connections.length === 0 && !locked ? (
-        <p>
-          {provider === "apple"
-            ? "No healthy application-scoped App Store Connect connection matches the configured Apple app. Check application setup."
-            : "No healthy application-scoped Google Play MCP connection matches the configured package. Check application setup."}
-        </p>
+        <p>{copy.emptyState}</p>
       ) : (
         <form onSubmit={(event) => void submit(event)} className="space-y-3">
           <fieldset disabled={locked} className="space-y-3">
@@ -147,7 +160,7 @@ export function StoreListingCollectionControls({
               className="rounded-md border p-2"
             >
               <option value="">Choose a connection</option>
-              {originalBindingMissing && connection ? (
+              {originalBindingMissing ? (
                 <option value={connection.id}>
                   {connection.displayName} — original request binding
                 </option>
@@ -155,7 +168,7 @@ export function StoreListingCollectionControls({
               {connections
                 .filter(
                   (item) =>
-                    !originalBindingMissing || item.id !== connection?.id,
+                    !originalBindingMissing || item.id !== connection.id,
                 )
                 .map((item) => (
                   <option key={item.id} value={item.id}>
@@ -183,11 +196,7 @@ export function StoreListingCollectionControls({
               authorization.
             </p>
           ) : null}
-          <p className="text-sm text-lantern-ink/65">
-            {provider === "apple"
-              ? "Native iOS metadata only; no screenshot bytes or store writes. If publication refused source drift, wait for collection to complete, then review a new proposal and approval."
-              : "Metadata-only by default. Screenshots require the worker's configured object storage; invalid or incomplete image reads refuse the capture."}
-          </p>
+          <p className="text-sm text-lantern-ink/65">{copy.footer}</p>
           <button
             type="submit"
             disabled={

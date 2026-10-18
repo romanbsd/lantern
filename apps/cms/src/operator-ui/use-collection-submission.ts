@@ -128,7 +128,7 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       setStatus({
         kind: "error",
         message: retained.current
-          ? `Collection outcome not confirmed (request ${retained.current.command.requestId}).${rejectedStatus === null ? "" : ` Server returned HTTP ${rejectedStatus}; inspect the binding and Runs.`} Retry with the same settings to recover the same request; do not reload or queue a replacement.`
+          ? `Collection outcome not confirmed (request ${retained.current.command.requestId}).${rejectedStatus === null ? "" : ` Server returned HTTP ${String(rejectedStatus)}; inspect the binding and Runs.`} Retry with the same settings to recover the same request; do not reload or queue a replacement.`
           : "Invalid collection settings; no request sent.",
       });
       return false;
