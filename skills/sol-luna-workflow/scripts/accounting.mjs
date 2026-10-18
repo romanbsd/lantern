@@ -326,9 +326,10 @@ function atomicCreate(path, content) {
   }
 }
 
-function atomicExclusiveEvent(path, content) {
+function atomicExclusiveEvent(runRoot, path, content) {
+  // Keep crash leftovers outside the directory that enumerates committed events.
   const temp = join(
-    dirname(dirname(path)),
+    runRoot,
     `.${basename(path)}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`,
   );
   let fd;
@@ -572,7 +573,11 @@ export function recordEvent(profileValue, runDir, eventInput, deps = {}) {
     const { manifest, events } = runEvents(paths, profile, root);
     applyEventState(manifest, events, event);
     const path = join(paths.events, eventFilename(events.length + 1, event.id));
-    atomicExclusiveEvent(path, `${JSON.stringify(event, null, 2)}\n`);
+    atomicExclusiveEvent(
+      paths.runPath,
+      path,
+      `${JSON.stringify(event, null, 2)}\n`,
+    );
     return event;
   });
 }
