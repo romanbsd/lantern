@@ -65,11 +65,14 @@ function tempDir() {
   return mkdtempSync(join(tmpdir(), "lantern-accounting-"));
 }
 function git(root, args) {
-  return spawnSync("git", args, {
+  const result = spawnSync("git", args, {
     cwd: root,
     encoding: "utf8",
     stdio: "ignore",
   });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `git ${args.join(" ")}`);
+  return result;
 }
 function makeRepo() {
   const root = tempDir();
@@ -401,6 +404,34 @@ test("private files are owner-only; existing runs and stale locks are never over
     rejection(() => summary(repo), "locked");
     assert.equal(existsSync(lock), true);
     assert.deepEqual(readdirSync(lock), []);
+  } finally {
+    clean(repo);
+  }
+});
+
+test("an orphaned event temp in the run root does not poison the ledger after manual lock recovery", () => {
+  const repo = makeRepo();
+  try {
+    start(repo);
+    record(repo, ev("closed", "task_end", 1));
+    const eventTemp = join(
+      repo.runDir,
+      ".00000001_closed.json.tmp-after-crash",
+    );
+    writeFileSync(eventTemp, "partial private event write\n", { mode: 0o600 });
+    const lock = join(repo.runDir, ".lock");
+    mkdirSync(lock, { mode: 0o700 });
+    rejection(() => summary(repo), "locked");
+
+    // Simulate manual inspection and removal of the stale lock, as operators do.
+    rmSync(lock, { recursive: true });
+    const result = summary(repo);
+    assert.equal(result.eventCount, 1);
+    assert.equal(result.closed, true);
+    assert.deepEqual(readdirSync(join(repo.runDir, "events")), [
+      "00000001_closed.json",
+    ]);
+    assert.equal(existsSync(eventTemp), true);
   } finally {
     clean(repo);
   }

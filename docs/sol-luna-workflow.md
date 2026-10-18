@@ -7,6 +7,11 @@ briefs. Jev provides advisory readiness, decomposition, recovery and review
 routing. OpenCodeReview is a mandatory committed-range gate for implementation
 and fixes; incomplete review never accepts a slice.
 
+Independent Luna workers can run concurrently in
+[separate Git worktrees](../skills/sol-luna-workflow/references/parallel.md), with
+their own branches, child claims and generated profiles sharing the canonical
+board. Sol sequences dependencies and integrates reviewed branches serially.
+
 [Accounting and learning](../skills/sol-luna-workflow/references/accounting.md)
 records phase/task elapsed time, available reported tokens, OCR attempts/rounds
 and issue severity, plus expected versus actual effort. Verified findings feed

@@ -53,3 +53,18 @@ current source/tests before use, then measure recurrence on the next decision
 consumer. The domain's general invariant that model fields must be consumed is
 already in AGENTS.md; do not duplicate it. Rationale can go to Hindsight after
 accepted review evidence is available.
+
+### SLW-003 — isolate the negative test's intended condition
+
+Observed 2026-10-18; applies to planning refusal tests. OCR identified two tests
+that could pass for a different reason: the chosen-maximum fixture also had an
+invalid probability sum, and a missing-script fixture used a PATH without Node.
+Source verification confirmed both. See the maximum-choice and doctor regression
+tests in `skills/sol-luna-workflow/tests/workflow.test.mjs`.
+
+Future briefs should explicitly require valid unrelated preconditions and a
+positive control for the dependency under test. Include both an expectation of
+the intended refusal/state and an explanation of which earlier gates remain
+satisfied. This repeated failure pattern informed the short negative-test rule
+in AGENTS.md; the examples and rationale stay here/Hindsight. Verify current tests
+before reuse and check recurrence on the next negative-case implementation.

@@ -23,16 +23,20 @@ workflow. Spawn with fresh context (`fork_turns="none"`), `agent_type="default"`
 explicit model controls when its schema differs. Never use a role pinned to a
 different model. If the client rejects Luna or cannot select its model, surface
 the blocker instead of silently substituting or inheriting Sol. Confirm the
-returned agent configuration when the client exposes it. Start with one writing
-worker; separate worktrees or disjoint file ownership are needed for parallel
-writers. Permissions always come from the parent environment.
+returned agent configuration when the client exposes it. Run independent bounded
+tasks concurrently in separate Git worktrees and branches, one claimed child card
+per worker. Follow [parallel worktrees](references/parallel.md) for provisioning,
+dependency sequencing, accounting and serial integration. Shared-contract or
+dependent work must land first. Permissions come from the parent environment.
 
 Sol researches existing tools before code, writes/refines the spec and adverse
 cases, claims ready board work, and sends each worker a bounded
-[handoff](assets/worker-brief.md). Sol retains the card claim during delegation,
-renews it at least every 30 minutes, and integrates worker output. Workers report
-changed files, checks and gaps; they do not independently close the supervisor's
-card. Follow project instructions over these generic defaults.
+[handoff](assets/worker-brief.md). Sol retains its parent/card coordination claim;
+parallel workers claim and renew their own child cards. A single worker delegated
+inside one card may operate under Sol's recorded claim. Renew claims at least
+every 30 minutes. Workers report changed files, checks and gaps; Sol verifies
+review and integration exits before child or parent closure. Follow project
+instructions over these generic defaults.
 
 Jev supplies **advice** about readiness, splitting, recovery and review escalation.
 Use only an explicitly prepared, sanitized, project-scoped summary. Run

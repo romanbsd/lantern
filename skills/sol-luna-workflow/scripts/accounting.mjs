@@ -17,7 +17,15 @@ import {
   writeFileSync,
   linkSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertRepositoryScope, readProfile } from "./workflow.mjs";
 
@@ -319,7 +327,10 @@ function atomicCreate(path, content) {
 }
 
 function atomicExclusiveEvent(path, content) {
-  const temp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  const temp = join(
+    dirname(dirname(path)),
+    `.${basename(path)}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`,
+  );
   let fd;
   try {
     fd = openSync(temp, "wx", 0o600);

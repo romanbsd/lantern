@@ -82,6 +82,14 @@ Model names are explicit, not aliases. A client that cannot choose Luna must
 surface the limitation. Do not silently execute the worker on the parent model.
 Profiles document the expected routing; the skill's explicit spawn enforces it.
 
+## Parallel implementation
+
+For concurrent workers, follow [parallel worktrees](parallel.md). Sol establishes
+shared contracts and ready child cards, then uses `worktrees.mjs create` to
+provision a separate branch, checkout and profile per claimed child. Every worker
+uses its generated profile with the same canonical board. Build/install per
+checkout, serialize shared fixtures and integrate reviewed branches one at a time.
+
 ## Synthetic Jev probe
 
 Create a private ignored directory, copy the decision example and change its

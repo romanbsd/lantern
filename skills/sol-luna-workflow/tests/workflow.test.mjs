@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -10,8 +11,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { spawn as nodeSpawn, spawnSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   board,
   decide,
@@ -52,7 +54,14 @@ function tempDir() {
   return mkdtempSync(join(tmpdir(), "sol-luna-workflow-"));
 }
 function gitRun(command, args, cwd) {
-  return spawnSync(command, args, { cwd, encoding: "utf8", stdio: "ignore" });
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, result.stderr);
+  return result;
 }
 function makeRepo() {
   const path = tempDir();
@@ -86,13 +95,11 @@ function response({
     ...overrides,
   };
 }
-function fetchReturning(payload, status = 200) {
-  return async (url, init) => ({
-    ok: status >= 200 && status < 300,
-    status,
+function fetchReturning(payload) {
+  return async () => ({
+    ok: true,
+    status: 200,
     json: async () => payload,
-    url,
-    init,
   });
 }
 async function withRepo(fn) {
@@ -400,6 +407,7 @@ test("malformed distributions, wrong maximum, unknown ids and low confidence are
     assert.equal(bad.reason, "invalid_response");
     assert.equal(bad.answers, null);
     const wrongMax = response();
+    wrongMax.answers.readiness.probabilities.ready = 0;
     wrongMax.answers.readiness.probabilities.revise = 1;
     const max = await decide(p, state, join(repo, "max.json"), {
       cwd: repo,
@@ -637,6 +645,182 @@ test("board wrapper rejects scope overrides and passes locked argv without a she
       "--dir",
       boardDir,
     ]);
+    invocations = [];
+    const terminated = await board(p, ["list", "--"], {
+      cwd: repo,
+      platform: "linux",
+      pathEnv: fakeBin,
+      spawn,
+      timeoutMs: 1000,
+    });
+    assert.equal(terminated.code, 7);
+    assert.deepEqual(invocations[0].args.slice(4), [
+      "list",
+      "--dir",
+      boardDir,
+      "--",
+    ]);
+  }));
+
+test("board timeout escalates process-group cleanup and rejects without close", async () =>
+  withRepo(async (repo) => {
+    const boardDir = join(repo, "board");
+    mkdirSync(boardDir);
+    const fakeBin = join(repo, "bin");
+    mkdirSync(fakeBin);
+    const fakeFlock = join(fakeBin, "flock");
+    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeFlock, 0o700);
+    const p = { ...profile, repositoryRoot: repo, boardDir };
+    let spawnOptions;
+    const signals = [];
+    const spawn = (_executable, _args, options) => {
+      spawnOptions = options;
+      return {
+        pid: 43210,
+        once() {
+          return this;
+        },
+        kill(signal) {
+          signals.push({ pid: "child", signal });
+        },
+      };
+    };
+    await assert.rejects(
+      board(p, ["list"], {
+        cwd: repo,
+        platform: "linux",
+        pathEnv: fakeBin,
+        spawn,
+        processKill: (pid, signal) => signals.push({ pid, signal }),
+        timeoutMs: 10,
+      }),
+      (error) => error.code === "command_timeout",
+    );
+    assert.equal(spawnOptions.detached, true);
+    assert.deepEqual(signals, [
+      { pid: -43210, signal: "SIGTERM" },
+      { pid: -43210, signal: "SIGKILL" },
+    ]);
+  }));
+
+test("real Node child that ignores SIGTERM is killed and timeout remains bounded", async () =>
+  withRepo(async (repo) => {
+    const boardDir = join(repo, "board");
+    mkdirSync(boardDir);
+    const fakeBin = join(repo, "bin");
+    mkdirSync(fakeBin);
+    const fakeFlock = join(fakeBin, "flock");
+    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeFlock, 0o700);
+    const script = join(repo, "ignore-sigterm.mjs");
+    const ready = join(repo, "child.pid");
+    writeFileSync(
+      script,
+      [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGTERM", () => {});',
+        "writeFileSync(process.argv[2], String(process.pid));",
+        "setInterval(() => {}, 1000);",
+        "",
+      ].join("\n"),
+    );
+    const p = { ...profile, repositoryRoot: repo, boardDir };
+    const timeoutMs = 1000;
+    const started = Date.now();
+    let childPid;
+    const result = board(p, ["list"], {
+      cwd: repo,
+      platform: "linux",
+      pathEnv: fakeBin,
+      spawn: (_executable, _args, options) =>
+        nodeSpawn(process.execPath, [script, ready], options),
+      timeoutMs,
+    });
+    let failure;
+    try {
+      const readyDeadline = Date.now() + 3000;
+      while (!existsSync(ready) && Date.now() < readyDeadline) await sleep(10);
+      assert.equal(existsSync(ready), true, "child should report readiness");
+      childPid = Number(readFileSync(ready, "utf8"));
+      assert.ok(Number.isInteger(childPid) && childPid > 0);
+      await assert.rejects(result, (error) => error.code === "command_timeout");
+      assert.ok(
+        Date.now() - started < timeoutMs + 2000,
+        "timeout should reject within a bounded cleanup window",
+      );
+
+      const goneDeadline = Date.now() + 1500;
+      let gone = false;
+      while (!gone && Date.now() < goneDeadline) {
+        try {
+          globalThis.process.kill(-childPid, 0);
+          await sleep(10);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+          gone = true;
+        }
+      }
+      assert.equal(
+        gone,
+        true,
+        "owned process group should be gone after SIGKILL",
+      );
+    } catch (error) {
+      failure = error;
+    }
+    if (childPid) {
+      try {
+        globalThis.process.kill(-childPid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") failure ??= error;
+      }
+    }
+    if (failure) throw failure;
+  }));
+
+test("board timeout escalates the group even after its leader closes", async () =>
+  withRepo(async (repo) => {
+    const boardDir = join(repo, "board");
+    mkdirSync(boardDir);
+    const fakeBin = join(repo, "bin");
+    mkdirSync(fakeBin);
+    const fakeFlock = join(fakeBin, "flock");
+    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeFlock, 0o700);
+    const p = { ...profile, repositoryRoot: repo, boardDir };
+    let listeners;
+    const signals = [];
+    const spawn = () => ({
+      pid: 9876,
+      once(name, callback) {
+        listeners ??= {};
+        listeners[name] = callback;
+        return this;
+      },
+      kill() {
+        assert.fail("process-group termination should own the child");
+      },
+    });
+    await assert.rejects(
+      board(p, ["list"], {
+        cwd: repo,
+        platform: "linux",
+        pathEnv: fakeBin,
+        spawn,
+        processKill: (pid, signal) => {
+          signals.push({ pid, signal });
+          if (signal === "SIGTERM")
+            globalThis.queueMicrotask(() => listeners.close?.(null, signal));
+        },
+        timeoutMs: 10,
+      }),
+      (error) => error.code === "command_timeout",
+    );
+    assert.deepEqual(signals, [
+      { pid: -9876, signal: "SIGTERM" },
+      { pid: -9876, signal: "SIGKILL" },
+    ]);
   }));
 
 test("doctor reports only key presence and checks checkout/tools without asserting model availability", async () =>
@@ -670,8 +854,24 @@ test("doctor detects missing configured scripts even when the runtime exists", a
     const result = doctor(p, {
       cwd: repo,
       platform: "linux",
-      pathEnv: "/bin:/usr/bin",
+      pathEnv: dirname(process.execPath),
       env: {},
     });
     assert.equal(result.checks.ocr_commands, false);
+    const runtimeOnly = doctor(
+      {
+        ...p,
+        ocr: {
+          preview: ["node", "--version"],
+          review: ["node", "--version"],
+        },
+      },
+      {
+        cwd: repo,
+        platform: "linux",
+        pathEnv: dirname(process.execPath),
+        env: {},
+      },
+    );
+    assert.equal(runtimeOnly.checks.ocr_commands, true);
   }));

@@ -13,20 +13,15 @@
     "maxInputBytes": 24000
   },
   "checks": {
-    "focused": [
-      [
-        "node",
-        "--test",
-        "skills/sol-luna-workflow/tests/workflow.test.mjs",
-        "skills/sol-luna-workflow/tests/accounting.test.mjs"
-      ]
-    ],
+    "focused": [["node", "scripts/dev-check.mjs", "--from", "<base>"]],
     "acceptance": [
       [
         "node",
         "--test",
         "skills/sol-luna-workflow/tests/workflow.test.mjs",
-        "skills/sol-luna-workflow/tests/accounting.test.mjs"
+        "skills/sol-luna-workflow/tests/accounting.test.mjs",
+        "skills/sol-luna-workflow/tests/install.test.mjs",
+        "skills/sol-luna-workflow/tests/worktrees.test.mjs"
       ],
       ["./scripts/quality.sh"],
       ["./scripts/build.sh"]

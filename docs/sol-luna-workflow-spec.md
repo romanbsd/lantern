@@ -19,6 +19,12 @@ Research checked on 2026-10-18, before implementation:
 | Existing OpenCodeReview skill and Lantern adapter                                                                                                                                                                                            | Fixed-range, exact-coverage review and resumable reports          | Reuse unchanged; mandatory for every implementation/fix slice                                    |
 | [TypeSafe HTTP API](https://docs.typesafe.ai/api), [JS SDK](https://docs.typesafe.ai/sdk/javascript), [Choice](https://docs.typesafe.ai/primitives/choice), [function routing cookbook](https://docs.typesafe.ai/cookbooks/function_calling) | Typed choices, probability distributions and confidence           | Small standard-library HTTP adapter; no SDK retry/compression dependency for one bounded request |
 
+The parallel extension uses native [Git worktrees](https://git-scm.com/docs/git-worktree)
+(checked 2026-10-18), rather than another scheduler. Existing
+`scripts/measure-phase.mjs` measures external command checks and remains useful
+for those; native planner/worker phases need explicit timestamp/usage events, so
+the portable ledger complements that utility rather than replacing its gates.
+
 Pin Jev to `jev-1.13.0`, the current stable alias target documented in
 [Models](https://docs.typesafe.ai/models), rather than the moving preview alias.
 Record the model actually returned. Review the pin and evaluate fixtures before
@@ -35,10 +41,11 @@ commands represented as argv arrays. No credentials belong in profiles.
 
 Sol owns research, requirements, architecture, adverse-case matrix, task readiness,
 worker boundaries, review interpretation and integration. Luna gets a fresh,
-bounded brief and owns only assigned files. Start with one writing worker. A
-second requires disjoint ownership and independent validation resources. Sol
-retains the task claim while workers operate under its recorded delegation; a
-worker must not race the supervisor for that same claim.
+bounded brief and owns only assigned files. Independent tasks may run concurrently
+in separate Git worktrees and branches with separate child claims and validation
+resources. Shared contracts and dependencies must land before dependent fan-out.
+Sol retains its parent claim; workers renew their own child claims. Single-card
+delegation may use Sol's recorded claim, without competing for that same card.
 
 The skill defines intake → research → spec → ready card → claim → Jev advice →
 Luna implementation → focused validation → scoped commit → OCR → verified fixes
@@ -136,3 +143,67 @@ Tests must assert elapsed intervals/parallel wall time, incomplete token totals,
 duplicate/provenance handling, rounds versus resumes and severity aggregation,
 malformed events, scope mismatch, locking and state transitions. Timers start
 when recorded; never fabricate missing historic timing/token data for this setup.
+
+## Parallel worktree extension
+
+Native Git worktrees (official git-scm.com/docs/git-worktree checked 2026-10-18)
+provide branch and index isolation without a new scheduler. Existing profile
+validation supports a different repositoryRoot with the same canonical boardDir.
+Use that seam, no extra agent framework or database.
+
+Add scripts/worktrees.mjs and tests/worktrees.test.mjs. Commands:
+create <primary-profile> <numeric-taskId> <session> <full-baseSHA>;
+list <primary-profile>; inspect <primary-profile> <managed-worktree-path>.
+Use standard-library Node/Git; no shell interpolation, force/reuse/reset/delete,
+provider calls, dependency install or automatic merge/cleanup. Import readProfile
+and assertRepositoryScope from workflow.mjs. Primary profile always matches cwd.
+
+Create validates the canonical task via `kanban-md show <id> --dir <board> --json`:
+id equals requested numeric id, status in-progress, claimed_by exact session,
+claimed_at parseable and fresh within 1h (allow small timestamp clock tolerance).
+Missing/malformed/foreign/expired claim refuses before Git mutation. CLI captures
+metadata only; never output task body or secrets. Tests can inject readTask.
+
+Fixed destination <root>/.worktrees/sol-luna/<task>-<session> and branch
+workflow/<task>-<session>. Full base SHA resolves to a commit; reject flag/path
+injection in task/session/base. Require `.worktrees/` and `.lantern-dev/` ignored
+before provisioning rather than mutating ignore policy. Resolve existing ancestors
+to reject symlinks escaping the repository. Exclusive local provisioning lock
+under .lantern-dev; leftover lock requires manual inspection, no auto-break.
+Refuse existing branch/path/manifest. `git worktree add -b <branch> <path> <base>`
+without force creates only a new isolated branch/worktree. Record success metadata
+under <root>/.lantern-dev/workers/<task>-<session>.json and generate child profile
+at <worktree>/.lantern-dev/workflow-profile.json (owner-only). Child profile keeps
+projectId, canonical boardDir, models/checks/OCR, replacing repositoryRoot only.
+If any post-create write fails, retain worktree/branch and return an explicit
+recoverable failure; never rollback/delete possibly valuable work automatically.
+
+List/inspect return managed branch/path/base/profile plus live HEAD and dirty
+status, not mutable board status. Verify manifest project/primary/path and
+actual Git common directory match; never follow external worktrees or symlinks.
+No metadata rewrite, auto-claim, auto-close, force merge, or auto-removal.
+
+Parallel protocol: Sol owns parent/spec/dependency graph; first land shared
+contracts. Each independent child card has one unique worker claim, branch and
+worktree. Spawn fresh GPT-6-Luna high with explicit cwd instruction and absolute
+profile/helper paths. Each worker renews its own claim; Sol records coordination,
+not a competing claim. Dependency/lockfile/shared-contract changes serialize.
+Build deps per worktree using maintained package manager and normal install policy;
+never share mutable node_modules/dist/build outputs. Serialize PostgreSQL and
+other shared fixture gates. Worker committed slice/fix OCR before handoff; Sol
+serially integrates accepted branches, resolves conflicts, then OCRs any changed
+integration resolution and validates combined checkout. Conflicts retain all
+branches; never reset, overwrite or auto-abort another worker. Remove a clean
+worktree only after branch reachable from accepted integration head and records
+are retained; Git remove default, no force. Primary accounting receives worker
+events (attemptId includes worker/task); wall time and summed worker effort stay
+distinct. Helper creates worktrees, not provider authorization or a second board.
+
+Adverse tests with actual temporary Git repositories: two simultaneously existing
+worktrees at same base receive distinct branches/profiles and common board; edits
+in A leave B/main unchanged; commits from A/B integrate serially and expected
+combined behavior/file contents survive. Wrong claim/expired lease/missing board,
+bad identifiers, existing branch/path, unignored path, foreign worktree and symlink
+escape refuse without touching original files or another board. Concurrent same
+provisioning name admits one or fails locked; no destructive retry. Keep tests
+and implementation bounded and report explicit schema/API deviations.
