@@ -42,7 +42,11 @@ recordings and disposable canaries are separate claim levels.
 Reference-readiness prerequisite: [current-proposal screenshot hydration](slice-m08-listing-screenshot-readiness.md).
 This does not complete the official collectors or prove screenshot byte availability.
 Google Play capture: [verified screenshot evidence](slice-m08-google-play-screenshot-capture.md).
-Apple captures, owned-review/rating snapshots and credentialed provider proof remain open.
+Apple capture implementation and boundaries: [App Asset Library screenshot capture](slice-m08-apple-screenshot-capture.md).
+The [current owned-review coverage read](slice-m08-owned-review-coverage.md) is a bounded
+retained sample, not an immutable lifetime-rating snapshot. Immutable owned-review/rating
+snapshots and credentialed provider proof remain open; fixture screenshot capture alone
+does not close this outcome.
 
 - **Outcome:** Extend the current [listing snapshot contract](../packages/contracts/src/store-listings.ts)
   and [store](../packages/db/src/store-listing-store.ts) with official owned-app

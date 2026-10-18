@@ -29,6 +29,7 @@ export const AppleStoreListingCollectionInputSchema = z
     connectionId: IntegrationConnectionIdSchema,
     expectedAccountIdentity: AppleAppAccountIdentitySchema,
     platform: AppleStoreListingPlatformSchema.default("IOS"),
+    includeScreenshots: z.boolean().optional(),
   })
   .strict();
 export type AppleStoreListingCollectionInput = z.infer<
