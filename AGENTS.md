@@ -117,6 +117,9 @@ not required unless requested.
   [the reusable skill](skills/sol-luna-workflow/SKILL.md) and
   [Lantern profile](workflow.lantern.json). Sol owns research/specification and
   integration; delegate bounded implementation to explicitly selected GPT-6-Luna.
+  Parallel implementation uses separate Git worktrees/branches and individually
+  claimed child cards on the same canonical board; integrate accepted branches
+  serially and validate/review the combined result.
   Jev advice never replaces required checks or OpenCodeReview.
 - Record phase time, available reported usage, OCR rounds/severity and verified
   lessons with the workflow accounting helper. Keep unknown metrics explicit.
@@ -167,6 +170,10 @@ not required unless requested.
 - Test the production path, not a surrogate. A status code, mock call, snapshot,
   or coverage number alone is insufficient; assert domain state and side
   effects against an independent expectation.
+- Negative tests must satisfy unrelated preconditions and exercise the intended
+  refusal. A missing-script test needs a working runtime; a chosen-maximum test
+  needs an otherwise valid probability distribution. Assert the intended state
+  and side effects so another failure cannot make the test pass accidentally.
 - HTTP tests must target the listener's address family. Keep Supertest's pinned
   loopback patch until upstream passes the same-port IPv4/IPv6 isolation test;
   unexpected 404s can mean a different local service handled the request. See

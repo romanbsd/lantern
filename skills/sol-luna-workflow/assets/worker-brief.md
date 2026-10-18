@@ -1,13 +1,20 @@
 # Luna implementation brief
 
-Task id / supervisor claim / canonical board:
+Child task id / worker session claim / parent task and supervisor / canonical board:
 Repository / branch / base SHA:
 Spec and exact relevant sections:
 User outcome and acceptance:
 
 Owned files (exclusive write scope):
 Other contributors may be editing. Preserve their changes and adjust to them.
-The supervisor retains the card claim; do not re-claim or close it.
+For parallel work claim/renew only your assigned child card. The supervisor owns
+the parent card; never compete for it. For single-card delegation use the
+supervisor's recorded claim. Do not close a card before its integration exit.
+
+Exact worker worktree cwd / generated profile / branch / common base:
+Always run tools in this worktree. Do not edit the primary or another worker's
+checkout, share mutable build outputs, or initialize another board. Report lease
+loss and conflicts immediately; preserve all work and return to Sol.
 
 Current verified contracts, graph coverage/gaps, source evidence:
 Adverse cases and expected state/side effects:

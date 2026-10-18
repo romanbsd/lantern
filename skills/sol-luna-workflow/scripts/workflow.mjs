@@ -254,16 +254,12 @@ export function doctor(
   assertRepositoryScope(profile, cwd, runSync);
   const repositoryRoot = realPath(profile.repositoryRoot);
   const boardExists = existsSync(profile.boardDir);
+  const lockAvailable = lockSupportAvailable(platform, pathEnv);
   const checks = [
     ["git", executable("git", pathEnv) !== null],
     ["codex", executable("codex", pathEnv) !== null],
     ["kanban-md", executable("kanban-md", pathEnv) !== null],
     ["ocr", executable("ocr", pathEnv) !== null],
-    [
-      "repository_root",
-      repositoryRoot === profile.repositoryRoot ||
-        existsSync(profile.repositoryRoot),
-    ],
     ["board_dir", boardExists],
     [
       "focused_commands",
@@ -284,14 +280,7 @@ export function doctor(
       ),
     ],
     ["typesafe_key_present", nonempty(env.TYPESAFE_API_KEY)],
-    [
-      "os_lock",
-      platform === "darwin"
-        ? existsSync("/usr/bin/lockf")
-        : platform === "linux"
-          ? executable("flock", pathEnv) !== null
-          : false,
-    ],
+    ["os_lock", lockAvailable],
   ];
   const gitResult = runSync("git", ["rev-parse", "--show-toplevel"], {
     cwd: repositoryRoot,
@@ -310,6 +299,12 @@ export function doctor(
     ok: checks.every(([, ok]) => ok),
     checks: Object.fromEntries(checks),
   };
+}
+
+function lockSupportAvailable(platform, pathEnv) {
+  if (platform === "darwin") return existsSync("/usr/bin/lockf");
+  if (platform === "linux") return executable("flock", pathEnv) !== null;
+  return false;
 }
 
 const BOARD_COMMANDS = new Set([
@@ -332,17 +327,7 @@ function validateBoardArgs(argv) {
     argv.some((part) => typeof part !== "string" || part.includes("\0"))
   )
     fail("unsupported_board_command");
-  if (
-    argv.some(
-      (part, index) =>
-        part === "--dir" ||
-        part.startsWith("--dir=") ||
-        (part === "--" &&
-          argv
-            .slice(index + 1)
-            .some((arg) => arg === "--dir" || arg.startsWith("--dir="))),
-    )
-  )
+  if (argv.some((part) => part === "--dir" || part.startsWith("--dir=")))
     fail("board_scope_override");
 }
 function lockInvocation(platform, boardDir, argv, pathEnv) {
@@ -370,6 +355,7 @@ export function board(
     platform = process.platform,
     pathEnv = process.env.PATH ?? "",
     spawn = nodeSpawn,
+    processKill = (pid, signal) => globalThis.process.kill(pid, signal),
     timeoutMs = 120000,
     runSync = spawnSync,
   } = {},
@@ -377,11 +363,33 @@ export function board(
   assertRepositoryScope(profile, cwd, runSync);
   validateBoardArgs(argv);
   if (!existsSync(profile.boardDir)) fail("board_unavailable");
-  const commandArgs = [...argv, "--dir", profile.boardDir];
+  const terminator = argv.indexOf("--");
+  const commandArgs =
+    terminator === -1
+      ? [...argv, "--dir", profile.boardDir]
+      : [
+          ...argv.slice(0, terminator),
+          "--dir",
+          profile.boardDir,
+          ...argv.slice(terminator),
+        ];
   const lock = lockInvocation(platform, profile.boardDir, commandArgs, pathEnv);
-  return runChild(lock.executable, lock.args, { cwd, spawn, timeoutMs });
+  return runChild(lock.executable, lock.args, {
+    cwd,
+    spawn,
+    timeoutMs,
+    platform,
+    processKill,
+  });
 }
-function runChild(executablePath, args, { cwd, spawn, timeoutMs }) {
+const TERMINATION_GRACE_MS = 100;
+const KILL_SETTLE_MS = 100;
+
+function runChild(
+  executablePath,
+  args,
+  { cwd, spawn, timeoutMs, platform, processKill },
+) {
   return new Promise((resolvePromise, rejectPromise) => {
     let child;
     try {
@@ -389,36 +397,76 @@ function runChild(executablePath, args, { cwd, spawn, timeoutMs }) {
         cwd,
         shell: false,
         stdio: "inherit",
+        detached: platform !== "win32",
       });
     } catch {
       rejectPromise(new WorkflowError("command_failed"));
       return;
     }
     let timedOut = false;
-    const timer = setTimeout(() => {
+    let settled = false;
+    let timeoutTimer;
+    let escalationTimer;
+    let settleTimer;
+    const clearTimers = () => {
+      clearTimeout(timeoutTimer);
+      clearTimeout(escalationTimer);
+      clearTimeout(settleTimer);
+    };
+    const reject = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      rejectPromise(new WorkflowError(code));
+    };
+    const signalOwnedGroup = (signal) => {
+      if (
+        platform !== "win32" &&
+        Number.isInteger(child.pid) &&
+        child.pid > 0
+      ) {
+        try {
+          processKill(-child.pid, signal);
+          return;
+        } catch (error) {
+          if (error?.code === "ESRCH") return;
+        }
+      }
+      try {
+        child.kill(signal);
+      } catch {
+        // Keep escalation and bounded rejection active if the child already exited.
+      }
+    };
+    timeoutTimer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      signalOwnedGroup("SIGTERM");
+      escalationTimer = setTimeout(() => {
+        signalOwnedGroup("SIGKILL");
+        settleTimer = setTimeout(
+          () => reject("command_timeout"),
+          KILL_SETTLE_MS,
+        );
+      }, TERMINATION_GRACE_MS);
     }, timeoutMs);
     child.once("error", () => {
-      clearTimeout(timer);
-      rejectPromise(new WorkflowError("command_failed"));
+      if (!timedOut) reject("command_failed");
     });
     child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) rejectPromise(new WorkflowError("command_timeout"));
-      else {
-        const signalCodes = {
-          SIGHUP: 129,
-          SIGINT: 130,
-          SIGQUIT: 131,
-          SIGKILL: 137,
-          SIGTERM: 143,
-        };
-        resolvePromise({
-          code: Number.isInteger(code) ? code : (signalCodes[signal] ?? 1),
-          signal: signal ?? null,
-        });
-      }
+      if (timedOut || settled) return;
+      settled = true;
+      clearTimers();
+      const signalCodes = {
+        SIGHUP: 129,
+        SIGINT: 130,
+        SIGQUIT: 131,
+        SIGKILL: 137,
+        SIGTERM: 143,
+      };
+      resolvePromise({
+        code: Number.isInteger(code) ? code : (signalCodes[signal] ?? 1),
+        signal: signal ?? null,
+      });
     });
   });
 }

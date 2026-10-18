@@ -1,0 +1,371 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  createWorktree,
+  inspectWorktree,
+  listWorktrees,
+  WorktreeError,
+} from "../scripts/worktrees.mjs";
+
+function git(cwd, ...args) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+function fixture(t) {
+  const temp = mkdtempSync(join(tmpdir(), "lantern-worktrees-"));
+  const root = join(temp, "primary");
+  const boardDir = join(temp, "canonical-board");
+  const profilePath = join(temp, "primary-profile.json");
+  mkdirSync(root);
+  mkdirSync(boardDir);
+  git(root, "init", "-q");
+  git(root, "config", "user.name", "Test User");
+  git(root, "config", "user.email", "test@example.invalid");
+  writeFileSync(join(root, ".gitignore"), ".worktrees/\n.lantern-dev/\n");
+  writeFileSync(join(root, "shared.txt"), "base\n");
+  git(root, "add", ".gitignore", "shared.txt");
+  git(root, "commit", "-qm", "base");
+  const baseSHA = git(root, "rev-parse", "HEAD");
+  const profile = {
+    version: 1,
+    projectId: "lantern-test",
+    repositoryRoot: root,
+    boardDir,
+    plannerModel: "gpt-6.1-sol",
+    workerModel: "gpt-6-luna",
+    workerEffort: "high",
+    jev: {
+      model: "jev-1.13.0",
+      timeoutMs: 10000,
+      minConfidence: 0.5,
+      maxInputBytes: 4096,
+    },
+    checks: {
+      focused: [["node", "--test"]],
+      acceptance: [["node", "--test"]],
+    },
+    ocr: {
+      preview: ["ocr", "review", "--preview"],
+      review: ["ocr", "review"],
+    },
+  };
+  writeFileSync(profilePath, JSON.stringify(profile));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  return { root, boardDir, profilePath, baseSHA };
+}
+
+function claimedTask(id, session, claimedAt = new Date().toISOString()) {
+  return {
+    id,
+    status: "in-progress",
+    claimed_by: session,
+    claimed_at: claimedAt,
+    title: "private task body must never appear in helper output",
+  };
+}
+
+function injected(task) {
+  return () => task;
+}
+
+test("creates isolated simultaneous worktrees and profiles, then integrates commits serially", (t) => {
+  const context = fixture(t);
+  const now = Date.now();
+  const a = createWorktree(
+    context.profilePath,
+    "11",
+    "worker-a",
+    context.baseSHA,
+    {
+      cwd: context.root,
+      now,
+      readTask: injected(
+        claimedTask(11, "worker-a", new Date(now).toISOString()),
+      ),
+    },
+  );
+  const b = createWorktree(
+    context.profilePath,
+    "12",
+    "worker-b",
+    context.baseSHA,
+    {
+      cwd: context.root,
+      now,
+      readTask: injected(
+        claimedTask(12, "worker-b", new Date(now).toISOString()),
+      ),
+    },
+  );
+
+  assert.equal(a.branch, "workflow/11-worker-a");
+  assert.equal(b.branch, "workflow/12-worker-b");
+  assert.notEqual(a.path, b.path);
+  assert.equal(a.baseSHA, context.baseSHA);
+  assert.equal(b.baseSHA, context.baseSHA);
+  assert.equal(a.head, context.baseSHA);
+  assert.equal(b.head, context.baseSHA);
+  assert.equal(a.dirty, false);
+  assert.equal(b.dirty, false);
+
+  const profileA = JSON.parse(readFileSync(a.profilePath, "utf8"));
+  const profileB = JSON.parse(readFileSync(b.profilePath, "utf8"));
+  assert.equal(profileA.repositoryRoot, a.path);
+  assert.equal(profileB.repositoryRoot, b.path);
+  assert.equal(profileA.boardDir, context.boardDir);
+  assert.equal(profileB.boardDir, context.boardDir);
+  assert.equal(profileA.projectId, profileB.projectId);
+  assert.equal(statSync(a.profilePath).mode & 0o077, 0);
+  assert.equal(statSync(b.profilePath).mode & 0o077, 0);
+
+  writeFileSync(join(a.path, "from-a.txt"), "A\n");
+  assert.equal(
+    readFileSync(join(context.root, "shared.txt"), "utf8"),
+    "base\n",
+  );
+  assert.equal(readFileSync(join(b.path, "shared.txt"), "utf8"), "base\n");
+  assert.equal(
+    readFileSync(join(context.root, "shared.txt"), "utf8"),
+    "base\n",
+  );
+  git(a.path, "add", "from-a.txt");
+  git(a.path, "commit", "-qm", "worker A");
+  writeFileSync(join(b.path, "from-b.txt"), "B\n");
+  git(b.path, "add", "from-b.txt");
+  git(b.path, "commit", "-qm", "worker B");
+
+  const commitA = git(a.path, "rev-parse", "HEAD");
+  const commitB = git(b.path, "rev-parse", "HEAD");
+  git(context.root, "cherry-pick", commitA);
+  git(context.root, "cherry-pick", commitB);
+  assert.equal(readFileSync(join(context.root, "from-a.txt"), "utf8"), "A\n");
+  assert.equal(readFileSync(join(context.root, "from-b.txt"), "utf8"), "B\n");
+  assert.equal(
+    listWorktrees(context.profilePath, { cwd: context.root }).length,
+    2,
+  );
+  assert.equal(
+    inspectWorktree(context.profilePath, a.path, { cwd: context.root }).branch,
+    a.branch,
+  );
+});
+
+test("refuses missing, foreign, malformed, and expired claims before creating Git worktrees", (t) => {
+  const context = fixture(t);
+  const before = git(context.root, "worktree", "list", "--porcelain");
+  const cases = [
+    [null, "claim_invalid"],
+    [claimedTask(21, "other"), "claim_invalid"],
+    [
+      { ...claimedTask(21, "worker"), claimed_at: "yesterday-ish" },
+      "claim_invalid",
+    ],
+    [
+      claimedTask(
+        21,
+        "worker",
+        new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      ),
+      "claim_expired",
+    ],
+  ];
+  for (const [task, code] of cases) {
+    assert.throws(
+      () =>
+        createWorktree(context.profilePath, "21", "worker", context.baseSHA, {
+          cwd: context.root,
+          readTask: injected(task),
+        }),
+      (error) => error instanceof WorktreeError && error.code === code,
+    );
+  }
+  assert.equal(git(context.root, "worktree", "list", "--porcelain"), before);
+  assert.deepEqual(
+    listWorktrees(context.profilePath, { cwd: context.root }),
+    [],
+  );
+});
+
+test("rejects unsafe identifiers, missing ignore rules, and an existing branch", (t) => {
+  const context = fixture(t);
+  for (const session of ["../escape", "--force", "has/slash", "a..b"]) {
+    assert.throws(
+      () =>
+        createWorktree(context.profilePath, "31", session, context.baseSHA, {
+          cwd: context.root,
+        }),
+      WorktreeError,
+    );
+  }
+  assert.throws(
+    () =>
+      createWorktree(context.profilePath, "31", "worker", "--all", {
+        cwd: context.root,
+      }),
+    (error) => error.code === "invalid_base_sha",
+  );
+
+  writeFileSync(join(context.root, ".gitignore"), "\n");
+  git(context.root, "add", ".gitignore");
+  git(context.root, "commit", "-qm", "remove managed ignores");
+  const currentBase = git(context.root, "rev-parse", "HEAD");
+  assert.throws(
+    () =>
+      createWorktree(context.profilePath, "31", "worker", currentBase, {
+        cwd: context.root,
+      }),
+    (error) => error.code === "managed_paths_not_ignored",
+  );
+  writeFileSync(
+    join(context.root, ".gitignore"),
+    ".worktrees/\n.lantern-dev/\n",
+  );
+  git(context.root, "add", ".gitignore");
+  git(context.root, "commit", "-qm", "restore managed ignores");
+  const restoredBase = git(context.root, "rev-parse", "HEAD");
+  git(context.root, "branch", "workflow/31-worker", restoredBase);
+  assert.throws(
+    () =>
+      createWorktree(context.profilePath, "31", "worker", restoredBase, {
+        cwd: context.root,
+        readTask: injected(claimedTask(31, "worker")),
+      }),
+    (error) => error.code === "branch_exists",
+  );
+});
+
+test("inspect refuses unregistered and foreign worktrees", (t) => {
+  const context = fixture(t);
+  const foreign = join(context.root, ".worktrees", "sol-luna", "foreign");
+  mkdirSync(join(context.root, ".worktrees", "sol-luna"), { recursive: true });
+  git(
+    context.root,
+    "worktree",
+    "add",
+    "-b",
+    "unmanaged",
+    foreign,
+    context.baseSHA,
+  );
+  assert.throws(
+    () => inspectWorktree(context.profilePath, foreign, { cwd: context.root }),
+    (error) => error.code === "managed_worktree_unregistered",
+  );
+});
+
+test("refuses managed directory symlinks that escape the primary repository", (t) => {
+  const context = fixture(t);
+  const outside = join(context.root, "..", "outside-worktrees");
+  mkdirSync(outside);
+  symlinkSync(outside, join(context.root, ".worktrees"));
+  assert.throws(
+    () =>
+      createWorktree(context.profilePath, "41", "worker", context.baseSHA, {
+        cwd: context.root,
+        readTask: injected(claimedTask(41, "worker")),
+      }),
+    (error) => error.code === "unsafe_path",
+  );
+  assert.equal(
+    git(context.root, "worktree", "list", "--porcelain")
+      .split("\n")
+      .filter((line) => line.startsWith("worktree ")).length,
+    1,
+  );
+});
+
+test("leaves an existing provisioning lock for manual inspection", (t) => {
+  const context = fixture(t);
+  const configDir = join(context.root, ".lantern-dev");
+  mkdirSync(configDir);
+  const lockPath = join(configDir, "worktree-provision.lock");
+  writeFileSync(lockPath, "another provisioner\n");
+  assert.throws(
+    () =>
+      createWorktree(context.profilePath, "51", "worker", context.baseSHA, {
+        cwd: context.root,
+        readTask: injected(claimedTask(51, "worker")),
+      }),
+    (error) => error.code === "provision_lock_exists",
+  );
+  assert.equal(readFileSync(lockPath, "utf8"), "another provisioner\n");
+  assert.equal(
+    git(context.root, "worktree", "list", "--porcelain")
+      .split("\n")
+      .filter((line) => line.startsWith("worktree ")).length,
+    1,
+  );
+});
+
+test("retains a worktree when the explicit base lacks child profile ignore rules", (t) => {
+  const context = fixture(t);
+  writeFileSync(join(context.root, ".gitignore"), "\n");
+  git(context.root, "add", ".gitignore");
+  git(context.root, "commit", "-qm", "remove managed ignore rules");
+  const baseWithoutIgnoreRules = git(context.root, "rev-parse", "HEAD");
+
+  writeFileSync(
+    join(context.root, ".gitignore"),
+    ".worktrees/\n.lantern-dev/\n",
+  );
+  git(context.root, "add", ".gitignore");
+  git(context.root, "commit", "-qm", "restore managed ignore rules");
+  const primaryHead = git(context.root, "rev-parse", "HEAD");
+
+  let failure;
+  assert.throws(
+    () =>
+      createWorktree(
+        context.profilePath,
+        "61",
+        "worker",
+        baseWithoutIgnoreRules,
+        {
+          cwd: context.root,
+          readTask: injected(claimedTask(61, "worker")),
+        },
+      ),
+    (error) => {
+      failure = error;
+      return error.code === "post_create_write_failed";
+    },
+  );
+
+  const worktreePath = join(
+    context.root,
+    ".worktrees",
+    "sol-luna",
+    "61-worker",
+  );
+  assert.equal(failure.details.recoverable, true);
+  assert.equal(failure.details.cause, "managed_paths_not_ignored");
+  assert.equal(failure.details.branch, "workflow/61-worker");
+  assert.equal(git(context.root, "rev-parse", "HEAD"), primaryHead);
+  assert.equal(
+    git(worktreePath, "branch", "--show-current"),
+    "workflow/61-worker",
+  );
+  assert.equal(git(worktreePath, "rev-parse", "HEAD"), baseWithoutIgnoreRules);
+  assert.equal(
+    listWorktrees(context.profilePath, { cwd: context.root }).length,
+    0,
+  );
+});

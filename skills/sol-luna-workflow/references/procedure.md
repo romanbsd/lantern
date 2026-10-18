@@ -42,6 +42,8 @@ refusal. Record base SHA, branch/worktree, owned paths, spec, adverse cases and
 next action. Missing dependency ids are an error even if kanban-md treats them as
 satisfied. Before editing source or dispatching a worker, verify the claim and
 read the complete card. Renew at phase boundaries and at least every 30 minutes.
+For parallel tasks, Sol owns the parent and each worker claims a separate child;
+follow [parallel worktrees](parallel.md) before fan-out.
 
 ## Jev and bounded Luna implementation
 
