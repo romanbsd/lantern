@@ -56,6 +56,8 @@ source. It is explicitly selected external model input, not a repository scan.
 Run `decide` with a **new** receipt path under an ignored private directory.
 Keep the input and receipt together for traceability; receipt stores a digest,
 not the summary. Never reuse pending/complete receipts to send another request.
+The helper's `doctor` checks local prerequisites and key presence only; it does
+not probe Jev service or network availability.
 After a crash, inspect pending evidence; an ambiguous call may already be billed.
 No automatic retry or implied total dollar budget is provided. One invocation
 makes at most one capped request. Sol sets an intentional per-slice call budget

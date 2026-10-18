@@ -609,7 +609,24 @@ function routeFor(state, answers, uncertain) {
   return "luna";
 }
 function errorCode(error) {
-  return error instanceof WorkflowError ? error.code : "provider_failure";
+  if (error instanceof WorkflowError) return error.code;
+  const causeCode =
+    error && typeof error === "object" ? error.cause?.code : undefined;
+  switch (causeCode) {
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return "network_dns_failure";
+    case "ENETUNREACH":
+    case "EHOSTUNREACH":
+      return "network_unreachable";
+    case "ECONNREFUSED":
+      return "network_connection_refused";
+    case "EACCES":
+    case "EPERM":
+      return "network_permission_denied";
+    default:
+      return "provider_failure";
+  }
 }
 
 export async function decide(
