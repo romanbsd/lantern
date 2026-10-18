@@ -9,10 +9,13 @@ import {
   appMarketAdapterRevision,
   appMarketCollectionCapability,
   appMarketReadScope,
+  AppMarketCollectionInputSchema,
   ObservationSchema,
+  StoreListingSnapshotSchema,
   type AppMarketResult,
   type Observation,
   type Opportunity,
+  type StoreListingSnapshot,
 } from "@lantern/contracts";
 import { canonicalSha256, type LifecycleSnapshot } from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +23,7 @@ import {
   createAppMarketCollectionHandler,
   deriveAppMarketOpportunities,
   deriveRankCheckpoints,
+  listingContainsKeywordPhrase,
   type AppMarketEvidenceStore,
   type AppMarketLifecycleStore,
 } from "../src/app-market-collection.js";
@@ -109,6 +113,26 @@ function harness(
     productSummary: "A mushroom cultivation application.",
     stores: { appleAppId: "123", googlePlayPackage: null },
   },
+  listingContext?: {
+    listings: {
+      requireSnapshot: (
+        applicationId: string,
+        snapshotId: string,
+      ) => Promise<StoreListingSnapshot>;
+      latestSnapshot: (
+        applicationId: string,
+        platform: "apple_app_store",
+        externalAppId: string,
+      ) => Promise<StoreListingSnapshot | null>;
+    };
+    evidence: {
+      getManyForModel: (
+        applicationId: string,
+        evidenceIds: readonly string[],
+      ) => Promise<readonly Evidence[]>;
+    };
+  },
+  collectedResult: AppMarketResult = result,
 ) {
   const evidence: Evidence[] = [];
   const observations: Observation[] = [];
@@ -140,7 +164,18 @@ function harness(
     opportunities.push(value);
     return { opportunity: value, created: true };
   });
-  const collect = vi.fn(async () => result);
+  const collect = vi.fn(async () => collectedResult);
+  const recordRanks = vi.fn(async (values: readonly unknown[]) => {
+    for (const value of values) {
+      if (
+        !rankCheckpoints.some(
+          (item) =>
+            (item as { id: string }).id === (value as { id: string }).id,
+        )
+      )
+        rankCheckpoints.push(value);
+    }
+  });
   return {
     evidence,
     observations,
@@ -149,6 +184,7 @@ function harness(
     record,
     createObservation,
     collect,
+    recordRanks,
     handler: createAppMarketCollectionHandler({
       connections: { get: async () => ({ ...connection, ...patch }) },
       evidence: { record },
@@ -158,36 +194,605 @@ function harness(
         ensureOpportunityCandidate,
       },
       rankHistory: {
-        record: async (values) => {
-          for (const value of values) {
-            if (
-              !rankCheckpoints.some(
-                (item) => (item as { id: string }).id === value.id,
-              )
-            )
-              rankCheckpoints.push(value);
-          }
-        },
+        record: recordRanks,
       },
       loadConfiguration: async () => configuration,
       collect,
+      ...(listingContext ? { listingContext } : {}),
       now: () => new Date("2026-09-08T10:02:00Z"),
     }),
   };
 }
 async function execute(
   handler: ReturnType<typeof createAppMarketCollectionHandler>,
+  requestInput: JsonValue = input as JsonValue,
 ) {
   const progress: JsonValue[] = [];
   const output = await handler({
-    run,
+    run: { ...run, input: requestInput },
     progress: async (value) => void progress.push(value),
     isCancellationRequested: async () => false,
   });
   return { output, progress };
 }
 
+const listingSnapshot = StoreListingSnapshotSchema.parse({
+  id: "77777777-7777-4777-8777-777777777777",
+  applicationId,
+  platform: "apple_app_store",
+  externalAppId: "123",
+  version: 3,
+  sourceRevision: "apple:current:3",
+  revisionSha256: "a".repeat(64),
+  sourceUpdatedAt: null,
+  collectedAt: "2026-09-08T09:55:00.000Z",
+  evidenceIds: ["88888888-8888-4888-8888-888888888888"],
+  content: {
+    defaultLocale: "en-US",
+    localizations: [
+      {
+        locale: "en-US",
+        name: "Mycologist",
+        subtitle: null,
+        shortDescription: null,
+        fullDescription: null,
+        promotionalText: null,
+        keywords: [],
+        releaseNotes: null,
+      },
+    ],
+    screenshots: [],
+    rating: null,
+    reviews: [],
+  },
+  createdBy: "operator",
+  createdAt: "2026-09-08T09:55:00.000Z",
+});
+
+function listingEvidence(overrides: Partial<Evidence> = {}): Evidence {
+  return {
+    id: listingSnapshot.evidenceIds[0]!,
+    type: "evidence",
+    schemaVersion: "1.0.0",
+    companyId,
+    applicationId,
+    createdAt: "2026-09-08T09:54:00.000Z",
+    createdBy: { kind: "human", id: "operator" },
+    traceId: run.traceId,
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    source: "aso:apple_store_listing",
+    observedAt: "2026-09-08T09:54:00.000Z",
+    content: {},
+    contentSha256: "b".repeat(64),
+    confidence: 1,
+    sensitivity: "public",
+    artifactId: null,
+    expiresAt: "2026-09-22T09:54:00.000Z",
+    ...overrides,
+  };
+}
+
+function listingStores(
+  options: {
+    snapshot?: StoreListingSnapshot;
+    latestSnapshot?: StoreListingSnapshot | null;
+    evidence?: readonly Evidence[];
+  } = {},
+) {
+  const selected = options.snapshot ?? listingSnapshot;
+  const evidence = options.evidence ?? [listingEvidence()];
+  const requireSnapshot = vi.fn(async () => selected);
+  const latestSnapshot = vi.fn(async () =>
+    options.latestSnapshot === undefined ? selected : options.latestSnapshot,
+  );
+  const getManyForModel = vi.fn(async () => evidence);
+  return {
+    bundle: {
+      listings: { requireSnapshot, latestSnapshot },
+      evidence: { getManyForModel },
+    },
+    requireSnapshot,
+    latestSnapshot,
+    getManyForModel,
+  };
+}
+
+const boundInput = {
+  ...input,
+  listingContext: {
+    snapshotId: listingSnapshot.id,
+    locale: "en-US",
+  },
+} as const;
+
 describe("app-market collection capability", () => {
+  it("accepts only a strict explicit snapshot and locale context", () => {
+    expect(
+      AppMarketCollectionInputSchema.parse({
+        ...input,
+        listingContext: {
+          snapshotId: listingSnapshot.id,
+          locale: "en-US",
+        },
+      }).listingContext,
+    ).toEqual({ snapshotId: listingSnapshot.id, locale: "en-US" });
+    expect(() =>
+      AppMarketCollectionInputSchema.parse({
+        ...input,
+        listingContext: { snapshotId: "bad", locale: "en-US" },
+      }),
+    ).toThrow();
+    expect(() =>
+      AppMarketCollectionInputSchema.parse({
+        ...input,
+        listingContext: {
+          snapshotId: listingSnapshot.id,
+          locale: "en-US",
+          inferFromCountry: true,
+        },
+      }),
+    ).toThrow();
+  });
+
+  it.each([
+    ["name", { name: "MUSHROOM\u00a0GROWING journal" }],
+    ["subtitle", { subtitle: "Mushroom growing for every garden" }],
+    ["individual keyword", { keywords: ["mushroom growing"] }],
+  ])(
+    "normalizes a full keyword phrase within the %s field",
+    (_field, patch) => {
+      const selected = StoreListingSnapshotSchema.parse({
+        ...listingSnapshot,
+        content: {
+          ...listingSnapshot.content,
+          localizations: listingSnapshot.content.localizations.map((item) => ({
+            ...item,
+            ...patch,
+          })),
+        },
+      });
+      expect(
+        listingContainsKeywordPhrase(
+          selected,
+          "en-US",
+          "  mushroom  growing  ",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("does not concatenate localized fields to satisfy a keyword phrase", () => {
+    const selected = StoreListingSnapshotSchema.parse({
+      ...listingSnapshot,
+      content: {
+        ...listingSnapshot.content,
+        localizations: listingSnapshot.content.localizations.map((item) => ({
+          ...item,
+          name: "mushroom",
+          subtitle: "growing",
+          keywords: [],
+        })),
+      },
+    });
+    expect(
+      listingContainsKeywordPhrase(selected, "en-US", "mushroom growing"),
+    ).toBe(false);
+  });
+
+  it("does no listing or listing-evidence reads for the legacy unbound request", async () => {
+    const stores = listingStores();
+    const state = harness({}, undefined, stores.bundle);
+    const { output } = await execute(state.handler);
+    expect(stores.requireSnapshot).not.toHaveBeenCalled();
+    expect(stores.latestSnapshot).not.toHaveBeenCalled();
+    expect(stores.getManyForModel).not.toHaveBeenCalled();
+    expect(output).toMatchObject({
+      observationIds: [state.observations[0]?.id],
+      opportunityIds: [state.opportunities[0]?.id],
+    });
+    expect(state.observations[0]?.evidenceIds).toEqual([state.evidence[0]?.id]);
+    expect(state.opportunities[0]?.derivation?.ruleId).toBe(
+      "aso.keyword_visibility_gap",
+    );
+  });
+
+  it("emits a deterministic listing-bound candidate with both source lineages", async () => {
+    const stores = listingStores();
+    const state = harness({}, undefined, stores.bundle);
+    const { output } = await execute(state.handler, boundInput as JsonValue);
+    expect(stores.requireSnapshot).toHaveBeenCalledTimes(2);
+    expect(stores.latestSnapshot).toHaveBeenCalledTimes(2);
+    expect(stores.getManyForModel).toHaveBeenCalledTimes(2);
+    expect(stores.getManyForModel).toHaveBeenCalledWith(applicationId, [
+      listingSnapshot.evidenceIds[0],
+    ]);
+    expect(state.observations[0]).toMatchObject({
+      evidenceIds: [state.evidence[0]?.id, listingSnapshot.evidenceIds[0]],
+      statement: expect.stringContaining(listingSnapshot.id),
+    });
+    expect(state.observations[0]?.statement).toContain(
+      listingSnapshot.revisionSha256,
+    );
+    expect(state.observations[0]?.statement).toContain("en-US");
+    expect(state.opportunities).toHaveLength(1);
+    expect(state.opportunities[0]).toMatchObject({
+      observationIds: [state.observations[0]?.id],
+      confidence: 0.65,
+      whyNow: expect.stringContaining(listingSnapshot.id),
+      productConnection: expect.stringContaining(
+        listingSnapshot.revisionSha256,
+      ),
+      derivation: {
+        method: "deterministic",
+        ruleId: "aso.listing_keyword_visibility_gap",
+        ruleVersion: "1.0.0",
+        deduplicationKey: expect.stringContaining("en-US:mushroom growing"),
+      },
+    });
+    expect(state.opportunities[0]?.whyNow).toContain("operator assumption");
+    expect(state.opportunities[0]?.suggestedHypothesis).toContain(
+      "two post-change checkpoints",
+    );
+    expect(state.opportunities[0]?.suggestedHypothesis).not.toMatch(
+      /conversion|attribution/i,
+    );
+    expect(output).toMatchObject({
+      opportunityIds: [state.opportunities[0]?.id],
+    });
+
+    await execute(state.handler, boundInput as JsonValue);
+    expect(state.evidence).toHaveLength(1);
+    expect(state.observations).toHaveLength(1);
+    expect(state.opportunities).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "no competitor in the bounded result",
+      [{ rank: 14, appId: "123", name: "Mycologist" }],
+    ],
+    [
+      "subject already in the top ten",
+      [{ rank: 1, appId: "123", name: "Mycologist" }],
+    ],
+  ])("does not emit a listing candidate with %s", async (_name, topApps) => {
+    const stores = listingStores();
+    const state = harness({}, undefined, stores.bundle, {
+      ...result,
+      data: { ...result.data, resultCount: topApps.length, topApps },
+    });
+    await execute(state.handler, boundInput as JsonValue);
+    expect(state.collect).toHaveBeenCalledOnce();
+    expect(state.evidence).toHaveLength(1);
+    expect(state.observations).toHaveLength(1);
+    expect(state.opportunities).toEqual([]);
+  });
+
+  it.each([
+    ["name", { name: "  MUSHROOM\u00a0GROWING journal " }],
+    ["subtitle", { subtitle: "Mushroom growing for every garden" }],
+    ["individual keyword", { keywords: ["mushroom growing"] }],
+  ])(
+    "suppresses a bound candidate when the phrase appears in the %s",
+    async (_field, patch) => {
+      const localizations = listingSnapshot.content.localizations.map(
+        (item) => ({
+          ...item,
+          ...patch,
+        }),
+      );
+      const selected = StoreListingSnapshotSchema.parse({
+        ...listingSnapshot,
+        content: { ...listingSnapshot.content, localizations },
+      });
+      const stores = listingStores({ snapshot: selected });
+      const state = harness({}, undefined, stores.bundle);
+      await execute(state.handler, boundInput as JsonValue);
+      expect(state.opportunities).toEqual([]);
+    },
+  );
+
+  it("does not join listing fields when matching a complete keyword phrase", async () => {
+    const selected = StoreListingSnapshotSchema.parse({
+      ...listingSnapshot,
+      content: {
+        ...listingSnapshot.content,
+        localizations: listingSnapshot.content.localizations.map((item) => ({
+          ...item,
+          name: "mushroom",
+          subtitle: "growing",
+          keywords: [],
+        })),
+      },
+    });
+    const state = harness(
+      {},
+      undefined,
+      listingStores({ snapshot: selected }).bundle,
+    );
+    await execute(state.handler, boundInput as JsonValue);
+    expect(state.opportunities).toHaveLength(1);
+  });
+
+  it.each([
+    ["missing bundle", undefined],
+    ["unavailable listing evidence", listingStores({ evidence: [] }).bundle],
+    [
+      "foreign company evidence",
+      listingStores({
+        evidence: [
+          listingEvidence({
+            companyId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          }),
+        ],
+      }).bundle,
+    ],
+    [
+      "future evidence",
+      listingStores({
+        evidence: [listingEvidence({ observedAt: "2026-09-08T10:03:00.000Z" })],
+      }).bundle,
+    ],
+    [
+      "private evidence",
+      listingStores({
+        evidence: [listingEvidence({ sensitivity: "confidential" })],
+      }).bundle,
+    ],
+    [
+      "foreign application snapshot",
+      listingStores({
+        snapshot: StoreListingSnapshotSchema.parse({
+          ...listingSnapshot,
+          applicationId: "99999999-9999-4999-8999-999999999999",
+        }),
+      }).bundle,
+    ],
+    [
+      "wrong platform",
+      listingStores({
+        snapshot: StoreListingSnapshotSchema.parse({
+          ...listingSnapshot,
+          platform: "google_play",
+        }),
+      }).bundle,
+    ],
+    [
+      "wrong configured app",
+      listingStores({
+        snapshot: StoreListingSnapshotSchema.parse({
+          ...listingSnapshot,
+          externalAppId: "456",
+        }),
+      }).bundle,
+    ],
+    [
+      "wrong locale",
+      listingStores({
+        snapshot: StoreListingSnapshotSchema.parse({
+          ...listingSnapshot,
+          content: {
+            ...listingSnapshot.content,
+            defaultLocale: "fr-FR",
+            localizations: listingSnapshot.content.localizations.map(
+              (item) => ({ ...item, locale: "fr-FR" }),
+            ),
+          },
+        }),
+      }).bundle,
+    ],
+    [
+      "stale listing snapshot",
+      listingStores({
+        snapshot: StoreListingSnapshotSchema.parse({
+          ...listingSnapshot,
+          collectedAt: "2026-08-20T09:55:00.000Z",
+        }),
+      }).bundle,
+    ],
+    [
+      "future listing snapshot",
+      listingStores({
+        snapshot: StoreListingSnapshotSchema.parse({
+          ...listingSnapshot,
+          collectedAt: "2026-09-08T10:03:00.000Z",
+        }),
+      }).bundle,
+    ],
+  ])(
+    "refuses bound context with %s before provider dispatch and writes",
+    async (_name, stores) => {
+      const state = harness({}, undefined, stores);
+      await expect(
+        execute(state.handler, boundInput as JsonValue),
+      ).rejects.toSatisfy(isNonRetryableAgentError);
+      expect(state.collect).not.toHaveBeenCalled();
+      expect(state.record).not.toHaveBeenCalled();
+      expect(state.recordRanks).not.toHaveBeenCalled();
+      expect(state.createObservation).not.toHaveBeenCalled();
+      expect(state.opportunities).toEqual([]);
+    },
+  );
+
+  it("refuses a selected snapshot when a higher version exists, before dispatch", async () => {
+    const newer = StoreListingSnapshotSchema.parse({
+      ...listingSnapshot,
+      id: "79797979-7979-4797-8797-797979797979",
+      version: listingSnapshot.version + 1,
+      revisionSha256: "c".repeat(64),
+    });
+    const stores = listingStores({ latestSnapshot: newer });
+    const state = harness({}, undefined, stores.bundle);
+    await expect(
+      execute(state.handler, boundInput as JsonValue),
+    ).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(state.collect).not.toHaveBeenCalled();
+    expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses a keyword matrix that omits the configured app before dispatch", async () => {
+    const stores = listingStores();
+    const state = harness({}, undefined, stores.bundle);
+    const request = {
+      ...boundInput,
+      operation: {
+        kind: "keyword_matrix",
+        keywords: ["mushroom growing"],
+        appIds: ["456"],
+      },
+    } as JsonValue;
+    await expect(execute(state.handler, request)).rejects.toSatisfy(
+      isNonRetryableAgentError,
+    );
+    expect(state.collect).not.toHaveBeenCalled();
+    expect(stores.requireSnapshot).not.toHaveBeenCalled();
+    expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unsupported bound operation before dispatch", async () => {
+    const stores = listingStores();
+    const state = harness({}, undefined, stores.bundle);
+    const request = {
+      ...boundInput,
+      operation: { kind: "public_profile", appId: "123" },
+    } as JsonValue;
+    await expect(execute(state.handler, request)).rejects.toSatisfy(
+      isNonRetryableAgentError,
+    );
+    expect(state.collect).not.toHaveBeenCalled();
+    expect(stores.requireSnapshot).not.toHaveBeenCalled();
+    expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses snapshots over the evidence batch limit without truncating", async () => {
+    const ids = Array.from(
+      { length: 201 },
+      (_, index) =>
+        `${(index + 1).toString(16).padStart(8, "0")}-1111-4111-8111-111111111111`,
+    );
+    const selected = StoreListingSnapshotSchema.parse({
+      ...listingSnapshot,
+      evidenceIds: ids,
+    });
+    const stores = listingStores({ snapshot: selected, evidence: [] });
+    const state = harness({}, undefined, stores.bundle);
+    await expect(
+      execute(state.handler, boundInput as JsonValue),
+    ).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(stores.getManyForModel).not.toHaveBeenCalled();
+    expect(state.collect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["country", { country: "CA" }],
+    ["kind", { kind: "app_store_public_profile" as const }],
+    [
+      "requested operation kind",
+      { kind: "app_store_keyword_matrix" as const, data: { rows: [] } },
+    ],
+    [
+      "requested operation query",
+      { query: { kind: "market_map" as const, keyword: "different phrase" } },
+    ],
+    [
+      "payload keyword",
+      { data: { ...result.data, keyword: "different phrase" } },
+    ],
+    ["stale observation time", { observedAt: "2026-08-20T10:01:00.000Z" }],
+    ["future observation time", { observedAt: "2026-09-08T10:03:00.000Z" }],
+  ])(
+    "persists nothing when the bound provider result has an invalid %s",
+    async (_name, patch) => {
+      const stores = listingStores();
+      const state = harness({}, undefined, stores.bundle, {
+        ...result,
+        ...patch,
+      });
+      await expect(
+        execute(state.handler, boundInput as JsonValue),
+      ).rejects.toSatisfy(isNonRetryableAgentError);
+      expect(state.collect).toHaveBeenCalledOnce();
+      expect(state.record).not.toHaveBeenCalled();
+      expect(state.evidence).toEqual([]);
+      expect(state.recordRanks).not.toHaveBeenCalled();
+      expect(state.createObservation).not.toHaveBeenCalled();
+      expect(state.opportunities).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["unrequested row", [{ keyword: "other phrase", ranks: {} }]],
+    [
+      "duplicate normalized rows",
+      [
+        { keyword: "mushroom growing", ranks: {} },
+        { keyword: " MUSHROOM\u00a0GROWING ", ranks: {} },
+      ],
+    ],
+  ])("does not persist a matrix result with %s", async (_name, rows) => {
+    const stores = listingStores();
+    const operation = {
+      kind: "keyword_matrix",
+      keywords: ["mushroom growing"],
+      appIds: ["123", "456"],
+    } as const;
+    const state = harness({}, undefined, stores.bundle, {
+      ...result,
+      kind: "app_store_keyword_matrix",
+      query: operation,
+      data: { rows },
+    });
+    const request = { ...boundInput, operation } as JsonValue;
+    await expect(execute(state.handler, request)).rejects.toSatisfy(
+      isNonRetryableAgentError,
+    );
+    expect(state.collect).toHaveBeenCalledOnce();
+    expect(state.evidence).toEqual([]);
+    expect(state.record).not.toHaveBeenCalled();
+    expect(state.recordRanks).not.toHaveBeenCalled();
+    expect(state.createObservation).not.toHaveBeenCalled();
+    expect(state.opportunities).toEqual([]);
+  });
+
+  it("persists an empty valid ranked source without inventing a candidate", async () => {
+    const state = harness({}, undefined, listingStores().bundle, {
+      ...result,
+      data: { ...result.data, resultCount: 0, topApps: [] },
+    });
+    await execute(state.handler, boundInput as JsonValue);
+    expect(state.collect).toHaveBeenCalledOnce();
+    expect(state.evidence).toHaveLength(1);
+    expect(state.observations).toHaveLength(1);
+    expect(state.rankCheckpoints).toMatchObject([
+      { status: "not_observed", rank: null, appleAppId: "123" },
+    ]);
+    expect(state.opportunities).toEqual([]);
+  });
+
+  it("does not persist when the listing revision drifts during collection", async () => {
+    const newer = StoreListingSnapshotSchema.parse({
+      ...listingSnapshot,
+      id: "79797979-7979-4797-8797-797979797979",
+      version: listingSnapshot.version + 1,
+      revisionSha256: "c".repeat(64),
+    });
+    const stores = listingStores();
+    stores.latestSnapshot.mockImplementation(async () =>
+      stores.latestSnapshot.mock.calls.length === 1 ? listingSnapshot : newer,
+    );
+    const state = harness({}, undefined, stores.bundle);
+    await expect(
+      execute(state.handler, boundInput as JsonValue),
+    ).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(state.collect).toHaveBeenCalledOnce();
+    expect(state.record).not.toHaveBeenCalled();
+    expect(state.recordRanks).not.toHaveBeenCalled();
+    expect(state.createObservation).not.toHaveBeenCalled();
+    expect(state.opportunities).toEqual([]);
+  });
+
   it("records one immutable source claim and linked bounded observation", async () => {
     const state = harness();
     const { output, progress } = await execute(state.handler);

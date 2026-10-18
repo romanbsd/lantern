@@ -46,6 +46,11 @@ export interface StoreListingStore {
     applicationId: string,
     filter?: StoreListingFilter,
   ): Promise<readonly StoreListingSnapshot[]>;
+  latestSnapshot(
+    applicationId: string,
+    platform: StorePlatform,
+    externalAppId: string,
+  ): Promise<StoreListingSnapshot | null>;
   recordSnapshot(
     applicationId: string,
     input: StoreListingSnapshotInput,
@@ -159,6 +164,27 @@ export class PostgresStoreListingStore implements StoreListingStore {
        LIMIT 500
     `;
     return rows.map(mapSnapshot);
+  }
+
+  async latestSnapshot(
+    applicationId: string,
+    platform: StorePlatform,
+    externalAppId: string,
+  ): Promise<StoreListingSnapshot | null> {
+    const rows = await this.sql<SnapshotRow[]>`
+      SELECT ${this.sql.unsafe(snapshotColumns)}
+        FROM store_listing_snapshots snapshot
+        LEFT JOIN store_listing_snapshot_evidence evidence
+          ON evidence.application_id = snapshot.application_id
+         AND evidence.snapshot_id = snapshot.id
+       WHERE snapshot.application_id = ${applicationId}
+         AND snapshot.platform = ${platform}
+         AND snapshot.external_app_id = ${externalAppId}
+       GROUP BY snapshot.application_id, snapshot.id
+       ORDER BY snapshot.version DESC
+       LIMIT 1
+    `;
+    return rows[0] ? mapSnapshot(rows[0]) : null;
   }
 
   async recordSnapshot(
