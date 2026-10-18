@@ -284,6 +284,11 @@ export async function reviewSlice(
       // A saved MCP configuration or another agent's live connection is not
       // proof that OCR can connect. Refuse provider spend on startup failure.
       report.graph = await graphProbe({ root });
+      if (
+        fingerprint(root) !== inputSha256 ||
+        git(root, ["rev-parse", "HEAD"]) !== range.head
+      )
+        throw new Error("Checkout changed before OCR review dispatch");
       const phase = await runner(
         "review",
         "ocr",
