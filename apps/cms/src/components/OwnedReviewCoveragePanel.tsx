@@ -1,0 +1,170 @@
+import Link from "next/link";
+import {
+  ownedReviewSampleLimit,
+  ownedReviewWindowDays,
+  type OwnedReviewCoverage,
+} from "@lantern/contracts";
+import { Card } from "../operator-ui/card";
+import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+
+const tones: Record<OwnedReviewCoverage["state"], StatusTone> = {
+  unavailable: "neutral",
+  no_data: "neutral",
+  observed: "success",
+  partial: "warning",
+  degraded: "warning",
+  stale: "warning",
+};
+
+function cursorDescription(partial: boolean | null): string {
+  if (partial === null) return "unknown";
+  return partial ? "pending provider pages" : "provider page end";
+}
+
+export function OwnedReviewCoveragePanel({
+  applicationId,
+  coverage,
+}: {
+  applicationId: string;
+  coverage: OwnedReviewCoverage;
+}) {
+  if (coverage.applicationId !== applicationId)
+    throw new Error("Owned-review coverage scope mismatch");
+  const source = coverage.source;
+  return (
+    <section aria-labelledby="owned-reviews-heading" className="space-y-3">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="owned-reviews-heading" className="text-xl font-semibold">
+          Official owned-review evidence
+        </h2>
+        <StatusPill
+          label={coverage.state.replaceAll("_", " ")}
+          tone={tones[coverage.state]}
+        />
+      </header>
+      <Card>
+        <div className="space-y-4">
+          <p>
+            Google Play · {coverage.externalAppId ?? "No configured package"}
+          </p>
+          <p className="text-sm text-lantern-ink/65">
+            Current retained observations updated within {ownedReviewWindowDays}{" "}
+            days, up to {ownedReviewSampleLimit} reviews. This is not a lifetime
+            store rating or a complete historical review corpus. No reviewer
+            names or review text are shown.
+          </p>
+          <p className="text-sm">
+            Window: <time>{coverage.windowStart}</time> to{" "}
+            <time>{coverage.windowEnd}</time>.
+          </p>
+          {coverage.reviewCount > 0 ? (
+            <>
+              <dl className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <dt>Observed retained reviews</dt>
+                  <dd>{coverage.reviewCount}</dd>
+                </div>
+                <div>
+                  <dt>Mean among sampled rated reviews</dt>
+                  <dd>
+                    {coverage.averageRating === null
+                      ? "Not available"
+                      : `${coverage.averageRating.toFixed(2)} / 5`}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Rated observations</dt>
+                  <dd>{coverage.ratedReviewCount}</dd>
+                </div>
+                <div>
+                  <dt>Observations without a rating</dt>
+                  <dd>{coverage.unratedReviewCount}</dd>
+                </div>
+              </dl>
+              <table
+                className="w-full text-left text-sm"
+                aria-label="Observed review rating distribution"
+              >
+                <thead>
+                  <tr>
+                    <th>Stars</th>
+                    <th>Observed count</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {([1, 2, 3, 4, 5] as const).map((rating) => (
+                    <tr key={rating}>
+                      <th>{rating}</th>
+                      <td>{coverage.ratingCounts[rating]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : (
+            <p>
+              No observed reviews available in this retained view. This is not
+              evidence of zero store reviews.
+            </p>
+          )}
+          {coverage.invalidReviewCount > 0 ? (
+            <p role="status">
+              Excluded malformed rating records: {coverage.invalidReviewCount}.
+              No score was inferred for them.
+            </p>
+          ) : null}
+          {coverage.sampleLimitReached ? (
+            <p>
+              Sample limit reached ({ownedReviewSampleLimit}); additional
+              retained reviews are not shown or scored.
+            </p>
+          ) : null}
+          {source === null ? (
+            <p>
+              No matching official Google Play review connection is configured.
+            </p>
+          ) : (
+            <div className="rounded border border-lantern-ink/10 p-3">
+              <p>
+                {source.name} · {source.state}
+              </p>
+              <p>
+                Last successful collection: {source.lastSuccessAt ?? "Never"}.
+                Fresh until: {source.freshUntil ?? "Unknown"}.
+              </p>
+              <p>
+                Stored cursor: {cursorDescription(source.partial)}. A page end
+                is not proof of complete historical coverage.
+              </p>
+            </div>
+          )}
+          {coverage.evidenceIds.length > 0 ? (
+            <details>
+              <summary>
+                Evidence identifiers (first{" "}
+                {Math.min(20, coverage.evidenceIds.length)} of{" "}
+                {coverage.evidenceIds.length})
+              </summary>
+              <ul>
+                {coverage.evidenceIds.slice(0, 20).map((id) => (
+                  <li key={id}>
+                    <code>{id}</code>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          <p className="text-sm">
+            Apple reviews are not supported by this view.
+          </p>
+          <Link
+            href={`/applications/${applicationId}/measurement`}
+            className="text-sm underline"
+          >
+            Open review collection controls
+          </Link>
+        </div>
+      </Card>
+    </section>
+  );
+}

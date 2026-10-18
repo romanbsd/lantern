@@ -3,6 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationListing } from "@lantern/db";
+import { summarizeOwnedReviewCoverage } from "@lantern/core";
 import {
   StoreListingProposalSchema,
   StoreListingSnapshotSchema,
@@ -107,6 +108,13 @@ const emptyListing: ApplicationListing = {
   snapshots: [],
   proposals: [],
   marketScans: [],
+  ownedReviews: summarizeOwnedReviewCoverage({
+    applicationId,
+    externalAppId: null,
+    now: new Date("2026-10-18T00:00:00Z"),
+    source: null,
+    reviews: [],
+  }),
 };
 
 describe("screenshot evidence preview", () => {

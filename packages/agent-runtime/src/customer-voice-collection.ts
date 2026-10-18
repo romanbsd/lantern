@@ -35,6 +35,7 @@ import {
 import { redactCustomerText } from "@lantern/core";
 import {
   canonicalSha256,
+  customerVoiceCheckpointStream,
   PostgresCustomerVoiceStore,
   PostgresIntegrationConnectionStore,
   type CustomerVoiceItemState,
@@ -156,7 +157,11 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
       throw new NonRetryableAgentError(
         "Chatwoot sensor kind does not match support themes",
       );
-    const stream = `customer_voice.${sensor.sourceKind}.${connection.id}`;
+    const itemStream = `customer_voice.${sensor.sourceKind}.${connection.id}`;
+    const stream = customerVoiceCheckpointStream(
+      itemStream,
+      input.expectedAccountIdentity,
+    );
     const previous = await dependencies.store.getCursor(
       run.applicationId,
       input.provider,
@@ -209,7 +214,7 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
               run,
               input,
               connection,
-              stream,
+              itemStream,
               page,
               item,
               sensor.sourceKind,

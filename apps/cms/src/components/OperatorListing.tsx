@@ -12,6 +12,7 @@ import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
 import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
 import { StoreListingCollectionControls } from "./StoreListingCollectionControls";
 import type { ListingCollectionConnection } from "../listing-collection-options";
+import { OwnedReviewCoveragePanel } from "./OwnedReviewCoveragePanel";
 
 export function OperatorListing({
   listing,
@@ -32,6 +33,10 @@ export function OperatorListing({
 
   return (
     <main className="space-y-8">
+      <OwnedReviewCoveragePanel
+        applicationId={listing.id}
+        coverage={listing.ownedReviews}
+      />
       <StoreListingCollectionControls
         key={`${listing.id}:google-play`}
         applicationId={listing.id}

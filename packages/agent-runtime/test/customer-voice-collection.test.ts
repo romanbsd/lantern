@@ -3,7 +3,10 @@ import type {
   IntegrationConnection,
   Run,
 } from "@lantern/company-model";
-import type { CustomerVoiceItemState } from "@lantern/db";
+import {
+  customerVoiceCheckpointStream,
+  type CustomerVoiceItemState,
+} from "@lantern/db";
 import {
   CustomerVoiceSensorError,
   type CustomerVoiceSensor,
@@ -89,7 +92,9 @@ describe("customer voice collection", () => {
       text: null,
       rating: null,
     });
-    expect(store.cursor?.cursor).toEqual({ nextPageToken: null });
+    expect(store.cursor?.cursor).toEqual({
+      nextPageToken: null,
+    });
     expect(store.cursor?.watermarkAt).toBe("2026-09-02T00:00:00Z");
   });
 
@@ -266,7 +271,10 @@ describe("customer voice collection", () => {
       },
     );
     await expect(execute(feedContext(endpoint))).resolves.toMatchObject({
-      stream: `customer_voice.support_summary.${connectionId}`,
+      stream: customerVoiceCheckpointStream(
+        `customer_voice.support_summary.${connectionId}`,
+        endpoint,
+      ),
       changedCount: 1,
     });
     expect(persisted[0]?.evidence.content).toMatchObject({
@@ -345,7 +353,10 @@ describe("customer voice collection", () => {
     );
 
     await expect(execute(chatwootContext(endpoint))).resolves.toMatchObject({
-      stream: `customer_voice.support_summary.${connectionId}`,
+      stream: customerVoiceCheckpointStream(
+        `customer_voice.support_summary.${connectionId}`,
+        endpoint,
+      ),
       changedCount: 1,
     });
     expect(persisted[0]?.evidence.content).toMatchObject({
