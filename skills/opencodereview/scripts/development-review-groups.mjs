@@ -420,24 +420,23 @@ export async function reviewGroupStep(
       throw new Error("Cannot resume changed native group review context");
     const background = reviewContext.background;
     const graph = await graphProbe({ root });
+    const group = {
+      schemaVersion: 1,
+      kind: "ocr-review",
+      range,
+      inputSha256: hash,
+      reviewContext,
+      nodeVersion: process.version,
+      plannedGroupSize: next.length,
+      graph,
+      phases: [groupPreview],
+    };
+    const target = join(groupDirectory, "report.json");
     if (checkoutChanged(root, hash, range.head)) {
-      const group = {
-        schemaVersion: 1,
-        kind: "ocr-review",
-        range,
-        inputSha256: hash,
-        reviewContext,
-        nodeVersion: process.version,
-        plannedGroupSize: next.length,
-        graph,
-        phases: [groupPreview],
-        result: {
-          status: "failed",
-          reason: "Checkout changed before grouped OCR review dispatch",
-        },
+      group.result = {
+        status: "failed",
+        reason: "Checkout changed before grouped OCR review dispatch",
       };
-      const target = join(groupDirectory, "report.json");
-      writeReport(target, group);
       report.result = {
         status: "failed",
         reason: "Restore the frozen checkout before resuming grouped review",
@@ -490,26 +489,14 @@ export async function reviewGroupStep(
       } catch (error) {
         result = { ...result, status: "failed", reason: errorMessage(error) };
       }
-      const group = {
-        schemaVersion: 1,
-        kind: "ocr-review",
-        range,
-        inputSha256: hash,
-        reviewContext,
-        nodeVersion: process.version,
-        plannedGroupSize: next.length,
-        graph,
-        phases: [groupPreview, groupPhase],
-        result,
-      };
+      group.phases = [groupPreview, groupPhase];
+      group.result = result;
       if (groupPhase.exitCode)
         group.result = {
           ...group.result,
           status: "failed",
           reason: `OCR process failed (exit ${groupPhase.exitCode}); ${group.result.reason ?? group.result.status}`,
         };
-      const target = join(groupDirectory, "report.json");
-      writeReport(target, group);
       report.attempts.push(target);
       if (
         groupPhase.exitCode === 0 &&
@@ -524,6 +511,7 @@ export async function reviewGroupStep(
           groupReport: target,
         };
     }
+    writeReport(target, group);
   }
   if (report.result.status !== "failed")
     report.result = combineReviewGroups(items, entries, range, hash);
