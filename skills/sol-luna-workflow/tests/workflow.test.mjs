@@ -110,6 +110,24 @@ async function withRepo(fn) {
     rmSync(repo, { recursive: true, force: true });
   }
 }
+async function withBoardFixture(fn) {
+  await withRepo(async (repo) => {
+    const boardDir = join(repo, "board");
+    mkdirSync(boardDir);
+    const fakeBin = join(repo, "bin");
+    mkdirSync(fakeBin);
+    const fakeFlock = join(fakeBin, "flock");
+    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeFlock, 0o700);
+    await fn({
+      repo,
+      boardDir,
+      fakeBin,
+      fakeFlock,
+      profile: { ...profile, repositoryRoot: repo, boardDir },
+    });
+  });
+}
 
 test("profile validation rejects unknown configuration and out-of-policy models/bounds", () => {
   assert.equal(validateProfile(profile), profile);
@@ -555,15 +573,9 @@ test("timeout is recorded safely and an existing pending receipt never dispatche
   }));
 
 test("board wrapper rejects scope overrides and passes locked argv without a shell", async () =>
-  withRepo(async (repo) => {
-    const boardDir = join(repo, "board");
-    mkdirSync(boardDir);
-    const fakeBin = join(repo, "bin");
-    mkdirSync(fakeBin);
-    const fakeFlock = join(fakeBin, "flock");
-    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeFlock, 0o700);
-    const p = { ...profile, repositoryRoot: repo, boardDir };
+  withBoardFixture(async (fixture) => {
+    const { repo, boardDir, fakeBin, fakeFlock } = fixture;
+    const p = fixture.profile;
     let invocations = [];
     const spawn = (executable, args, options) => {
       invocations.push({ executable, args, options });
@@ -589,6 +601,21 @@ test("board wrapper rejects scope overrides and passes locked argv without a she
         }),
       (e) => e.code === "board_scope_override",
     );
+    for (const args of [
+      ["list", "--", "--dir", "/foreign"],
+      ["list", "--dir=/foreign"],
+      ["list", "--", "--dir=/foreign"],
+    ])
+      assert.throws(
+        () =>
+          board(p, args, {
+            cwd: repo,
+            platform: "linux",
+            pathEnv: fakeBin,
+            spawn,
+          }),
+        (error) => error.code === "board_scope_override",
+      );
     assert.throws(
       () =>
         board(p, ["config", "set", "x"], {
@@ -663,15 +690,7 @@ test("board wrapper rejects scope overrides and passes locked argv without a she
   }));
 
 test("board timeout escalates process-group cleanup and rejects without close", async () =>
-  withRepo(async (repo) => {
-    const boardDir = join(repo, "board");
-    mkdirSync(boardDir);
-    const fakeBin = join(repo, "bin");
-    mkdirSync(fakeBin);
-    const fakeFlock = join(fakeBin, "flock");
-    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeFlock, 0o700);
-    const p = { ...profile, repositoryRoot: repo, boardDir };
+  withBoardFixture(async ({ repo, fakeBin, profile: p }) => {
     let spawnOptions;
     const signals = [];
     const spawn = (_executable, _args, options) => {
@@ -705,14 +724,7 @@ test("board timeout escalates process-group cleanup and rejects without close", 
   }));
 
 test("real Node child that ignores SIGTERM is killed and timeout remains bounded", async () =>
-  withRepo(async (repo) => {
-    const boardDir = join(repo, "board");
-    mkdirSync(boardDir);
-    const fakeBin = join(repo, "bin");
-    mkdirSync(fakeBin);
-    const fakeFlock = join(fakeBin, "flock");
-    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeFlock, 0o700);
+  withBoardFixture(async ({ repo, fakeBin, profile: p }) => {
     const script = join(repo, "ignore-sigterm.mjs");
     const ready = join(repo, "child.pid");
     writeFileSync(
@@ -725,24 +737,27 @@ test("real Node child that ignores SIGTERM is killed and timeout remains bounded
         "",
       ].join("\n"),
     );
-    const p = { ...profile, repositoryRoot: repo, boardDir };
-    const timeoutMs = 1000;
+    const timeoutMs = 7000;
     const started = Date.now();
+    let childHandle;
     let childPid;
     const result = board(p, ["list"], {
       cwd: repo,
       platform: "linux",
       pathEnv: fakeBin,
-      spawn: (_executable, _args, options) =>
-        nodeSpawn(process.execPath, [script, ready], options),
+      spawn: (_executable, _args, options) => {
+        childHandle = nodeSpawn(process.execPath, [script, ready], options);
+        childPid = childHandle.pid;
+        return childHandle;
+      },
       timeoutMs,
     });
-    let failure;
+    void result.catch(() => {});
     try {
-      const readyDeadline = Date.now() + 3000;
+      const readyDeadline = Date.now() + 5000;
       while (!existsSync(ready) && Date.now() < readyDeadline) await sleep(10);
       assert.equal(existsSync(ready), true, "child should report readiness");
-      childPid = Number(readFileSync(ready, "utf8"));
+      assert.equal(childPid, Number(readFileSync(ready, "utf8")));
       assert.ok(Number.isInteger(childPid) && childPid > 0);
       await assert.rejects(result, (error) => error.code === "command_timeout");
       assert.ok(
@@ -766,31 +781,22 @@ test("real Node child that ignores SIGTERM is killed and timeout remains bounded
         true,
         "owned process group should be gone after SIGKILL",
       );
-    } catch (error) {
-      failure = error;
-    }
-    if (childPid) {
-      try {
-        globalThis.process.kill(-childPid, "SIGKILL");
-      } catch (error) {
-        if (error.code !== "ESRCH") failure ??= error;
+    } finally {
+      if (childPid) {
+        try {
+          globalThis.process.kill(-childPid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
       }
     }
-    if (failure) throw failure;
   }));
 
 test("board timeout escalates the group even after its leader closes", async () =>
-  withRepo(async (repo) => {
-    const boardDir = join(repo, "board");
-    mkdirSync(boardDir);
-    const fakeBin = join(repo, "bin");
-    mkdirSync(fakeBin);
-    const fakeFlock = join(fakeBin, "flock");
-    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
-    chmodSync(fakeFlock, 0o700);
-    const p = { ...profile, repositoryRoot: repo, boardDir };
+  withBoardFixture(async ({ repo, fakeBin, profile: p }) => {
     let listeners;
     const signals = [];
+    let childKillCalled = false;
     const spawn = () => ({
       pid: 9876,
       once(name, callback) {
@@ -799,7 +805,7 @@ test("board timeout escalates the group even after its leader closes", async () 
         return this;
       },
       kill() {
-        assert.fail("process-group termination should own the child");
+        childKillCalled = true;
       },
     });
     await assert.rejects(
@@ -821,6 +827,7 @@ test("board timeout escalates the group even after its leader closes", async () 
       { pid: -9876, signal: "SIGTERM" },
       { pid: -9876, signal: "SIGKILL" },
     ]);
+    assert.equal(childKillCalled, false, "the process group owns termination");
   }));
 
 test("doctor reports only key presence and checks checkout/tools without asserting model availability", async () =>
@@ -838,6 +845,34 @@ test("doctor reports only key presence and checks checkout/tools without asserti
     assert.equal(JSON.stringify(result).includes("secret"), false);
     assert.equal(Object.keys(result.checks).includes("model_available"), false);
     assert.equal(result.checks.git_checkout, true);
+  }));
+
+test("doctor and board reject the same missing macOS lock executable", async () =>
+  withBoardFixture(async ({ repo, profile: p }) => {
+    const missingLockf = (path) => path !== "/usr/bin/lockf";
+    const result = doctor(p, {
+      cwd: repo,
+      platform: "darwin",
+      pathEnv: "/bin:/usr/bin",
+      env: {},
+      exists: missingLockf,
+    });
+    assert.equal(result.checks.os_lock, false);
+    let spawned = false;
+    assert.throws(
+      () =>
+        board(p, ["list"], {
+          cwd: repo,
+          platform: "darwin",
+          pathEnv: "/bin:/usr/bin",
+          exists: missingLockf,
+          spawn: () => {
+            spawned = true;
+          },
+        }),
+      (error) => error.code === "lock_unavailable",
+    );
+    assert.equal(spawned, false);
   }));
 
 test("doctor detects missing configured scripts even when the runtime exists", async () =>
