@@ -16,8 +16,11 @@ import {
   PostgresMeasurementStore,
   PostgresStoreListingStore,
   PostgresDashboardStore,
+  MAX_RAW_ARTIFACT_BYTES,
+  MeasurementLimitError,
   rawArtifactBytes,
 } from "@lantern/db";
+import { isNonRetryableAgentError } from "../src/execution-error.js";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
   createAppleStoreListingCollectionHandler,
@@ -110,7 +113,13 @@ if (!databaseUrl) {
     });
   }
   function harness(
-    options: { badImage?: boolean; failBlob?: boolean; assetId?: string } = {},
+    options: {
+      badImage?: boolean;
+      failBlob?: boolean;
+      assetId?: string;
+      imageBytes?: Uint8Array;
+      maxObjectBytes?: number;
+    } = {},
   ) {
     const assetId = options.assetId ?? "shared-image";
     const apiFetch = vi.fn<typeof fetch>(async (input) => {
@@ -193,9 +202,14 @@ if (!databaseUrl) {
     });
     const imageFetch = vi.fn<typeof fetch>(
       async () =>
-        new Response(options.badImage ? Buffer.from("not an image") : png, {
-          headers: { "content-type": "image/png" },
-        }),
+        new Response(
+          options.badImage
+            ? Buffer.from("not an image")
+            : (options.imageBytes ?? png),
+          {
+            headers: { "content-type": "image/png" },
+          },
+        ),
     );
     let puts = 0;
     const put = vi.fn<ArtifactBlobStore["put"]>(async (input) => {
@@ -212,7 +226,12 @@ if (!databaseUrl) {
         return bytes;
       },
     };
-    const artifacts = new PostgresMeasurementStore(sql, { blobStore });
+    const artifacts = new PostgresMeasurementStore(sql, {
+      blobStore,
+      ...(options.maxObjectBytes === undefined
+        ? {}
+        : { maxObjectBytes: options.maxObjectBytes }),
+    });
     const store = new PostgresStoreListingStore(sql);
     const collector = new AppleStoreListingCollector(
       { getToken: async () => "fixture-only-token" },
@@ -387,6 +406,49 @@ if (!databaseUrl) {
       expect(receipts).toHaveLength(1);
     },
   );
+  it("classifies configured screenshot object size limits as permanent and records no snapshot", async () => {
+    const oversizedPng = Buffer.concat([
+      png,
+      Buffer.alloc(MAX_RAW_ARTIFACT_BYTES - png.length + 1),
+    ]);
+    const h = harness({
+        assetId: randomUUID(),
+        imageBytes: oversizedPng,
+        maxObjectBytes: MAX_RAW_ARTIFACT_BYTES,
+      }),
+      r = run();
+    let failure: unknown;
+    try {
+      await h.execute(r);
+    } catch (error) {
+      failure = error;
+    }
+    expect(isNonRetryableAgentError(failure)).toBe(true);
+    expect(failure).toMatchObject({
+      name: "NonRetryableAgentError",
+      cause: expect.any(MeasurementLimitError),
+    });
+    expect(h.apiFetch).toHaveBeenCalled();
+    expect(h.imageFetch).toHaveBeenCalledOnce();
+    expect(h.put).toHaveBeenCalledOnce();
+    expect(h.put.mock.calls[0]?.[0]).toMatchObject({
+      mediaType: "application/json",
+    });
+    const requestId = `apple-store-listing:${r.id}`;
+    const snapshots = await sql`
+      SELECT id FROM store_listing_snapshots
+      WHERE application_id=${applicationId} AND request_id=${requestId}`;
+    const evidence = await sql`
+      SELECT id FROM evidence_records
+      WHERE application_id=${applicationId} AND causation_id=${r.id}`;
+    const receipts = await sql`
+      SELECT id FROM raw_artifacts
+      WHERE application_id=${applicationId} AND causation_id=${r.id}
+        AND stream='listing-screenshot-receipts'`;
+    expect(snapshots).toEqual([]);
+    expect(evidence).toEqual([]);
+    expect(receipts).toHaveLength(1);
+  });
   it("refuses missing storage and foreign application bindings before upstream reads", async () => {
     const h = harness();
     await expect(h.execute(run(), false)).rejects.toThrow(/blob storage/);
