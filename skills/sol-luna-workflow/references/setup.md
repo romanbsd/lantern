@@ -100,7 +100,9 @@ node <skill>/scripts/workflow.mjs decide <profile> <state.json> <new-receipt.jso
 ```
 
 This is one billed request with four independent questions; there are no retries.
-Exit 0 means valid advice was recorded, exit 2 means Sol escalation (inspect the
+Exit 0 means valid advice or a deterministic local review route was recorded;
+review phase writes `skipped`/`deterministic_review_route` without a provider call
+or API key. It does not grant OCR acceptance. Exit 2 means Sol escalation (inspect the
 receipt), exit 1 means refusal/setup failure. No receipt or exit status accepts a
 slice. Receipts are owner-only and exclusive: do not delete/reuse one to recover
 an uncertain call. Service failure leaves ordinary supervised work possible,

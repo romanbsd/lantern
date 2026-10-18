@@ -595,8 +595,7 @@ function atomicWrite(path, value) {
     fail("receipt_write_failed");
   }
 }
-function routeFor(state, answers, uncertain) {
-  if (state.phase === "review") return "sol_review";
+function routeFor(answers, uncertain) {
   if (uncertain) return "sol";
   if (answers.escalation.choice === "sol_review") return "sol_review";
   if (
@@ -704,7 +703,7 @@ export async function decide(
     phase: state.phase,
     questionVersion: QUESTION_VERSION,
     requestDigest,
-    requestedModel: MODEL,
+    requestedModel: profile.jev.model,
     createdAt: new Date(started).toISOString(),
   };
   let fd;
@@ -726,6 +725,20 @@ export async function decide(
         /* close best effort */
       }
     fail("receipt_exists_or_unavailable");
+  }
+  if (state.phase === "review") {
+    const result = {
+      ...base,
+      status: "skipped",
+      actualModel: null,
+      answers: null,
+      usage: null,
+      elapsedMs: Math.max(0, now() - started),
+      route: "sol_review",
+      reason: "deterministic_review_route",
+    };
+    atomicWrite(receipt, result);
+    return result;
   }
   const finishFallback = (code) => {
     const result = {
@@ -771,7 +784,7 @@ export async function decide(
       answers: validated.answers,
       usage: validated.usage,
       elapsedMs: Math.max(0, now() - started),
-      route: routeFor(state, validated.answers, validated.uncertain),
+      route: routeFor(validated.answers, validated.uncertain),
       ...(validated.uncertain ? { reason: "low_confidence" } : {}),
     };
   } catch (error) {
@@ -813,7 +826,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     process.stdout.write(
       `${JSON.stringify({ projectId: result.projectId, taskId: result.taskId, phase: result.phase, status: result.status, route: result.route, reason: result.reason ?? null, receipt: resolve(rest[1]) })}\n`,
     );
-    return result.status === "complete" ? 0 : 2;
+    return result.status === "complete" ||
+      result.reason === "deterministic_review_route"
+      ? 0
+      : 2;
   } catch (error) {
     process.stderr.write(`${errorCode(error)}\n`);
     return 1;

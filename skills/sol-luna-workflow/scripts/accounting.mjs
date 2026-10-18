@@ -27,6 +27,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { assertRepositoryScope, readProfile } from "./workflow.mjs";
 import { normalizeReviewArtifacts } from "./review-accounting.mjs";
 
@@ -610,10 +611,10 @@ function stableEventId(prefix, value) {
   return `${prefix}_${createHash("sha256").update(value).digest("hex")}`;
 }
 
-function comparableEvent(event) {
-  return Object.fromEntries(
-    Object.entries(event).filter(([key]) => key !== "observedAt"),
-  );
+function eventContent(event) {
+  const content = { ...event };
+  delete content.observedAt;
+  return content;
 }
 
 export function importReview(
@@ -633,8 +634,6 @@ export function importReview(
     normalized = normalizeReviewArtifacts({
       reportPath,
       repositoryRoot: root,
-      roundId,
-      attemptId,
       observedAt: (deps.now?.() ?? new Date()).toISOString(),
     });
   } catch (error) {
@@ -664,6 +663,7 @@ export function importReview(
       tokens: normalized.usage.tokens,
     });
   }
+  for (const event of batch) validateEvent(event);
   return withLock(paths, () => {
     const { manifest, events } = runEvents(paths, profile, root);
     const simulated = [...events];
@@ -671,10 +671,7 @@ export function importReview(
     for (const event of batch) {
       const byIdentity = simulated.find((item) => item.id === event.id);
       if (byIdentity) {
-        if (
-          JSON.stringify(comparableEvent(byIdentity)) !==
-          JSON.stringify(comparableEvent(event))
-        )
+        if (!isDeepStrictEqual(eventContent(byIdentity), eventContent(event)))
           fail("conflicting_import");
         continue;
       }

@@ -110,6 +110,8 @@ function writeReview(repo, name, options = {}) {
       manifest: {
         run_id: sessionId,
         input: {
+          requested_from: base,
+          requested_head: head,
           resolved_base: base,
           resolved_head: head,
         },
@@ -199,6 +201,38 @@ test("import-review writes normalized findings and reported usage; identical rep
     const before = eventFiles(repo);
     assert.ok(before[0].source.startsWith(`ocr-review:${report}|sha256:`));
     assert.equal(before[1].sourceId, "native-session-1");
+    const eventDirectory = join(repo.runDir, "events");
+    const eventNames = readdirSync(eventDirectory).sort();
+    const reviewFile = join(eventDirectory, eventNames[0]);
+    const usageFile = join(eventDirectory, eventNames[1]);
+    const persistedReview = JSON.parse(readFileSync(reviewFile, "utf8"));
+    const persistedUsage = JSON.parse(readFileSync(usageFile, "utf8"));
+    writeFileSync(
+      reviewFile,
+      `${JSON.stringify(
+        {
+          ...Object.fromEntries(Object.entries(persistedReview).reverse()),
+          counts: Object.fromEntries(
+            Object.entries(persistedReview.counts).reverse(),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    writeFileSync(
+      usageFile,
+      `${JSON.stringify(
+        {
+          ...Object.fromEntries(Object.entries(persistedUsage).reverse()),
+          tokens: Object.fromEntries(
+            Object.entries(persistedUsage.tokens).reverse(),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
+    );
     const replay = importReview(
       repo.profile,
       repo.runDir,
@@ -274,8 +308,6 @@ test("an identical review already persisted can recover its missing usage event"
     const normalized = normalizeReviewArtifacts({
       reportPath: report,
       repositoryRoot: repo.root,
-      roundId: "round-1",
-      attemptId: "attempt-1",
       observedAt: nextTime,
     });
     const identity = `${normalized.reportPath}\nround-1\nattempt-1`;
@@ -490,6 +522,124 @@ test("partial raw output remains incomplete and null comments remain unknown", (
   }
 });
 
+test("stale and not-reviewed wrappers remain unsuccessful telemetry", () => {
+  const repo = repoFixture();
+  try {
+    start(repo);
+    const stale = writeReview(repo, "review-stale", {
+      wrapperStatus: "stale",
+      metrics: {},
+      comments: [],
+    });
+    const staleWrapper = JSON.parse(readFileSync(stale, "utf8"));
+    Object.assign(staleWrapper.result, {
+      inputChanged: true,
+      selected: 2,
+      findings: 0,
+      reason: "Checkout changed during review",
+    });
+    writeFileSync(stale, JSON.stringify(staleWrapper));
+    const notReviewed = writeReview(repo, "review-not-reviewed", {
+      wrapperStatus: "not_reviewed",
+      metrics: {},
+      comments: [],
+    });
+    const notReviewedWrapper = JSON.parse(readFileSync(notReviewed, "utf8"));
+    delete notReviewedWrapper.result.sessionId;
+    delete notReviewedWrapper.result.metrics;
+    writeFileSync(notReviewed, JSON.stringify(notReviewedWrapper));
+    const notReviewedRawPath = join(dirname(notReviewed), "ocr.json");
+    const notReviewedRaw = JSON.parse(readFileSync(notReviewedRawPath, "utf8"));
+    notReviewedRaw.selected = 0;
+    writeFileSync(notReviewedRawPath, JSON.stringify(notReviewedRaw));
+    const skippedRaw = writeReview(repo, "review-skipped-raw", {
+      wrapperStatus: "incomplete",
+      rawStatus: "skipped",
+      metrics: {},
+    });
+    assert.equal(
+      importReview(repo.profile, repo.runDir, "round-1", "attempt-1", stale, {
+        cwd: repo.root,
+      }).status,
+      "invalid",
+    );
+    assert.equal(
+      importReview(
+        repo.profile,
+        repo.runDir,
+        "round-1",
+        "attempt-2",
+        notReviewed,
+        { cwd: repo.root },
+      ).status,
+      "incomplete",
+    );
+    assert.equal(
+      importReview(
+        repo.profile,
+        repo.runDir,
+        "round-1",
+        "attempt-3",
+        skippedRaw,
+        { cwd: repo.root },
+      ).status,
+      "incomplete",
+    );
+    for (const [index, rawStatus] of ["", 7].entries()) {
+      const malformed = writeReview(repo, `review-malformed-${index}`, {
+        wrapperStatus: "incomplete",
+        rawStatus,
+        metrics: {},
+      });
+      reject(
+        () =>
+          importReview(
+            repo.profile,
+            repo.runDir,
+            "round-1",
+            `attempt-${index + 4}`,
+            malformed,
+            { cwd: repo.root },
+          ),
+        "invalid_raw_status",
+      );
+    }
+    assert.equal(eventFiles(repo).length, 3);
+  } finally {
+    cleanup(repo);
+  }
+});
+
+test("invalid generated events refuse before any ledger append", () => {
+  const repo = repoFixture();
+  try {
+    start(repo);
+    const report = writeReview(repo, "review-invalid-time");
+    reject(
+      () =>
+        importReview(
+          repo.profile,
+          repo.runDir,
+          "round-1",
+          "attempt-1",
+          report,
+          {
+            cwd: repo.root,
+            now: () => ({ toISOString: () => "not-a-timestamp" }),
+          },
+        ),
+      "invalid_event",
+    );
+    assert.deepEqual(eventFiles(repo), []);
+    assert.equal(
+      summarizeRun(repo.profile, repo.runDir, { cwd: repo.root }).eventCount,
+      0,
+    );
+  } finally {
+    cleanup(repo);
+  }
+});
+
 test("missing native session identity records failed unknown counts without usage", () => {
   const repo = repoFixture();
   try {
@@ -647,9 +797,10 @@ test("clean imports require complete empty comments; contradictory wrapper claim
       rawStatus: "partial",
       comments: [{ severity: "high" }],
     });
-    const invalidRaw = writeReview(repo, "review-invalid-raw-status", {
+    const skippedRaw = writeReview(repo, "review-skipped-raw-status", {
       wrapperStatus: "incomplete",
-      rawStatus: "running",
+      rawStatus: "skipped",
+      metrics: {},
     });
     for (const [index, report] of [
       contradictoryClean,
@@ -670,21 +821,18 @@ test("clean imports require complete empty comments; contradictory wrapper claim
         "contradictory_status",
       );
     }
-    reject(
-      () =>
-        importReview(
-          repo.profile,
-          repo.runDir,
-          "round-2",
-          "attempt-6",
-          invalidRaw,
-          {
-            cwd: repo.root,
-          },
-        ),
-      "invalid_raw_status",
+    assert.equal(
+      importReview(
+        repo.profile,
+        repo.runDir,
+        "round-2",
+        "attempt-6",
+        skippedRaw,
+        { cwd: repo.root },
+      ).status,
+      "incomplete",
     );
-    assert.equal(eventFiles(repo).length, 2);
+    assert.equal(eventFiles(repo).length, 3);
   } finally {
     cleanup(repo);
   }
@@ -710,7 +858,19 @@ test("preview, foreign range, unsafe tokens, and external or symlink artifacts r
         ),
       "unsupported_report",
     );
-    const foreign = writeReview(repo, "foreign", { head: sha("c") });
+    const foreign = writeReview(repo, "foreign", {
+      head: sha("c"),
+      wrapperStatus: "stale",
+      comments: [],
+    });
+    const foreignWrapper = JSON.parse(readFileSync(foreign, "utf8"));
+    Object.assign(foreignWrapper.result, {
+      inputChanged: true,
+      selected: 2,
+      findings: 0,
+      reason: "Checkout changed during review",
+    });
+    writeFileSync(foreign, JSON.stringify(foreignWrapper));
     const raw = JSON.parse(
       readFileSync(join(dirname(foreign), "ocr.json"), "utf8"),
     );
@@ -727,6 +887,25 @@ test("preview, foreign range, unsafe tokens, and external or symlink artifacts r
           { cwd: repo.root },
         ),
       "foreign_range",
+    );
+    const missingResolved = writeReview(repo, "missing-resolved-range");
+    const missingResolvedRawPath = join(dirname(missingResolved), "ocr.json");
+    const missingResolvedRaw = JSON.parse(
+      readFileSync(missingResolvedRawPath, "utf8"),
+    );
+    delete missingResolvedRaw.manifest.input.resolved_base;
+    writeFileSync(missingResolvedRawPath, JSON.stringify(missingResolvedRaw));
+    reject(
+      () =>
+        importReview(
+          repo.profile,
+          repo.runDir,
+          "round-1",
+          "attempt-1",
+          missingResolved,
+          { cwd: repo.root },
+        ),
+      "invalid_range",
     );
     const unsafe = writeReview(repo, "unsafe", {
       metrics: { total_tokens: Number.MAX_SAFE_INTEGER + 1 },
