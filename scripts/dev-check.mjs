@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { join, sep } from "node:path";
 import {
   artifactDirectory,
   changedFiles,
@@ -15,6 +16,102 @@ import {
   isDevelopmentScript,
 } from "./development-lib.mjs";
 import { affectedPackages, workspacePackages } from "./slice-context.mjs";
+
+const excludedLintInputDirectories = new Set([
+  ".git",
+  ".lantern-dev",
+  ".turbo",
+  ".cache",
+  "node_modules",
+  "coverage",
+  ".next",
+  ".output",
+  "vendor",
+]);
+
+function isDeclaration(file) {
+  return /\.d\.(?:ts|mts|cts)$/.test(file);
+}
+
+function isTypeScriptConfig(file) {
+  return /^tsconfig(?:\..+)?\.json$/.test(file);
+}
+
+function addFileInput(root, file, inputs) {
+  const stat = lstatSync(join(root, file));
+  if (stat.isFile())
+    inputs.push({
+      path: file.split(sep).join("/"),
+      bytes: readFileSync(join(root, file)),
+    });
+}
+
+function collectWorkspaceInputs(root, packagePath, inputs) {
+  const pending = [packagePath];
+  const packageStat = lstatSync(join(root, packagePath));
+  if (!packageStat.isDirectory()) return;
+  while (pending.length) {
+    const directory = pending.pop();
+    const absolute = join(root, directory);
+    const stat = lstatSync(absolute);
+    if (!stat.isDirectory()) continue;
+    const entries = readdirSync(absolute, { withFileTypes: true }).sort(
+      (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+    for (const entry of entries) {
+      const path = join(directory, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (!excludedLintInputDirectories.has(entry.name)) pending.push(path);
+      } else if (
+        entry.isFile() &&
+        (isDeclaration(entry.name) || isTypeScriptConfig(entry.name))
+      ) {
+        addFileInput(root, path, inputs);
+      }
+    }
+  }
+  addFileInput(root, join(packagePath, "package.json"), inputs);
+}
+
+export function typedLintCacheLocation(root, packages) {
+  const inputs = [];
+  const rootEntries = readdirSync(root, { withFileTypes: true }).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
+  for (const entry of rootEntries) {
+    if (
+      entry.isSymbolicLink() ||
+      !entry.isFile() ||
+      !(
+        entry.name === "package.json" ||
+        /^(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lockb?)$/.test(
+          entry.name,
+        ) ||
+        isTypeScriptConfig(entry.name) ||
+        /^eslint\.config\.[cm]?[jt]s$/.test(entry.name) ||
+        /^\.eslintrc(?:\..+)?$/.test(entry.name)
+      )
+    )
+      continue;
+    addFileInput(root, entry.name, inputs);
+  }
+  for (const pkg of [...packages].sort((a, b) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+  )) {
+    collectWorkspaceInputs(root, pkg.path, inputs);
+  }
+  inputs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const identity = inputs.map((input) => [
+    input.path,
+    input.bytes.length,
+    createHash("sha256").update(input.bytes).digest("hex"),
+  ]);
+  const hash = createHash("sha256")
+    .update(JSON.stringify(identity))
+    .digest("hex");
+  return join(".lantern-dev", `eslint-${hash}`);
+}
 
 export function planChecks(root, files, packages, tests = []) {
   const existing = files.filter((file) => existsSync(join(root, file)));
@@ -54,7 +151,7 @@ export function planChecks(root, files, packages, tests = []) {
             args: [
               "--cache",
               "--cache-location",
-              ".lantern-dev/eslint",
+              typedLintCacheLocation(root, packages),
               ...lint,
             ],
           },

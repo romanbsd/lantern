@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import {
   classifyReview,
   parseReviewOptions,
@@ -25,7 +26,7 @@ import {
   runPhase,
   isDevelopmentScript,
 } from "../development-lib.mjs";
-import { devCheck, planChecks } from "../dev-check.mjs";
+import { devCheck, planChecks, typedLintCacheLocation } from "../dev-check.mjs";
 import { measurePhase } from "../measure-phase.mjs";
 import { assessGraph } from "../development-doctor.mjs";
 import {
@@ -92,6 +93,103 @@ function fixture() {
   git("add", ".");
   git("commit", "-qm", "change");
   return { root, git, range: { base, head: git("rev-parse", "HEAD") } };
+}
+function typedLintFixture() {
+  const root = temporary();
+  mkdirSync(join(root, "packages/contracts/dist"), { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(
+    join(root, "packages/contracts/package.json"),
+    JSON.stringify({ name: "@fixture/contracts", types: "dist/index.d.ts" }),
+  );
+  writeFileSync(
+    join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        target: "ES2022",
+      },
+      include: ["consumer.ts", "packages/**/*.d.ts"],
+    }),
+  );
+  const tseslintUrl = pathToFileURL(
+    execFileSync(
+      process.execPath,
+      ["-p", "require.resolve('typescript-eslint')"],
+      { cwd: process.cwd(), encoding: "utf8" },
+    ).trim(),
+  ).href;
+  writeFileSync(
+    join(root, "eslint.config.mjs"),
+    `import tseslint from ${JSON.stringify(tseslintUrl)};\n` +
+      `export default tseslint.config(...tseslint.configs.strictTypeChecked, {\n` +
+      `  languageOptions: { parserOptions: { project: ["./tsconfig.json"], tsconfigRootDir: import.meta.dirname } },\n` +
+      `  rules: { "@typescript-eslint/no-unsafe-call": "error" },\n` +
+      `});\n`,
+  );
+  writeFileSync(
+    join(root, "consumer.ts"),
+    "import { helper } from './packages/contracts/dist/index.js';\nhelper()();\n",
+  );
+  const pkg = {
+    name: "@fixture/contracts",
+    path: "packages/contracts",
+    dependencies: [],
+    scripts: {},
+  };
+  const lint = (cacheLocation?: string) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), "node_modules/eslint/bin/eslint.js"),
+        "--no-config-lookup",
+        "--config",
+        "eslint.config.mjs",
+        ...(cacheLocation
+          ? ["--cache", "--cache-location", cacheLocation]
+          : []),
+        "--format",
+        "json",
+        "--debug",
+        "consumer.ts",
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    const report = result.stdout.trim()
+      ? (
+          JSON.parse(result.stdout) as {
+            messages: {
+              ruleId: string | null;
+              message: string;
+              line: number;
+              column: number;
+              endLine?: number;
+              endColumn?: number;
+              severity: number;
+            }[];
+          }[]
+        )[0]
+      : undefined;
+    return {
+      status: result.status,
+      debug: result.stderr,
+      messages: (report?.messages ?? []).map(
+        ({ ruleId, message, line, column, endLine, endColumn, severity }) => ({
+          ruleId,
+          message,
+          line,
+          column,
+          endLine,
+          endColumn,
+          severity,
+        }),
+      ),
+      error: result.error,
+    };
+  };
+  return { root, pkg, lint };
 }
 const item = {
   item_id: "store",
@@ -482,6 +580,181 @@ describe("fail-closed OCR evidence", () => {
   );
 });
 describe("measured development checks and context", () => {
+  it("uses a real typed ESLint cache that changes identity with rebuilt declarations", () => {
+    const f = typedLintFixture();
+    mkdirSync(join(f.root, ".lantern-dev"), { recursive: true });
+    writeFileSync(join(f.root, ".lantern-dev/eslint"), "retained legacy cache");
+    const oldCache = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(oldCache).toMatch(/^\.lantern-dev\/eslint-[a-f0-9]{64}$/);
+    const original = f.lint(oldCache);
+    expect(original.error).toBeUndefined();
+    expect(original.status).toBe(1);
+    expect(
+      original.messages.filter(
+        (message) => message.ruleId === "@typescript-eslint/no-unsafe-call",
+      ),
+    ).toHaveLength(2);
+    const warm = f.lint(oldCache);
+    expect(warm.status).toBe(1);
+    expect(warm.debug).toMatch(/Skipping file since it hasn't changed/i);
+
+    writeFileSync(
+      join(f.root, "packages/contracts/dist/index.d.ts"),
+      "export declare function helper(): () => string;\n",
+    );
+    expect(typedLintCacheLocation(f.root, [f.pkg])).not.toBe(oldCache);
+    const staleStaticCache = f.lint(oldCache);
+    expect(staleStaticCache.status).toBe(1);
+    expect(staleStaticCache.messages).toEqual(original.messages);
+    const rebuiltCache = typedLintCacheLocation(f.root, [f.pkg]);
+    const rebuilt = f.lint(rebuiltCache);
+    expect(rebuilt.status).toBe(0);
+    expect(rebuilt.messages).toEqual([]);
+
+    writeFileSync(
+      join(f.root, "packages/contracts/dist/index.d.ts"),
+      "export declare function helper(): any;\n",
+    );
+    const changedTypeCache = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(changedTypeCache).not.toBe(rebuiltCache);
+    const changedType = f.lint(changedTypeCache);
+    const uncached = f.lint();
+    expect(changedType.status).toBe(1);
+    expect(uncached.status).toBe(1);
+    expect(
+      changedType.messages.filter(
+        (message) => message.ruleId === "@typescript-eslint/no-unsafe-call",
+      ),
+    ).toHaveLength(1);
+    expect(changedType.messages).toEqual(uncached.messages);
+  }, 30_000);
+
+  it("hashes declaration, manifest, TypeScript and root lint inputs deterministically", () => {
+    const f = typedLintFixture();
+    const declaration = join(f.root, "packages/contracts/dist/index.d.ts");
+    const first = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(typedLintCacheLocation(f.root, [f.pkg])).toBe(first);
+    expect(typedLintCacheLocation(f.root, [])).not.toBe(first);
+
+    writeFileSync(declaration, "export declare function extra(): void;\n");
+    const added = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(added).not.toBe(first);
+    writeFileSync(declaration, "export declare function changed(): void;\n");
+    const changed = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(changed).not.toBe(added);
+    rmSync(declaration);
+    const deleted = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(deleted).toBe(first);
+
+    const manifest = join(f.root, "packages/contracts/package.json");
+    writeFileSync(manifest, '{"name":"@fixture/changed"}');
+    const changedManifest = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(changedManifest).not.toBe(deleted);
+    writeFileSync(join(f.root, "packages/contracts/tsconfig.build.json"), "{}");
+    const addedTsconfig = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(addedTsconfig).not.toBe(changedManifest);
+    writeFileSync(
+      join(f.root, "packages/contracts/tsconfig.build.json"),
+      '{"compilerOptions":{"strict":true}}',
+    );
+    const changedTsconfig = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(changedTsconfig).not.toBe(addedTsconfig);
+    rmSync(join(f.root, "packages/contracts/tsconfig.build.json"));
+    expect(typedLintCacheLocation(f.root, [f.pkg])).toBe(changedManifest);
+    const rootTsconfig = join(f.root, "tsconfig.json");
+    const originalRootTsconfig = readFileSync(rootTsconfig);
+    const beforeRootTsconfig = typedLintCacheLocation(f.root, [f.pkg]);
+    writeFileSync(
+      rootTsconfig,
+      `${originalRootTsconfig.toString()}\n// changed\n`,
+    );
+    const changedRootTsconfig = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(changedRootTsconfig).not.toBe(beforeRootTsconfig);
+    writeFileSync(rootTsconfig, originalRootTsconfig);
+    const beforeRootEslintConfig = typedLintCacheLocation(f.root, [f.pkg]);
+    writeFileSync(join(f.root, "eslint.config.mjs"), "// changed config\n");
+    const changedRootConfig = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(changedRootConfig).not.toBe(beforeRootEslintConfig);
+    writeFileSync(join(f.root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    expect(typedLintCacheLocation(f.root, [f.pkg])).not.toBe(changedRootConfig);
+
+    const outside = join(f.root, "outside.d.ts");
+    writeFileSync(outside, "export declare function ignored(): void;\n");
+    const link = join(f.root, "packages/contracts/dist/linked.d.ts");
+    symlinkSync(outside, link);
+    const withoutLink = typedLintCacheLocation(f.root, [f.pkg]);
+    rmSync(link);
+    expect(typedLintCacheLocation(f.root, [f.pkg])).toBe(withoutLink);
+
+    mkdirSync(join(f.root, "packages/contracts/generated"));
+    writeFileSync(
+      join(f.root, "packages/contracts/generated/linked.d.ts"),
+      "export {};\n",
+    );
+    symlinkSync(
+      join(f.root, "packages/contracts/generated"),
+      join(f.root, "packages/contracts/generated-link"),
+    );
+    const withGeneratedDirectory = typedLintCacheLocation(f.root, [f.pkg]);
+    rmSync(join(f.root, "packages/contracts/generated-link"));
+    expect(typedLintCacheLocation(f.root, [f.pkg])).toBe(
+      withGeneratedDirectory,
+    );
+    mkdirSync(join(f.root, "packages/contracts/node_modules/dependency"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(f.root, "packages/contracts/node_modules/dependency/index.d.ts"),
+      "export {};\n",
+    );
+    expect(typedLintCacheLocation(f.root, [f.pkg])).toBe(
+      withGeneratedDirectory,
+    );
+
+    const second = {
+      ...f.pkg,
+      name: "@fixture/other",
+      path: "packages/other",
+    };
+    mkdirSync(join(f.root, second.path), { recursive: true });
+    writeFileSync(join(f.root, second.path, "package.json"), "{}");
+    writeFileSync(join(f.root, second.path, "index.d.mts"), "export {};\n");
+    expect(typedLintCacheLocation(f.root, [f.pkg, second])).toBe(
+      typedLintCacheLocation(f.root, [second, f.pkg]),
+    );
+
+    const linkedRoot = temporary();
+    writeFileSync(
+      join(linkedRoot, "package.json"),
+      '{"name":"@fixture/external"}',
+    );
+    writeFileSync(
+      join(linkedRoot, "index.d.ts"),
+      "export declare function external(): void;\n",
+    );
+    const linkedPackage = {
+      ...f.pkg,
+      name: "@fixture/linked",
+      path: "packages/linked",
+    };
+    symlinkSync(linkedRoot, join(f.root, linkedPackage.path));
+    const withoutLinkedPackage = typedLintCacheLocation(f.root, [f.pkg]);
+    expect(typedLintCacheLocation(f.root, [f.pkg, linkedPackage])).toBe(
+      withoutLinkedPackage,
+    );
+    mkdirSync(join(f.root, "docs"));
+    writeFileSync(join(f.root, "docs/readme.md"), "documentation\n");
+    const missingPackage = { ...f.pkg, path: "packages/missing" };
+    expect(() => typedLintCacheLocation(f.root, [missingPackage])).toThrow(
+      /ENOENT/,
+    );
+    const docsPlan = planChecks(f.root, ["docs/readme.md"], [missingPackage]);
+    expect(docsPlan.map((phase) => phase.name)).toEqual([
+      "generated",
+      "format",
+    ]);
+  });
+
   it("shares an anchored development-script allowlist", () => {
     expect(isDevelopmentScript("scripts/development-new.mjs")).toBe(true);
     expect(isDevelopmentScript("scripts/dev-check.mjs")).toBe(true);
