@@ -107,8 +107,16 @@ export async function readOwnedReviewCoverage(
       ).toISOString();
       const reviews = !source?.usable
         ? []
-        : await tx<{ evidence_id: string; rating: unknown }[]>`
-        SELECT evidence.id::text AS evidence_id, evidence.content -> 'rating' AS rating
+        : await tx<
+            {
+              evidence_id: string;
+              rating: unknown;
+              locale: unknown;
+              text: unknown;
+            }[]
+          >`
+        SELECT evidence.id::text AS evidence_id, evidence.content -> 'rating' AS rating,
+          evidence.content -> 'locale' AS locale, evidence.content -> 'text' AS text
         FROM customer_voice_items item
         JOIN evidence_records evidence ON evidence.id = item.current_evidence_id
           AND evidence.application_id = item.application_id AND evidence.company_id = item.company_id
@@ -155,6 +163,8 @@ export async function readOwnedReviewCoverage(
         reviews: reviews.map((review): OwnedReviewSample => ({
           evidenceId: review.evidence_id,
           rating: review.rating,
+          locale: review.locale,
+          text: review.text,
         })),
       });
     },
