@@ -129,6 +129,19 @@ export function createAppMarketCollectionHandler(dependencies: {
     }
     const configuration = parsedConfiguration.data;
     const appleAppId = configuration.stores.appleAppId ?? undefined;
+    const loadListingBaseline = (
+      listingContext: NonNullable<CollectionInput["listingContext"]>,
+    ) =>
+      loadAppMarketListingBaseline({
+        stores: dependencies.listingContext,
+        applicationId: run.applicationId,
+        companyId: run.companyId,
+        appleAppId,
+        snapshotId: listingContext.snapshotId,
+        locale: listingContext.locale,
+        freshnessDays: input.freshnessDays,
+        now: now(),
+      });
     if (
       input.listingContext &&
       input.operation.kind === "keyword_matrix" &&
@@ -145,16 +158,7 @@ export function createAppMarketCollectionHandler(dependencies: {
           "Listing-bound collection requires a supported ranked operation",
         );
       }
-      listingBaseline = await loadAppMarketListingBaseline({
-        stores: dependencies.listingContext,
-        applicationId: run.applicationId,
-        companyId: run.companyId,
-        appleAppId,
-        snapshotId: input.listingContext.snapshotId,
-        locale: input.listingContext.locale,
-        freshnessDays: input.freshnessDays,
-        now: now(),
-      });
+      listingBaseline = await loadListingBaseline(input.listingContext);
     }
 
     await progress({
@@ -192,16 +196,7 @@ export function createAppMarketCollectionHandler(dependencies: {
         freshnessDays: input.freshnessDays,
         now: now(),
       });
-      const currentBaseline = await loadAppMarketListingBaseline({
-        stores: dependencies.listingContext,
-        applicationId: run.applicationId,
-        companyId: run.companyId,
-        appleAppId,
-        snapshotId: input.listingContext.snapshotId,
-        locale: input.listingContext.locale,
-        freshnessDays: input.freshnessDays,
-        now: now(),
-      });
+      const currentBaseline = await loadListingBaseline(input.listingContext);
       if (currentBaseline.fingerprint !== listingBaseline?.fingerprint) {
         throw new NonRetryableAgentError(
           "Apple listing snapshot or evidence changed during market collection",
