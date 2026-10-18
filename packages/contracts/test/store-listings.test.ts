@@ -5,6 +5,7 @@ import {
   StoreListingContentSchema,
   StoreListingProposalInputSchema,
   StoreListingSnapshotInputSchema,
+  MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
 } from "../src/store-listings.js";
 
 const evidenceId = "11111111-1111-4111-8111-111111111111";
@@ -28,6 +29,40 @@ const content = {
 };
 
 describe("store listing contracts", () => {
+  it("uses one inclusive upper bound for screenshot dimensions", () => {
+    const screenshot = {
+      locale: "en-US",
+      artifactId: "33333333-3333-4333-8333-333333333333",
+      deviceClass: "phoneScreenshots",
+      position: 0,
+      contentSha256: "b".repeat(64),
+      width: MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
+      height: MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
+    };
+    expect(MAX_STORE_LISTING_SCREENSHOT_DIMENSION).toBe(100_000);
+    expect(
+      StoreListingContentSchema.parse({
+        ...content,
+        screenshots: [screenshot],
+      }).screenshots[0],
+    ).toMatchObject({
+      width: MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
+      height: MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
+    });
+    for (const dimension of ["width", "height"] as const)
+      expect(() =>
+        StoreListingContentSchema.parse({
+          ...content,
+          screenshots: [
+            {
+              ...screenshot,
+              [dimension]: MAX_STORE_LISTING_SCREENSHOT_DIMENSION + 1,
+            },
+          ],
+        }),
+      ).toThrow();
+  });
+
   it("opts into screenshot capture explicitly and requires paired dimensions", () => {
     const input = {
       connectionId: "33333333-3333-4333-8333-333333333333",

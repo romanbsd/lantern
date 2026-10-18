@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { imageSize } from "image-size";
+import { MAX_STORE_LISTING_SCREENSHOT_DIMENSION } from "@lantern/contracts";
 export const MAX_STORE_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 export const MAX_STORE_SCREENSHOT_BATCH_BYTES = 64 * 1024 * 1024;
 
@@ -60,8 +61,8 @@ export function inspectScreenshotImageHeader(bytes: Uint8Array) {
       !Number.isInteger(dimensions.height) ||
       dimensions.width < 1 ||
       dimensions.height < 1 ||
-      dimensions.width > 100_000 ||
-      dimensions.height > 100_000
+      dimensions.width > MAX_STORE_LISTING_SCREENSHOT_DIMENSION ||
+      dimensions.height > MAX_STORE_LISTING_SCREENSHOT_DIMENSION
     )
       throw new StoreScreenshotError(
         "Screenshot must be a bounded PNG or JPEG image",
@@ -107,7 +108,9 @@ export async function downloadBoundedScreenshot(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let transportPhase: "fetch" | "read" | undefined;
   try {
+    transportPhase = "fetch";
     const response = await (options.fetch ?? fetch)(url, {
       redirect: "error",
       credentials: "omit",
@@ -117,6 +120,7 @@ export async function downloadBoundedScreenshot(
         "accept-encoding": "identity",
       },
     });
+    transportPhase = undefined;
     // Injectable fetchers may ignore redirect:error; reject reported redirects too.
     if (!response.ok || response.redirected)
       throw new StoreScreenshotError(
@@ -148,7 +152,9 @@ export async function downloadBoundedScreenshot(
     const chunks: Uint8Array[] = [];
     let length = 0;
     for (;;) {
+      transportPhase = "read";
       const next = await reader.read();
+      transportPhase = undefined;
       if (next.done) break;
       length += next.value.byteLength;
       if (length > maxBytes)
@@ -169,7 +175,12 @@ export async function downloadBoundedScreenshot(
     return result;
   } catch (error) {
     if (error instanceof StoreScreenshotError) throw error;
-    throw new StoreScreenshotError("Screenshot download failed", true, {
+    const retryable =
+      transportPhase !== undefined &&
+      (error instanceof TypeError ||
+        (error instanceof DOMException &&
+          (error.name === "AbortError" || error.name === "TimeoutError")));
+    throw new StoreScreenshotError("Screenshot download failed", retryable, {
       cause: error,
     });
   } finally {

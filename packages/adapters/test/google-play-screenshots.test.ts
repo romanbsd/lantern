@@ -214,7 +214,8 @@ describe("Google Play screenshot downloads", () => {
       new Promise((_resolve, reject) => {
         options?.signal?.addEventListener(
           "abort",
-          () => reject(new Error("aborted")),
+          () =>
+            reject(new DOMException("The operation was aborted", "AbortError")),
           { once: true },
         );
       });
