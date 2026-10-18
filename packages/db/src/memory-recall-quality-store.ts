@@ -314,11 +314,30 @@ export class PostgresMemoryRecallQualityStore implements MemoryRecallQualityStor
               WHERE application_id = ${applicationId}
                 AND id = ANY(${evidenceIds}::uuid[])
                 AND (expires_at IS NULL OR expires_at > ${normalizedCreatedAt})
+                AND sensitivity IN ('public', 'internal')
+                AND (
+                  source NOT LIKE 'customer_voice:%'
+                  OR EXISTS (
+                    SELECT 1 FROM customer_voice_items item
+                    WHERE item.application_id = evidence_records.application_id
+                      AND item.current_evidence_id = evidence_records.id
+                      AND item.lifecycle = 'active'
+                  )
+                )
+                AND (
+                  source NOT LIKE 'social_listening:%'
+                  OR EXISTS (
+                    SELECT 1 FROM social_listening_mentions item
+                    WHERE item.application_id = evidence_records.application_id
+                      AND item.current_evidence_id = evidence_records.id
+                      AND item.lifecycle = 'active'
+                  )
+                )
             `;
       const foundEvidence = new Set(evidence.map((row) => row.id));
       if (evidenceIds.some((id) => !foundEvidence.has(id)))
         throw new MemoryRecallQualityInvariantError(
-          "Contradiction evidence is missing, expired, or outside application",
+          "Contradiction evidence is missing, expired, non-current, restricted, or outside application",
         );
 
       const assessment = MemoryRecallAssessmentSchema.parse({
