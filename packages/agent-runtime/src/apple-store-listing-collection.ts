@@ -2,12 +2,15 @@ import type {
   Evidence,
   IntegrationConnection,
   JsonValue,
+  Run,
 } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import {
   AppleStoreListingCollector,
   AppleStoreListingError,
   createAppleTokenProvider,
+  downloadAppleStoreScreenshot,
+  StoreScreenshotError,
   type AppleStoreListing,
 } from "@lantern/adapters";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -19,16 +22,20 @@ import {
   appleAppStoreConnectProvider,
   appleStoreListingCollectionCapability,
   parseAppleAppAccountIdentity,
+  type ArtifactBlobStore,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
+  PostgresMeasurementStore,
   type DatabaseClient,
   type IntegrationConnectionStore,
   type StoreListingStore,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
+import { captureAppleStoreScreenshots } from "./apple-store-screenshot-capture.js";
+import type { StoreScreenshotCaptureResult } from "./store-screenshot-capture.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
 import type {
@@ -42,6 +49,7 @@ type CollectionInput = ReturnType<
 export type AppleListingCollector = (
   connection: IntegrationConnection,
   platform: CollectionInput["platform"],
+  includeScreenshots?: true,
 ) => Promise<AppleStoreListing>;
 
 export function createAppleStoreListingCollectionHandler(dependencies: {
@@ -51,6 +59,11 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
   loadConfiguration(applicationId: string): Promise<unknown>;
   logger?: LanternLogger;
   now?: () => Date;
+  captureScreenshots?: (
+    run: Run,
+    collected: AppleStoreListing,
+    collectedAt: string,
+  ) => Promise<StoreScreenshotCaptureResult>;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
@@ -59,7 +72,7 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       dependencies.connections.get(run.applicationId, input.connectionId),
       dependencies.loadConfiguration(run.applicationId),
     ]);
-    if (!connection)
+    if (connection?.companyId !== run.companyId)
       throw new NonRetryableAgentError("Integration connection not found");
     const configuration =
       ApplicationConfigurationSchema.parse(rawConfiguration);
@@ -69,6 +82,10 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       connection,
       configuration.stores.appleAppId,
     );
+    if (input.includeScreenshots && !dependencies.captureScreenshots)
+      throw new NonRetryableAgentError(
+        "Apple screenshot capture requires configured artifact blob storage",
+      );
     await progress({
       stage: "store_listing_collection_started",
       provider: appleAppStoreConnectProvider,
@@ -78,7 +95,9 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
     });
     let collected: AppleStoreListing;
     try {
-      collected = await dependencies.collect(connection, input.platform);
+      collected = input.includeScreenshots
+        ? await dependencies.collect(connection, input.platform, true)
+        : await dependencies.collect(connection, input.platform);
     } catch (error) {
       dependencies.logger?.warn(
         {
@@ -98,12 +117,59 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       throw error;
     }
     const collectedAt = now().toISOString();
+    let sourceArtifactId: string | null = null;
+    if (input.includeScreenshots && dependencies.captureScreenshots) {
+      try {
+        const capture = await dependencies.captureScreenshots(
+          run,
+          collected,
+          collectedAt,
+        );
+        collected = {
+          ...collected,
+          content: {
+            ...collected.content,
+            screenshots: [...capture.screenshots],
+          },
+        };
+        sourceArtifactId = capture.sourceArtifactId;
+        dependencies.logger?.info(
+          {
+            eventType: "apple_store_listing.screenshots_materialized",
+            applicationId: run.applicationId,
+            companyId: run.companyId,
+            runId: run.id,
+            connectionId: connection.id,
+            actor: { kind: "service", id: "apple-store-listing-collector" },
+            screenshotCount: capture.screenshots.length,
+          },
+          "Apple screenshot artifacts materialized",
+        );
+      } catch (error) {
+        dependencies.logger?.warn(
+          {
+            eventType: "apple_store_listing.collection_failed",
+            applicationId: run.applicationId,
+            companyId: run.companyId,
+            runId: run.id,
+            connectionId: connection.id,
+            actor: { kind: "service", id: "apple-store-listing-collector" },
+            err: normalizeError(error),
+            errorCode: "apple_store_listing.screenshot_capture_failed",
+          },
+          "Apple screenshot capture failed; no listing snapshot recorded",
+        );
+        if (error instanceof StoreScreenshotError && !error.retryable)
+          throw new NonRetryableAgentError(error.message, { cause: error });
+        throw error;
+      }
+    }
     const providerResultSha256 = canonicalSha256(
       collected.providerResultSha256Input,
     );
     const contentSha256 = canonicalSha256(collected.content);
     const evidenceId = deterministicUuid(
-      `apple-store-listing-evidence:${run.id}:${providerResultSha256}`,
+      `apple-store-listing-evidence:${run.id}:${providerResultSha256}${input.includeScreenshots ? `:${contentSha256}` : ""}`,
     );
     const sourceRevision = collected.sourceRevision;
     const evidenceContent = {
@@ -115,7 +181,13 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       contentSha256,
       localizationCount: collected.content.localizations.length,
       defaultLocale: collected.content.defaultLocale,
-      screenshotsDeferred: true,
+      screenshotsDeferred: !input.includeScreenshots,
+      ...(input.includeScreenshots
+        ? {
+            screenshotCount: collected.content.screenshots.length,
+            screenshotVerification: "observed_rendered_cdn_bytes",
+          }
+        : {}),
     } satisfies JsonValue;
     const evidence = parseCompanyDefinition<Evidence>("Evidence", {
       id: evidenceId,
@@ -143,7 +215,7 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       contentSha256: canonicalSha256(evidenceContent),
       confidence: 1,
       sensitivity: "internal",
-      artifactId: null,
+      artifactId: sourceArtifactId,
       expiresAt: null,
     });
     const snapshotInput = StoreListingSnapshotInputSchema.parse({
@@ -182,7 +254,10 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       version: snapshot.version,
       revisionSha256: snapshot.revisionSha256,
       localizationCount: snapshot.content.localizations.length,
-      screenshotsDeferred: true,
+      screenshotsDeferred: !input.includeScreenshots,
+      ...(input.includeScreenshots
+        ? { screenshotCount: snapshot.content.screenshots.length }
+        : {}),
     };
   };
 }
@@ -193,13 +268,36 @@ export function registerAppleStoreListingCollectionCapability(
   environment: NodeJS.ProcessEnv,
   timeoutMs: number,
   logger: LanternLogger,
+  blobStore?: ArtifactBlobStore,
+  maxObjectBytes?: number,
 ): void {
+  const artifacts = new PostgresMeasurementStore(database.sql, {
+    ...(blobStore ? { blobStore } : {}),
+    ...(maxObjectBytes === undefined ? {} : { maxObjectBytes }),
+  });
   runtime.register(
     appleStoreListingCollectionCapability,
     createAppleStoreListingCollectionHandler({
       connections: new PostgresIntegrationConnectionStore(database.sql),
       store: new PostgresStoreListingStore(database.sql),
       logger,
+      ...(blobStore
+        ? {
+            captureScreenshots: (
+              run: Run,
+              collected: AppleStoreListing,
+              collectedAt: string,
+            ) =>
+              captureAppleStoreScreenshots({
+                run,
+                collected,
+                collectedAt,
+                artifacts,
+                download: (source, maxBytes) =>
+                  downloadAppleStoreScreenshot(source, { timeoutMs, maxBytes }),
+              }),
+          }
+        : {}),
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration FROM application_configurations
@@ -207,7 +305,7 @@ export function registerAppleStoreListingCollectionCapability(
         `;
         return rows[0]?.configuration;
       },
-      collect: async (connection, platform) => {
+      collect: async (connection, platform, includeScreenshots) => {
         if (!connection.secretRef)
           throw new AppleStoreListingError(
             "App Store Connect connection has no API-key secret reference",
@@ -238,7 +336,9 @@ export function registerAppleStoreListingCollectionCapability(
           timeoutMs,
           fetch,
           logger.child({ component: "apple-store-listing" }),
-        ).collect(appId, platform);
+        ).collect(appId, platform, {
+          includeScreenshots: includeScreenshots === true,
+        });
       },
     }),
   );

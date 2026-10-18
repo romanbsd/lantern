@@ -94,7 +94,10 @@ describe("operator listing collection controls", () => {
     acknowledge("apple");
     render([appleConnection], applicationId, "apple");
     expect(container.textContent).toContain("Collect native Apple listing");
-    expect(container.querySelector("input[type=checkbox]")).toBeNull();
+    expect(
+      container.querySelector<HTMLInputElement>("input[type=checkbox]")
+        ?.checked,
+    ).toBe(false);
     expect(container.querySelector("button")?.disabled).toBe(true);
     select();
     submit();
@@ -114,6 +117,49 @@ describe("operator listing collection controls", () => {
     );
     expect(container.textContent).toContain("new proposal and approval");
   });
+  it("queues explicit Apple screenshot capture while retaining the metadata-only default", async () => {
+    acknowledge("apple");
+    render([appleConnection], applicationId, "apple");
+    select();
+    flushSync(() =>
+      container
+        .querySelector<HTMLInputElement>("input[type=checkbox]")!
+        .click(),
+    );
+    submit();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]![0]).toMatchObject({
+      type: "apple_store_listing_collection.queue",
+      input: {
+        expectedAccountIdentity: "apps/123456789",
+        platform: "IOS",
+        includeScreenshots: true,
+      },
+    });
+    expect(container.textContent).toContain("not an original-upload checksum");
+  });
+
+  it("retains the Apple screenshot flag and request identity after an ambiguous response", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValueOnce(new Error("lost"));
+    render([appleConnection], applicationId, "apple");
+    select();
+    flushSync(() =>
+      container
+        .querySelector<HTMLInputElement>("input[type=checkbox]")!
+        .click(),
+    );
+    submit();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("outcome not confirmed"),
+    );
+    const original = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    expect(original).toMatchObject({ input: { includeScreenshots: true } });
+    acknowledge("apple");
+    submit();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(original);
+  });
+
   it.each(["removed", "rebound"])(
     "retains a lost native request and its original %s binding",
     async (change) => {

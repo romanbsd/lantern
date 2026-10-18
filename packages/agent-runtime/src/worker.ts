@@ -588,6 +588,8 @@ async function main(): Promise<void> {
     environment,
     config.appStoreConnectTimeoutMs,
     logger.child({ component: "apple-store-listing-collection" }),
+    artifactBlobStore,
+    config.maxObjectArtifactBytes,
   );
   registerAppTweakKeywordMetricsCapability(
     runtime,

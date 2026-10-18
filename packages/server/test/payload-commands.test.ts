@@ -1126,88 +1126,92 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
-  it("queues only an exactly bound App Store listing collection", async () => {
-    const state = stores();
-    const accountIdentity = "apps/123456789";
-    const configuredApplication = {
-      ...operatorApplication(),
-      configuration: ApplicationConfigurationSchema.parse({
-        productSummary: "A configurable application.",
-        stores: { appleAppId: "123456789", googlePlayPackage: null },
-      }),
-    };
-    state.applications.list = async () => [configuredApplication];
-    const connection: IntegrationConnection = {
-      ...(await state.integrationConnections.list(applicationId))[0]!,
-      provider: "apple-app-store-connect",
-      displayName: "Spore App Store Connect",
-      capabilities: ["store_listing.collect.apple"],
-      grantedScopes: ["appstoreconnect.app_metadata.read"],
-      accountIdentity,
-      scope: "application" as const,
-      applicationId,
-      secretRef: "SPORE_ASC_API_KEY_JSON",
-      manifestRevision: "apple-store-listings-v1",
-      enabled: true,
-    };
-    state.integrationConnections.get = async () => connection;
-    const { app, record } = application({ stores: state });
-    const input = {
-      connectionId: integrationConnectionId,
-      expectedAccountIdentity: accountIdentity,
-      platform: "IOS" as const,
-    };
-
-    const response = await request(app)
-      .post("/internal/payload/commands")
-      .set("Authorization", `Bearer ${commandSecret}`)
-      .set("X-Lantern-Service-Id", serviceId)
-      .send({
-        actor: { id: "payload-user:7" },
-        command: {
-          type: "apple_store_listing_collection.queue",
-          applicationId,
-          requestId: "40404040-4040-4040-8040-404040404040",
-          input,
-        },
-      });
-
-    expect(response.status).toBe(200);
-    expect(state.createRun).toHaveBeenCalledWith(
-      expect.objectContaining({
+  it.each([false, true])(
+    "queues only an exactly bound App Store listing collection, screenshots=%s",
+    async (includeScreenshots) => {
+      const state = stores();
+      const accountIdentity = "apps/123456789";
+      const configuredApplication = {
+        ...operatorApplication(),
+        configuration: ApplicationConfigurationSchema.parse({
+          productSummary: "A configurable application.",
+          stores: { appleAppId: "123456789", googlePlayPackage: null },
+        }),
+      };
+      state.applications.list = async () => [configuredApplication];
+      const connection: IntegrationConnection = {
+        ...(await state.integrationConnections.list(applicationId))[0]!,
+        provider: "apple-app-store-connect",
+        displayName: "Spore App Store Connect",
+        capabilities: ["store_listing.collect.apple"],
+        grantedScopes: ["appstoreconnect.app_metadata.read"],
+        accountIdentity,
+        scope: "application" as const,
         applicationId,
-        role: "aso-release-manager",
-        capability: "store_listing.collect.apple",
-        input,
-      }),
-    );
-    expect(record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: "store_listing.apple.queued",
-        applicationId,
-      }),
-    );
+        secretRef: "SPORE_ASC_API_KEY_JSON",
+        manifestRevision: "apple-store-listings-v1",
+        enabled: true,
+      };
+      state.integrationConnections.get = async () => connection;
+      const { app, record } = application({ stores: state });
+      const input = {
+        connectionId: integrationConnectionId,
+        expectedAccountIdentity: accountIdentity,
+        platform: "IOS" as const,
+        ...(includeScreenshots ? { includeScreenshots: true } : {}),
+      };
 
-    state.integrationConnections.get = async () => ({
-      ...connection,
-      grantedScopes: [],
-    });
-    const refused = await request(app)
-      .post("/internal/payload/commands")
-      .set("Authorization", `Bearer ${commandSecret}`)
-      .set("X-Lantern-Service-Id", serviceId)
-      .send({
-        actor: { id: "payload-user:7" },
-        command: {
-          type: "apple_store_listing_collection.queue",
+      const response = await request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({
+          actor: { id: "payload-user:7" },
+          command: {
+            type: "apple_store_listing_collection.queue",
+            applicationId,
+            requestId: "40404040-4040-4040-8040-404040404040",
+            input,
+          },
+        });
+
+      expect(response.status).toBe(200);
+      expect(state.createRun).toHaveBeenCalledWith(
+        expect.objectContaining({
           applicationId,
-          requestId: "40404040-4040-4040-8040-404040404040",
+          role: "aso-release-manager",
+          capability: "store_listing.collect.apple",
           input,
-        },
+        }),
+      );
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "store_listing.apple.queued",
+          applicationId,
+        }),
+      );
+
+      state.integrationConnections.get = async () => ({
+        ...connection,
+        grantedScopes: [],
       });
-    expect(refused.status).toBe(409);
-    expect(state.createRun).toHaveBeenCalledTimes(1);
-  });
+      const refused = await request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({
+          actor: { id: "payload-user:7" },
+          command: {
+            type: "apple_store_listing_collection.queue",
+            applicationId,
+            requestId: "40404040-4040-4040-8040-404040404040",
+            input,
+          },
+        });
+      expect(refused.status).toBe(409);
+      expect(state.createRun).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("queues exactly scoped AppTweak keyword metrics with a stable credit ceiling", async () => {
     const state = stores();

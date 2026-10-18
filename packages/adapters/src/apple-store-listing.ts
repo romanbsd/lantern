@@ -8,6 +8,12 @@ import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
 import type { AppleTokenProvider } from "./apple-app-store-connect.js";
+import {
+  MAX_APPLE_SCREENSHOT_READS,
+  normalizeAppleScreenshotPlacements,
+  type AppleStoreScreenshotSource,
+} from "./apple-store-screenshots.js";
+import { StoreScreenshotError } from "./store-screenshot-image.js";
 
 const API_ORIGIN = "https://api.appstoreconnect.apple.com";
 const MAX_PAGE_BYTES = 512 * 1_024;
@@ -25,6 +31,7 @@ export type AppleStoreListing = {
   content: StoreListingContent;
   sourceRevision: string;
   providerResultSha256Input: unknown;
+  screenshotSources?: readonly AppleStoreScreenshotSource[];
 };
 
 export class AppleStoreListingError extends Error {
@@ -116,10 +123,7 @@ export class AppleStoreListingCollector {
 
   async verifyAccount(appId: string): Promise<void> {
     try {
-      const app = await this.getOne(
-        `/v1/apps/${encodeURIComponent(appId)}`,
-        new URLSearchParams({ "fields[apps]": "primaryLocale" }),
-      );
+      const app = await this.getApp(appId);
       AppAttributesSchema.parse(app.attributes);
     } catch (error) {
       throw normalizeErrorType(error);
@@ -129,13 +133,11 @@ export class AppleStoreListingCollector {
   async collect(
     appId: string,
     platform: ApplePlatform,
+    options: { includeScreenshots?: boolean } = {},
   ): Promise<AppleStoreListing> {
     const startedAt = Date.now();
     try {
-      const app = await this.getOne(
-        `/v1/apps/${encodeURIComponent(appId)}`,
-        new URLSearchParams({ "fields[apps]": "primaryLocale" }),
-      );
+      const app = await this.getApp(appId);
       const appAttributes = AppAttributesSchema.parse(app.attributes);
       const appInfos = await this.getAll(
         `/v1/apps/${encodeURIComponent(appId)}/appInfos`,
@@ -169,17 +171,80 @@ export class AppleStoreListingCollector {
         `/v1/appStoreVersions/${encodeURIComponent(version.resource.id)}/appStoreVersionLocalizations`,
         new URLSearchParams({
           limit: "200",
-          "fields[appStoreVersionLocalizations]":
-            "locale,description,keywords,promotionalText,whatsNew",
+          "fields[appStoreVersionLocalizations]": `locale,description,keywords,promotionalText,whatsNew${options.includeScreenshots ? ",appStoreVersion" : ""}`,
         }),
       );
 
-      const providerResultSha256Input = {
+      const screenshotPages: {
+        id: string;
+        locale: string;
+        pages: unknown[];
+      }[] = [];
+      if (options.includeScreenshots) {
+        const budget = { reads: 0, resources: 0 };
+        const ids = new Set<string>(),
+          locales = new Set<string>();
+        for (const resource of versionLocalizations) {
+          const localization = z
+            .object({
+              id: z.string().min(1),
+              type: z.literal("appStoreVersionLocalizations"),
+              attributes: VersionLocalizationSchema,
+              relationships: z.object({
+                appStoreVersion: z.object({
+                  data: z.object({
+                    type: z.literal("appStoreVersions"),
+                    id: z.literal(version.resource.id),
+                  }),
+                }),
+              }),
+            })
+            .parse(resource);
+          if (
+            ids.has(localization.id) ||
+            locales.has(localization.attributes.locale)
+          )
+            throw new AppleStoreListingError(
+              "Apple version localization is duplicated",
+              "contract",
+              false,
+            );
+          ids.add(localization.id);
+          locales.add(localization.attributes.locale);
+          const pages = await this.getPages(
+            `/v1/appStoreVersionLocalizations/${encodeURIComponent(localization.id)}/placements`,
+            new URLSearchParams({
+              limit: "200",
+              "filter[placementType]": "APP_SCREENSHOT",
+              sort: "placementGroupPosition",
+              include: "image",
+              "fields[appAssetLibraryPlacements]":
+                "mediaType,placementType,placementGroup,state,image,appStoreVersionLocalization",
+              "fields[appAssetLibraryImages]":
+                "category,state,imageAsset,lastModifiedDate",
+            }),
+            budget,
+          );
+          screenshotPages.push({
+            id: localization.id,
+            locale: localization.attributes.locale,
+            pages,
+          });
+        }
+      }
+      const screenshotSources = options.includeScreenshots
+        ? normalizeAppleScreenshotPlacements(screenshotPages)
+        : undefined;
+      const listingReceipt = {
         app,
         appInfo,
         appInfoLocalizations,
         version: version.resource,
         versionLocalizations,
+      };
+      const providerResultSha256Input = {
+        ...listingReceipt,
+        ...(options.includeScreenshots ? { screenshotPages } : {}),
       };
       const content = normalizeListing(
         appAttributes.primaryLocale,
@@ -187,7 +252,30 @@ export class AppleStoreListingCollector {
         versionLocalizations,
       );
       const sourceRevision = appleStoreListingSourceRevision(
-        providerResultSha256Input,
+        options.includeScreenshots
+          ? {
+              ...listingReceipt,
+              screenshotSources: screenshotSources?.map(
+                ({
+                  id,
+                  assetId,
+                  locale,
+                  deviceClass,
+                  position,
+                  width,
+                  height,
+                }) => ({
+                  id,
+                  assetId,
+                  locale,
+                  deviceClass,
+                  position,
+                  width,
+                  height,
+                }),
+              ),
+            }
+          : listingReceipt,
       );
       this.logger?.info(
         {
@@ -199,7 +287,12 @@ export class AppleStoreListingCollector {
         },
         "App Store Connect listing collection completed",
       );
-      return { content, sourceRevision, providerResultSha256Input };
+      return {
+        content,
+        sourceRevision,
+        providerResultSha256Input,
+        ...(screenshotSources ? { screenshotSources } : {}),
+      };
     } catch (error) {
       const normalized = normalizeErrorType(error);
       this.logger?.error(
@@ -215,13 +308,34 @@ export class AppleStoreListingCollector {
     }
   }
 
-  private async getOne(path: string, query: URLSearchParams) {
-    const page = SingleSchema.parse(await this.request(path, query));
+  private async getApp(appId: string) {
+    const page = SingleSchema.parse(
+      await this.request(
+        `/v1/apps/${encodeURIComponent(appId)}`,
+        new URLSearchParams({ "fields[apps]": "primaryLocale" }),
+      ),
+    );
+    if (page.data.id !== appId || page.data.type !== "apps")
+      throw new AppleStoreListingError(
+        "App Store Connect returned a different application",
+        "account_mismatch",
+        false,
+      );
     return page.data;
   }
 
   private async getAll(path: string, query: URLSearchParams) {
+    return (await this.getPages(path, query)).flatMap((page) => page.data);
+  }
+
+  private async getPages(
+    path: string,
+    query: URLSearchParams,
+    budget?: { reads: number; resources: number },
+  ) {
     const resources: z.infer<typeof ResourceSchema>[] = [];
+    const results: z.infer<typeof PageSchema>[] = [];
+    const seen = new Set<string>();
     let next: string | null = `${API_ORIGIN}${path}?${query.toString()}`;
     let pages = 0;
     while (next) {
@@ -232,14 +346,39 @@ export class AppleStoreListingCollector {
           false,
         );
       const url = new URL(next);
-      if (url.origin !== API_ORIGIN)
+      if (
+        url.origin !== API_ORIGIN ||
+        url.pathname !== path ||
+        url.username ||
+        url.password ||
+        url.hash ||
+        seen.has(url.href)
+      )
         throw new AppleStoreListingError(
           "App Store Connect returned an unsafe pagination URL",
           "contract",
           false,
         );
+      seen.add(url.href);
+      if (budget && budget.reads >= MAX_APPLE_SCREENSHOT_READS)
+        throw new AppleStoreListingError(
+          "Apple screenshots exceed their request limit",
+          "contract",
+          false,
+        );
+      if (budget) budget.reads++;
       const page = PageSchema.parse(await this.requestUrl(url));
+      results.push(page);
       resources.push(...page.data);
+      if (budget) {
+        budget.resources += page.data.length;
+        if (budget.resources > MAX_RESOURCES)
+          throw new AppleStoreListingError(
+            "Apple screenshots exceed their placement limit",
+            "contract",
+            false,
+          );
+      }
       if (resources.length > MAX_RESOURCES)
         throw new AppleStoreListingError(
           "App Store Connect listing exceeds the configured resource limit",
@@ -248,7 +387,7 @@ export class AppleStoreListingCollector {
         );
       next = page.links?.next ?? null;
     }
-    return resources;
+    return results;
   }
 
   private request(path: string, query: URLSearchParams): Promise<unknown> {
@@ -261,6 +400,7 @@ export class AppleStoreListingCollector {
     try {
       response = await this.fetchImplementation(url, {
         method: "GET",
+        redirect: "manual",
         headers: {
           accept: "application/json",
           authorization: `Bearer ${token}`,
@@ -479,6 +619,14 @@ function statusError(response: Response): AppleStoreListingError {
 
 function normalizeErrorType(error: unknown): AppleStoreListingError {
   if (error instanceof AppleStoreListingError) return error;
+  if (error instanceof StoreScreenshotError)
+    return new AppleStoreListingError(
+      error.message,
+      error.retryable ? "outage" : "contract",
+      error.retryable,
+      undefined,
+      { cause: error },
+    );
   if (error instanceof z.ZodError)
     return new AppleStoreListingError(
       "App Store Connect response failed contract validation",
