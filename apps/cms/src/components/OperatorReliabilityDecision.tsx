@@ -100,7 +100,9 @@ export function OperatorReliabilityDecision({
             body?.issues?.map((issue) => issue.message).join("; "),
             body?.message,
             body?.error,
-          ].find((message) => message !== undefined && message.length > 0) ??
+          ].find(
+            (message) => typeof message === "string" && message.length > 0,
+          ) ??
             (response.status < 500
               ? `Decision rejected (${String(response.status)}).`
               : `Decision failed (${String(response.status)}); outcome uncertain.`),

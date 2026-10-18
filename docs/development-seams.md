@@ -99,6 +99,23 @@ credentials or raw provider bodies while collecting diagnostics.
 
 ## Review recipe
 
+### CMS typed lint and untrusted values
+
+Run `pnpm --filter @lantern/cms lint` for authored CMS source; root quality uses
+the same strict rules and the CMS TypeScript project. Generated Payload types,
+migrations, framework config and CMS tests are explicitly outside this lint
+selection; typecheck/build and behavior tests remain separate checks.
+
+Do not remove runtime guards merely because generated types or an `as` cast
+make them look unnecessary. Payload draft saves can skip required-field
+validation; response error fields can be null despite client-side assertions.
+Widen unvalidated values to `unknown` and narrow their actual runtime shape.
+Keep definite refusals distinct from uncertain outcomes. Examples:
+`learn-draft-preview.test.tsx`, `operator-reliability-decision.interaction.test.tsx`,
+and the real ESLint coverage canary in `scripts/test/cms-lint.test.ts`.
+
+### Committed review evidence
+
 Use `scripts/review-slice.sh`; inspect its summary and raw findings. Partial,
 budget-exhausted, missing-field, failed-tool and skipped reports are unreviewed,
 even with zero findings. Resume the exact unfinished input; review verified fixes

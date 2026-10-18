@@ -39,6 +39,10 @@ initial commit, not a documented current architectural constraint.
 | Readiness rejects a non-Error     | Wrapped error retains cause; no silent success                      |
 
 Root lint and the CMS package command must both actually lint authored source.
+Run `pnpm --filter @lantern/cms lint` for the same strict source rules locally.
+Draft preview tests cover missing/null/malformed SEO despite required generated
+types; refusal tests cover nullable error messages without creating uncertain
+retries. Shared `readinessIssueMessage` reads only actual string messages.
 Existing tests, typechecks, coverage thresholds, production build and serialized
 PostgreSQL gates remain unchanged. Review the committed range with configured
 OCR; tests and documentation require local inspection too. This is development
