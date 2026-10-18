@@ -8,7 +8,7 @@ import {
   googlePlayConsoleProvider,
   googlePlayPublisherScope,
   ownedReviewSampleLimit,
-  ownedReviewWindowDays,
+  ownedReviewWindowMilliseconds,
 } from "@lantern/contracts";
 import {
   summarizeOwnedReviewCoverage,
@@ -103,7 +103,7 @@ export async function readOwnedReviewCoverage(
         if (checkpoint) Object.assign(source, checkpoint);
       }
       const from = new Date(
-        now.getTime() - ownedReviewWindowDays * 86_400_000,
+        now.getTime() - ownedReviewWindowMilliseconds,
       ).toISOString();
       const reviews = !source?.usable
         ? []

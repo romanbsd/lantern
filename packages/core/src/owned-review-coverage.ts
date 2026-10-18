@@ -1,7 +1,7 @@
 import {
   OwnedReviewCoverageSchema,
   ownedReviewSampleLimit,
-  ownedReviewWindowDays,
+  ownedReviewWindowMilliseconds,
   type OwnedReviewCoverage,
   type OwnedReviewSource,
 } from "@lantern/contracts";
@@ -116,7 +116,7 @@ export function summarizeOwnedReviewCoverage(input: {
     externalAppId: input.externalAppId,
     sampledAt: input.now.toISOString(),
     windowStart: new Date(
-      input.now.getTime() - ownedReviewWindowDays * 86_400_000,
+      input.now.getTime() - ownedReviewWindowMilliseconds,
     ).toISOString(),
     windowEnd: input.now.toISOString(),
     state,
