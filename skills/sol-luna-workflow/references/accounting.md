@@ -41,6 +41,16 @@ node <skill>/scripts/accounting.mjs end <profile> <runDir> implementation luna-1
 node <skill>/scripts/accounting.mjs close <profile> <runDir>
 ```
 
+Start a run and planning together with one command:
+
+```sh
+node <skill>/scripts/accounting.mjs begin <profile> <taskId> <absolute-runDir> <estimate.json>
+```
+
+`begin` uses the manifest's actual start time for `planning-1` and returns that
+attempt id. It refuses an existing or partially initialized run; inspect a
+leftover run manually instead of restarting timing.
+
 Create the run's parent directory first. Timing shortcuts write the same validated
 events as `record`; no tracker session or background process must remain alive.
 Use `record` for normalized usage, reviews and learning. Explicit normalization
@@ -103,6 +113,24 @@ new attemptId. A committed fix range gets a new roundId. Only the latest attempt
 per round contributes cumulative findings counts; prior attempts remain visible.
 Record repeated issues across fix rounds honestly; aggregate findings are issue
 occurrences, not a deduplicated defect count.
+
+Import an existing wrapper and sibling raw artifact with:
+
+```sh
+node <skill>/scripts/accounting.mjs import-review <profile> <runDir> <roundId> <attemptId> <wrapper-report.json>
+```
+
+This command does not run OCR or certify coverage. It accepts only a scoped
+`ocr-review` wrapper, reads bounded regular files within the profiled repository,
+and checks the wrapper/raw range and native session identity when present. It
+stores only status, normalized severity counts, reported token fields, and a
+digest of both artifact files. Missing raw comments stay unknown; a missing raw
+artifact or native session records a failed review with unknown counts. Usage is
+recorded only when a native session and reported token fields are present. Identical retries
+keep the first timestamps; changed artifacts for the same round/attempt refuse.
+The ledger preflights review and usage together, and can append a missing usage
+event after a partial write without counting the review twice. Never copy raw
+messages, source, or provider bodies into ledger events.
 
 Use wrapper `report.json` and sibling `ocr.json` as evidence. Wrapper
 `result.metrics` reports tokens; raw `comments[].severity` supplies counts. Map
