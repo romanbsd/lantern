@@ -23,6 +23,10 @@ to exactly match the approved native snapshot's source revision. Then bind ASO
 Connect's app, app-info parent, selected version and existing localization IDs to
 the identities from that receipt. Parse provider details only inside the adapter;
 no provider DTO becomes a domain model, and no second state ledger is introduced.
+One adapter helper constructs the complete source revision for both native
+collection and publication; the worker stores it unchanged. Stored fingerprint
+values retain the same format. Malformed credentials are controlled permanent
+configuration failures, with the original cause retained.
 
 Before any mutation, inspect every proposed locale. Writable text and per-view
 locale membership must agree with the complete baseline or complete target; reject
@@ -30,6 +34,9 @@ unrelated drift, partial locale creation, wrong resource identities and unsuppor
 fields. Existing locales cannot silently acquire unapproved localization resources.
 Whole-locale creation rejects Play-only short descriptions. Canonical keyword-array
 diffs remain supported, but locale deletion and unrelated fields are not writable.
+Keyword items containing commas refuse before dispatch: the upstream string wire
+format cannot represent them unambiguously. Schema-normalized inputs are used
+throughout these checks.
 
 Keep the existing field-limited update/exact-parent creation mechanisms. Readback
 must remain bound to the selected IDs and confirm all owned fields, not only those

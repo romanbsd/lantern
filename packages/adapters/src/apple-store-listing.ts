@@ -15,6 +15,10 @@ const MAX_PAGES = 10;
 const MAX_RESOURCES = 500;
 export const appleStoreListingAdapterRevision = "apple-store-listings-v1";
 
+export function appleStoreListingSourceRevision(receipt: unknown): string {
+  return `${appleStoreListingAdapterRevision}:asc:${createHash("sha256").update(JSON.stringify(receipt)).digest("hex")}`;
+}
+
 type ApplePlatform = z.infer<typeof AppleStoreListingPlatformSchema>;
 
 export type AppleStoreListing = {
@@ -182,9 +186,9 @@ export class AppleStoreListingCollector {
         appInfoLocalizations,
         versionLocalizations,
       );
-      const sourceRevision = `asc:${createHash("sha256")
-        .update(JSON.stringify(providerResultSha256Input))
-        .digest("hex")}`;
+      const sourceRevision = appleStoreListingSourceRevision(
+        providerResultSha256Input,
+      );
       this.logger?.info(
         {
           eventType: "adapter.apple_store_listing.completed",

@@ -1,5 +1,4 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
@@ -26,7 +25,7 @@ import {
   StoreListingPlanError,
   validateStoreListingProposalBase,
 } from "@lantern/core";
-import { appleStoreListingAdapterRevision } from "./apple-store-listing.js";
+import { appleStoreListingSourceRevision } from "./apple-store-listing.js";
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
@@ -385,9 +384,11 @@ export class AsoConnectClient {
     nativeReceipt: unknown,
   ): Promise<AsoConnectPublicationResult> {
     const startedAt = Date.now();
-    assertSupportedPublicationProposal(proposal);
     try {
-      validateStoreListingProposalBase(proposal, baseSnapshot);
+      ({ proposal, baseSnapshot } = validateStoreListingProposalBase(
+        proposal,
+        baseSnapshot,
+      ));
     } catch (error) {
       if (!(error instanceof StoreListingPlanError)) throw error;
       throw new AsoConnectError(
@@ -397,6 +398,7 @@ export class AsoConnectClient {
         { cause: error },
       );
     }
+    assertSupportedPublicationProposal(proposal);
     const baseline = requireNativePublicationBaseline(
       nativeReceipt,
       baseSnapshot,
@@ -1028,11 +1030,7 @@ function requireNativePublicationBaseline(
       "contract",
       false,
     );
-  const sourceRevision = `${appleStoreListingAdapterRevision}:asc:${createHash(
-    "sha256",
-  )
-    .update(JSON.stringify(receipt))
-    .digest("hex")}`;
+  const sourceRevision = appleStoreListingSourceRevision(receipt);
   if (sourceRevision !== base.sourceRevision)
     throw new AsoConnectError(
       "ASO Connect requires the unchanged approved native IOS snapshot; collect again before approval",
@@ -1134,6 +1132,16 @@ function appleMetadataSignature(
 function assertSupportedPublicationProposal(
   proposal: StoreListingProposal,
 ): void {
+  if (
+    proposal.targetContent.localizations.some((item) =>
+      item.keywords.some((keyword) => keyword.includes(",")),
+    )
+  )
+    throw new AsoConnectError(
+      "Apple keywords cannot contain commas within an item",
+      "configuration",
+      false,
+    );
   if (
     proposal.platform !== "apple_app_store" ||
     proposal.status !== "current"
@@ -1378,7 +1386,7 @@ function changedVersionFields(
   for (const field of fields) {
     const equal =
       field === "keywords"
-        ? desired.keywords.join(",") === actual.keywords.join(",")
+        ? JSON.stringify(desired.keywords) === JSON.stringify(actual.keywords)
         : desired[field] === actual[field];
     if (equal) continue;
     if (field !== "keywords" && desired[field] === null) {
@@ -1420,7 +1428,7 @@ function assertPublishedLocalization(
     const equal =
       field === "keywords"
         ? Array.isArray(actual) &&
-          actual.join(",") === desired.keywords.join(",")
+          JSON.stringify(actual) === JSON.stringify(desired.keywords)
         : actual === expected;
     if (!equal) {
       throw new AsoConnectError(

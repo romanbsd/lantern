@@ -7,7 +7,6 @@ import { parseCompanyDefinition } from "@lantern/company-model";
 import {
   AppleStoreListingCollector,
   AppleStoreListingError,
-  appleStoreListingAdapterRevision,
   createAppleTokenProvider,
   type AppleStoreListing,
 } from "@lantern/adapters";
@@ -106,7 +105,7 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
     const evidenceId = deterministicUuid(
       `apple-store-listing-evidence:${run.id}:${providerResultSha256}`,
     );
-    const sourceRevision = `${appleStoreListingAdapterRevision}:${collected.sourceRevision}`;
+    const sourceRevision = collected.sourceRevision;
     const evidenceContent = {
       kind: "store_listing_snapshot",
       platform: "apple_app_store",

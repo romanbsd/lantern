@@ -23,7 +23,6 @@ import {
 import {
   AsoConnectClient,
   AppleStoreListingCollector,
-  appleStoreListingAdapterRevision,
 } from "@lantern/adapters";
 import {
   canonicalSha256,
@@ -31,7 +30,12 @@ import {
   PostgresIntegrationConnectionStore,
   type DatabaseClient,
 } from "@lantern/db";
-import { createAsoConnectPublicationActionAdapter } from "../src/aso-connect-publication-actions.js";
+import {
+  createAsoConnectPublicationActionAdapter,
+  registerAsoConnectPublicationActionAdapter,
+} from "../src/aso-connect-publication-actions.js";
+import { ExternalActionAdapterRegistry } from "../src/external-action-runtime.js";
+import { createLogger } from "@lantern/observability";
 import { loadApplicationExecutionState } from "../src/application-execution-state.js";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 
@@ -188,7 +192,7 @@ else {
         requestId: randomUUID(),
         platform: "apple_app_store",
         externalAppId: appId,
-        sourceRevision: `${appleStoreListingAdapterRevision}:${collected.sourceRevision}`,
+        sourceRevision: collected.sourceRevision,
         sourceUpdatedAt: null,
         collectedAt: at,
         evidenceIds: [evidence.id],
@@ -349,6 +353,41 @@ else {
   }
 
   describe("Apple immutable approval/base production path", () => {
+    it("classifies malformed credentials through the actual registered publisher", async () => {
+      const test = await fixture("base");
+      const registry = new ExternalActionAdapterRegistry();
+      const network = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("unexpected network"));
+      try {
+        registerAsoConnectPublicationActionAdapter(
+          registry,
+          { sql } as DatabaseClient,
+          { FIXTURE_ONLY: "not-json" },
+          { command: "must-not-spawn", timeoutMs: 1000 },
+          createLogger({ service: "aso-credential-test", level: "silent" }),
+        );
+        const adapter = registry.resolve(asoConnectPublicationCapability)!;
+        const error = await adapter
+          .execute({
+            action: test.action,
+            idempotencyKey: test.action.idempotencyKey,
+            signal: new AbortController().signal,
+          })
+          .catch((cause: unknown) => cause);
+        expect(error).toMatchObject({
+          code: "aso_connect_configuration",
+          retryable: false,
+          cause: {
+            name: "AsoConnectError",
+            cause: { name: "AppleStoreCollectorError", kind: "configuration" },
+          },
+        });
+        expect(network).not.toHaveBeenCalled();
+      } finally {
+        network.mockRestore();
+      }
+    });
     it.each(["metadata-drift", "native-drift", "identity-drift"] as const)(
       "refuses %s with unchanged immutable history and no writes",
       async (mode) => {
