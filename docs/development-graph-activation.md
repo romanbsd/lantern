@@ -19,8 +19,12 @@ The readiness command reads OCR's actual global configuration and opens a fresh
 connection using that command, arguments and environment. It checks initialization,
 the tool allowlist and all six read-only operations: project status, a known
 symbol, its caller trace, its source snippet, file outline and path coverage.
-Requests have five-second deadlines and a shared 15-second abort deadline;
-transport cleanup has its own five-second deadline. Cleanup failures are logged
+Backend initialization has a bounded 15-second deadline and the enclosing bridge
+connection allows 20 seconds. A measured fresh backend on October 18 needed 10.3
+seconds to initialize successfully, exceeding the former five-second startup
+limit. After initialization, requests keep five-second deadlines and a fresh
+shared 15-second abort deadline; transport cleanup has its own five-second
+deadline. Slow startup cannot consume the query budget. Cleanup failures are logged
 without replacing a primary failure; a cleanup failure after successful queries
 still refuses readiness.
 The bridge also bounds backend startup and closes its child if initialization

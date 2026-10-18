@@ -19,6 +19,7 @@ import {
 
 export { graphProject, graphReadTools };
 export const graphBridgeUnavailable = "Lantern graph bridge unavailable:";
+export const graphBackendStartupTimeoutMs = 15000;
 
 export async function closeGraphClient(client, timeoutMs = 5000) {
   let timer;
@@ -136,7 +137,7 @@ export async function connectGraphBackend({
 } = {}) {
   try {
     // Fail before OCR's startup deadline and reap our own child on failure.
-    await client.connect(transport, { timeout: 5000 });
+    await client.connect(transport, { timeout: graphBackendStartupTimeoutMs });
     return client;
   } catch (error) {
     await closeGraphClient(client).catch((cleanupError) =>

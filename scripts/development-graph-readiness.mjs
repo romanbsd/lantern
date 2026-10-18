@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import {
   closeGraphClient,
   graphBridgeUnavailable,
+  graphBackendStartupTimeoutMs,
 } from "./development-graph-mcp.mjs";
 import {
   graphProject,
@@ -20,6 +21,7 @@ import {
 const anchor = `${graphProject}.scripts.development-graph-mcp.scopedGraphArguments`;
 const anchorPath = "scripts/development-graph-mcp.mjs";
 const requiredTools = graphReadTools.map((name) => `lantern_${name}`);
+const bridgeStartupTimeoutMs = graphBackendStartupTimeoutMs + 5000;
 
 export function graphServerConfiguration(config) {
   const server = config?.mcp_servers?.lantern_graph;
@@ -68,8 +70,6 @@ export async function graphReadiness({
     }
   }
   const server = graphServerConfiguration(config);
-  const signal = globalThis.AbortSignal.timeout(15000);
-  const request = { signal, timeout: 5000 };
   let report, cleanupFailure;
   let cleanupFailed = false;
   try {
@@ -81,8 +81,15 @@ export async function graphReadiness({
         cwd: root,
         stderr: "inherit",
       }),
-      request,
+      {
+        signal: globalThis.AbortSignal.timeout(bridgeStartupTimeoutMs),
+        timeout: bridgeStartupTimeoutMs,
+      },
     );
+    const request = {
+      signal: globalThis.AbortSignal.timeout(15000),
+      timeout: 5000,
+    };
     const { tools } = await client.listTools({}, request);
     const names = tools.map((tool) => tool.name);
     if (

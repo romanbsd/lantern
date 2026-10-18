@@ -13,6 +13,7 @@ import {
   connectGraphBackend,
   closeGraphClient,
   graphBridgeUnavailable,
+  graphBackendStartupTimeoutMs,
 } from "../development-graph-mcp.mjs";
 import { graphProject, graphReadTools } from "../development-lib.mjs";
 import { reviewSlice } from "../review-slice.mjs";
@@ -125,7 +126,21 @@ describe("fresh OCR graph readiness", () => {
       cwd: "/checkout",
       stderr: "inherit",
     });
-    expect(client.connect.mock.calls[0]?.[1]).toMatchObject({ timeout: 5000 });
+    const startupRequest = client.connect.mock.calls[0]?.[1];
+    expect(startupRequest).toMatchObject({
+      timeout: graphBackendStartupTimeoutMs + 5000,
+    });
+    const queryRequest = client.listTools.mock.calls[0]?.[1];
+    expect(queryRequest).toMatchObject({
+      timeout: 5000,
+      signal: expect.any(AbortSignal),
+    });
+    expect(startupRequest?.signal).not.toBe(queryRequest?.signal);
+    expect(
+      client.callTool.mock.calls.every(
+        (call) => (call as unknown[])[2] === queryRequest,
+      ),
+    ).toBe(true);
     expect(client.callTool.mock.calls.map(([call]) => call.name)).toEqual([
       "lantern_index_status",
       "lantern_search_graph",
@@ -138,6 +153,79 @@ describe("fresh OCR graph readiness", () => {
       client.callTool.mock.calls.map(([call]) => call.name).sort(),
     ).toEqual([...names].sort());
     expect(client.close).toHaveBeenCalledOnce();
+  });
+
+  it("starts the shared query budget only after delayed initialization", async () => {
+    vi.useFakeTimers();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const client = probeClient();
+      const timeoutStarts: number[] = [];
+      const fakeClockStart = Date.now();
+      timeoutSpy.mockImplementation((milliseconds) => {
+        timeoutStarts.push(Date.now());
+        const controller = new AbortController();
+        globalThis.setTimeout(() => controller.abort(), milliseconds);
+        return controller.signal;
+      });
+      const delayRespectingSignal = async (
+        milliseconds: number,
+        signal?: AbortSignal,
+      ) => {
+        if (signal?.aborted) throw new Error("request budget expired");
+        await new Promise<void>((resolve) =>
+          globalThis.setTimeout(resolve, milliseconds),
+        );
+        if (signal?.aborted) throw new Error("request budget expired");
+      };
+      client.connect.mockImplementation(async () => {
+        await delayRespectingSignal(6000);
+      });
+      let querySignal: AbortSignal | undefined;
+      client.listTools.mockImplementation(async (_params, request) => {
+        querySignal = (request as { signal: AbortSignal }).signal;
+        await delayRespectingSignal(2000, querySignal);
+        return { tools: names.map((name) => ({ name })) };
+      });
+      const originalCall = client.callTool.getMockImplementation()!;
+      client.callTool.mockImplementation(async (args) => {
+        await delayRespectingSignal(2000, querySignal);
+        return originalCall(args);
+      });
+
+      const readiness = graphReadiness({
+        config,
+        client,
+        transportFactory: () => ({}),
+      });
+      await vi.advanceTimersByTimeAsync(20000);
+      const result = await readiness;
+      expect(result.status).toBe("ready");
+      expect(result.elapsedMs).toBe(20000);
+      expect(timeoutStarts).toEqual([fakeClockStart, fakeClockStart + 6000]);
+      expect(client.connect.mock.calls[0]?.[1]).toMatchObject({
+        timeout: 20000,
+      });
+      const queryRequest = client.listTools.mock.calls[0]?.[1];
+      expect(client.callTool.mock.calls).toHaveLength(6);
+      expect(
+        client.callTool.mock.calls.every(
+          (call) => (call as unknown[])[2] === queryRequest,
+        ),
+      ).toBe(true);
+      expect(client.callTool.mock.calls.map(([call]) => call.name)).toEqual([
+        "lantern_index_status",
+        "lantern_search_graph",
+        "lantern_trace_path",
+        "lantern_get_code_snippet",
+        "lantern_check_index_coverage",
+        "lantern_get_file_outline",
+      ]);
+      expect(client.close).toHaveBeenCalledOnce();
+    } finally {
+      timeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("refuses absent or incomplete OCR graph configuration", () => {
@@ -227,7 +315,10 @@ describe("fresh OCR graph readiness", () => {
     await expect(
       connectGraphBackend({ client, transport: {} }),
     ).rejects.toThrow("Graph backend startup failed: timeout");
-    expect(client.connect).toHaveBeenCalledWith({}, { timeout: 5000 });
+    expect(client.connect).toHaveBeenCalledWith(
+      {},
+      { timeout: graphBackendStartupTimeoutMs },
+    );
     expect(client.close).toHaveBeenCalledOnce();
   });
 
@@ -305,19 +396,25 @@ describe("fresh OCR graph readiness", () => {
     }
   });
 
-  it("bounds a genuinely unresponsive MCP child and closes its transport", async () => {
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: ["-e", "process.stdin.resume()"],
-      stderr: "pipe",
-    });
-    const startedAt = Date.now();
-    await expect(connectGraphBackend({ transport })).rejects.toThrow(
-      "Graph backend startup failed",
-    );
-    expect(Date.now() - startedAt).toBeLessThan(10000);
-    expect(transport.pid).toBeNull();
-  }, 12000);
+  it(
+    "bounds a genuinely unresponsive MCP child and closes its transport",
+    async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: ["-e", "process.stdin.resume()"],
+        stderr: "pipe",
+      });
+      const startedAt = Date.now();
+      await expect(connectGraphBackend({ transport })).rejects.toThrow(
+        "Graph backend startup failed",
+      );
+      expect(Date.now() - startedAt).toBeLessThan(
+        graphBackendStartupTimeoutMs + 5000,
+      );
+      expect(transport.pid).toBeNull();
+    },
+    graphBackendStartupTimeoutMs + 7000,
+  );
 });
 
 function repository() {
