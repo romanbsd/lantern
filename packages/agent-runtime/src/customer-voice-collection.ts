@@ -24,6 +24,9 @@ import {
   chatwootConversationsReadScope,
   chatwootProvider,
   customerVoiceCollectionCapability,
+  customerVoiceCollectorId,
+  customerVoiceItemStream,
+  customerVoiceEvidenceSource,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   googlePlayConsoleProvider,
@@ -157,7 +160,10 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
       throw new NonRetryableAgentError(
         "Chatwoot sensor kind does not match support themes",
       );
-    const itemStream = `customer_voice.${sensor.sourceKind}.${connection.id}`;
+    const itemStream = customerVoiceItemStream(
+      sensor.sourceKind,
+      connection.id,
+    );
     const stream = customerVoiceCheckpointStream(
       itemStream,
       input.expectedAccountIdentity,
@@ -489,12 +495,12 @@ function itemState(
     companyId: run.companyId,
     applicationId: run.applicationId,
     createdAt: seenAt.toISOString(),
-    createdBy: { kind: "service", id: "customer-voice-collector" },
+    createdBy: { kind: "service", id: customerVoiceCollectorId },
     traceId: run.traceId,
     causationId: run.id,
     correlationId: run.correlationId,
     provenance,
-    source: `customer_voice:${input.provider}:${sourceKind}`,
+    source: customerVoiceEvidenceSource(input.provider, sourceKind),
     observedAt: item.occurredAt,
     content,
     contentSha256: canonicalSha256(content),
@@ -634,7 +640,7 @@ function successCursor(
     companyId: run.companyId,
     applicationId: run.applicationId,
     createdAt: previous?.createdAt ?? now.toISOString(),
-    createdBy: { kind: "service", id: "customer-voice-collector" },
+    createdBy: { kind: "service", id: customerVoiceCollectorId },
     traceId: run.traceId,
     causationId: run.id,
     correlationId: run.correlationId,
@@ -677,7 +683,7 @@ function failureCursor(
     companyId: run.companyId,
     applicationId: run.applicationId,
     createdAt: previous?.createdAt ?? now.toISOString(),
-    createdBy: { kind: "service", id: "customer-voice-collector" },
+    createdBy: { kind: "service", id: customerVoiceCollectorId },
     traceId: run.traceId,
     causationId: run.id,
     correlationId: run.correlationId,

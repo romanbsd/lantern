@@ -41,7 +41,9 @@ export function summarizeOwnedReviewCoverage(input: {
     }
     let state: OwnedReviewSource["state"] = "unavailable";
     if (source.usable) {
-      if (source.cursorStatus === null) state = "never";
+      if (source.cursorStatus === null || source.cursorStatus === "never")
+        state = "never";
+      else if (source.cursorStatus === "stale") state = "stale";
       else if (source.cursorStatus !== "healthy" || partial === null)
         state = "failed";
       else if (
