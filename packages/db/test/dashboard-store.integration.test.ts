@@ -6,7 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ApplicationConfigurationSchema,
   CreateApplicationRequestSchema,
+  ExperimentSchema,
   GooglePlayReleaseLifecycleEvidenceContentSchema,
+  LearningPromotionSchema,
+  type LearningPromotion,
 } from "@lantern/contracts";
 import { PostgresApplicationStore } from "../src/application-store.js";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
@@ -25,6 +28,7 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "14141414-1414-4414-8414-141414141414";
+  const otherApplicationId = "24242424-2424-4424-8424-242424242424";
   const runId = "22222222-2222-4222-8222-222222222222";
   let sql: ReturnType<typeof postgres>;
 
@@ -331,6 +335,94 @@ if (!databaseUrl) {
     expect(learning?.blockingReviews).toBeUndefined();
   });
 
+  it("returns only the requested application's exact canonical recent promotions", async () => {
+    await sql`INSERT INTO applications (
+      id, company_id, slug, name, status, default_monthly_budget_micros, timezone
+    ) VALUES (${otherApplicationId}, ${companyId}, 'dashboard-other', 'Other', 'active', 10000000, 'UTC')`;
+
+    const statuses: LearningPromotion["status"][] = [
+      "promoted",
+      "rejected",
+      "pending",
+      "invalidation_pending",
+      "invalidated",
+    ];
+    const firstApplicationPromotions = statuses.map((status, index) =>
+      integrationPromotion(applicationId, index + 1, status),
+    );
+    const otherApplicationPromotion = integrationPromotion(
+      otherApplicationId,
+      6,
+      "promoted",
+    );
+
+    for (const promotion of [
+      ...firstApplicationPromotions,
+      otherApplicationPromotion,
+    ]) {
+      const application = promotion.applicationId;
+      const suffix = promotion.id.slice(-2);
+      const hypothesisId = `30000000-0000-4000-8000-0000000000${suffix}`;
+      await sql`INSERT INTO hypotheses (application_id, id, specification)
+        VALUES (${application}, ${hypothesisId}, ${sql.json({ statement: "test" })})`;
+      const experiment = ExperimentSchema.parse({
+        id: promotion.experimentId,
+        applicationId: application,
+        hypothesisId,
+        title: `Experiment ${suffix}`,
+        status: "won",
+        audience: "New users",
+        channel: "product",
+        message: "Shorter onboarding improves activation",
+        mechanism: "Reduced friction",
+        assetIds: [],
+        primaryMetric: "activation_rate",
+        guardrails: ["retention"],
+        baseline: 0.2,
+        target: 0.25,
+        minimumSample: 100,
+        timeboxDays: 14,
+        budgetLimitMicros: "1000000",
+        autonomyLevel: "L1",
+        result: 0.28,
+        confidence: 0.82,
+        decision: "scale",
+        learning: "Short onboarding improved activation",
+        createdAt: "2026-09-01T00:00:00.000Z",
+        updatedAt: "2026-09-19T00:00:00.000Z",
+      });
+      await sql`INSERT INTO experiments (
+        application_id, id, hypothesis_id, title, status, specification
+      ) VALUES (
+        ${application}, ${experiment.id}, ${experiment.hypothesisId},
+        ${experiment.title}, ${experiment.status}, ${sql.json(experiment)}
+      )`;
+      await sql`INSERT INTO learning_promotions (
+        application_id, id, experiment_id, request_id, request_sha256,
+        status, memory_id, specification, created_at, updated_at
+      ) VALUES (
+        ${application}, ${promotion.id}, ${promotion.experimentId},
+        ${promotion.requestId}, ${promotion.requestSha256}, ${promotion.status},
+        ${promotion.memoryId}, ${sql.json(promotion)}, ${promotion.createdAt},
+        ${promotion.createdAt}
+      )`;
+    }
+
+    const learning = await new PostgresDashboardStore(sql).applicationLearning(
+      applicationId,
+    );
+
+    expect(learning?.learningPromotions).toEqual(
+      [...firstApplicationPromotions].reverse(),
+    );
+    expect(learning?.learningPromotions).toHaveLength(5);
+    expect(
+      learning?.learningPromotions.every(
+        (item) => item.applicationId === applicationId,
+      ),
+    ).toBe(true);
+  });
+
   it("routes primary and additional hosts from the active application profile", async () => {
     const store = new PostgresDashboardStore(sql);
     await expect(
@@ -436,5 +528,41 @@ if (!databaseUrl) {
         "forest.example.org",
       ),
     ).resolves.toBe("forest-guide");
+  });
+}
+
+function integrationPromotion(
+  applicationId: string,
+  sequence: number,
+  status: LearningPromotion["status"],
+): LearningPromotion {
+  const suffix = String(sequence).padStart(2, "0");
+  const invalidating =
+    status === "invalidation_pending" || status === "invalidated";
+  return LearningPromotionSchema.parse({
+    id: `40000000-0000-4000-8000-0000000000${suffix}`,
+    applicationId,
+    experimentId: `50000000-0000-4000-8000-0000000000${suffix}`,
+    requestId: `60000000-0000-4000-8000-0000000000${suffix}`,
+    requestSha256: "a".repeat(64),
+    policyRevision: "learning-promotion/v1",
+    status,
+    reasonCodes: status === "rejected" ? ["learning_missing"] : [],
+    applicability: "New users",
+    validUntil: null,
+    supersedesMemoryId: null,
+    memoryId:
+      status === "promoted" || invalidating
+        ? `70000000-0000-4000-8000-0000000000${suffix}`
+        : null,
+    learning: "Short onboarding improved activation",
+    confidence: 0.82,
+    evidenceIds: [`80000000-0000-4000-8000-0000000000${suffix}`],
+    createdBy: "operator-1",
+    createdAt: "2026-09-20T00:00:00.000Z",
+    decidedAt: "2026-09-20T00:01:00.000Z",
+    invalidationReasonCodes: invalidating ? ["validity_expired"] : [],
+    invalidationStartedAt: invalidating ? "2026-09-20T00:02:00.000Z" : null,
+    invalidatedAt: status === "invalidated" ? "2026-09-20T00:03:00.000Z" : null,
   });
 }
