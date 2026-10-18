@@ -136,7 +136,9 @@ function Detail({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function RecordedTime({ value }: { value: string }) {
-  return <time dateTime={value}>{new Date(value).toISOString()} (UTC)</time>;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return <>{value}</>;
+  return <time dateTime={value}>{date.toISOString()} (UTC)</time>;
 }
 
 function formatCodes(values: readonly string[]): string {
