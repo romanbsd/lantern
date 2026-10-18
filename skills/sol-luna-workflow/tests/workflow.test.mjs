@@ -278,45 +278,137 @@ test("valid pinned Jev Choice batch sends bounded state and persists validated a
     assert.equal(statSync(receipt).mode & 0o777, 0o600);
   }));
 
-test("review advice routes to Sol review and any uncertain judgment routes to Sol", async () =>
+test("review phase writes a private local skipped receipt without dispatch", async () =>
   withRepo(async (repo) => {
     const p = {
       ...profile,
       repositoryRoot: repo,
       boardDir: join(repo, "board"),
     };
-    const review = await decide(
-      p,
-      { ...state, phase: "review" },
-      join(repo, "review.json"),
-      {
+    let calls = 0;
+    for (const [name, env] of [
+      ["without-key", {}],
+      ["with-key", { TYPESAFE_API_KEY: "PRIVATE_API_KEY" }],
+    ]) {
+      const receipt = join(repo, `review-${name}.json`);
+      const result = await decide(p, { ...state, phase: "review" }, receipt, {
         cwd: repo,
-        env: { TYPESAFE_API_KEY: "x" },
-        fetchImpl: fetchReturning(response()),
-      },
-    );
-    assert.equal(review.route, "sol_review");
-    const lowConfidenceReview = await decide(
-      p,
-      { ...state, phase: "review" },
-      join(repo, "low-confidence-review.json"),
-      {
-        cwd: repo,
-        env: { TYPESAFE_API_KEY: "x" },
-        fetchImpl: fetchReturning(response({ confidence: 0.7 })),
-      },
-    );
-    assert.equal(lowConfidenceReview.route, "sol_review");
-    const unsurePayload = response({
-      choiceOverrides: { recovery: "uncertain" },
-    });
-    const unsure = await decide(p, state, join(repo, "uncertain.json"), {
+        env,
+        fetchImpl: async () => {
+          calls += 1;
+          throw new Error("fetch must not run");
+        },
+      });
+      assert.equal(result.status, "skipped");
+      assert.equal(result.reason, "deterministic_review_route");
+      assert.equal(result.route, "sol_review");
+      assert.equal(result.actualModel, null);
+      assert.equal(result.answers, null);
+      assert.equal(result.usage, null);
+      assert.equal(result.projectId, "lantern");
+      assert.equal(result.taskId, state.taskId);
+      assert.equal(result.phase, "review");
+      assert.equal(result.requestedModel, p.jev.model);
+      assert.match(result.requestDigest, /^[a-f0-9]{64}$/);
+      assert.equal(typeof result.createdAt, "string");
+      assert.equal(statSync(receipt).mode & 0o777, 0o600);
+      const saved = readFileSync(receipt, "utf8");
+      assert.deepEqual(JSON.parse(saved), result);
+      assert.equal(saved.includes("PRIVATE_API_KEY"), false);
+      assert.equal(saved.includes("fetch must not run"), false);
+    }
+    assert.equal(calls, 0);
+
+    const existing = join(repo, "review-existing.json");
+    await decide(p, { ...state, phase: "review" }, existing, {
       cwd: repo,
-      env: { TYPESAFE_API_KEY: "x" },
-      fetchImpl: fetchReturning(unsurePayload),
+      env: {},
+      fetchImpl: async () => assert.fail("provider called"),
     });
-    assert.equal(unsure.status, "fallback");
-    assert.equal(unsure.route, "sol");
+    await assert.rejects(
+      decide(p, { ...state, phase: "review" }, existing, {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: async () => {
+          calls += 1;
+        },
+      }),
+      (error) => error.code === "receipt_exists_or_unavailable",
+    );
+    assert.equal(calls, 0);
+
+    const wrongProjectReceipt = join(repo, "wrong-project.json");
+    await assert.rejects(
+      decide(
+        p,
+        { ...state, projectId: "other", phase: "review" },
+        wrongProjectReceipt,
+        { cwd: repo },
+      ),
+      (error) => error.code === "invalid_state",
+    );
+    assert.equal(existsSync(wrongProjectReceipt), false);
+
+    const wrongStateReceipt = join(repo, "wrong-state.json");
+    await assert.rejects(
+      decide(p, { ...state, phase: "invalid" }, wrongStateReceipt, {
+        cwd: repo,
+      }),
+      (error) => error.code === "invalid_state",
+    );
+    assert.equal(existsSync(wrongStateReceipt), false);
+
+    const outside = tempDir();
+    const wrongCwdReceipt = join(repo, "wrong-cwd.json");
+    try {
+      await assert.rejects(
+        decide(p, { ...state, phase: "review" }, wrongCwdReceipt, {
+          cwd: outside,
+        }),
+        (error) => error.code === "scope_mismatch",
+      );
+      assert.equal(existsSync(wrongCwdReceipt), false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  }));
+
+test("CLI exits successfully for its known local review decision", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const profilePath = join(repo, "profile.json");
+    const statePath = join(repo, "state.json");
+    const receiptPath = join(repo, "receipt.json");
+    writeFileSync(profilePath, `${JSON.stringify(p)}\n`);
+    writeFileSync(
+      statePath,
+      `${JSON.stringify({ ...state, phase: "review" })}\n`,
+    );
+    const cliPath = join(root, "skills/sol-luna-workflow/scripts/workflow.mjs");
+    const child = spawnSync(
+      process.execPath,
+      [cliPath, "decide", profilePath, statePath, receiptPath],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...process.env, TYPESAFE_API_KEY: "" },
+      },
+    );
+    assert.equal(child.error, undefined, child.error?.message);
+    assert.equal(child.status, 0, child.stderr);
+    const output = JSON.parse(child.stdout);
+    assert.equal(output.status, "skipped");
+    assert.equal(output.route, "sol_review");
+    assert.equal(output.reason, "deterministic_review_route");
+    assert.equal(
+      JSON.parse(readFileSync(receiptPath, "utf8")).status,
+      "skipped",
+    );
+    assert.equal(statSync(receiptPath).mode & 0o777, 0o600);
   }));
 
 test("non-routine choices route to Sol while escalation choices route to Sol review", async () =>
