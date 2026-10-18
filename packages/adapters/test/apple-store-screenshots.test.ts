@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { AppleStoreListingCollector } from "../src/apple-store-listing.js";
+import {
+  AppleStoreListingCollector,
+  appleStoreListingSourceRevision,
+  appleStoreListingSourceRevisionMode,
+} from "../src/apple-store-listing.js";
 
 const origin = "https://api.appstoreconnect.apple.com";
 const resource = (
@@ -161,6 +165,12 @@ describe("Apple Asset Library screenshot enumeration", () => {
       "en-US",
       "fr-FR",
     ]);
+    expect(result.sourceRevision).toBe(
+      appleStoreListingSourceRevision(result.providerResultSha256Input),
+    );
+    expect(appleStoreListingSourceRevisionMode(result.sourceRevision)).toBe(
+      "metadata",
+    );
   });
   it("reads ordered placements across pages and locales, preserving dynamic groups and shared images", async () => {
     const h = harness();
@@ -216,8 +226,30 @@ describe("Apple Asset Library screenshot enumeration", () => {
     expect(JSON.stringify(result.providerResultSha256Input)).toContain(
       "appAssetLibraryPlacements",
     );
+    expect(result.sourceRevision).toBe(
+      appleStoreListingSourceRevision(result.providerResultSha256Input),
+    );
+    expect(appleStoreListingSourceRevisionMode(result.sourceRevision)).toBe(
+      "screenshots",
+    );
   });
-  it("keeps semantic revision stable across refreshed CDN URLs and page cursors", async () => {
+  it("distinguishes an explicitly captured empty screenshot set from metadata-only collection", async () => {
+    const h = harness((path, body) =>
+      path.endsWith("/placements") ? { data: [], links: { next: null } } : body,
+    );
+    const result = await h.collect();
+    const metadata = await h.collector.collect("123", "IOS");
+
+    expect(result.screenshotSources).toEqual([]);
+    expect(appleStoreListingSourceRevisionMode(result.sourceRevision)).toBe(
+      "screenshots",
+    );
+    expect(appleStoreListingSourceRevisionMode(metadata.sourceRevision)).toBe(
+      "metadata",
+    );
+    expect(result.sourceRevision).not.toBe(metadata.sourceRevision);
+  });
+  it("fingerprints the complete raw screenshot receipt including CDN URLs and page cursors", async () => {
     const first = await harness().collect();
     const second = await harness((_path, body) => {
       const serialized = JSON.stringify(body)
@@ -229,7 +261,10 @@ describe("Apple Asset Library screenshot enumeration", () => {
     expect(second.providerResultSha256Input).not.toEqual(
       first.providerResultSha256Input,
     );
-    expect(second.sourceRevision).toBe(first.sourceRevision);
+    expect(second.sourceRevision).not.toBe(first.sourceRevision);
+    expect(second.sourceRevision).toBe(
+      appleStoreListingSourceRevision(second.providerResultSha256Input),
+    );
   });
   it.each([
     "wrong-app",
