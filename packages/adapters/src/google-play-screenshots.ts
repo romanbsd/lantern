@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { createHash } from "node:crypto";
 import { ContentLocaleSchema } from "@lantern/contracts";
 import {
   StoreScreenshotError,
-  inspectScreenshotImage,
+  hashScreenshotBytes,
+  inspectScreenshotImageHeader,
+  parseStoreScreenshotUrl,
   downloadBoundedScreenshot,
 } from "./store-screenshot-image.js";
 export {
@@ -67,11 +68,12 @@ export type GooglePlayScreenshotSource = z.infer<
 >;
 
 function verifyDigest(bytes: Uint8Array, expectedSha256: string) {
-  if (createHash("sha256").update(bytes).digest("hex") !== expectedSha256)
+  const sha256 = hashScreenshotBytes(bytes);
+  if (sha256 !== expectedSha256)
     throw new StoreScreenshotError(
       "Screenshot bytes do not match the provider digest",
     );
-  return inspectScreenshotImage(bytes);
+  return { ...inspectScreenshotImageHeader(bytes), sha256 };
 }
 /** Google always requires its upstream digest; Apple has a separate observed-byte path. */
 export function inspectStoreScreenshot(
@@ -92,18 +94,8 @@ export async function downloadGooglePlayScreenshot(
       { cause: parsed.error },
     );
   const source = parsed.data,
-    url = new URL(source.url);
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.hash ||
-    !(
-      url.hostname === "googleusercontent.com" ||
-      url.hostname.endsWith(".googleusercontent.com")
-    )
-  )
+    url = parseStoreScreenshotUrl(source.url, "googleusercontent.com");
+  if (!url)
     throw new StoreScreenshotError(
       "Screenshot URL is not an allowed Google CDN URL",
     );

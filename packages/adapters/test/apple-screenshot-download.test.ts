@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
   downloadAppleStoreScreenshot,
   inspectAppleStoreScreenshot,
   type AppleStoreScreenshotSource,
 } from "../src/apple-store-screenshots.js";
-import { MAX_STORE_SCREENSHOT_BYTES } from "../src/store-screenshot-image.js";
+import {
+  downloadBoundedScreenshot,
+  MAX_STORE_SCREENSHOT_BYTES,
+} from "../src/store-screenshot-image.js";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlLsAAAAASUVORK5CYII=",
@@ -47,7 +52,10 @@ describe("Apple observed screenshot bytes", () => {
     expect(fetchImage.mock.calls[0]?.[1]).toMatchObject({
       credentials: "omit",
       redirect: "error",
-      headers: { accept: "image/png, image/jpeg" },
+      headers: {
+        accept: "image/png, image/jpeg",
+        "accept-encoding": "identity",
+      },
     });
     expect(
       new Headers(fetchImage.mock.calls[0]?.[1]?.headers).has("authorization"),
@@ -60,6 +68,7 @@ describe("Apple observed screenshot bytes", () => {
     "https://is1.mzstatic.com:444/image",
     "https://is1.mzstatic.com/image#fragment",
     "https://127.0.0.1/image",
+    "https://lh3.googleusercontent.com/image",
   ])("refuses unsafe URL %s before any fetch", async (url) => {
     const fetchImage = vi.fn<typeof fetch>();
     await expect(
@@ -97,6 +106,13 @@ describe("Apple observed screenshot bytes", () => {
       new Response(png, {
         headers: { "content-type": "image/png", "content-length": "1" },
       }),
+      new Response(png, {
+        headers: {
+          "content-type": "image/png",
+          "content-encoding": "identity",
+          "content-length": String(png.length + 1),
+        },
+      }),
     ]) {
       await expect(
         downloadAppleStoreScreenshot(source, {
@@ -104,6 +120,56 @@ describe("Apple observed screenshot bytes", () => {
           fetch: vi.fn(async () => response) as typeof fetch,
         }),
       ).rejects.toMatchObject({ retryable: false });
+    }
+  });
+
+  it("handles native-fetch gzip lengths and enforces the decoded byte ceiling", async () => {
+    const expanded = Buffer.concat([png, Buffer.alloc(1024 * 1024)]);
+    const compressedPng = gzipSync(png);
+    const compressedExpanded = gzipSync(expanded);
+    let acceptEncoding: string | undefined;
+    const server = createServer((request, response) => {
+      acceptEncoding = request.headers["accept-encoding"];
+      if (request.url === "/overflow") {
+        response.writeHead(200, {
+          "content-type": "image/png",
+          "content-encoding": "gzip",
+          "content-length": String(compressedExpanded.length),
+        });
+        response.end(compressedExpanded);
+        return;
+      }
+      response.writeHead(200, {
+        "content-type": "image/png",
+        "content-encoding": "gzip",
+        "content-length": String(compressedPng.length),
+      });
+      response.end(compressedPng);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Local screenshot test server did not bind TCP");
+    const base = `http://127.0.0.1:${String(address.port)}`;
+    try {
+      const image = await downloadBoundedScreenshot(new URL(`${base}/image`), {
+        timeoutMs: 1000,
+      });
+      expect(Buffer.from(image.bytes)).toEqual(png);
+      expect(acceptEncoding).toBe("identity");
+      await expect(
+        downloadBoundedScreenshot(new URL(`${base}/overflow`), {
+          timeoutMs: 1000,
+          maxBytes: 64 * 1024,
+        }),
+      ).rejects.toThrow(/byte limit/);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
     }
   });
 });

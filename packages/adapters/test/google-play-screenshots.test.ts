@@ -79,6 +79,19 @@ describe("Google Play screenshot downloads", () => {
     ).rejects.toMatchObject({ retryable: false });
     expect(fetch).not.toHaveBeenCalled();
   });
+  it("refuses a missing upstream digest before fetch", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const withoutDigest = Object.fromEntries(
+      Object.entries(source).filter(([key]) => key !== "sha256"),
+    );
+    await expect(
+      downloadGooglePlayScreenshot(
+        withoutDigest as GooglePlayScreenshotSource,
+        { timeoutMs: 1000, fetch },
+      ),
+    ).rejects.toThrow(/source contract/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("verifies exact provider bytes, format and dimensions without forwarding credentials", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => response());
     const result = await downloadGooglePlayScreenshot(source, {
@@ -97,7 +110,10 @@ describe("Google Play screenshot downloads", () => {
       expect.objectContaining({
         redirect: "error",
         credentials: "omit",
-        headers: { accept: "image/png, image/jpeg" },
+        headers: {
+          accept: "image/png, image/jpeg",
+          "accept-encoding": "identity",
+        },
       }),
     );
   });
@@ -110,6 +126,7 @@ describe("Google Play screenshot downloads", () => {
     "https://lh3.googleusercontent.com:444/image",
     "https://user:password@lh3.googleusercontent.com/image",
     "https://lh3.googleusercontent.com/image#fragment",
+    "https://is1.mzstatic.com/image",
   ])("rejects unsafe URL before fetch: %s", async (url) => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     await expect(
@@ -131,6 +148,12 @@ describe("Google Play screenshot downloads", () => {
         },
       ),
     ).rejects.toThrow(/provider digest/);
+  });
+  it("checks the required provider digest before inspecting image headers", () => {
+    const invalidPng = Buffer.from("<html>not an image</html>");
+    expect(() => inspectStoreScreenshot(invalidPng, "f".repeat(64))).toThrow(
+      /provider digest/,
+    );
   });
 
   it.each([
