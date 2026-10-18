@@ -35,7 +35,10 @@ import {
   type StoreListingStore,
 } from "@lantern/db";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
-import { captureAppleStoreScreenshots } from "./apple-store-screenshot-capture.js";
+import {
+  APPLE_STORE_SCREENSHOT_VERIFICATION,
+  captureAppleStoreScreenshots,
+} from "./apple-store-screenshot-capture.js";
 import type { StoreScreenshotCaptureResult } from "./store-screenshot-capture.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
@@ -189,7 +192,7 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
       ...(input.includeScreenshots
         ? {
             screenshotCount: collected.content.screenshots.length,
-            screenshotVerification: "observed_rendered_cdn_bytes",
+            screenshotVerification: APPLE_STORE_SCREENSHOT_VERIFICATION,
           }
         : {}),
     } satisfies JsonValue;
