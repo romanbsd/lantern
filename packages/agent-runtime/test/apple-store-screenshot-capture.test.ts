@@ -10,6 +10,7 @@ import {
   type AppleStoreListing,
   type AppleStoreScreenshotSource,
   MAX_STORE_SCREENSHOT_BYTES,
+  StoreScreenshotError,
 } from "@lantern/adapters";
 import {
   captureAppleStoreScreenshots,
@@ -266,6 +267,64 @@ describe("Apple screenshot artifact materialization", () => {
     ).rejects.toThrow(/batch exceeds its byte limit/);
     expect(h.download).toHaveBeenCalledTimes(7);
     expect(h.download.mock.calls[6]?.[1]).toBe(4 * 1024 * 1024);
+  });
+  it("maps an oversized materialized listing to a permanent screenshot error after retaining its receipt and image", async () => {
+    const h = harness();
+    const locales = Array.from({ length: 20 }, (_, index) =>
+      String.fromCharCode(97 + index, 97),
+    );
+    const content = StoreListingContentSchema.parse({
+      defaultLocale: locales[0],
+      localizations: locales.map((locale) => ({
+        locale,
+        name: "Fixture",
+        fullDescription: "x".repeat(8_000),
+      })),
+    });
+    const sources = locales.flatMap((locale) =>
+      Array.from({ length: 25 }, (_, profile) => ({
+        ...source,
+        id: `${locale}-${String(profile)}`,
+        locale,
+        deviceClass: `PROFILE_${String(profile).padStart(2, "0")}`,
+      })),
+    );
+    const expandedContent = {
+      ...content,
+      screenshots: sources.map((item) => ({
+        locale: item.locale,
+        artifactId: "44444444-4444-4444-8444-444444444444",
+        deviceClass: item.deviceClass,
+        position: 0,
+        contentSha256: sha256,
+        width: 1,
+        height: 1,
+      })),
+    };
+    const metadataBytes = new TextEncoder().encode(
+      JSON.stringify(content),
+    ).byteLength;
+    const expandedBytes = new TextEncoder().encode(
+      JSON.stringify(expandedContent),
+    ).byteLength;
+    expect(metadataBytes).toBeLessThanOrEqual(200 * 1_024);
+    expect(expandedBytes).toBeGreaterThan(200 * 1_024);
+
+    const capture = captureAppleStoreScreenshots({
+      ...h.args,
+      collected: { ...collected, content, screenshotSources: sources },
+    });
+    await expect(capture).rejects.toBeInstanceOf(StoreScreenshotError);
+    await expect(capture).rejects.toMatchObject({
+      name: "StoreScreenshotError",
+      message: "Apple screenshot listing contract is invalid",
+      retryable: false,
+    });
+    expect(h.download).toHaveBeenCalledOnce();
+    expect(h.saved.size).toBe(2);
+    expect(
+      [...h.saved.values()].map((artifact) => artifact.stream).sort(),
+    ).toEqual(["listing-screenshot-receipts", "listing-screenshots"]);
   });
   it("records explicit empty enumeration, but refuses a non-opt-in or foreign capability run", async () => {
     const h = harness();

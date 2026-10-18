@@ -268,6 +268,15 @@ export async function captureAppleStoreScreenshots(input: {
       height: captured.image.height,
     });
   }
-  StoreListingContentSchema.parse({ ...content, screenshots: references });
+  const finalContent = StoreListingContentSchema.safeParse({
+    ...content,
+    screenshots: references,
+  });
+  if (!finalContent.success)
+    throw new StoreScreenshotError(
+      "Apple screenshot listing contract is invalid",
+      false,
+      { cause: finalContent.error },
+    );
   return { screenshots: references, sourceArtifactId };
 }

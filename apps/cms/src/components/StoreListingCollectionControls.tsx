@@ -29,7 +29,7 @@ const providerCopy = {
     emptyState:
       "No healthy application-scoped App Store Connect connection matches the configured Apple app. Check application setup.",
     footer:
-      "Native iOS metadata by default, with opt-in rendered screenshot capture; no store writes. If publication refused source drift, wait for collection to complete, then review a new proposal and approval.",
+      "Metadata-only by default. Screenshots require configured object storage; invalid or incomplete reads refuse capture. After source drift, wait for collection and review a new proposal and approval.",
   },
 };
 
