@@ -52,7 +52,7 @@ function harness(
   change: (
     path: string,
     body: Record<string, unknown>,
-  ) => Record<string, unknown> = (_path, body) => body,
+  ) => Record<string, unknown> | Response = (_path, body) => body,
 ) {
   const fetchPage = vi.fn(async (input: string | URL | Request) => {
     const url = new URL(String(input));
@@ -137,7 +137,9 @@ function harness(
       };
     else if (url.pathname.endsWith("/placements")) body = { data: [] };
     else throw new Error(`Unexpected fixture path ${url.pathname}`);
-    return new Response(JSON.stringify(change(url.pathname, body)), {
+    const changed = change(url.pathname, body);
+    if (changed instanceof Response) return changed;
+    return new Response(JSON.stringify(changed), {
       headers: { "content-type": "application/json" },
     });
   });
@@ -170,6 +172,40 @@ describe("Apple Asset Library screenshot enumeration", () => {
     );
     expect(appleStoreListingSourceRevisionMode(result.sourceRevision)).toBe(
       "metadata",
+    );
+  });
+  it("refuses a placement redirect after valid metadata without following its location", async () => {
+    const h = harness((path, body) =>
+      path.endsWith("/placements")
+        ? new Response(null, {
+            status: 307,
+            headers: {
+              location: "https://outside.example/placement?token=private",
+            },
+          })
+        : body,
+    );
+
+    let error: unknown;
+    try {
+      await h.collect();
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toMatchObject({
+      name: "AppleStoreListingError",
+      message: "App Store Connect redirect was refused",
+      kind: "contract",
+      retryable: false,
+      statusCode: 307,
+    });
+    expect(String(error)).not.toContain("outside.example");
+    expect(String(error)).not.toContain("private");
+    expect(h.fetchPage).toHaveBeenCalledTimes(6);
+    const placementCall = h.fetchPage.mock.calls[5];
+    expect(new URL(String(placementCall?.[0])).pathname).toBe(
+      "/v1/appStoreVersionLocalizations/loc-en/placements",
     );
   });
   it("reads ordered placements across pages and locales, preserving dynamic groups and shared images", async () => {
