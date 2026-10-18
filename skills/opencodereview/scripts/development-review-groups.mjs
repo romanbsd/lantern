@@ -11,6 +11,7 @@ import {
 } from "./review-slice.mjs";
 import {
   DEFAULT_REVIEW_BUDGET,
+  checkoutChanged,
   repositoryRoot,
   git,
   fingerprint,
@@ -419,90 +420,116 @@ export async function reviewGroupStep(
       throw new Error("Cannot resume changed native group review context");
     const background = reviewContext.background;
     const graph = await graphProbe({ root });
-    const groupPhase = await runner(
-      "review",
-      "ocr",
-      [
-        ...common,
-        ...exclusions,
-        "--audience",
-        "agent",
-        "--format",
-        "json",
-        "--effort",
-        "medium",
-        "--concurrency",
-        "3",
-        "--timeout",
-        "4",
-        "--max-tokens-budget",
-        String(DEFAULT_REVIEW_BUDGET),
-        "--output",
-        output,
-        ...(sameGroup && previousAttempt?.result?.sessionId
-          ? ["--resume", previousAttempt.result.sessionId]
-          : []),
-        "--background",
-        background,
-      ],
-      { root, directory: groupDirectory },
-    );
-    let raw = null;
-    let result;
-    try {
-      raw = JSON.parse(readFileSync(output, "utf8"));
-      result = classifyReview(raw, range);
-      assertGraph(groupPhase);
-      const selected = z.array(Item).parse(raw.manifest?.coverage?.selected);
-      if (
-        selected.length !== next.length ||
-        next.some(
-          (i) => !selected.some((s) => JSON.stringify(s) === JSON.stringify(i)),
-        )
-      )
-        throw new Error("OCR group selection differs from the exact plan");
-    } catch (error) {
-      result = { ...result, status: "failed", reason: errorMessage(error) };
-    }
-    const group = {
-      schemaVersion: 1,
-      kind: "ocr-review",
-      range,
-      inputSha256: hash,
-      reviewContext,
-      nodeVersion: process.version,
-      plannedGroupSize: next.length,
-      graph,
-      phases: [groupPreview, groupPhase],
-      result,
-    };
-    if (groupPhase.exitCode)
-      group.result = {
-        ...group.result,
-        status: "failed",
-        reason: `OCR process failed (exit ${groupPhase.exitCode}); ${group.result.reason ?? group.result.status}`,
+    if (checkoutChanged(root, hash, range.head)) {
+      const group = {
+        schemaVersion: 1,
+        kind: "ocr-review",
+        range,
+        inputSha256: hash,
+        reviewContext,
+        nodeVersion: process.version,
+        plannedGroupSize: next.length,
+        graph,
+        phases: [groupPreview],
+        result: {
+          status: "failed",
+          reason: "Checkout changed before grouped OCR review dispatch",
+        },
       };
-    const target = join(groupDirectory, "report.json");
-    writeReport(target, group);
-    report.attempts.push(target);
-    if (
-      groupPhase.exitCode === 0 &&
-      ["clean", "findings"].includes(group.result.status)
-    ) {
-      report.groups.push(target);
-      entries.push({ report: group, raw });
-    } else
+      const target = join(groupDirectory, "report.json");
+      writeReport(target, group);
       report.result = {
         status: "failed",
-        reason: "Group requires unchanged native resume or log inspection",
+        reason: "Restore the frozen checkout before resuming grouped review",
         groupReport: target,
       };
+    } else {
+      const groupPhase = await runner(
+        "review",
+        "ocr",
+        [
+          ...common,
+          ...exclusions,
+          "--audience",
+          "agent",
+          "--format",
+          "json",
+          "--effort",
+          "medium",
+          "--concurrency",
+          "3",
+          "--timeout",
+          "4",
+          "--max-tokens-budget",
+          String(DEFAULT_REVIEW_BUDGET),
+          "--output",
+          output,
+          ...(sameGroup && previousAttempt?.result?.sessionId
+            ? ["--resume", previousAttempt.result.sessionId]
+            : []),
+          "--background",
+          background,
+        ],
+        { root, directory: groupDirectory },
+      );
+      let raw = null;
+      let result;
+      try {
+        raw = JSON.parse(readFileSync(output, "utf8"));
+        result = classifyReview(raw, range);
+        assertGraph(groupPhase);
+        const selected = z.array(Item).parse(raw.manifest?.coverage?.selected);
+        if (
+          selected.length !== next.length ||
+          next.some(
+            (i) =>
+              !selected.some((s) => JSON.stringify(s) === JSON.stringify(i)),
+          )
+        )
+          throw new Error("OCR group selection differs from the exact plan");
+      } catch (error) {
+        result = { ...result, status: "failed", reason: errorMessage(error) };
+      }
+      const group = {
+        schemaVersion: 1,
+        kind: "ocr-review",
+        range,
+        inputSha256: hash,
+        reviewContext,
+        nodeVersion: process.version,
+        plannedGroupSize: next.length,
+        graph,
+        phases: [groupPreview, groupPhase],
+        result,
+      };
+      if (groupPhase.exitCode)
+        group.result = {
+          ...group.result,
+          status: "failed",
+          reason: `OCR process failed (exit ${groupPhase.exitCode}); ${group.result.reason ?? group.result.status}`,
+        };
+      const target = join(groupDirectory, "report.json");
+      writeReport(target, group);
+      report.attempts.push(target);
+      if (
+        groupPhase.exitCode === 0 &&
+        ["clean", "findings"].includes(group.result.status)
+      ) {
+        report.groups.push(target);
+        entries.push({ report: group, raw });
+      } else
+        report.result = {
+          status: "failed",
+          reason: "Group requires unchanged native resume or log inspection",
+          groupReport: target,
+        };
+    }
   }
   if (report.result.status !== "failed")
     report.result = combineReviewGroups(items, entries, range, hash);
   if (
-    fingerprint(root) !== hash ||
-    git(root, ["rev-parse", "HEAD"]) !== range.head
+    report.result.status !== "failed" &&
+    checkoutChanged(root, hash, range.head)
   )
     report.result = { status: "stale" };
   const reportPath = join(directory, "report.json");
