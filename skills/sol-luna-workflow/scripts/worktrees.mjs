@@ -13,11 +13,32 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assertRepositoryScope, readProfile } from "./workflow.mjs";
+import {
+  assertRepositoryScope,
+  readProfile,
+  WorkflowError,
+} from "./workflow.mjs";
 
 const CLAIM_TTL_MS = 60 * 60 * 1000;
 const CLOCK_TOLERANCE_MS = 2 * 60 * 1000;
 const PROFILE_NAME = "workflow-profile.json";
+const TASK_ID_PATTERN = /^[1-9][0-9]{0,8}$/;
+const SESSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const MANIFEST_FILENAME_PATTERN =
+  /^[1-9][0-9]{0,8}-[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$/;
+const MANIFEST_FIELDS = [
+  "version",
+  "projectId",
+  "primaryRepositoryRoot",
+  "taskId",
+  "session",
+  "branch",
+  "path",
+  "baseSHA",
+  "profilePath",
+  "claim",
+  "createdAt",
+];
 
 export class WorktreeError extends Error {
   constructor(code, details = {}) {
@@ -58,6 +79,16 @@ function realpathOrFail(path, code = "unsafe_path") {
   }
 }
 
+function existsIncludingSymlink(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    fail("unsafe_path");
+  }
+}
+
 function inside(parent, child) {
   const rel = relative(parent, child);
   return (
@@ -71,7 +102,7 @@ function assertPathAncestorsStayInside(root, target) {
   if (!inside(normalizedRoot, resolve(target))) fail("unsafe_path");
   let cursor = dirname(resolve(target));
   while (inside(normalizedRoot, cursor) && cursor !== normalizedRoot) {
-    if (existsSync(cursor)) {
+    if (existsIncludingSymlink(cursor)) {
       const actual = realpathOrFail(cursor);
       if (!inside(normalizedRoot, actual)) fail("unsafe_path");
       cursor = dirname(cursor);
@@ -83,13 +114,8 @@ function assertPathAncestorsStayInside(root, target) {
 }
 
 function safeNames(taskId, session, baseSHA) {
-  if (!/^[1-9][0-9]{0,8}$/.test(String(taskId))) fail("invalid_task_id");
-  if (
-    typeof session !== "string" ||
-    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(session) ||
-    session === "." ||
-    session === ".."
-  )
+  if (!TASK_ID_PATTERN.test(String(taskId))) fail("invalid_task_id");
+  if (typeof session !== "string" || !SESSION_PATTERN.test(session))
     fail("invalid_session");
   if (
     typeof baseSHA !== "string" ||
@@ -220,7 +246,8 @@ function assertNoBranch(root, branch) {
       timeout: 5000,
     },
   );
-  if (result.error || result.status === 0) fail("branch_exists");
+  if (result.error) fail("git_state_unavailable");
+  if (result.status === 0) fail("branch_exists");
   if (result.status !== 1) fail("git_state_unavailable");
 }
 
@@ -253,8 +280,8 @@ export function createWorktree(
       root,
       join(metadataRoot, "workers", "placeholder"),
     );
-    if (existsSync(worktreePath)) fail("worktree_path_exists");
-    if (existsSync(manifestPath)) fail("manifest_exists");
+    if (existsIncludingSymlink(worktreePath)) fail("worktree_path_exists");
+    if (existsIncludingSymlink(manifestPath)) fail("manifest_exists");
     assertNoBranch(root, branch);
 
     try {
@@ -323,44 +350,122 @@ function gitAt(path, args, code) {
   return run("git", args, path, { code });
 }
 
-function inspectRecord(profile, root, manifestPath, manifest) {
+function validateManifestSchema(manifest) {
+  const claimFields = ["id", "status", "claimedBy", "claimedAt"];
+  const claim = manifest?.claim;
+  if (
+    !isObject(manifest) ||
+    Object.keys(manifest).length !== MANIFEST_FIELDS.length ||
+    MANIFEST_FIELDS.some((field) => !Object.hasOwn(manifest, field)) ||
+    manifest.version !== 1 ||
+    typeof manifest.projectId !== "string" ||
+    manifest.projectId.length === 0 ||
+    typeof manifest.primaryRepositoryRoot !== "string" ||
+    !isAbsolute(manifest.primaryRepositoryRoot) ||
+    typeof manifest.taskId !== "string" ||
+    typeof manifest.session !== "string" ||
+    typeof manifest.branch !== "string" ||
+    typeof manifest.path !== "string" ||
+    !isAbsolute(manifest.path) ||
+    typeof manifest.baseSHA !== "string" ||
+    !/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(manifest.baseSHA) ||
+    typeof manifest.profilePath !== "string" ||
+    !isAbsolute(manifest.profilePath) ||
+    !isObject(claim) ||
+    Object.keys(claim).length !== claimFields.length ||
+    claimFields.some((field) => !Object.hasOwn(claim, field)) ||
+    typeof claim.id !== "string" ||
+    typeof claim.status !== "string" ||
+    typeof claim.claimedBy !== "string" ||
+    typeof claim.claimedAt !== "string" ||
+    !Number.isFinite(Date.parse(claim.claimedAt)) ||
+    typeof manifest.createdAt !== "string" ||
+    !Number.isFinite(Date.parse(manifest.createdAt))
+  )
+    fail("manifest_invalid");
+  if (
+    !TASK_ID_PATTERN.test(manifest.taskId) ||
+    !SESSION_PATTERN.test(manifest.session)
+  )
+    fail("manifest_invalid");
+}
+
+function validateManifest(profile, root, manifestPath, manifest) {
+  validateManifestSchema(manifest);
+  const { taskId, session } = manifest;
+  const suffix = `${taskId}-${session}`;
+  const worktreePath = join(root, ".worktrees", "sol-luna", suffix);
+  const expectedManifestPath = join(
+    root,
+    ".lantern-dev",
+    "workers",
+    `${suffix}.json`,
+  );
   if (
     manifest.projectId !== profile.projectId ||
     manifest.primaryRepositoryRoot !== root ||
-    !/^[1-9][0-9]{0,8}$/.test(String(manifest.taskId)) ||
-    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(String(manifest.session)) ||
-    typeof manifest.path !== "string" ||
-    !isAbsolute(manifest.path) ||
-    manifest.branch !== `workflow/${manifest.taskId}-${manifest.session}` ||
-    manifest.path !==
-      join(
-        root,
-        ".worktrees",
-        "sol-luna",
-        `${manifest.taskId}-${manifest.session}`,
-      ) ||
-    manifestPath !==
-      join(
-        root,
-        ".lantern-dev",
-        "workers",
-        `${manifest.taskId}-${manifest.session}.json`,
-      ) ||
-    typeof manifest.baseSHA !== "string" ||
-    !/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(manifest.baseSHA)
+    manifest.branch !== `workflow/${suffix}` ||
+    manifest.path !== worktreePath ||
+    manifestPath !== expectedManifestPath ||
+    manifest.profilePath !== join(worktreePath, ".lantern-dev", PROFILE_NAME) ||
+    manifest.claim.id !== taskId ||
+    manifest.claim.status !== "in-progress" ||
+    manifest.claim.claimedBy !== session
   )
     fail("manifest_scope_mismatch");
-  const worktreePath = realpathOrFail(
-    manifest.path,
-    "managed_worktree_missing",
+  return { taskId, session, suffix, worktreePath };
+}
+
+function worktreeRecord(manifest, worktreePath, status, head, dirty, error) {
+  return {
+    taskId: manifest.taskId,
+    session: manifest.session,
+    projectId: manifest.projectId,
+    branch: manifest.branch,
+    path: worktreePath,
+    baseSHA: manifest.baseSHA,
+    profilePath: manifest.profilePath,
+    status,
+    head,
+    dirty,
+    ...(error ? { error } : {}),
+  };
+}
+
+function inspectRecord(profile, root, manifestPath, manifest) {
+  const { worktreePath } = validateManifest(
+    profile,
+    root,
+    manifestPath,
+    manifest,
+  );
+  assertPathAncestorsStayInside(root, worktreePath);
+  let pathStat;
+  try {
+    pathStat = lstatSync(worktreePath);
+  } catch (error) {
+    if (error?.code === "ENOENT")
+      return worktreeRecord(
+        manifest,
+        worktreePath,
+        "removed",
+        null,
+        null,
+        "managed_worktree_missing",
+      );
+    fail("managed_worktree_unavailable");
+  }
+  if (pathStat.isSymbolicLink()) fail("managed_worktree_outside_root");
+  const resolvedWorktreePath = realpathOrFail(
+    worktreePath,
+    "managed_worktree_unavailable",
   );
   if (
-    resolve(manifest.path) !== worktreePath ||
-    !inside(join(root, ".worktrees", "sol-luna"), worktreePath)
+    resolve(worktreePath) !== resolvedWorktreePath ||
+    !inside(join(root, ".worktrees", "sol-luna"), resolvedWorktreePath)
   )
     fail("managed_worktree_outside_root");
-  const profilePath = join(worktreePath, ".lantern-dev", PROFILE_NAME);
-  if (manifest.profilePath !== profilePath) fail("manifest_scope_mismatch");
+  const profilePath = join(resolvedWorktreePath, ".lantern-dev", PROFILE_NAME);
   assertPathAncestorsStayInside(worktreePath, profilePath);
   try {
     if (lstatSync(profilePath).isSymbolicLink())
@@ -421,17 +526,13 @@ function inspectRecord(profile, root, manifestPath, manifest) {
     ["status", "--porcelain", "--untracked-files=all"],
     "worktree_git_invalid",
   );
-  return {
-    taskId: manifest.taskId,
-    session: manifest.session,
-    projectId: manifest.projectId,
-    branch,
-    path: worktreePath,
-    baseSHA: manifest.baseSHA,
-    profilePath,
+  return worktreeRecord(
+    manifest,
+    resolvedWorktreePath,
+    "present",
     head,
-    dirty: status.length > 0,
-  };
+    status.length > 0,
+  );
 }
 
 export function listWorktrees(profilePath, { cwd = process.cwd() } = {}) {
@@ -440,18 +541,27 @@ export function listWorktrees(profilePath, { cwd = process.cwd() } = {}) {
   if (!existsSync(workersDir)) return [];
   if (!inside(root, realpathOrFail(workersDir))) fail("unsafe_path");
   return readdirSync(workersDir)
-    .filter((name) =>
-      /^[1-9][0-9]{0,8}-[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$/.test(name),
-    )
+    .filter((name) => MANIFEST_FILENAME_PATTERN.test(name))
     .sort()
     .map((name) => {
       const manifestPath = join(workersDir, name);
-      return inspectRecord(
-        profile,
-        root,
-        manifestPath,
-        readManifest(manifestPath),
-      );
+      try {
+        return inspectRecord(
+          profile,
+          root,
+          manifestPath,
+          readManifest(manifestPath),
+        );
+      } catch (error) {
+        return {
+          manifestPath,
+          status: "invalid",
+          error:
+            error instanceof WorktreeError || error instanceof WorkflowError
+              ? error.code
+              : "worktree_inspection_failed",
+        };
+      }
     });
 }
 
@@ -463,22 +573,18 @@ export function inspectWorktree(
   const { profile, root } = loadPrimary(profilePath, cwd);
   if (typeof managedPath !== "string" || !isAbsolute(managedPath))
     fail("managed_worktree_outside_root");
-  const suppliedPath = realpathOrFail(managedPath, "managed_worktree_missing");
+  const suppliedPath = resolve(managedPath);
+  const treeRoot = join(root, ".worktrees", "sol-luna");
+  const suffix = relative(treeRoot, suppliedPath);
+  if (!inside(treeRoot, suppliedPath)) fail("managed_worktree_outside_root");
+  if (!/^[1-9][0-9]{0,8}-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(suffix))
+    fail("managed_worktree_unregistered");
   const workersDir = join(root, ".lantern-dev", "workers");
   if (!existsSync(workersDir) || !inside(root, realpathOrFail(workersDir)))
     fail("managed_worktree_unregistered");
-  for (const name of readdirSync(workersDir).filter((entry) =>
-    entry.endsWith(".json"),
-  )) {
-    const manifestPath = join(workersDir, name);
-    const manifest = readManifest(manifestPath);
-    if (
-      manifest.path === suppliedPath ||
-      resolve(manifest.path) === suppliedPath
-    )
-      return inspectRecord(profile, root, manifestPath, manifest);
-  }
-  fail("managed_worktree_unregistered");
+  const manifestPath = join(workersDir, `${suffix}.json`);
+  if (!existsSync(manifestPath)) fail("managed_worktree_unregistered");
+  return inspectRecord(profile, root, manifestPath, readManifest(manifestPath));
 }
 
 function cli(argv) {
@@ -503,7 +609,9 @@ if (
     );
   } catch (error) {
     const code =
-      error instanceof WorktreeError ? error.code : "unexpected_failure";
+      error instanceof WorktreeError || error instanceof WorkflowError
+        ? error.code
+        : "unexpected_failure";
     const details = error instanceof WorktreeError ? error.details : undefined;
     process.stderr.write(
       `${JSON.stringify({ error: code, ...(Object.keys(details ?? {}).length ? { details } : {}) })}\n`,

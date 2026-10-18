@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -266,7 +267,10 @@ test("inspect refuses unregistered and foreign worktrees", (t) => {
     context.baseSHA,
   );
   assert.throws(
-    () => inspectWorktree(context.profilePath, foreign, { cwd: context.root }),
+    () =>
+      inspectWorktree(context.profilePath, realpathSync(foreign), {
+        cwd: context.root,
+      }),
     (error) => error.code === "managed_worktree_unregistered",
   );
 });
@@ -367,5 +371,301 @@ test("retains a worktree when the explicit base lacks child profile ignore rules
   assert.equal(
     listWorktrees(context.profilePath, { cwd: context.root }).length,
     0,
+  );
+});
+
+test("lists retained history independently and inspects healthy worktrees despite invalid records", (t) => {
+  const context = fixture(t);
+  const now = Date.now();
+  const removed = createWorktree(
+    context.profilePath,
+    "71",
+    "removed-worker",
+    context.baseSHA,
+    {
+      cwd: context.root,
+      now,
+      readTask: injected(
+        claimedTask(71, "removed-worker", new Date(now).toISOString()),
+      ),
+    },
+  );
+  const healthy = createWorktree(
+    context.profilePath,
+    "72",
+    "healthy-worker",
+    context.baseSHA,
+    {
+      cwd: context.root,
+      now,
+      readTask: injected(
+        claimedTask(72, "healthy-worker", new Date(now).toISOString()),
+      ),
+    },
+  );
+  git(context.root, "worktree", "remove", removed.path);
+
+  const workersDir = join(context.root, ".lantern-dev", "workers");
+  const sourceManifest = JSON.parse(
+    readFileSync(join(workersDir, "72-healthy-worker.json"), "utf8"),
+  );
+  const invalidManifest = {
+    ...sourceManifest,
+    taskId: "73",
+    session: "malformed",
+    branch: "workflow/73-malformed",
+    path: join(context.root, "outside-worktree"),
+    profilePath: join(
+      context.root,
+      "outside-worktree",
+      ".lantern-dev",
+      "workflow-profile.json",
+    ),
+    claim: {
+      ...sourceManifest.claim,
+      id: "73",
+      claimedBy: "malformed",
+    },
+  };
+  writeFileSync(
+    join(workersDir, "73-malformed.json"),
+    JSON.stringify(invalidManifest),
+  );
+
+  const listed = listWorktrees(context.profilePath, { cwd: context.root });
+  assert.equal(listed.length, 3);
+  const removedEntry = listed.find((entry) => entry.taskId === "71");
+  assert.equal(removedEntry.status, "removed");
+  assert.equal(removedEntry.head, null);
+  assert.equal(removedEntry.dirty, null);
+  assert.equal(removedEntry.error, "managed_worktree_missing");
+  const healthyEntry = listed.find((entry) => entry.taskId === "72");
+  assert.equal(healthyEntry.status, "present");
+  assert.equal(healthyEntry.head, context.baseSHA);
+  const invalidEntry = listed.find((entry) => entry.status === "invalid");
+  assert.deepEqual(Object.keys(invalidEntry).sort(), [
+    "error",
+    "manifestPath",
+    "status",
+  ]);
+  assert.equal(invalidEntry.error, "manifest_scope_mismatch");
+
+  assert.equal(
+    inspectWorktree(context.profilePath, removed.path, { cwd: context.root })
+      .status,
+    "removed",
+  );
+  assert.equal(
+    inspectWorktree(context.profilePath, healthy.path, { cwd: context.root })
+      .status,
+    "present",
+  );
+});
+
+test("path and manifest collisions refuse without mutating Git state", (t) => {
+  const context = fixture(t);
+  const initialHead = git(context.root, "rev-parse", "HEAD");
+  const initialWorktrees = git(context.root, "worktree", "list", "--porcelain");
+  const pathCollision = join(
+    context.root,
+    ".worktrees",
+    "sol-luna",
+    "81-path-worker",
+  );
+  mkdirSync(pathCollision, { recursive: true });
+  writeFileSync(join(pathCollision, "preserve.txt"), "keep\n");
+  assert.throws(
+    () =>
+      createWorktree(
+        context.profilePath,
+        "81",
+        "path-worker",
+        context.baseSHA,
+        {
+          cwd: context.root,
+          readTask: injected(claimedTask(81, "path-worker")),
+        },
+      ),
+    (error) => error.code === "worktree_path_exists",
+  );
+
+  const workersDir = join(context.root, ".lantern-dev", "workers");
+  mkdirSync(workersDir, { recursive: true });
+  const manifestCollision = join(workersDir, "82-manifest-worker.json");
+  writeFileSync(manifestCollision, "preserve manifest collision\n");
+  assert.throws(
+    () =>
+      createWorktree(
+        context.profilePath,
+        "82",
+        "manifest-worker",
+        context.baseSHA,
+        {
+          cwd: context.root,
+          readTask: injected(claimedTask(82, "manifest-worker")),
+        },
+      ),
+    (error) => error.code === "manifest_exists",
+  );
+
+  assert.equal(git(context.root, "rev-parse", "HEAD"), initialHead);
+  assert.equal(
+    git(context.root, "worktree", "list", "--porcelain"),
+    initialWorktrees,
+  );
+  assert.equal(
+    readFileSync(join(pathCollision, "preserve.txt"), "utf8"),
+    "keep\n",
+  );
+  assert.equal(
+    readFileSync(manifestCollision, "utf8"),
+    "preserve manifest collision\n",
+  );
+});
+
+test("CLI preserves profile and repository scope error codes", (t) => {
+  const context = fixture(t);
+  const scriptPath = new URL("../scripts/worktrees.mjs", import.meta.url)
+    .pathname;
+  const validProfile = readFileSync(context.profilePath, "utf8");
+
+  writeFileSync(context.profilePath, "{}\n");
+  const invalidProfile = spawnSync(
+    process.execPath,
+    [scriptPath, "list", context.profilePath],
+    { cwd: context.root, encoding: "utf8" },
+  );
+  assert.equal(invalidProfile.status, 1);
+  assert.equal(JSON.parse(invalidProfile.stderr).error, "invalid_profile");
+
+  writeFileSync(context.profilePath, validProfile);
+  const wrongCwd = spawnSync(
+    process.execPath,
+    [scriptPath, "list", context.profilePath],
+    { cwd: context.boardDir, encoding: "utf8" },
+  );
+  assert.equal(wrongCwd.status, 1);
+  assert.equal(JSON.parse(wrongCwd.stderr).error, "scope_mismatch");
+});
+
+test("malformed manifest field types fail with stable errors before path use", (t) => {
+  const context = fixture(t);
+  const now = Date.now();
+  const managed = createWorktree(
+    context.profilePath,
+    "84",
+    "schema-source",
+    context.baseSHA,
+    {
+      cwd: context.root,
+      now,
+      readTask: injected(
+        claimedTask(84, "schema-source", new Date(now).toISOString()),
+      ),
+    },
+  );
+  const workersDir = join(context.root, ".lantern-dev", "workers");
+  const validManifest = JSON.parse(
+    readFileSync(join(workersDir, "84-schema-source.json"), "utf8"),
+  );
+  const objectSessionPath = join(workersDir, "85-object-session.json");
+  writeFileSync(
+    objectSessionPath,
+    JSON.stringify({
+      ...validManifest,
+      taskId: "85",
+      session: { toString: 123 },
+      branch: "workflow/85-object-session",
+      path: join(context.root, ".worktrees", "sol-luna", "85-object-session"),
+      profilePath: join(
+        context.root,
+        ".worktrees",
+        "sol-luna",
+        "85-object-session",
+        ".lantern-dev",
+        "workflow-profile.json",
+      ),
+      claim: {
+        ...validManifest.claim,
+        id: "85",
+        claimedBy: "object-session",
+      },
+    }),
+  );
+  const numericPathPath = join(workersDir, "86-numeric-path.json");
+  writeFileSync(
+    numericPathPath,
+    JSON.stringify({
+      ...validManifest,
+      taskId: "86",
+      session: "numeric-path",
+      branch: "workflow/86-numeric-path",
+      path: 86,
+      profilePath: join(
+        context.root,
+        ".worktrees",
+        "sol-luna",
+        "86-numeric-path",
+        ".lantern-dev",
+        "workflow-profile.json",
+      ),
+      claim: {
+        ...validManifest.claim,
+        id: "86",
+        claimedBy: "numeric-path",
+      },
+    }),
+  );
+
+  const listed = listWorktrees(context.profilePath, { cwd: context.root });
+  for (const manifestName of [
+    "85-object-session.json",
+    "86-numeric-path.json",
+  ]) {
+    const entry = listed.find((item) =>
+      item.manifestPath?.endsWith(manifestName),
+    );
+    assert.equal(entry.status, "invalid");
+    assert.equal(entry.error, "manifest_invalid");
+    assert.deepEqual(Object.keys(entry).sort(), [
+      "error",
+      "manifestPath",
+      "status",
+    ]);
+  }
+  assert.equal(
+    inspectWorktree(context.profilePath, managed.path, { cwd: context.root })
+      .status,
+    "present",
+  );
+  assert.throws(
+    () =>
+      inspectWorktree(
+        context.profilePath,
+        join(
+          realpathSync(context.root),
+          ".worktrees",
+          "sol-luna",
+          "85-object-session",
+        ),
+        { cwd: context.root },
+      ),
+    (error) =>
+      error instanceof WorktreeError && error.code === "manifest_invalid",
+  );
+  assert.throws(
+    () =>
+      inspectWorktree(
+        context.profilePath,
+        join(
+          realpathSync(context.root),
+          ".worktrees",
+          "sol-luna",
+          "86-numeric-path",
+        ),
+        { cwd: context.root },
+      ),
+    (error) =>
+      error instanceof WorktreeError && error.code === "manifest_invalid",
   );
 });
