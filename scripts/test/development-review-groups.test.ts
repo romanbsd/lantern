@@ -286,6 +286,154 @@ function fakeRunner(
   };
 }
 describe("bounded group execution", () => {
+  it.each(
+    ["preview-group", "graph"].flatMap((stage) =>
+      ["dirty", "head"].map((mutation) => ({ stage, mutation })),
+    ),
+  )(
+    "retains failed group evidence and skips paid dispatch after %s %s changes",
+    async ({
+      stage,
+      mutation,
+    }: {
+      stage: "preview-group" | "graph";
+      mutation: "dirty" | "head";
+    }) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      const changed = () => {
+        writeFileSync(
+          join(f.root, f.items[0]!.path),
+          "export const value = 3;\n",
+        );
+        if (mutation === "head") {
+          execFileSync("git", ["add", f.items[0]!.path], { cwd: f.root });
+          execFileSync("git", ["commit", "-qm", "move during readiness"], {
+            cwd: f.root,
+          });
+        }
+      };
+      const baseRunner = fakeRunner(f, calls);
+      const result = await reviewGroupStep(
+        { repo: f.root, seed: f.seed },
+        {
+          runner: async (
+            name: string,
+            command: string,
+            args: string[],
+            options: { directory: string },
+          ) => {
+            const phase = await baseRunner(name, command, args, options);
+            if (stage === name) changed();
+            return phase;
+          },
+          graphProbe: async () => {
+            if (stage === "graph") changed();
+            return { status: "ready" };
+          },
+        },
+      );
+      const paidCalls = calls.filter((args) => !args.includes("--preview"));
+      expect(paidCalls).toHaveLength(0);
+      expect(calls.some((args) => args.includes("--preview"))).toBe(true);
+      expect(result.result.status).toBe("failed");
+      expect(result.groups).toHaveLength(0);
+      expect(result.attempts).toHaveLength(0);
+      expect(result.result).toHaveProperty("groupReport");
+      expect(readGroupArtifact(f.root, result.reportPath)).toMatchObject({
+        groups: [],
+        attempts: [],
+        result: {
+          status: "failed",
+          groupReport: result.result.groupReport,
+        },
+      });
+      const group = readGroupArtifact(f.root, result.result.groupReport);
+      expect(group).toMatchObject({
+        range: f.range,
+        inputSha256: f.hash,
+        phases: [{ name: "preview-group", exitCode: 0 }],
+        result: {
+          status: "failed",
+          reason: "Checkout changed before grouped OCR review dispatch",
+        },
+      });
+      expect(result.result.status).not.toBe("clean");
+    },
+  );
+
+  it("resumes after restoring a predispatch refusal without corrupting native attempts", async () => {
+    const f = checkout(),
+      calls: string[][] = [],
+      sourcePath = join(f.root, f.items[0]!.path),
+      originalSource = readFileSync(sourcePath, "utf8");
+    const first = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, groupSize: 1 },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(first.groups).toHaveLength(1);
+    expect(first.attempts).toHaveLength(1);
+    const paidBeforeRefusal = calls.filter(
+      (args) => !args.includes("--preview"),
+    ).length;
+    const baseRunner = fakeRunner(f, calls);
+    const refused = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: first.reportPath },
+      {
+        runner: async (
+          name: string,
+          command: string,
+          args: string[],
+          options: { directory: string },
+        ) => {
+          const phase = await baseRunner(name, command, args, options);
+          if (name === "preview-group")
+            writeFileSync(sourcePath, "export const value = 3;\n");
+          return phase;
+        },
+      },
+    );
+    expect(refused.result.status).toBe("failed");
+    expect(refused.groups).toEqual(first.groups);
+    expect(refused.attempts).toEqual(first.attempts);
+    expect(calls.filter((args) => !args.includes("--preview"))).toHaveLength(
+      paidBeforeRefusal,
+    );
+    expect(readGroupArtifact(f.root, refused.reportPath)).toMatchObject({
+      groups: first.groups,
+      attempts: first.attempts,
+      result: {
+        status: "failed",
+        groupReport: refused.result.groupReport,
+      },
+    });
+    expect(refused.result.groupReport).not.toBe(first.attempts.at(-1));
+    writeFileSync(sourcePath, originalSource);
+    expect(
+      execFileSync("git", ["status", "--porcelain"], {
+        cwd: f.root,
+        encoding: "utf8",
+      }).trim(),
+    ).toBe("");
+
+    const recovered = await reviewGroupStep(
+      { repo: f.root, seed: f.seed, resume: refused.reportPath },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(recovered.result.status).toBe("clean");
+    expect(recovered.groups.slice(0, first.groups.length)).toEqual(
+      first.groups,
+    );
+    expect(recovered.attempts.slice(0, first.attempts.length)).toEqual(
+      first.attempts,
+    );
+    expect(recovered.groups).toHaveLength(2);
+    expect(recovered.attempts).toHaveLength(2);
+    expect(calls.filter((args) => !args.includes("--preview"))).toHaveLength(
+      paidBeforeRefusal + 1,
+    );
+  });
+
   it("refuses paid dispatch when the shared graph preflight fails", async () => {
     const f = checkout(),
       calls: string[][] = [];
