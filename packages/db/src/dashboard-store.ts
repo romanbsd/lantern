@@ -10,6 +10,7 @@ import {
   type PayloadDraftDiffEntry,
   type StoreListingProposal,
   type StoreListingSnapshot,
+  type OwnedReviewCoverage,
   type ProductFeedback,
   type RoadmapDecision,
   type RoadmapItem,
@@ -48,6 +49,7 @@ import { PostgresAppTweakCreditStore } from "./apptweak-credit-store.js";
 import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
+import { PostgresCustomerVoiceStore } from "./customer-voice-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresProductGoalCommitmentStore } from "./product-goal-commitment-store.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
@@ -364,6 +366,7 @@ export type ApplicationListing = {
   snapshots: readonly StoreListingSnapshot[];
   proposals: readonly StoreListingProposal[];
   marketScans: readonly AppMarketScanStatus[];
+  ownedReviews: OwnedReviewCoverage;
 };
 
 export type AppMarketScanStatus = {
@@ -1435,10 +1438,14 @@ export class PostgresDashboardStore {
     if (!identity) return null;
 
     const listingStore = new PostgresStoreListingStore(this.sql);
-    const [snapshots, proposals, marketScanRows] = await Promise.all([
-      listingStore.listSnapshots(applicationId),
-      listingStore.listProposals(applicationId),
-      this.sql<AppMarketScanRow[]>`
+    const [snapshots, proposals, ownedReviews, marketScanRows] =
+      await Promise.all([
+        listingStore.listSnapshots(applicationId),
+        listingStore.listProposals(applicationId),
+        new PostgresCustomerVoiceStore(this.sql).ownedReviewCoverage(
+          applicationId,
+        ),
+        this.sql<AppMarketScanRow[]>`
         SELECT schedule.id::text AS schedule_id,
                schedule.name,
                schedule.template -> 'input' -> 'operation' ->> 'kind' AS operation,
@@ -1500,7 +1507,7 @@ export class PostgresDashboardStore {
          ORDER BY schedule.name, schedule.id
          LIMIT 100
       `,
-    ]);
+      ]);
 
     return {
       id: identity.id,
@@ -1508,6 +1515,7 @@ export class PostgresDashboardStore {
       snapshots,
       proposals,
       marketScans: marketScanRows.map(mapAppMarketScan),
+      ownedReviews,
     };
   }
 

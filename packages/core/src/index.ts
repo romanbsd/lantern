@@ -42,3 +42,4 @@ export * from "./capability-reliability.js";
 export * from "./paid-media-draft-simulation.js";
 export * from "./paid-media-provider-readiness.js";
 export * from "./coding-sandbox.js";
+export * from "./owned-review-coverage.js";

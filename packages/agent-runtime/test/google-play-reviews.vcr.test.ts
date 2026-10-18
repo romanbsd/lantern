@@ -7,7 +7,10 @@ import type {
   IntegrationConnection,
   Run,
 } from "@lantern/company-model";
-import type { CustomerVoiceItemState } from "@lantern/db";
+import {
+  customerVoiceCheckpointStream,
+  type CustomerVoiceItemState,
+} from "@lantern/db";
 import { describe, expect, it } from "vitest";
 import {
   googlePlayReviewsVcrAccessToken,
@@ -85,13 +88,19 @@ describe(
       expect(store.cursor).toMatchObject({
         provider: "google-play-console",
         applicationId,
-        stream: `customer_voice.app_review.${connectionId}`,
+        stream: customerVoiceCheckpointStream(
+          `customer_voice.app_review.${connectionId}`,
+          accountIdentity,
+        ),
         status: "healthy",
         watermarkAt: null,
       });
       expect(output).toMatchObject({
         provider: "google-play-console",
-        stream: `customer_voice.app_review.${connectionId}`,
+        stream: customerVoiceCheckpointStream(
+          `customer_voice.app_review.${connectionId}`,
+          accountIdentity,
+        ),
         pageCount: 1,
         itemCount: 0,
         changedCount: 0,

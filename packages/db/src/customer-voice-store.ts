@@ -14,6 +14,7 @@ import { canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import { recordEvidenceInTransaction } from "./evidence-store.js";
 import { PostgresMeasurementStore } from "./measurement-store.js";
+import { readOwnedReviewCoverage } from "./owned-review-read.js";
 
 export type CustomerVoiceItemState = {
   companyId: string;
@@ -143,6 +144,9 @@ export async function recordCustomerVoiceItemInTransaction(
 }
 
 export class PostgresCustomerVoiceStore {
+  ownedReviewCoverage(applicationId: string, now = new Date()) {
+    return readOwnedReviewCoverage(this.sql, applicationId, now);
+  }
   private readonly cursors: PostgresMeasurementStore;
 
   constructor(private readonly sql: Sql) {
