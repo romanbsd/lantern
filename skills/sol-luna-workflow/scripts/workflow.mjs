@@ -608,11 +608,8 @@ function routeFor(state, answers, uncertain) {
     return "sol";
   return "luna";
 }
-function errorCode(error) {
-  if (error instanceof WorkflowError) return error.code;
-  const causeCode =
-    error && typeof error === "object" ? error.cause?.code : undefined;
-  switch (causeCode) {
+function networkReasonForCode(code) {
+  switch (code) {
     case "ENOTFOUND":
     case "EAI_AGAIN":
       return "network_dns_failure";
@@ -625,7 +622,52 @@ function errorCode(error) {
     case "EPERM":
       return "network_permission_denied";
     default:
-      return "provider_failure";
+      return null;
+  }
+}
+function aggregateNetworkReason(error) {
+  const maxDepth = 8;
+  const maxEntries = 32;
+  const pending = [{ error, depth: 0 }];
+  const seen = new Set();
+  let visited = 0;
+  let reason = null;
+  while (pending.length) {
+    if (++visited > maxEntries) return null;
+    const { error: current, depth } = pending.pop();
+    if (current instanceof AggregateError) {
+      if (
+        seen.has(current) ||
+        depth >= maxDepth ||
+        !Array.isArray(current.errors) ||
+        current.errors.length === 0 ||
+        visited + pending.length + current.errors.length > maxEntries
+      )
+        return null;
+      seen.add(current);
+      for (const child of current.errors)
+        pending.push({ error: child, depth: depth + 1 });
+      continue;
+    }
+    const code = current && typeof current === "object" ? current.code : null;
+    const leafReason = networkReasonForCode(code);
+    if (!leafReason || (reason && reason !== leafReason)) return null;
+    reason = leafReason;
+  }
+  return reason;
+}
+function errorCode(error) {
+  if (error instanceof WorkflowError) return error.code;
+  try {
+    const cause = error && typeof error === "object" ? error.cause : null;
+    if (cause instanceof AggregateError)
+      return aggregateNetworkReason(cause) ?? "provider_failure";
+    const causeCode =
+      cause && typeof cause === "object" ? cause.code : undefined;
+    return networkReasonForCode(causeCode) ?? "provider_failure";
+  } catch {
+    // Malformed exception metadata stays on the sanitized generic fallback.
+    return "provider_failure";
   }
 }
 
