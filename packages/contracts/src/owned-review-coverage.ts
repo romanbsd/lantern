@@ -7,6 +7,7 @@ import {
 } from "./identifiers.js";
 
 export const ownedReviewWindowDays = 30;
+export const ownedReviewWindowMilliseconds = ownedReviewWindowDays * 86_400_000;
 export const ownedReviewSampleLimit = 500;
 const count = z.number().int().nonnegative();
 export const OwnedReviewSourceSchema = z
@@ -72,7 +73,7 @@ export const OwnedReviewCoverageSchema = z
         new Set(value.evidenceIds).size === value.reviewCount &&
         value.averageRating === (rated === 0 ? null : weighted / rated) &&
         Date.parse(value.windowEnd) - Date.parse(value.windowStart) ===
-          ownedReviewWindowDays * 86_400_000 &&
+          ownedReviewWindowMilliseconds &&
         value.windowEnd === value.sampledAt
       );
     },
