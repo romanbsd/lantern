@@ -18,7 +18,11 @@ const connection = {
 };
 let root: ReturnType<typeof createRoot> | undefined;
 let container: HTMLDivElement;
-function render(connections = [connection], app = applicationId) {
+function render(
+  connections = [connection],
+  app = applicationId,
+  provider: "google_play" | "apple" = "google_play",
+) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -27,6 +31,7 @@ function render(connections = [connection], app = applicationId) {
       <StoreListingCollectionControls
         applicationId={app}
         connections={connections}
+        provider={provider}
       />,
     ),
   );
@@ -45,15 +50,28 @@ function submit() {
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
-function acknowledge() {
+function acknowledge(provider: "google_play" | "apple" = "google_play") {
   vi.mocked(submitLanternCommand).mockImplementation(async (command) => {
-    if (command.type !== "google_play_listing_collection.queue")
+    if (
+      command.type !== "google_play_listing_collection.queue" &&
+      command.type !== "apple_store_listing_collection.queue"
+    )
+      throw new Error("Unexpected command family");
+    if (
+      command.type !==
+      (provider === "apple"
+        ? "apple_store_listing_collection.queue"
+        : "google_play_listing_collection.queue")
+    )
       throw new Error("Unexpected command");
     return Response.json({
       result: {
         id: "33333333-3333-4333-8333-333333333333",
         applicationId,
-        capability: "store_listing.collect.google_play",
+        capability:
+          provider === "apple"
+            ? "store_listing.collect.apple"
+            : "store_listing.collect.google_play",
         input: command.input,
       },
     });
@@ -67,6 +85,106 @@ afterEach(() => {
   refresh.mockReset();
 });
 describe("operator listing collection controls", () => {
+  const appleConnection = {
+    ...connection,
+    displayName: "Bound Apple",
+    accountIdentity: "apps/123456789",
+  };
+  it("queues explicit native IOS metadata without screenshot or write fields", async () => {
+    acknowledge("apple");
+    render([appleConnection], applicationId, "apple");
+    expect(container.textContent).toContain("Collect native Apple listing");
+    expect(container.querySelector("input[type=checkbox]")).toBeNull();
+    expect(container.querySelector("button")?.disabled).toBe(true);
+    select();
+    submit();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]![0]).toEqual({
+      type: "apple_store_listing_collection.queue",
+      applicationId,
+      requestId: expect.any(String),
+      input: {
+        connectionId: connection.id,
+        expectedAccountIdentity: "apps/123456789",
+        platform: "IOS",
+      },
+    });
+    expect(container.textContent).toContain(
+      "not a completed measurement or listing capture",
+    );
+    expect(container.textContent).toContain("new proposal and approval");
+  });
+  it.each(["removed", "rebound"])(
+    "retains a lost native request and its original %s binding",
+    async (change) => {
+      vi.mocked(submitLanternCommand).mockRejectedValueOnce(new Error("lost"));
+      render([appleConnection], applicationId, "apple");
+      select();
+      submit();
+      submit();
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("outcome not confirmed"),
+      );
+      expect(submitLanternCommand).toHaveBeenCalledOnce();
+      const original = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+      flushSync(() =>
+        root!.render(
+          <StoreListingCollectionControls
+            provider="apple"
+            applicationId={applicationId}
+            connections={
+              change === "removed"
+                ? []
+                : [{ ...appleConnection, accountIdentity: "apps/999999999" }]
+            }
+          />,
+        ),
+      );
+      expect(container.querySelector("select")?.value).toBe(connection.id);
+      expect(
+        container.querySelector("select")?.selectedOptions[0]?.textContent,
+      ).toContain("original request binding");
+      expect(container.textContent).toContain(
+        "original connection is no longer offered",
+      );
+      acknowledge("apple");
+      submit();
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(
+        original,
+      );
+      flushSync(() =>
+        Array.from(container.querySelectorAll("button"))
+          .find((node) => node.textContent === "Start another collection")!
+          .click(),
+      );
+      if (change === "removed") {
+        expect(container.querySelector("form")).toBeNull();
+        expect(container.textContent).toContain("configured Apple app");
+      } else {
+        expect(container.querySelector("select")?.value).toBe("");
+        expect(container.querySelector("button")?.disabled).toBe(true);
+      }
+    },
+  );
+  it("clears an unlocked native selection when the same connection ID changes account", () => {
+    render([appleConnection], applicationId, "apple");
+    select();
+    flushSync(() =>
+      root!.render(
+        <StoreListingCollectionControls
+          provider="apple"
+          applicationId={applicationId}
+          connections={[
+            { ...appleConnection, accountIdentity: "apps/999999999" },
+          ]}
+        />,
+      ),
+    );
+    expect(container.querySelector("select")?.value).toBe("");
+    expect(container.querySelector("button")?.disabled).toBe(true);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
   it("shows an honest unavailable state without a binding", () => {
     render([]);
     expect(container.textContent).toContain("No healthy application-scoped");

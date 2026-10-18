@@ -8,6 +8,8 @@ import {
   searchConsoleCollectionCapability,
   GooglePlayListingCollectionInputSchema,
   googlePlayListingCollectionCapability,
+  AppleStoreListingCollectionInputSchema,
+  appleStoreListingCollectionCapability,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
@@ -18,13 +20,15 @@ type QueueCommand = Extract<
     type:
       | "ga4_collection.queue"
       | "search_console_collection.queue"
-      | "google_play_listing_collection.queue";
+      | "google_play_listing_collection.queue"
+      | "apple_store_listing_collection.queue";
   }
 >;
 const capabilities = {
   "ga4_collection.queue": ga4CollectionCapability,
   "search_console_collection.queue": searchConsoleCollectionCapability,
   "google_play_listing_collection.queue": googlePlayListingCollectionCapability,
+  "apple_store_listing_collection.queue": appleStoreListingCollectionCapability,
 } as const;
 
 function normalizeIntent(intent: {
@@ -51,6 +55,12 @@ function normalizeIntent(intent: {
         ...base,
         type: intent.type,
         input: GooglePlayListingCollectionInputSchema.parse(intent.input),
+      };
+    case "apple_store_listing_collection.queue":
+      return {
+        ...base,
+        type: intent.type,
+        input: AppleStoreListingCollectionInputSchema.parse(intent.input),
       };
   }
 }

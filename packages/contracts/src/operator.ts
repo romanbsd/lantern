@@ -789,6 +789,7 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("apple_store_listing_collection.queue"),
       applicationId: ApplicationIdSchema,
+      requestId: z.uuid(),
       input: AppleStoreListingCollectionInputSchema,
     })
     .strict(),

@@ -18,11 +18,13 @@ export function OperatorListing({
   publicationConnectionId = null,
   googlePlayPublicationConnectionId = null,
   collectionConnections = [],
+  appleCollectionConnections = [],
 }: {
   listing: ApplicationListing;
   publicationConnectionId?: string | null;
   googlePlayPublicationConnectionId?: string | null;
   collectionConnections?: readonly ListingCollectionConnection[];
+  appleCollectionConnections?: readonly ListingCollectionConnection[];
 }) {
   const platforms = listingPlatforms(listing);
   const empty =
@@ -31,8 +33,15 @@ export function OperatorListing({
   return (
     <main className="space-y-8">
       <StoreListingCollectionControls
+        key={`${listing.id}:google-play`}
         applicationId={listing.id}
         connections={collectionConnections}
+      />
+      <StoreListingCollectionControls
+        key={`${listing.id}:apple`}
+        applicationId={listing.id}
+        connections={appleCollectionConnections}
+        provider="apple"
       />
       {listing.marketScans.length > 0 ? (
         <MarketScanHealth scans={listing.marketScans} />

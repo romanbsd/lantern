@@ -1,5 +1,8 @@
 # Queue Google Play listing reads from Payload
 
+Native Apple metadata refresh uses the same form and submission path:
+[replay-safe native Apple reads](slice-m08-apple-listing-collection-controls.md).
+
 ## Scope and authority
 
 Task 99 makes the existing Play metadata/screenshot collector accessible from the
@@ -8,7 +11,7 @@ application-scoped MCP connection matching the configured package. Only its ID,
 display name and account identity reach the client; never its secret reference.
 Metadata-only is the default. Screenshot capture is explicit and requires the
 worker's existing object storage. Queuing is not collection success or permission
-to publish. Apple capture, review snapshots and live parity remain separate.
+to publish. Apple screenshot capture, review snapshots and live parity remain separate.
 
 The existing `google_play_listing_collection.queue` command gains a required
 top-level logical `requestId`, excluded from worker input. `CollectionQueueService`

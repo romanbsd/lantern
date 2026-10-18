@@ -1167,6 +1167,7 @@ describe("Payload command boundary", () => {
         command: {
           type: "apple_store_listing_collection.queue",
           applicationId,
+          requestId: "40404040-4040-4040-8040-404040404040",
           input,
         },
       });
@@ -1200,6 +1201,7 @@ describe("Payload command boundary", () => {
         command: {
           type: "apple_store_listing_collection.queue",
           applicationId,
+          requestId: "40404040-4040-4040-8040-404040404040",
           input,
         },
       });
