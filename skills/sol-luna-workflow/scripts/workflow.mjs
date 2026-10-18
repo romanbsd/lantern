@@ -21,6 +21,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 export const ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 export const QUESTION_VERSION = "sol-luna-workflow.v1";
 const MODEL = "jev-1.13.0";
+const REVIEW_ROUTE_REASON = "deterministic_review_route";
 const FIELDS = [
   "version",
   "projectId",
@@ -736,7 +737,7 @@ export async function decide(
       usage: null,
       elapsedMs: Math.max(0, now() - started),
       route: "sol_review",
-      reason: "deterministic_review_route",
+      reason: REVIEW_ROUTE_REASON,
     };
     atomicWrite(receipt, result);
     return result;
@@ -827,8 +828,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     process.stdout.write(
       `${JSON.stringify({ projectId: result.projectId, taskId: result.taskId, phase: result.phase, status: result.status, route: result.route, reason: result.reason ?? null, receipt: resolve(rest[1]) })}\n`,
     );
-    return result.status === "complete" ||
-      result.reason === "deterministic_review_route"
+    return result.status === "complete" || result.reason === REVIEW_ROUTE_REASON
       ? 0
       : 2;
   } catch (error) {
