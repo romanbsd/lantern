@@ -15,10 +15,10 @@ export function listingCollectionOptions(
   setup: ApplicationSetup,
   applicationId: string,
 ): ListingCollectionConnection[] {
+  if (setup.id !== applicationId) return [];
   const packageName = setup.configuration.stores.googlePlayPackage;
   return scopedCollectionOptions(
     setup,
-    applicationId,
     googlePlayMcpProvider,
     packageName ? `applications/${packageName}` : null,
   );
@@ -28,10 +28,10 @@ export function appleListingCollectionOptions(
   setup: ApplicationSetup,
   applicationId: string,
 ): ListingCollectionConnection[] {
+  if (setup.id !== applicationId) return [];
   const appId = setup.configuration.stores.appleAppId;
   return scopedCollectionOptions(
     setup,
-    applicationId,
     appleAppStoreConnectProvider,
     appId ? `apps/${appId}` : null,
   );
@@ -39,11 +39,10 @@ export function appleListingCollectionOptions(
 
 function scopedCollectionOptions(
   setup: ApplicationSetup,
-  applicationId: string,
   provider: string,
   accountIdentity: string | null,
 ): ListingCollectionConnection[] {
-  if (setup.id !== applicationId || !accountIdentity) return [];
+  if (!accountIdentity) return [];
   return setup.integrationConnections
     .filter(
       (connection) =>

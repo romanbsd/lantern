@@ -48,6 +48,19 @@ function setup(): ApplicationSetup {
   };
 }
 describe("listing read connection discovery", () => {
+  it.each([appleListingCollectionOptions, listingCollectionOptions])(
+    "refuses foreign scope before reading its configuration",
+    (select) => {
+      const foreign = {
+        ...setup(),
+        id: apple.id,
+        get configuration(): ApplicationSetup["configuration"] {
+          throw new Error("Foreign configuration was accessed");
+        },
+      };
+      expect(select(foreign, applicationId)).toEqual([]);
+    },
+  );
   it("exposes only exact safe candidate properties, never secret references", () => {
     const options = appleListingCollectionOptions(setup(), applicationId);
     expect(options).toEqual([
