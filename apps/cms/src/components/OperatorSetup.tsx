@@ -1,4 +1,5 @@
 "use client";
+import { readinessIssueMessage } from "../operator-ui/readiness-issue-message";
 
 import { useRef, useState } from "react";
 import type { SubmitEvent, ReactNode } from "react";
@@ -2565,13 +2566,7 @@ function messageFromResponseBody(status: number, body: unknown): string {
       const issues = (readiness as { issues?: unknown }).issues;
       if (Array.isArray(issues)) {
         const details = issues
-          .map((issue) =>
-            typeof issue === "object" && issue !== null
-              ? typeof (issue as { message?: unknown }).message === "string"
-                ? (issue as { message: string }).message
-                : ""
-              : "",
-          )
+          .map(readinessIssueMessage)
           .filter(Boolean)
           .join("; ");
         if (details) return details;

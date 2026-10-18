@@ -36,7 +36,12 @@ export default async function LearnPagePreview({
   });
   const page = result.docs[0];
   if (!page) notFound();
-  const seo = page.seo;
+  // Payload can save incomplete drafts without validating required fields.
+  const rawSeo: unknown = page.seo;
+  const seo =
+    typeof rawSeo === "object" && rawSeo !== null
+      ? (rawSeo as Record<string, unknown>)
+      : {};
   return (
     <main>
       <article>
@@ -47,11 +52,13 @@ export default async function LearnPagePreview({
         <hr />
         <dl>
           <dt>SEO title</dt>
-          <dd>{seo.title}</dd>
+          <dd>{typeof seo.title === "string" ? seo.title : ""}</dd>
           <dt>SEO description</dt>
-          <dd>{seo.description}</dd>
+          <dd>{typeof seo.description === "string" ? seo.description : ""}</dd>
           <dt>Canonical path</dt>
-          <dd>{seo.canonicalPath}</dd>
+          <dd>
+            {typeof seo.canonicalPath === "string" ? seo.canonicalPath : ""}
+          </dd>
         </dl>
       </article>
     </main>

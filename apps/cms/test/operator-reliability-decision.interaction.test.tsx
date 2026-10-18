@@ -142,6 +142,32 @@ describe("reliability decision interaction", () => {
     expect(container.textContent).not.toContain("Retry identical decision");
   });
 
+  it.each([
+    { message: null, error: null },
+    { message: null, error: "denied" },
+    { issues: [{ message: null }], message: null, error: null },
+  ])("keeps a refusal with nullable messages final: %j", async (body) => {
+    await act(async () => {
+      changeValue(
+        container.querySelector('input:not([type="checkbox"])')!,
+        "Need more evidence",
+      );
+    });
+    await click("Review decision");
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => body,
+    });
+    await click("Confirm decision");
+    expect(container.textContent).toContain(
+      body.error === "denied" ? "denied" : "Decision rejected (400)",
+    );
+    expect(container.textContent).not.toContain("Retry identical decision");
+    expect(container.textContent).not.toContain("Outcome uncertain");
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+  });
+
   it("drops a hidden kill request when the recommendation changes", async () => {
     await act(async () => {
       changeValue(container.querySelector("select")!, "accept");

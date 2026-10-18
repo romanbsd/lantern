@@ -2,8 +2,24 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { FieldDiff } from "../src/operator-ui/field-diff";
 import { formText } from "../src/operator-ui/form-text";
+import { readinessIssueMessage } from "../src/operator-ui/readiness-issue-message";
 
 describe("typed operator UI values", () => {
+  it.each([
+    null,
+    undefined,
+    "error",
+    {},
+    { message: null },
+    { message: { detail: "not text" } },
+  ])("does not coerce an untrusted readiness message: %j", (value) => {
+    expect(readinessIssueMessage(value)).toBe("");
+  });
+  it("preserves the exact readiness message text", () => {
+    expect(readinessIssueMessage({ message: "  Requires binding  " })).toBe(
+      "  Requires binding  ",
+    );
+  });
   it("renders nested diff values, empty arrays, null and missing fields without object coercion", () => {
     const html = renderToStaticMarkup(
       <FieldDiff

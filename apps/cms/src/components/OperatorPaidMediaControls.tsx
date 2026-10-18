@@ -139,10 +139,7 @@ export function OperatorPaidMediaControls({
       await submit({
         type: "paid_media.binding.create",
         applicationId: applicationId as ApplicationId,
-        input: {
-          ...input.data,
-          connectionId: input.data.connectionId,
-        },
+        input: input.data,
       })
     )
       setMessage("Account binding saved. Collection remains read-only.");
