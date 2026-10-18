@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "projectId": "lantern",
+  "repositoryRoot": "/Users/roman/projects/lantern",
+  "boardDir": "/Users/roman/projects/lantern/kanban",
+  "plannerModel": "gpt-6.1-sol",
+  "workerModel": "gpt-6-luna",
+  "workerEffort": "high",
+  "jev": {
+    "model": "jev-1.13.0",
+    "timeoutMs": 15000,
+    "minConfidence": 0.8,
+    "maxInputBytes": 24000
+  },
+  "checks": {
+    "focused": [
+      [
+        "node",
+        "--test",
+        "skills/sol-luna-workflow/tests/workflow.test.mjs",
+        "skills/sol-luna-workflow/tests/accounting.test.mjs"
+      ]
+    ],
+    "acceptance": [
+      [
+        "node",
+        "--test",
+        "skills/sol-luna-workflow/tests/workflow.test.mjs",
+        "skills/sol-luna-workflow/tests/accounting.test.mjs"
+      ],
+      ["./scripts/quality.sh"],
+      ["./scripts/build.sh"]
+    ]
+  },
+  "ocr": {
+    "preview": [
+      "node",
+      "scripts/review-slice.mjs",
+      "--from",
+      "<base>",
+      "--preview"
+    ],
+    "review": ["node", "scripts/review-slice.mjs", "--from", "<base>"]
+  }
+}

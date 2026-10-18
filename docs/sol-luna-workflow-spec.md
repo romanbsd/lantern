@@ -1,0 +1,138 @@
+# Reusable supervised development workflow
+
+User-approved scope: a Codex skill with local helpers, GPT-6.1-Sol planning and
+specification, GPT-6-Luna implementation, kanban-md tracking, advisory TypeSafe Jev
+routing, and mandatory OpenCodeReview. This is development tooling, separate from
+Lantern's runtime agent control plane.
+
+## Reuse decisions
+
+Research checked on 2026-10-18, before implementation:
+
+| Existing tool                                                                                                                                                                                                                                | Useful capability                                                 | Decision                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents)                                                                                                                                                              | Explicit model/effort selection and bounded fresh-context workers | Use native delegation, rather than another agent runtime                                         |
+| [Spec Kit](https://github.com/github/spec-kit)                                                                                                                                                                                               | Specification, plan, tasks, implementation and convergence        | Adopt artifact discipline; avoid a second task authority                                         |
+| [BMAD](https://github.com/bmad-code-org/BMAD-METHOD)                                                                                                                                                                                         | Scaled planning and specialized roles                             | Adopt proportional planning; avoid installing a competing role system                            |
+| [Task Master](https://github.com/eyaltoledano/claude-task-master)                                                                                                                                                                            | AI task decomposition and MCP task operations                     | Keep existing kanban-md ownership and dependencies                                               |
+| Installed kanban-md 0.39.0                                                                                                                                                                                                                   | Markdown tasks, dependencies, cooperative claims                  | Reuse under the project lock protocol                                                            |
+| Existing OpenCodeReview skill and Lantern adapter                                                                                                                                                                                            | Fixed-range, exact-coverage review and resumable reports          | Reuse unchanged; mandatory for every implementation/fix slice                                    |
+| [TypeSafe HTTP API](https://docs.typesafe.ai/api), [JS SDK](https://docs.typesafe.ai/sdk/javascript), [Choice](https://docs.typesafe.ai/primitives/choice), [function routing cookbook](https://docs.typesafe.ai/cookbooks/function_calling) | Typed choices, probability distributions and confidence           | Small standard-library HTTP adapter; no SDK retry/compression dependency for one bounded request |
+
+Pin Jev to `jev-1.13.0`, the current stable alias target documented in
+[Models](https://docs.typesafe.ai/models), rather than the moving preview alias.
+Record the model actually returned. Review the pin and evaluate fixtures before
+changing it. Thresholds are provisional routing preferences, never calibrated
+proof of correctness or permission.
+
+## Artifacts and execution
+
+The portable bundle is `skills/sol-luna-workflow`. A discoverable installation
+copies that bundle into a Codex skills directory; setup must refuse overwrite.
+Each project supplies a versioned JSON profile with explicit project id, absolute
+repository/board paths, exact model ids, timeout, confidence threshold, and check
+commands represented as argv arrays. No credentials belong in profiles.
+
+Sol owns research, requirements, architecture, adverse-case matrix, task readiness,
+worker boundaries, review interpretation and integration. Luna gets a fresh,
+bounded brief and owns only assigned files. Start with one writing worker. A
+second requires disjoint ownership and independent validation resources. Sol
+retains the task claim while workers operate under its recorded delegation; a
+worker must not race the supervisor for that same claim.
+
+The skill defines intake → research → spec → ready card → claim → Jev advice →
+Luna implementation → focused validation → scoped commit → OCR → verified fixes
+and fix-range OCR → final project acceptance → integration → done. Backlog is
+never selected for implementation without refinement. No automatic merge, push,
+deployment or publication is introduced.
+
+Helper commands: `doctor <profile>`, `board <profile> <kanban argv...>`, and
+`decide <profile> <state.json> <new-receipt.json>`. Doctor is read-only/offline.
+Board always supplies the configured `--dir`, rejects caller scope overrides,
+and serializes every invocation with persistent OS locking (macOS lockf, Linux
+flock); initialization/destruction is outside this wrapper. Decision sends only
+the explicitly prepared project-scoped summary, never auto-collected source or
+environment. A receipt is reserved exclusively before a billed call, and remains
+pending after a crash/ambiguous outcome; no automatic retries. Existing receipts
+must never cause another provider call. Atomic result persistence uses owner-only
+files. Errors emit sanitized reason codes, not raw provider/error bodies.
+
+Independent Jev Choice questions cover readiness, decomposition, recovery route,
+and review escalation. All include an uncertain/insufficient-context outcome.
+Validate complete answer ids, enums, numeric confidence/probabilities, distribution
+sum and chosen maximum before consuming. Missing key, timeout, non-2xx, malformed
+response or low confidence routes to Sol; never authorizes completion or OCR
+bypass. Persist request digest, scope, question version, requested/actual models,
+answers, usage, timing and route. Sol records the actual disposition on the card.
+
+## Adverse cases and acceptance
+
+| Case                                                   | Required behavior / independent evidence                     |
+| ------------------------------------------------------ | ------------------------------------------------------------ |
+| Wrong/missing project scope                            | Refuse before provider dispatch or board mutation            |
+| Board override, active foreign claim, lock timeout     | Refuse/propagate; never mutate another board or clear claims |
+| Key missing, 401/429/5xx, timeout, malformed answer    | Sanitized receipt and Sol escalation, no retry               |
+| Secret or provider body in error                       | Never print or persist raw body/error text                   |
+| Low confidence / unknown choice / invalid distribution | Sol escalation; no dispatch to a worker by the helper        |
+| Existing pending/complete receipt                      | Refuse before network; inspect existing evidence             |
+| Partial/failed/stale OCR                               | Keep task open; resume unchanged report or hand off blocker  |
+| Spec or checkout changed after advice                  | Rerun with fresh state and receipt; Sol checks freshness     |
+| Concurrent file edits or dirty unrelated files         | Preserve, stop conflicting writes, commit only owned paths   |
+| Tests passing without OCR/integration evidence         | Cannot mark done                                             |
+
+Acceptance: portable helper refusal and happy-path tests, skill validation,
+synthetic live Jev call using the environment key without printing it, realistic
+Luna implementation exercise, scoped committed OCR, and the repository's required
+checks. Local tooling tests and synthetic calls do not establish calibration,
+unattended reliability, production readiness, or permissions for live actions.
+
+## Lightweight accounting and learning (user scope extension)
+
+Add a separate standard-library `accounting.mjs` helper and behavior tests.
+Telemetry is project/task-scoped evidence, not a second task board. Store each
+event exclusively as an owner-only JSON file under a private task-run directory;
+reject duplicate ids, invalid order, scope mismatch and malformed values. A small
+exclusive directory lock serializes writers; refuse a leftover lock for manual
+inspection rather than automatically breaking it. No secrets or raw source logs.
+
+Commands: `init <profile> <taskId> <runDir> <estimate.json>`,
+`record <profile> <runDir> <event.json>`, `summary <profile> <runDir>`.
+Run manifest records scope, start time, repository/base SHA and estimate
+{complexity: easy|moderate|hard, expectedMinutes: number|null,
+disposition: implement|split|defer, rationale: string}. Phase start/end events
+have unique event ids and attempt ids, phases planning/implementation/review/
+validation, and source timestamps. Summaries calculate completed phase elapsed
+milliseconds, active phases separately, wall duration without summing parallel
+workers, and expected-versus-observed time. A final task_end event closes timing
+only; it cannot mark the board done or certify acceptance.
+
+Usage events carry unique source identities, actor planner/implementer/reviewer/
+jev, optional phase attempt, input/output/cache-read/total reported tokens and
+source provenance. Missing fields stay null; no estimation from characters and
+no merging cached tokens into a total whose accounting is unknown. Duplicate
+source usage is rejected; partial totals must say incomplete. No billing cost is
+claimed unless supplied with provenance; reported token totals are not invoices.
+
+Review events carry stable roundId, attemptId, source report, status and severity
+counts (critical/high/medium/low/info/unknown), with null counts for unavailable
+findings. A resume is another attempt under the same round; summary uses the
+latest attempt per round to avoid double-counting cumulative comments. A fix
+range starts a new round. Failed/partial attempts remain visible. OCR report
+classification is owned by the existing wrapper, never this telemetry helper.
+Support explicit normalized events instead of a brittle raw-session-log parser.
+
+Learning events record verified finding id, cause (spec_gap/implementation_error/
+missing_context/tooling/test_gap), evidence, prevention, destination
+(agents/hindsight/planner_memory), disposition and linked task/spec. No automatic
+rewriting of instructions or knowledge is authorized by model output. Sol verifies
+and applies requested scoped learnings, then records the destination evidence.
+Persist a planner-memory template with evidence, scope, confidence, freshness and
+promotion/retirement criteria. Consult relevant lessons before the next spec and
+test whether its preventive clarification reduces recurrence. AGENTS rules are
+short, stable and enforceable; Hindsight preserves rationale; planner memory holds
+tentative project-specific heuristics, never task status or cross-project facts.
+
+Tests must assert elapsed intervals/parallel wall time, incomplete token totals,
+duplicate/provenance handling, rounds versus resumes and severity aggregation,
+malformed events, scope mismatch, locking and state transitions. Timers start
+when recorded; never fabricate missing historic timing/token data for this setup.

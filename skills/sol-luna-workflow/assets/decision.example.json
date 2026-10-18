@@ -1,0 +1,6 @@
+{
+  "projectId": "example-project",
+  "taskId": "example-1",
+  "phase": "planning",
+  "summary": "Synthetic example: add a pure formatDuration function in one file with a focused test file. Contract: reject negative and nonfinite seconds; floor fractional seconds; return H:MM:SS. No external calls or persisted state. Acceptance examples and adverse cases are specified. Dependencies are present. Ownership is disjoint. No implementation failures yet. Sol requests advice about readiness, splitting, recovery and whether additional Sol review is warranted. OCR remains mandatory."
+}

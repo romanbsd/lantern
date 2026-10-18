@@ -11,6 +11,7 @@ node scripts/render-eve-fleet-seed.mjs --check
 ./node_modules/.bin/knip
 
 ./scripts/test.sh
+node --test skills/sol-luna-workflow/tests/*.test.mjs
 
 for script in scripts/*.sh; do
   sh -n "$script"

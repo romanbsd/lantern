@@ -113,6 +113,18 @@ not required unless requested.
 
 ## Implementation and testing
 
+- For the Sol/Luna workflow, use
+  [the reusable skill](skills/sol-luna-workflow/SKILL.md) and
+  [Lantern profile](workflow.lantern.json). Sol owns research/specification and
+  integration; delegate bounded implementation to explicitly selected GPT-6-Luna.
+  Jev advice never replaces required checks or OpenCodeReview.
+- Record phase time, available reported usage, OCR rounds/severity and verified
+  lessons with the workflow accounting helper. Keep unknown metrics explicit.
+  Before a new spec, consult relevant [planner lessons](docs/planner-memory.md)
+  and verify their evidence/freshness. Promote only stable, enforceable rules into
+  AGENTS.md; retain rationale in Hindsight and tentative heuristics in planner
+  memory. Mutable task status remains exclusively on the board.
+
 - Use [development workflow](docs/development-workflow.md) and
   [seam recipes](docs/development-seams.md). Prepare the adverse-case matrix first;
   use `node scripts/slice-context.mjs <base>` for bounded handoffs and

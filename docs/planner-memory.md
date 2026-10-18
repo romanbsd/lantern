@@ -1,0 +1,55 @@
+# Planner lessons
+
+Project scope: Lantern development tooling. This file holds planning heuristics,
+not task status, product facts, permissions or acceptance evidence. Before reuse,
+check that cited code/tests and the current task still match. Rationale belongs in
+Hindsight; stable enforceable repository rules belong in AGENTS.md. Avoid copying
+this project's concrete facts into another project's memory.
+
+## Lesson format
+
+- **Id / scope / observed date:** stable id and bounded applicability.
+- **Evidence:** verified finding, source/test, task/spec and accepted fix commit.
+- **Cause:** spec gap, implementation error, missing context, tooling or test gap.
+- **Prevention:** exact clarification, example or adverse-case assertion the next
+  spec/worker brief should include. Prefer assertions over more prose.
+- **Confidence / freshness:** tentative or repeated, last source verification,
+  conditions that invalidate it.
+- **Destination / disposition:** keep here, promote stable rule to AGENTS.md, or
+  record rationale in Hindsight; include actual applied artifact/page reference.
+- **Evaluation / retirement:** next comparable task and recurrence evidence;
+  retire if superseded, contradicted or no longer applicable.
+
+## Initial lessons from the workflow helper exercise
+
+### SLW-001 — test the full board command boundary
+
+Observed 2026-10-18; applies to wrappers around commands with implicit discovery.
+The first Luna implementation constructed the expected lock invocation but did
+not append the canonical `--dir` to kanban-md. The spec already required explicit
+scope; this was an implementation/test gap. Parent source review identified it.
+See `board` in `skills/sol-luna-workflow/scripts/workflow.mjs` and the board argv
+test in `skills/sol-luna-workflow/tests/workflow.test.mjs` for current evidence.
+
+Next briefs should include an independently written **complete child argv**
+expectation with explicit scope and hostile override refusal. Checking only the
+lock utility/filename misses the downstream effect. Tentative, bounded lesson;
+verify those tests before reuse. Existing AGENTS.md already requires explicit
+board scope, so another duplicate rule would add no value. Evaluate on the next
+command wrapper; retire if replaced by a shared, tested execution seam.
+
+### SLW-002 — a typed choice must change routing
+
+Observed 2026-10-18; applies to advisory closed-set decision consumers. The initial
+consumer validated Jev answers but routed any confident planning result to Luna,
+including `revise`, `split` and `replan`. Parent source review found this despite
+passing initial tests. The cause was incomplete branch consumption tests.
+See `routeFor` and the non-routine-choice tests in the same helper/test files.
+
+Future specs should state the complete allowed worker predicate and one refusal
+example per independently meaningful branch. This is more useful than requiring
+typed validation alone. Keep as a tentative project planning heuristic; confirm
+current source/tests before use, then measure recurrence on the next decision
+consumer. The domain's general invariant that model fields must be consumed is
+already in AGENTS.md; do not duplicate it. Rationale can go to Hindsight after
+accepted review evidence is available.

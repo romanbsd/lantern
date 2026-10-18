@@ -4,7 +4,11 @@
   "ignoreBinaries": ["ocr", "serena"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs"],
+      "entry": [
+        "scripts/*.mjs",
+        "skills/sol-luna-workflow/scripts/*.mjs",
+        "skills/sol-luna-workflow/tests/*.mjs"
+      ],
       "ignoreBinaries": ["mkfifo"],
       "ignoreDependencies": ["@workflow/world-postgres"],
       "vitest": {
