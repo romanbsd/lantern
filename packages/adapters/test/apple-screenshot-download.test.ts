@@ -170,6 +170,54 @@ describe("Apple observed screenshot bytes", () => {
     }
   });
 
+  it("permanently rejects malformed content-length before reading a valid PNG body", async () => {
+    const response = new Response(png, {
+      headers: {
+        "content-type": "image/png",
+        "content-length": "12x",
+      },
+    });
+    const getReader = vi.spyOn(response.body!, "getReader");
+
+    await expect(
+      downloadBoundedScreenshot(new URL(source.url), {
+        timeoutMs: 1000,
+        fetch: async () => response,
+      }),
+    ).rejects.toMatchObject({
+      name: "StoreScreenshotError",
+      message: "Screenshot response content-length is malformed",
+      retryable: false,
+    });
+
+    expect(response.bodyUsed).toBe(false);
+    expect(getReader).not.toHaveBeenCalled();
+  });
+
+  it("retains the byte-limit error for an oversized numeric content-length", async () => {
+    const response = new Response(png, {
+      headers: {
+        "content-type": "image/png",
+        "content-length": String(MAX_STORE_SCREENSHOT_BYTES + 1),
+      },
+    });
+    const getReader = vi.spyOn(response.body!, "getReader");
+
+    await expect(
+      downloadBoundedScreenshot(new URL(source.url), {
+        timeoutMs: 1000,
+        fetch: async () => response,
+      }),
+    ).rejects.toMatchObject({
+      name: "StoreScreenshotError",
+      message: "Screenshot exceeds its byte limit",
+      retryable: false,
+    });
+
+    expect(response.bodyUsed).toBe(false);
+    expect(getReader).not.toHaveBeenCalled();
+  });
+
   it("handles native-fetch gzip lengths and enforces the decoded byte ceiling", async () => {
     const expanded = Buffer.concat([png, Buffer.alloc(1024 * 1024)]);
     const compressedPng = gzipSync(png);

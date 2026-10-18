@@ -134,10 +134,11 @@ export async function downloadBoundedScreenshot(
       .get("content-encoding")
       ?.trim()
       .toLowerCase();
-    if (
-      declaredLength !== null &&
-      (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maxBytes)
-    )
+    if (declaredLength !== null && !/^\d+$/.test(declaredLength))
+      throw new StoreScreenshotError(
+        "Screenshot response content-length is malformed",
+      );
+    if (declaredLength !== null && Number(declaredLength) > maxBytes)
       throw new StoreScreenshotError("Screenshot exceeds its byte limit");
     const mediaType = response.headers
       .get("content-type")
