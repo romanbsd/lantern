@@ -45,6 +45,13 @@ introduced. Existing paths/branches, wrong/expired claims and scope mismatches
 refuse; after an ambiguous outcome inspect Git and the retained evidence rather
 than retrying or deleting work. A leftover provisioning lock requires inspection.
 
+Listing reports each record independently: `present` includes live HEAD/dirty
+state; `removed` retains validated history with null live values; `invalid`
+includes only the manifest path and failure code. Retained or malformed records
+must not hide healthy workers. Inspecting a removed checkout reports its validated
+history; an invalid requested manifest still refuses. These statuses describe
+local Git evidence, not board completion or acceptance.
+
 Use the **installed** skill's absolute helper path when the worktree's base does
 not yet contain this tooling. In the worker checkout, run doctor against the
 generated profile, not the primary's tracked profile. The helper intentionally

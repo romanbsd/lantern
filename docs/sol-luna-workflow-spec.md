@@ -183,6 +183,15 @@ status, not mutable board status. Verify manifest project/primary/path and
 actual Git common directory match; never follow external worktrees or symlinks.
 No metadata rewrite, auto-claim, auto-close, force merge, or auto-removal.
 
+Normal cleanup retains manifests. Enumeration must isolate entries: a verified
+live checkout is `present`; a schema/scope-validated record whose checkout was
+removed is `removed` with null live HEAD/dirty values and an explicit missing
+code; invalid records expose only their manifest path, status and failure code.
+An unrelated invalid/removed record must not hide a healthy worker or prevent its
+inspection. Validate stored field types before any path operation; malformed or
+foreign records never qualify as trusted historical summaries. Cover this with
+one retained removed record, one healthy worker and one malformed manifest.
+
 Parallel protocol: Sol owns parent/spec/dependency graph; first land shared
 contracts. Each independent child card has one unique worker claim, branch and
 worktree. Spawn fresh GPT-6-Luna high with explicit cwd instruction and absolute

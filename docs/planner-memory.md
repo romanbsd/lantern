@@ -68,3 +68,31 @@ the intended refusal/state and an explanation of which earlier gates remain
 satisfied. This repeated failure pattern informed the short negative-test rule
 in AGENTS.md; the examples and rationale stay here/Hindsight. Verify current tests
 before reuse and check recurrence on the next negative-case implementation.
+
+### SLW-004 — test retained records after normal cleanup
+
+Observed 2026-10-18; applies to developer tools that enumerate durable records
+alongside removable Git resources. OCR found that removing a managed worktree
+while retaining its required history made list/inspect abort, hiding healthy
+workers. The creation-focused adverse matrix omitted the normal cleanup state.
+See the lifecycle tests in `skills/sol-luna-workflow/tests/worktrees.test.mjs`.
+
+Future specs should trace create, use, retire and retained-history reads. Include
+one healthy resource beside a removed resource and a malformed record, asserting
+independent results without accepting unvalidated metadata. Tentative lesson;
+verify the schema and lifecycle assertions before reuse. Keep it scoped here and
+in Hindsight rather than adding a repository-wide instruction for one helper.
+
+### SLW-005 — inject failure at the actual write boundary
+
+Observed 2026-10-18; applies to crash-recovery tests. The initial accounting test
+constructed an orphan temp by hand and passed even if the writer regressed to
+putting partial files inside the ledger. The corrected test interrupts an actual
+event write; a disposable control confirmed it fails under the old placement.
+See the SIGKILL case in `skills/sol-luna-workflow/tests/accounting.test.mjs`.
+
+Future briefs should require a real failure at the boundary under test and an
+independent assertion of the retained state. Constructed aftermath fixtures can
+test readers but cannot alone prove the writer's recovery contract. Verify the
+current failure injection/control before reuse; evaluate recurrence on the next
+durable writer. The existing AGENTS.md production-path testing rule is sufficient.
