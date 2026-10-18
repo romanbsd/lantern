@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -20,7 +21,7 @@ const installer = fileURLToPath(
 );
 function fixture(fn) {
   const root = mkdtempSync(join(tmpdir(), "sol-luna-install-"));
-  const source = join(root, "bundle");
+  const source = join(root, "checkout", "sol-luna-workflow");
   mkdirSync(join(source, "scripts"), { recursive: true });
   const script = join(source, "scripts/install.mjs");
   copyFileSync(installer, script);
@@ -28,6 +29,7 @@ function fixture(fn) {
   const run = (...args) =>
     spawnSync(process.execPath, [script, ...args], {
       cwd: root,
+      env: { ...process.env, CODEX_HOME: join(root, "codex") },
       encoding: "utf8",
     });
   try {
@@ -65,19 +67,47 @@ test("installer rejects empty and relative targets without installing into cwd",
       assert.equal(result.status, 1);
       assert.match(result.stderr, /invalid_skills_directory/);
     }
+    const defaultTarget = run();
+    assert.equal(defaultTarget.status, 0, defaultTarget.stderr);
+    const installedDefault = join(root, "codex", "skills", "sol-luna-workflow");
+    assert.equal(defaultTarget.stdout, `${realpathSync(installedDefault)}\n`);
+    assert.equal(existsSync(installedDefault), true);
     assert.equal(existsSync(join(root, "sol-luna-workflow")), false);
   });
 });
 
-test("installer refuses source and nested destinations before creating directories", () => {
+test("installer refuses a destination equal to its source before copying", () => {
+  fixture(({ root, source, run }) => {
+    const result = run(join(root, "checkout"));
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, "skill_destination_inside_source\n");
+    assert.equal(
+      readFileSync(join(source, "SKILL.md"), "utf8"),
+      "fixture skill\n",
+    );
+  });
+});
+
+test("installer refuses nested destinations before creating directories", () => {
   fixture(({ source, run }) => {
-    for (const target of [source, join(source, "new", "skills")]) {
-      const result = run(target);
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /skill_destination_inside_source/);
-    }
+    const result = run(join(source, "new", "skills"));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /skill_destination_inside_source/);
     assert.equal(existsSync(join(source, "sol-luna-workflow")), false);
     assert.equal(existsSync(join(source, "new")), false);
+  });
+});
+
+test("installer reports filesystem error codes without paths or raw messages", () => {
+  fixture(({ root, run }) => {
+    const blocker = join(root, "file-not-directory");
+    writeFileSync(blocker, "blocked\n");
+    const result = run(join(blocker, "skills"));
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "filesystem_error:ENOTDIR\n");
+    assert.equal(result.stderr.includes(root), false);
+    assert.equal(result.stderr.includes("not a directory"), false);
   });
 });
 
