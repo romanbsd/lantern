@@ -248,13 +248,15 @@ export function doctor(
     env = process.env,
     cwd = process.cwd(),
     runSync = spawnSync,
+    exists = existsSync,
   } = {},
 ) {
   validateProfile(profile);
   assertRepositoryScope(profile, cwd, runSync);
   const repositoryRoot = realPath(profile.repositoryRoot);
   const boardExists = existsSync(profile.boardDir);
-  const lockAvailable = lockSupportAvailable(platform, pathEnv);
+  const lockAvailable =
+    resolveLockExecutable(platform, pathEnv, exists) !== null;
   const checks = [
     ["git", executable("git", pathEnv) !== null],
     ["codex", executable("codex", pathEnv) !== null],
@@ -301,10 +303,11 @@ export function doctor(
   };
 }
 
-function lockSupportAvailable(platform, pathEnv) {
-  if (platform === "darwin") return existsSync("/usr/bin/lockf");
-  if (platform === "linux") return executable("flock", pathEnv) !== null;
-  return false;
+function resolveLockExecutable(platform, pathEnv, exists = existsSync) {
+  if (platform === "darwin")
+    return exists("/usr/bin/lockf") ? "/usr/bin/lockf" : null;
+  if (platform === "linux") return executable("flock", pathEnv);
+  return null;
 }
 
 const BOARD_COMMANDS = new Set([
@@ -330,18 +333,18 @@ function validateBoardArgs(argv) {
   if (argv.some((part) => part === "--dir" || part.startsWith("--dir=")))
     fail("board_scope_override");
 }
-function lockInvocation(platform, boardDir, argv, pathEnv) {
+function lockInvocation(platform, boardDir, argv, pathEnv, exists) {
   const lockPath = join(boardDir, ".lantern-cli.lock");
+  const lockExecutable = resolveLockExecutable(platform, pathEnv, exists);
+  if (!lockExecutable) fail("lock_unavailable");
   if (platform === "darwin")
     return {
-      executable: "/usr/bin/lockf",
+      executable: lockExecutable,
       args: ["-k", "-t", "10", lockPath, "kanban-md", ...argv],
     };
   if (platform === "linux") {
-    const flock = executable("flock", pathEnv);
-    if (!flock) fail("lock_unavailable");
     return {
-      executable: flock,
+      executable: lockExecutable,
       args: ["-w", "10", lockPath, "kanban-md", ...argv],
     };
   }
@@ -358,6 +361,7 @@ export function board(
     processKill = (pid, signal) => globalThis.process.kill(pid, signal),
     timeoutMs = 120000,
     runSync = spawnSync,
+    exists = existsSync,
   } = {},
 ) {
   assertRepositoryScope(profile, cwd, runSync);
@@ -373,7 +377,13 @@ export function board(
           profile.boardDir,
           ...argv.slice(terminator),
         ];
-  const lock = lockInvocation(platform, profile.boardDir, commandArgs, pathEnv);
+  const lock = lockInvocation(
+    platform,
+    profile.boardDir,
+    commandArgs,
+    pathEnv,
+    exists,
+  );
   return runChild(lock.executable, lock.args, {
     cwd,
     spawn,
