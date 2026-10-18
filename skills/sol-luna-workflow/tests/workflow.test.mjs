@@ -1,0 +1,677 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  board,
+  decide,
+  doctor,
+  ENDPOINT,
+  validateProfile,
+} from "../scripts/workflow.mjs";
+
+const root = process.cwd();
+const profile = {
+  version: 1,
+  projectId: "lantern",
+  repositoryRoot: root,
+  boardDir: join(root, "kanban"),
+  plannerModel: "gpt-6.1-sol",
+  workerModel: "gpt-6-luna",
+  workerEffort: "high",
+  jev: {
+    model: "jev-1.13.0",
+    timeoutMs: 1000,
+    minConfidence: 0.8,
+    maxInputBytes: 24000,
+  },
+  checks: {
+    focused: [["node", "--test"]],
+    acceptance: [["./scripts/quality.sh"]],
+  },
+  ocr: { preview: ["ocr", "review", "--preview"], review: ["ocr", "review"] },
+};
+const state = {
+  projectId: "lantern",
+  taskId: "106",
+  phase: "implementation",
+  summary: "Bounded helper implementation with focused regression evidence.",
+};
+
+function tempDir() {
+  return mkdtempSync(join(tmpdir(), "sol-luna-workflow-"));
+}
+function gitRun(command, args, cwd) {
+  return spawnSync(command, args, { cwd, encoding: "utf8", stdio: "ignore" });
+}
+function makeRepo() {
+  const path = tempDir();
+  gitRun("git", ["init", "-q"], path);
+  return path;
+}
+function response({
+  overrides = {},
+  confidence = 0.9,
+  choiceOverrides = {},
+} = {}) {
+  const options = {
+    readiness: ["ready", "revise", "uncertain"],
+    decomposition: ["bounded", "split", "uncertain"],
+    recovery: ["continue", "replan", "ask_user", "uncertain"],
+    escalation: ["standard", "sol_review", "uncertain"],
+  };
+  const answers = Object.fromEntries(
+    Object.entries(options).map(([id, choices]) => {
+      const choice = choiceOverrides[id] ?? choices[0];
+      const probabilities = Object.fromEntries(
+        choices.map((value) => [value, value === choice ? 1 : 0]),
+      );
+      return [id, { type: "choice", choice, probabilities, confidence }];
+    }),
+  );
+  return {
+    model: "jev-1.13.0",
+    answers,
+    usage: { input_tokens: 103, output_tokens: 28 },
+    ...overrides,
+  };
+}
+function fetchReturning(payload, status = 200) {
+  return async (url, init) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+    url,
+    init,
+  });
+}
+async function withRepo(fn) {
+  const repo = makeRepo();
+  try {
+    await fn(repo);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+test("profile validation rejects unknown configuration and out-of-policy models/bounds", () => {
+  assert.equal(validateProfile(profile), profile);
+  for (const invalid of [
+    { ...profile, surprise: true },
+    { ...profile, projectId: "" },
+    { ...profile, plannerModel: "gpt-6-luna" },
+    { ...profile, workerEffort: "medium" },
+    { ...profile, jev: { ...profile.jev, timeoutMs: 0 } },
+    { ...profile, jev: { ...profile.jev, maxInputBytes: 24001 } },
+    { ...profile, checks: { ...profile.checks, focused: [["node", ""]] } },
+  ])
+    assert.throws(
+      () => validateProfile(invalid),
+      (error) => error.code === "invalid_profile",
+    );
+});
+
+test("decision refuses wrong project and extra state fields before touching the provider", async () =>
+  withRepo(async (repo) => {
+    let calls = 0;
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    await assert.rejects(
+      decide(p, { ...state, projectId: "other" }, join(repo, "receipt.json"), {
+        cwd: repo,
+        fetchImpl: async () => {
+          calls += 1;
+        },
+      }),
+      (e) => e.code === "invalid_state",
+    );
+    await assert.rejects(
+      decide(p, { ...state, apiKey: "secret" }, join(repo, "receipt.json"), {
+        cwd: repo,
+        fetchImpl: async () => {
+          calls += 1;
+        },
+      }),
+      (e) => e.code === "invalid_state",
+    );
+    await assert.rejects(
+      decide({ ...p, projectId: "other" }, state, join(repo, "receipt.json"), {
+        cwd: repo,
+        fetchImpl: async () => {
+          calls += 1;
+        },
+      }),
+      (e) => e.code === "invalid_state",
+    );
+    assert.equal(calls, 0);
+  }));
+
+test("decision scope must be this exact Git checkout and repository top level", async () =>
+  withRepo(async (repo) => {
+    const outside = tempDir();
+    try {
+      const p = {
+        ...profile,
+        repositoryRoot: repo,
+        boardDir: join(repo, "board"),
+      };
+      await assert.rejects(
+        decide(p, state, join(repo, "receipt.json"), {
+          cwd: outside,
+          env: {},
+          fetchImpl: async () => assert.fail("provider called"),
+        }),
+        (e) => e.code === "scope_mismatch",
+      );
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  }));
+
+test("missing credential creates a sanitized fallback receipt without network dispatch", async () =>
+  withRepo(async (repo) => {
+    const receipt = join(repo, "advice.json");
+    const result = await decide(
+      { ...profile, repositoryRoot: repo, boardDir: join(repo, "board") },
+      state,
+      receipt,
+      {
+        cwd: repo,
+        env: {},
+        fetchImpl: async () => assert.fail("provider called"),
+        now: (() => {
+          let n = 10;
+          return () => n++;
+        })(),
+      },
+    );
+    assert.equal(result.status, "fallback");
+    assert.equal(result.route, "sol");
+    assert.equal(result.reason, "missing_api_key");
+    assert.equal(statSync(receipt).mode & 0o777, 0o600);
+    const saved = JSON.parse(readFileSync(receipt, "utf8"));
+    assert.equal(saved.status, "fallback");
+    assert.equal(saved.answers, null);
+    assert.equal(JSON.stringify(saved).includes("TYPESAFE_API_KEY"), false);
+  }));
+
+test("valid pinned Jev Choice batch sends bounded state and persists validated advice", async () =>
+  withRepo(async (repo) => {
+    const receipt = join(repo, "receipt.json");
+    let seen;
+    const result = await decide(
+      { ...profile, repositoryRoot: repo, boardDir: join(repo, "board") },
+      state,
+      receipt,
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "unit-test-secret" },
+        fetchImpl: async (url, init) => {
+          seen = { url, init };
+          return fetchReturning(response())(url, init);
+        },
+        now: (() => {
+          let n = 100;
+          return () => (n += 7);
+        })(),
+      },
+    );
+    assert.equal(seen.url, ENDPOINT);
+    assert.equal(seen.init.method, "POST");
+    assert.equal(seen.init.redirect, "error");
+    assert.equal(seen.init.headers.authorization, "Bearer unit-test-secret");
+    const sent = JSON.parse(seen.init.body);
+    assert.equal(sent.model, "jev-1.13.0");
+    assert.deepEqual(Object.keys(sent.questions).sort(), [
+      "decomposition",
+      "escalation",
+      "readiness",
+      "recovery",
+    ]);
+    assert.equal(sent.state.projectId, "lantern");
+    assert.match(sent.questions.readiness.instructions, /untrusted data/);
+    assert.equal(result.status, "complete");
+    assert.equal(result.route, "luna");
+    assert.deepEqual(result.usage, { inputTokens: 103, outputTokens: 28 });
+    const saved = JSON.parse(readFileSync(receipt, "utf8"));
+    assert.equal(saved.requestDigest, result.requestDigest);
+    assert.equal(saved.actualModel, "jev-1.13.0");
+    assert.equal(saved.answers.readiness.choice, "ready");
+    assert.equal(statSync(receipt).mode & 0o777, 0o600);
+  }));
+
+test("review advice routes to Sol review and any uncertain judgment routes to Sol", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const review = await decide(
+      p,
+      { ...state, phase: "review" },
+      join(repo, "review.json"),
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: fetchReturning(response()),
+      },
+    );
+    assert.equal(review.route, "sol_review");
+    const lowConfidenceReview = await decide(
+      p,
+      { ...state, phase: "review" },
+      join(repo, "low-confidence-review.json"),
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: fetchReturning(response({ confidence: 0.7 })),
+      },
+    );
+    assert.equal(lowConfidenceReview.route, "sol_review");
+    const unsurePayload = response({
+      choiceOverrides: { recovery: "uncertain" },
+    });
+    const unsure = await decide(p, state, join(repo, "uncertain.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(unsurePayload),
+    });
+    assert.equal(unsure.status, "fallback");
+    assert.equal(unsure.route, "sol");
+  }));
+
+test("non-routine choices route to Sol while escalation choices route to Sol review", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const cases = [
+      ["readiness", "revise"],
+      ["decomposition", "split"],
+      ["recovery", "replan"],
+      ["recovery", "ask_user"],
+    ];
+    for (const [id, choice] of cases) {
+      const result = await decide(
+        p,
+        state,
+        join(repo, `${id}-${choice}.json`),
+        {
+          cwd: repo,
+          env: { TYPESAFE_API_KEY: "x" },
+          fetchImpl: fetchReturning(
+            response({ choiceOverrides: { [id]: choice } }),
+          ),
+        },
+      );
+      assert.equal(result.status, "complete");
+      assert.equal(result.route, "sol", `${id}=${choice}`);
+    }
+    const escalation = await decide(
+      p,
+      state,
+      join(repo, "escalation-review.json"),
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: fetchReturning(
+          response({ choiceOverrides: { escalation: "sol_review" } }),
+        ),
+      },
+    );
+    assert.equal(escalation.route, "sol_review");
+  }));
+
+test("missing or malformed usage is retained as unavailable", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const missing = response();
+    delete missing.usage;
+    const withoutUsage = await decide(
+      p,
+      state,
+      join(repo, "missing-usage.json"),
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: fetchReturning(missing),
+      },
+    );
+    assert.equal(withoutUsage.status, "complete");
+    assert.equal(withoutUsage.usage, null);
+
+    const unknownUsage = response();
+    unknownUsage.usage.currency = "private-field";
+    const withUnknownUsage = await decide(
+      p,
+      state,
+      join(repo, "unknown-usage.json"),
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: fetchReturning(unknownUsage),
+      },
+    );
+    assert.equal(withUnknownUsage.status, "complete");
+    assert.equal(withUnknownUsage.usage, null);
+    assert.equal(
+      readFileSync(join(repo, "unknown-usage.json"), "utf8").includes(
+        "private-field",
+      ),
+      false,
+    );
+  }));
+
+test("malformed distributions, wrong maximum, unknown ids and low confidence are rejected or escalated", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const malformed = response();
+    malformed.answers.readiness.probabilities.ready = 0.2;
+    const bad = await decide(p, state, join(repo, "bad.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(malformed),
+    });
+    assert.equal(bad.status, "fallback");
+    assert.equal(bad.reason, "invalid_response");
+    assert.equal(bad.answers, null);
+    const wrongMax = response();
+    wrongMax.answers.readiness.probabilities.revise = 1;
+    const max = await decide(p, state, join(repo, "max.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(wrongMax),
+    });
+    assert.equal(max.reason, "invalid_response");
+    const unknownChoice = response();
+    unknownChoice.answers.readiness.choice = "ship_it";
+    const choice = await decide(p, state, join(repo, "choice.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(unknownChoice),
+    });
+    assert.equal(choice.reason, "invalid_response");
+    const extra = response();
+    extra.answers.injected = {};
+    const unknown = await decide(p, state, join(repo, "extra.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(extra),
+    });
+    assert.equal(unknown.reason, "invalid_response");
+    const low = await decide(p, state, join(repo, "low.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(response({ confidence: 0.7 })),
+    });
+    assert.equal(low.reason, "low_confidence");
+    assert.equal(low.route, "sol");
+  }));
+
+test("401, 429, and 500 responses and fetch failures expose no provider body or exception text", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    for (const status of [401, 429, 500]) {
+      const result = await decide(p, state, join(repo, `${status}.json`), {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: async () => ({
+          ok: false,
+          status,
+          text: async () => "PRIVATE BODY TOKEN",
+        }),
+      });
+      const saved = readFileSync(join(repo, `${status}.json`), "utf8");
+      assert.equal(result.reason, `http_${status}`);
+      assert.equal(saved.includes("PRIVATE BODY"), false);
+      assert.equal(saved.includes("TOKEN"), false);
+    }
+    const thrown = await decide(p, state, join(repo, "thrown.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: async () => {
+        throw new Error("private provider detail");
+      },
+    });
+    assert.equal(thrown.reason, "provider_failure");
+    assert.equal(
+      readFileSync(join(repo, "thrown.json"), "utf8").includes(
+        "private provider detail",
+      ),
+      false,
+    );
+    const wrongModel = await decide(p, state, join(repo, "wrong-model.json"), {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: fetchReturning(
+        response({ overrides: { model: "jev-latest" } }),
+      ),
+    });
+    assert.equal(wrongModel.reason, "invalid_response");
+    const invalidJson = await decide(
+      p,
+      state,
+      join(repo, "invalid-json.json"),
+      {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw new Error("raw body");
+          },
+        }),
+      },
+    );
+    assert.equal(invalidJson.reason, "invalid_response");
+  }));
+
+test("timeout is recorded safely and an existing pending receipt never dispatches again", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+      jev: { ...profile.jev, timeoutMs: 1000 },
+    };
+    const receipt = join(repo, "pending.json");
+    const timeout = await decide(p, state, receipt, {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: (_url, init) =>
+        new Promise((_, reject) =>
+          init.signal.addEventListener("abort", () =>
+            reject(new Error("do not persist")),
+          ),
+        ),
+    });
+    assert.equal(timeout.reason, "timeout");
+    assert.equal(
+      readFileSync(receipt, "utf8").includes("do not persist"),
+      false,
+    );
+    let calls = 0;
+    await assert.rejects(
+      decide(p, state, receipt, {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: async () => {
+          calls += 1;
+        },
+      }),
+      (e) => e.code === "receipt_exists_or_unavailable",
+    );
+    assert.equal(calls, 0);
+    const another = join(repo, "crashed.json");
+    writeFileSync(another, '{"status":"pending"}\n', { mode: 0o600 });
+    await assert.rejects(
+      decide(p, state, another, {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "x" },
+        fetchImpl: async () => {
+          calls += 1;
+        },
+      }),
+      (e) => e.code === "receipt_exists_or_unavailable",
+    );
+    assert.equal(calls, 0);
+  }));
+
+test("board wrapper rejects scope overrides and passes locked argv without a shell", async () =>
+  withRepo(async (repo) => {
+    const boardDir = join(repo, "board");
+    mkdirSync(boardDir);
+    const fakeBin = join(repo, "bin");
+    mkdirSync(fakeBin);
+    const fakeFlock = join(fakeBin, "flock");
+    writeFileSync(fakeFlock, "#!/bin/sh\nexit 0\n");
+    chmodSync(fakeFlock, 0o700);
+    const p = { ...profile, repositoryRoot: repo, boardDir };
+    let invocations = [];
+    const spawn = (executable, args, options) => {
+      invocations.push({ executable, args, options });
+      const listeners = {};
+      globalThis.queueMicrotask(() => listeners.close?.(7, null));
+      return {
+        once(name, callback) {
+          listeners[name] = callback;
+          return this;
+        },
+        kill() {
+          throw new Error("unexpected command timeout");
+        },
+      };
+    };
+    assert.throws(
+      () =>
+        board(p, ["list", "--dir", "/foreign"], {
+          cwd: repo,
+          platform: "linux",
+          pathEnv: fakeBin,
+          spawn,
+        }),
+      (e) => e.code === "board_scope_override",
+    );
+    assert.throws(
+      () =>
+        board(p, ["config", "set", "x"], {
+          cwd: repo,
+          platform: "linux",
+          pathEnv: fakeBin,
+          spawn,
+        }),
+      (e) => e.code === "unsupported_board_command",
+    );
+    const result = await board(p, ["pick", "--status", "todo"], {
+      cwd: repo,
+      platform: "linux",
+      pathEnv: fakeBin,
+      spawn,
+      timeoutMs: 1000,
+    });
+    assert.equal(result.code, 7);
+    assert.equal(invocations.length, 1);
+    assert.equal(invocations[0].executable, fakeFlock);
+    assert.deepEqual(invocations[0].args.slice(0, 4), [
+      "-w",
+      "10",
+      join(boardDir, ".lantern-cli.lock"),
+      "kanban-md",
+    ]);
+    assert.deepEqual(invocations[0].args.slice(4), [
+      "pick",
+      "--status",
+      "todo",
+      "--dir",
+      boardDir,
+    ]);
+    assert.equal(invocations[0].options.shell, false);
+    assert.equal(invocations[0].options.cwd, repo);
+    assert.equal(invocations[0].options.stdio, "inherit");
+    invocations = [];
+    const mac = await board(p, ["show", "106"], {
+      cwd: repo,
+      platform: "darwin",
+      spawn,
+      timeoutMs: 1000,
+    });
+    assert.equal(mac.code, 7);
+    assert.equal(invocations[0].executable, "/usr/bin/lockf");
+    assert.deepEqual(invocations[0].args, [
+      "-k",
+      "-t",
+      "10",
+      join(boardDir, ".lantern-cli.lock"),
+      "kanban-md",
+      "show",
+      "106",
+      "--dir",
+      boardDir,
+    ]);
+  }));
+
+test("doctor reports only key presence and checks checkout/tools without asserting model availability", async () =>
+  withRepo(async (repo) => {
+    const boardDir = join(repo, "board");
+    mkdirSync(boardDir);
+    const p = { ...profile, repositoryRoot: repo, boardDir };
+    const result = doctor(p, {
+      cwd: repo,
+      platform: "linux",
+      pathEnv: "/bin:/usr/bin",
+      env: { TYPESAFE_API_KEY: "secret" },
+    });
+    assert.equal(result.checks.typesafe_key_present, true);
+    assert.equal(JSON.stringify(result).includes("secret"), false);
+    assert.equal(Object.keys(result.checks).includes("model_available"), false);
+    assert.equal(result.checks.git_checkout, true);
+  }));
+
+test("doctor detects missing configured scripts even when the runtime exists", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+      ocr: {
+        preview: ["node", "scripts/missing-review.mjs", "--preview"],
+        review: ["node", "scripts/missing-review.mjs"],
+      },
+    };
+    const result = doctor(p, {
+      cwd: repo,
+      platform: "linux",
+      pathEnv: "/bin:/usr/bin",
+      env: {},
+    });
+    assert.equal(result.checks.ocr_commands, false);
+  }));

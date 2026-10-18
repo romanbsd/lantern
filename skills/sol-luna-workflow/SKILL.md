@@ -1,0 +1,52 @@
+---
+name: sol-luna-workflow
+description: Plan and deliver software with GPT-6.1-Sol supervising bounded GPT-6-Luna workers, kanban-md claims, TypeSafe Jev routing advice, and mandatory OpenCodeReview. Use when asked to apply this development workflow across a project or feature.
+---
+
+Use GPT-6.1-Sol as supervisor. If this session uses another model, explain that
+the user must select Sol or launch `codex -m gpt-6.1-sol` in the target repository;
+do not claim to switch the current model through instructions. Native Codex
+authentication is used; this workflow makes no direct OpenAI API calls.
+
+Read [the operating procedure](references/procedure.md) before starting. Helpers
+and templates live beside this skill; resolve paths from the loaded skill's actual
+directory. Run `node <skill>/scripts/workflow.mjs doctor <profile.json>` first.
+For initial setup and another project, read [setup](references/setup.md).
+For every substantive slice, follow [accounting and learning](references/accounting.md):
+start timing before planning, record available usage and every OCR attempt, then
+use verified findings to improve the next spec. Keep ceremony proportional; an
+easy change needs a short spec/estimate, not speculative instrumentation.
+
+The user authorizes Sol to delegate implementation to **GPT-6-Luna** through this
+workflow. Spawn with fresh context (`fork_turns="none"`), `agent_type="default"`,
+`model="gpt-6-luna"`, `reasoning_effort="high"`. Use the client's equivalent
+explicit model controls when its schema differs. Never use a role pinned to a
+different model. If the client rejects Luna or cannot select its model, surface
+the blocker instead of silently substituting or inheriting Sol. Confirm the
+returned agent configuration when the client exposes it. Start with one writing
+worker; separate worktrees or disjoint file ownership are needed for parallel
+writers. Permissions always come from the parent environment.
+
+Sol researches existing tools before code, writes/refines the spec and adverse
+cases, claims ready board work, and sends each worker a bounded
+[handoff](assets/worker-brief.md). Sol retains the card claim during delegation,
+renews it at least every 30 minutes, and integrates worker output. Workers report
+changed files, checks and gaps; they do not independently close the supervisor's
+card. Follow project instructions over these generic defaults.
+
+Jev supplies **advice** about readiness, splitting, recovery and review escalation.
+Use only an explicitly prepared, sanitized, project-scoped summary. Run
+`node <skill>/scripts/workflow.mjs decide <profile> <state.json> <new-receipt.json>`.
+Treat exit 2 as escalation to Sol. The helper never starts workers or approves
+anything. Inspect advice and freshness; record Sol's actual decision and evidence
+reference on the card. Missing credentials/service, uncertainty or bad output must
+never become permission to skip checks. No confidence value proves correctness.
+
+**OpenCodeReview is mandatory for each committed implementation slice and every
+fix range.** Run the project's fixed-range wrapper, inspect exact coverage and
+findings, verify findings against source, fix and test, then review the committed
+fixes. Resume incomplete reviews on unchanged input before editing when practical.
+Never waive failures or substitute Jev/Sol approval for a complete clean OCR.
+Inspect excluded tests/docs locally. Final required checks and integration must
+also pass before marking done. The board tracks implementation, review,
+validation, blockers and handoffs; it does not grant live-action authority.

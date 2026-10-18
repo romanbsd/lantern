@@ -26,6 +26,8 @@ export const developmentScriptPatterns = [
   "scripts/opencodereview-skill.mjs",
   "skills/opencodereview/scripts/*.mjs",
   "skills/opencodereview/tests/*.mjs",
+  "skills/sol-luna-workflow/scripts/*.mjs",
+  "skills/sol-luna-workflow/tests/*.mjs",
   "scripts/slice-context.mjs",
   "scripts/measure-phase.mjs",
   "scripts/benchmark-vitest.mjs",

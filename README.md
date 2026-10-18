@@ -826,6 +826,10 @@ write. See `docs/growthbook-experiment-operations.md`.
 
 ## Development checks
 
+For the reusable Sol planning / Luna implementation workflow, including Jev
+advice, kanban claims, mandatory OpenCodeReview, accounting and planner learning,
+see [workflow setup](docs/sol-luna-workflow.md).
+
 After installing the pnpm workspace dependencies:
 
 ```sh

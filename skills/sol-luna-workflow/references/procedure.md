@@ -1,0 +1,116 @@
+# Operating procedure
+
+## Intake and research
+
+Read repository instructions, existing specs, worktree status and local board
+protocol. Search project memory when available, then verify current facts. For
+structural exploration use the project's graph skill, including coverage checks
+and source fallback. Do not automatically install a new framework. Compare the
+existing tools/libraries, upstream APIs, maintained adapters and small extensions;
+record sources, version/pin, suitability and the decision in the spec.
+
+Clarify only material missing requirements. Establish the user outcome, authority,
+acceptance evidence and non-goals. Preserve unrelated work. For substantial work,
+create an isolated branch/worktree if the checkout is shared; point its profile's
+repositoryRoot at that checkout while retaining the canonical shared boardDir.
+
+## Specification and board
+
+Use [the spec template](../assets/spec.md) proportionately. Sol owns architecture,
+contract decisions and adverse cases. Each implementation slice must have owned
+files, deterministic acceptance, dependencies that actually exist, and an
+integration exit. Reuse existing specs rather than reproducing them in cards.
+
+Configure one canonical board per project. Restore or initialize only when no
+board exists and its location is agreed. Never create a board in every worktree.
+Use the helper's `board <profile> ...` wrapper for supported operations; it passes
+the configured directory and persistent OS lock. Other mutation paths must use
+the same lock. Keep the lock file. The TUI is observation-only during agent work.
+Local claims coordinate collaborators, not distributed machines or security.
+
+Keep new incomplete specs in backlog. Sol may promote a user-authorized bounded
+slice to todo after checking acceptance and dependencies. Read before claiming.
+Use a unique session name from `kanban-md agent-name`, then:
+
+```sh
+node <skill>/scripts/workflow.mjs board <profile> pick --claim <session> --status todo --move in-progress
+node <skill>/scripts/workflow.mjs board <profile> show <id>
+```
+
+For explicitly assigned/review work use `edit <id> --claim <session>` and stop on
+refusal. Record base SHA, branch/worktree, owned paths, spec, adverse cases and
+next action. Missing dependency ids are an error even if kanban-md treats them as
+satisfied. Before editing source or dispatching a worker, verify the claim and
+read the complete card. Renew at phase boundaries and at least every 30 minutes.
+
+## Jev and bounded Luna implementation
+
+Write a state file using [the synthetic example](../assets/decision.example.json)
+as a shape, replacing every field with current task facts. Include the spec's
+acceptance gaps, scope size, last implementation/check results and requested
+phase in the summary. Send no credentials, PII, provider bodies or unnecessary
+source. It is explicitly selected external model input, not a repository scan.
+
+Run `decide` with a **new** receipt path under an ignored private directory.
+Keep the input and receipt together for traceability; receipt stores a digest,
+not the summary. Never reuse pending/complete receipts to send another request.
+After a crash, inspect pending evidence; an ambiguous call may already be billed.
+No automatic retry or implied total dollar budget is provided. One invocation
+makes at most one capped request. Sol sets an intentional per-slice call budget
+and records calls, returned usage and unavailable cost before further requests.
+
+Advice is not a command. High confidence with `ready`/`bounded`/`continue` can
+inform Sol's delegation; split/revise/replan routes require Sol to address the
+specific issue; `ask_user` matters only for truly missing user input. Any uncertain
+answer, low confidence, invalid response, missing key or failure escalates to Sol.
+The initial 0.8 threshold needs evaluation on actual project cases. Do not treat
+typed answers as truth or use Jev to waive OCR, permissions or acceptance.
+
+Use the worker brief. Luna receives only the relevant spec, exact ownership,
+contracts, evidence, commands and stop conditions. Say explicitly that other
+agents may be editing and that unrelated changes must be preserved. Require
+focused behavior tests first, including refusal/adverse paths. Luna must stop
+and return to Sol on ambiguous requirements, ownership conflicts, architecture
+changes, unavailable required tools or repeated same-cause failures. Sol may
+refine the brief and delegate again; never loop blindly. Two failed attempts on
+the same cause trigger diagnosis/replanning by Sol before another attempt.
+
+## Review, acceptance and closure
+
+1. Sol inspects the worker diff, tests and declared gaps. Check production callers,
+   authorization, lifecycle and other relevant project invariants.
+2. Run focused checks and inspect docs/tests omitted by OCR. Build changed shared
+   artifacts when required. Commit only owned paths after validation; follow the
+   user's commit policy. Without authorization to commit, hand off for that step
+   and leave the slice open because committed-range OCR cannot be completed.
+3. Resolve the base and HEAD to fixed SHAs. Run OCR preview and inspect selected
+   files, then review via the project wrapper. A preview is not acceptance.
+   Lantern uses `node scripts/review-slice.mjs --from <base> --preview`, then
+   `node scripts/review-slice.mjs --from <base>`. Other projects use the installed
+   OpenCodeReview skill wrapper. Keep configured provider/model/credentials.
+4. Failed, partial, stale, malformed, empty-coverage or tool-failure reviews leave
+   the task open. Inspect the wrapper report. Resume its unchanged report with
+   `--resume <reportPath>`; never combine preview and resume. Use the OCR skill's
+   bounded recovery for timeouts/budget exhaustion, preserving completed work.
+5. Verify actionable findings, fix and test them, commit scoped fixes, then OCR
+   the new committed fix range. Record accepted coverage for the original and fix
+   ranges. No new source changes may remain uncovered. Any later source change
+   invalidates relevant test/build/fingerprint evidence; repeat affected gates.
+6. Run the project's complete acceptance commands from its profile/instructions,
+   serializing shared resources and PostgreSQL suites as required. No Jev result
+   changes their meaning. Evidence must identify the exact integrated SHA.
+7. Integrate only within user authority. If merge is separate, hand off to review
+   with claim release; keep the card open until the integration exit is met. Done
+   requires accepted evidence, clean OCR, tests/build and integration. A child
+   card's closure never closes a parent outcome or production gate automatically.
+
+For a blocker or unfinished yield, use `handoff <id> --claim <session> --note ...
+--release`. Record scope, base/current SHA, worktree, actual passes/failures/unrun
+checks, OCR report, next action and blocker. Do not overwrite another claim.
+After an ambiguous board mutation inspect `show` before retrying. Release only
+your own completed claim; installed kanban-md rejects edit claim+release together.
+
+Measure accepted slices, escaped defects/rework, wall time, provider usage and
+human intervention. Keep Jev advice and Sol dispositions to evaluate routing;
+avoid optimizing worker count or raw token/activity metrics. State evidence as
+implemented, tested, real-service tested, end-to-end exercised or production proven.
