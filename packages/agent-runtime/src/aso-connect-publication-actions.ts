@@ -1,4 +1,14 @@
-import { AsoConnectError, withStdioAsoConnect } from "@lantern/adapters";
+import {
+  AsoConnectError,
+  AppleStoreListingCollector,
+  AppleStoreListingError,
+  createAppleTokenProvider,
+  withStdioAsoConnect,
+} from "@lantern/adapters";
+import {
+  StoreListingPlanError,
+  validateStoreListingProposalBase,
+} from "@lantern/core";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import {
   parseCompanyDefinition,
@@ -29,6 +39,7 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
   canonicalSha256,
+  StoreListingNotFoundError,
   type DatabaseClient,
   type IntegrationConnectionStore,
   type StoreListingStore,
@@ -51,7 +62,7 @@ type ApplicationExecutionState = {
 
 type PublicationStore = Pick<
   StoreListingStore,
-  "requireCurrentProposal" | "recordCollectedSnapshot"
+  "requireCurrentProposal" | "requireSnapshot" | "recordCollectedSnapshot"
 >;
 
 export function createAsoConnectPublicationActionAdapter(dependencies: {
@@ -63,6 +74,7 @@ export function createAsoConnectPublicationActionAdapter(dependencies: {
   loadSecret(reference: string): string;
   publish(input: {
     proposal: StoreListingProposal;
+    baseSnapshot: StoreListingSnapshot;
     bundleId: string;
     secretJson: string;
   }): Promise<AsoConnectPublicationResult>;
@@ -123,6 +135,28 @@ export function createAsoConnectPublicationActionAdapter(dependencies: {
         );
       }
 
+      let baseSnapshot: StoreListingSnapshot;
+      try {
+        baseSnapshot = await dependencies.listings.requireSnapshot(
+          action.applicationId,
+          currentProposal.baseSnapshotId,
+        );
+        validateStoreListingProposalBase(currentProposal, baseSnapshot);
+      } catch (error) {
+        if (
+          !(error instanceof StoreListingNotFoundError) &&
+          !(error instanceof StoreListingPlanError)
+        )
+          throw error;
+        throw new ExternalActionExecutionError(
+          "Publication base is missing or invalid",
+          "invalid_publication_base",
+          false,
+          false,
+          { cause: error },
+        );
+      }
+
       let secretJson: string;
       try {
         secretJson = dependencies.loadSecret(authorizedConnection.secretRef);
@@ -140,6 +174,7 @@ export function createAsoConnectPublicationActionAdapter(dependencies: {
       try {
         publication = await dependencies.publish({
           proposal: currentProposal,
+          baseSnapshot,
           bundleId: request.bundleId,
           secretJson,
         });
@@ -248,8 +283,26 @@ export function registerAsoConnectPublicationActionAdapter(
           name: reference,
           maxBytes: 65_536,
         }).reveal(),
-      publish: async ({ proposal, bundleId, secretJson }) =>
-        withStdioAsoConnect(
+      publish: async ({ proposal, baseSnapshot, bundleId, secretJson }) => {
+        let receipt: unknown;
+        try {
+          const native = await new AppleStoreListingCollector(
+            createAppleTokenProvider(secretJson),
+            options.timeoutMs,
+            fetch,
+            logger.child({ component: "apple-publication-preflight" }),
+          ).collect(proposal.externalAppId, "IOS");
+          receipt = native.providerResultSha256Input;
+        } catch (error) {
+          if (!(error instanceof AppleStoreListingError)) throw error;
+          throw new AsoConnectError(
+            "Native Apple publication preflight failed",
+            "unavailable",
+            error.retryable,
+            { cause: error },
+          );
+        }
+        return withStdioAsoConnect(
           {
             command: options.command,
             ...(options.args ? { args: options.args } : {}),
@@ -260,8 +313,10 @@ export function registerAsoConnectPublicationActionAdapter(
               : {}),
             logger,
           },
-          async (client) => client.publishProposal(proposal, bundleId),
-        ),
+          async (client) =>
+            client.publishProposal(proposal, bundleId, baseSnapshot, receipt),
+        );
+      },
     }),
     { policyAdmission: "approval_only" },
   );
