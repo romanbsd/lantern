@@ -125,7 +125,7 @@ function MarketScanHealth({
                 />
                 <Metric
                   label="Run state"
-                  value={`${scan.latestRunStatus ?? "never"} · ${scan.attemptCount} attempts`}
+                  value={`${scan.latestRunStatus ?? "never"} · ${String(scan.attemptCount)} attempts`}
                 />
                 <Metric label="Evidence" value={String(scan.evidenceCount)} />
                 <Metric
@@ -133,7 +133,7 @@ function MarketScanHealth({
                   value={
                     scan.coverageLimit === null
                       ? "not applicable"
-                      : `${scan.observedRankCount}/${scan.rankCheckpointCount} observed · top ${scan.coverageLimit}`
+                      : `${String(scan.observedRankCount)}/${String(scan.rankCheckpointCount)} observed · top ${String(scan.coverageLimit)}`
                   }
                 />
               </dl>
@@ -308,6 +308,10 @@ function ProposalCard({
   googlePlayPublicationConnectionId: string | null;
 }) {
   const tone: StatusTone = proposal.status === "stale" ? "warning" : "success";
+  const connectionId =
+    proposal.platform === "apple_app_store"
+      ? publicationConnectionId
+      : googlePlayPublicationConnectionId;
   return (
     <Card>
       <article className="space-y-4">
@@ -321,18 +325,11 @@ function ProposalCard({
           evidenceIds={proposal.evidenceIds}
           opportunityIds={proposal.opportunityIds}
         />
-        {proposal.status === "current" &&
-        (proposal.platform === "apple_app_store"
-          ? publicationConnectionId
-          : googlePlayPublicationConnectionId) ? (
+        {proposal.status === "current" && connectionId ? (
           <StoreListingPublicationButton
             applicationId={applicationId}
             proposalId={proposal.id}
-            connectionId={
-              (proposal.platform === "apple_app_store"
-                ? publicationConnectionId
-                : googlePlayPublicationConnectionId)!
-            }
+            connectionId={connectionId}
             platform={proposal.platform}
           />
         ) : null}
