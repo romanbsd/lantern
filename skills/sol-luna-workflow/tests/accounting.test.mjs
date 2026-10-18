@@ -409,28 +409,76 @@ test("private files are owner-only; existing runs and stale locks are never over
   }
 });
 
-test("an orphaned event temp in the run root does not poison the ledger after manual lock recovery", () => {
+test("SIGKILL after opening the real event temp leaves recoverable evidence outside the ledger", () => {
   const repo = makeRepo();
   try {
     start(repo);
-    record(repo, ev("closed", "task_end", 1));
-    const eventTemp = join(
-      repo.runDir,
-      ".00000001_closed.json.tmp-after-crash",
+    const preloadPath = join(repo.runDir, "kill-on-event-temp.mjs");
+    writeFileSync(
+      preloadPath,
+      `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, dirname } from "node:path";
+const runRoot = ${JSON.stringify(repo.runDir)};
+const originalOpenSync = fs.openSync;
+fs.openSync = function (path, ...args) {
+  const fd = originalOpenSync(path, ...args);
+  if (typeof path === "string" && dirname(path) === runRoot && basename(path).includes("crash-event.json.tmp-")) {
+    process.kill(process.pid, "SIGKILL");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  }
+  return fd;
+};
+syncBuiltinESMExports();
+`,
+      { mode: 0o600 },
     );
-    writeFileSync(eventTemp, "partial private event write\n", { mode: 0o600 });
+    const moduleUrl = new URL("../scripts/accounting.mjs", import.meta.url)
+      .href;
+    const childScript = `
+import { recordEvent } from ${JSON.stringify(moduleUrl)};
+recordEvent(
+  JSON.parse(process.env.ACCOUNTING_PROFILE),
+  process.env.ACCOUNTING_RUN_DIR,
+  { id: "crash-event", type: "task_end", observedAt: "2026-10-18T10:01:00.000Z" },
+  { cwd: process.env.ACCOUNTING_ROOT },
+);
+`;
+    const child = spawnSync(
+      process.execPath,
+      ["--import", preloadPath, "--input-type=module", "-e", childScript],
+      {
+        cwd: repo.root,
+        encoding: "utf8",
+        timeout: 10_000,
+        env: {
+          ...process.env,
+          ACCOUNTING_PROFILE: JSON.stringify(repo.profile),
+          ACCOUNTING_RUN_DIR: repo.runDir,
+          ACCOUNTING_ROOT: repo.root,
+        },
+      },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.signal, "SIGKILL", child.stderr);
+
+    const eventTemps = readdirSync(repo.runDir).filter((name) =>
+      name.includes("crash-event.json.tmp-"),
+    );
+    assert.equal(eventTemps.length, 1);
+    const eventTemp = join(repo.runDir, eventTemps[0]);
+    assert.equal(statSync(eventTemp).mode & 0o077, 0);
     const lock = join(repo.runDir, ".lock");
-    mkdirSync(lock, { mode: 0o700 });
+    assert.equal(existsSync(lock), true);
+    assert.deepEqual(readdirSync(join(repo.runDir, "events")), []);
     rejection(() => summary(repo), "locked");
 
-    // Simulate manual inspection and removal of the stale lock, as operators do.
+    // Simulate manual inspection and removal of the actual crash's stale lock.
     rmSync(lock, { recursive: true });
     const result = summary(repo);
-    assert.equal(result.eventCount, 1);
-    assert.equal(result.closed, true);
-    assert.deepEqual(readdirSync(join(repo.runDir, "events")), [
-      "00000001_closed.json",
-    ]);
+    assert.equal(result.eventCount, 0);
+    assert.equal(result.closed, false);
+    assert.deepEqual(readdirSync(join(repo.runDir, "events")), []);
     assert.equal(existsSync(eventTemp), true);
   } finally {
     clean(repo);
