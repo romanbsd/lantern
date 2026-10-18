@@ -29,7 +29,10 @@ import {
   storeListingRevisionSha256,
 } from "@lantern/core";
 import { describe, expect, it, vi } from "vitest";
-import { createAsoConnectPublicationActionAdapter } from "../src/aso-connect-publication-actions.js";
+import {
+  applePublicationPreflightOptions,
+  createAsoConnectPublicationActionAdapter,
+} from "../src/aso-connect-publication-actions.js";
 import { ExternalActionExecutionError } from "../src/external-action-runtime.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -105,6 +108,31 @@ const proposal: StoreListingProposal = {
   createdBy: "operator",
   createdAt: "2026-09-09T12:00:00Z",
 };
+
+describe("Apple publication source revision mode", () => {
+  it("selects native screenshot reads only for an exact valid screenshot marker", () => {
+    expect(
+      applePublicationPreflightOptions(
+        `apple-store-listings-v1:asc:${"a".repeat(64)}`,
+      ),
+    ).toEqual({});
+    expect(
+      applePublicationPreflightOptions(
+        `apple-store-listings-v1:asc-screenshots:${"b".repeat(64)}`,
+      ),
+    ).toEqual({ includeScreenshots: true });
+    let error: unknown;
+    try {
+      applePublicationPreflightOptions(
+        `apple-store-listings-v1:asc-screenshots:${"b".repeat(64)}:extra`,
+      );
+    } catch (cause) {
+      error = cause;
+    }
+    expect(error).toBeInstanceOf(AsoConnectError);
+    expect(error).toMatchObject({ kind: "contract", retryable: false });
+  });
+});
 
 const connection: IntegrationConnection = {
   id: connectionId,

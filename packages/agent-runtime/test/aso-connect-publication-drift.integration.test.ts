@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,7 @@ import {
 } from "@lantern/contracts";
 import {
   AsoConnectClient,
+  AppleStoreCollectorError,
   AppleStoreListingCollector,
 } from "@lantern/adapters";
 import {
@@ -31,6 +32,7 @@ import {
   type DatabaseClient,
 } from "@lantern/db";
 import {
+  applePublicationPreflightOptions,
   createAsoConnectPublicationActionAdapter,
   registerAsoConnectPublicationActionAdapter,
 } from "../src/aso-connect-publication-actions.js";
@@ -90,7 +92,13 @@ else {
   });
 
   async function fixture(
-    mode: "base" | "metadata-drift" | "native-drift" | "identity-drift",
+    mode:
+      | "base"
+      | "metadata-drift"
+      | "native-drift"
+      | "identity-drift"
+      | "screenshot-base"
+      | "screenshot-drift",
   ) {
     const applicationId = randomUUID(),
       connectionId = randomUUID(),
@@ -108,13 +116,22 @@ else {
       VALUES (${connectionId},${companyId},${applicationId},'application',${asoConnectProvider},'ASO',${sql.json([asoConnectPublicationCapability])},'FIXTURE_ONLY',${sql.json([asoConnectMetadataReadScope, asoConnectMetadataWriteScope, asoConnectValidationScope])},${asoConnectAccountIdentity(bundleId)},${asoConnectAdapterRevision},'fixture',true,'healthy')`;
 
     let nativeDrift = false;
+    let screenshotDrift = false;
     const fetchNative: typeof fetch = vi.fn(async (input) => {
       const path = new URL(String(input)).pathname;
       const resource = (
         id: string,
         type: string,
         attributes: Record<string, unknown>,
-      ) => ({ id, type, attributes });
+        relationships?: Record<string, unknown>,
+      ) => ({
+        id,
+        type,
+        attributes,
+        ...(relationships ? { relationships } : {}),
+      });
+      const screenshotMode =
+        mode === "screenshot-base" || mode === "screenshot-drift";
       const data: Record<string, unknown> = {
         [`/v1/apps/${appId}`]: resource(appId, "apps", {
           primaryLocale: "en-US",
@@ -139,17 +156,77 @@ else {
           }),
         ],
         "/v1/appStoreVersions/draft/appStoreVersionLocalizations": [
-          resource("draft-en", "appStoreVersionLocalizations", {
-            locale: "en-US",
-            description: nativeDrift
-              ? "Changed native description"
-              : "Original description",
-            keywords: "journal",
-            promotionalText: null,
-            whatsNew: null,
-          }),
+          resource(
+            "draft-en",
+            "appStoreVersionLocalizations",
+            {
+              locale: "en-US",
+              description: nativeDrift
+                ? "Changed native description"
+                : "Original description",
+              keywords: "journal",
+              promotionalText: null,
+              whatsNew: null,
+            },
+            screenshotMode
+              ? {
+                  appStoreVersion: {
+                    data: { type: "appStoreVersions", id: "draft" },
+                  },
+                }
+              : undefined,
+          ),
         ],
       };
+      if (
+        screenshotMode &&
+        path === "/v1/appStoreVersionLocalizations/draft-en/placements"
+      )
+        return new Response(
+          JSON.stringify({
+            data: [
+              resource(
+                "placement-1",
+                "appAssetLibraryPlacements",
+                {
+                  placementType: "APP_SCREENSHOT",
+                  mediaType: "IMAGE",
+                  placementGroup: screenshotDrift
+                    ? "CHANGED_PROFILE"
+                    : "PHONE_PROFILE",
+                  state: "PARENT_PREPARE_FOR_SUBMISSION",
+                },
+                {
+                  image: {
+                    data: { type: "appAssetLibraryImages", id: "image-1" },
+                  },
+                  appStoreVersionLocalization: {
+                    data: {
+                      type: "appStoreVersionLocalizations",
+                      id: "draft-en",
+                    },
+                  },
+                },
+              ),
+            ],
+            included: [
+              resource("image-1", "appAssetLibraryImages", {
+                category: "APP_SCREENSHOTS_AND_PREVIEWS",
+                state: "PREPARE_FOR_SUBMISSION",
+                imageAsset: {
+                  templateUrl: `https://is1.mzstatic.com/image/thumb/image-1/{w}x{h}bb.{f}${screenshotDrift ? "?nonce=changed" : ""}`,
+                  width: 1,
+                  height: 1,
+                },
+                lastModifiedDate: screenshotDrift
+                  ? "2026-10-18T00:00:02Z"
+                  : "2026-10-18T00:00:01Z",
+              }),
+            ],
+            links: { next: null },
+          }),
+          { status: 200 },
+        );
       if (!(path in data))
         throw new Error(`Unexpected native fixture path ${path}`);
       return new Response(JSON.stringify({ data: data[path] }), {
@@ -161,7 +238,43 @@ else {
       1000,
       fetchNative,
     );
-    const collected = await native.collect(appId, "IOS");
+    const collected = await native.collect(appId, "IOS", {
+      includeScreenshots:
+        mode === "screenshot-base" || mode === "screenshot-drift",
+    });
+    const screenshotReferences =
+      mode === "screenshot-base" || mode === "screenshot-drift"
+        ? [
+            {
+              locale: "en-US",
+              artifactId: randomUUID(),
+              deviceClass: "PHONE_PROFILE",
+              position: 0,
+              contentSha256: createHash("sha256")
+                .update("fixture-image-bytes")
+                .digest("hex"),
+              width: 1,
+              height: 1,
+            },
+          ]
+        : [];
+    if (screenshotReferences[0])
+      await sql`INSERT INTO raw_artifacts (
+        application_id,id,company_id,provider,stream,source_id,media_type,
+        encoding,content,content_sha256,byte_size,collected_at,sensitivity,
+        provenance,trace_id,created_by_kind,created_by_id
+      ) VALUES (
+        ${applicationId},${screenshotReferences[0].artifactId},${companyId},
+        'apple-store-connect','listing-screenshot','fixture-placement-1',
+        'image/png','utf8','fixture-image-bytes',
+        ${screenshotReferences[0].contentSha256},
+        ${Buffer.byteLength("fixture-image-bytes")},${at},'internal','[]',
+        ${randomUUID()},'service','fixture'
+      )`;
+    const listingContent = {
+      ...collected.content,
+      screenshots: screenshotReferences,
+    };
     const evidenceContent = { kind: "native_fixture_listing" };
     const evidence = parseCompanyDefinition<Evidence>("Evidence", {
       id: randomUUID(),
@@ -196,7 +309,7 @@ else {
         sourceUpdatedAt: null,
         collectedAt: at,
         evidenceIds: [evidence.id],
-        content: collected.content,
+        content: listingContent,
       }),
       "fixture",
     );
@@ -210,7 +323,7 @@ else {
         evidenceIds: [evidence.id],
         opportunityIds: [],
         targetContent: {
-          ...collected.content,
+          ...listingContent,
           localizations: [
             {
               ...collected.content.localizations[0]!,
@@ -329,7 +442,12 @@ else {
         bundleId: bundle,
       }) => {
         nativeDrift = mode === "native-drift";
-        const fresh = await native.collect(approved.externalAppId, "IOS");
+        screenshotDrift = mode === "screenshot-drift";
+        const fresh = await native.collect(
+          approved.externalAppId,
+          "IOS",
+          applePublicationPreflightOptions(baseSnapshot.sourceRevision),
+        );
         return client.publishProposal(
           approved,
           bundle,
@@ -388,7 +506,85 @@ else {
         network.mockRestore();
       }
     });
-    it.each(["metadata-drift", "native-drift", "identity-drift"] as const)(
+    it.each([
+      ["base", {}],
+      ["screenshot-base", { includeScreenshots: true }],
+    ] as const)(
+      "wires the %s source mode into the actual registered publisher preflight",
+      async (mode, expectedOptions) => {
+        const test = await fixture(mode);
+        const collect = vi
+          .spyOn(AppleStoreListingCollector.prototype, "collect")
+          .mockRejectedValue(
+            new AppleStoreCollectorError(
+              "controlled preflight stop",
+              "outage",
+              false,
+            ),
+          );
+        const registry = new ExternalActionAdapterRegistry();
+        try {
+          registerAsoConnectPublicationActionAdapter(
+            registry,
+            { sql } as DatabaseClient,
+            {
+              FIXTURE_ONLY: JSON.stringify({
+                issuerId: "00000000-0000-4000-8000-000000000000",
+                keyId: "fixture-key",
+                privateKey: "fixture-private-key",
+              }),
+            },
+            { command: "must-not-spawn", timeoutMs: 1000 },
+            createLogger({
+              service: "aso-preflight-mode-test",
+              level: "silent",
+            }),
+          );
+          const adapter = registry.resolve(asoConnectPublicationCapability)!;
+          const error = await adapter
+            .execute({
+              action: test.action,
+              idempotencyKey: test.action.idempotencyKey,
+              signal: new AbortController().signal,
+            })
+            .catch((cause: unknown) => cause);
+
+          expect(collect).toHaveBeenCalledTimes(1);
+          expect(collect).toHaveBeenCalledWith(appId, "IOS", expectedOptions);
+          expect(error).toMatchObject({
+            code: "aso_connect_unavailable",
+            retryable: false,
+            cause: {
+              name: "AsoConnectError",
+              cause: {
+                name: "AppleStoreCollectorError",
+                kind: "outage",
+                retryable: false,
+              },
+            },
+          });
+          const snapshots = await sql<Array<{ count: number }>>`
+            SELECT count(*)::int AS count FROM store_listing_snapshots
+             WHERE application_id=${test.applicationId}
+          `;
+          const evidence = await sql<Array<{ count: number }>>`
+            SELECT count(*)::int AS count FROM evidence_records
+             WHERE application_id=${test.applicationId}
+               AND causation_id=${test.action.id}
+          `;
+          expect(snapshots[0]?.count).toBe(1);
+          expect(evidence[0]?.count).toBe(0);
+        } finally {
+          collect.mockRestore();
+        }
+      },
+    );
+    it.each([
+      "metadata-drift",
+      "native-drift",
+      "identity-drift",
+      "screenshot-drift",
+    ] as const)(
       "refuses %s with unchanged immutable history and no writes",
       async (mode) => {
         const test = await fixture(mode);
@@ -432,6 +628,49 @@ else {
         Array<{ count: number }>
       >`SELECT count(*)::int AS count FROM evidence_records WHERE application_id=${test.applicationId} AND causation_id=${test.action.id}`;
       expect(evidence[0]?.count).toBe(1);
+    });
+    it("publishes an approved subtitle against a captured screenshot baseline without changing screenshot references", async () => {
+      const test = await fixture("screenshot-base");
+      const baseScreenshots = test.base.content.screenshots;
+      expect(test.base.sourceRevision).toMatch(
+        /^apple-store-listings-v1:asc-screenshots:[a-f0-9]{64}$/,
+      );
+      const result = await test.execute();
+      expect(result.response).toMatchObject({
+        publication: {
+          proposalId: test.action.causationId,
+          kind: "metadata_publication",
+        },
+      });
+      expect(
+        test.callTool.mock.calls.filter(([name]) =>
+          name.startsWith("asc_update_"),
+        ),
+      ).toEqual([
+        [
+          "asc_update_app_info_localization",
+          {
+            localizationId: "info-en",
+            bundleId,
+            source: "lantern",
+            subtitle: "Approved subtitle",
+          },
+        ],
+      ]);
+      const rows = await sql<
+        Array<{
+          content: {
+            screenshots: unknown[];
+            localizations: Array<{ subtitle: string }>;
+          };
+        }>
+      >`SELECT content FROM store_listing_snapshots WHERE application_id=${test.applicationId} ORDER BY version`;
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.content.screenshots).toEqual(baseScreenshots);
+      expect(rows[1]?.content.screenshots).toEqual(baseScreenshots);
+      expect(rows.map((row) => row.content.localizations[0]?.subtitle)).toEqual(
+        ["Journal", "Approved subtitle"],
+      );
     });
   });
 }

@@ -4,6 +4,7 @@ import {
   AppleStoreListingError,
   AppleStoreCollectorError,
   createAppleTokenProvider,
+  appleStoreListingSourceRevisionMode,
   withStdioAsoConnect,
 } from "@lantern/adapters";
 import {
@@ -287,12 +288,15 @@ export function registerAsoConnectPublicationActionAdapter(
       publish: async ({ proposal, baseSnapshot, bundleId, secretJson }) => {
         let receipt: unknown;
         try {
+          const collectionOptions = applePublicationPreflightOptions(
+            baseSnapshot.sourceRevision,
+          );
           const native = await new AppleStoreListingCollector(
             createAppleTokenProvider(secretJson),
             options.timeoutMs,
             fetch,
             logger.child({ component: "apple-publication-preflight" }),
-          ).collect(proposal.externalAppId, "IOS");
+          ).collect(proposal.externalAppId, "IOS", collectionOptions);
           receipt = native.providerResultSha256Input;
         } catch (error) {
           if (
@@ -325,6 +329,19 @@ export function registerAsoConnectPublicationActionAdapter(
     }),
     { policyAdmission: "approval_only" },
   );
+}
+
+export function applePublicationPreflightOptions(sourceRevision: unknown): {
+  includeScreenshots?: true;
+} {
+  const mode = appleStoreListingSourceRevisionMode(sourceRevision);
+  if (!mode)
+    throw new AsoConnectError(
+      "Approved Apple listing source revision is invalid",
+      "contract",
+      false,
+    );
+  return mode === "screenshots" ? { includeScreenshots: true } : {};
 }
 
 function requireExecutionAuthority(
