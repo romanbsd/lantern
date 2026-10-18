@@ -25,13 +25,17 @@
       "/absolute/path/to/opencodereview/scripts/review-slice.mjs",
       "--from",
       "<base>",
+      "--to",
+      "<head>",
       "--preview"
     ],
     "review": [
       "node",
       "/absolute/path/to/opencodereview/scripts/review-slice.mjs",
       "--from",
-      "<base>"
+      "<base>",
+      "--to",
+      "<head>"
     ]
   }
 }

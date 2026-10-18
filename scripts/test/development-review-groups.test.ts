@@ -32,6 +32,31 @@ const range = { base: "base", head: "head" },
   hash = "source";
 const a = { item_id: "a", path: "scripts/a.mjs", fingerprint: "diff-a" };
 const b = { item_id: "b", path: "scripts/b.mjs", fingerprint: "diff-b" };
+type OcrRecipeProfile = {
+  ocr: Record<"preview" | "review", string[]>;
+};
+function readOcrRecipeProfile(path: string): OcrRecipeProfile {
+  return JSON.parse(readFileSync(path, "utf8")) as OcrRecipeProfile;
+}
+it("uses frozen base and head endpoints in Lantern OCR recipes", () => {
+  const workflow = readOcrRecipeProfile(
+    join(import.meta.dirname, "../..", "workflow.lantern.json"),
+  );
+  const profile = readOcrRecipeProfile(
+    join(
+      import.meta.dirname,
+      "../..",
+      "skills/sol-luna-workflow/assets/profile.example.json",
+    ),
+  );
+  for (const config of [workflow, profile]) {
+    for (const operation of ["preview", "review"] as const) {
+      const recipe = config.ocr[operation];
+      expect(recipe[recipe.indexOf("--from") + 1]).toBe("<base>");
+      expect(recipe[recipe.indexOf("--to") + 1]).toBe("<head>");
+    }
+  }
+});
 function entry(items = [a]) {
   return {
     report: {
