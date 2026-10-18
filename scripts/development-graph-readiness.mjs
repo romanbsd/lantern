@@ -22,6 +22,8 @@ const anchor = `${graphProject}.scripts.development-graph-mcp.scopedGraphArgumen
 const anchorPath = "scripts/development-graph-mcp.mjs";
 const requiredTools = graphReadTools.map((name) => `lantern_${name}`);
 const bridgeStartupTimeoutMs = graphBackendStartupTimeoutMs + 5000;
+const graphQueryBudgetMs = 15000;
+const graphRequestTimeoutMs = 5000;
 
 export function graphServerConfiguration(config) {
   const server = config?.mcp_servers?.lantern_graph;
@@ -87,8 +89,8 @@ export async function graphReadiness({
       },
     );
     const request = {
-      signal: globalThis.AbortSignal.timeout(15000),
-      timeout: 5000,
+      signal: globalThis.AbortSignal.timeout(graphQueryBudgetMs),
+      timeout: graphRequestTimeoutMs,
     };
     const { tools } = await client.listTools({}, request);
     const names = tools.map((tool) => tool.name);
