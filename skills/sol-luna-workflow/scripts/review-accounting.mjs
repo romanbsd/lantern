@@ -108,22 +108,32 @@ function validateRange(wrapper, raw) {
     !SHA.test(head)
   )
     fail("invalid_range");
-  const input = raw?.manifest?.input;
-  if (input) {
-    const rawBase = input.resolved_base ?? input.requested_from;
-    const rawHead = input.resolved_head ?? input.requested_head;
-    if (rawBase !== base || rawHead !== head) fail("foreign_range");
-  } else if (raw && raw.range) {
-    if (raw.range.base !== base || raw.range.head !== head)
-      fail("foreign_range");
-  } else if (raw) {
+  if (!raw) return;
+  const input = raw.manifest?.input;
+  if (!object(input)) fail("invalid_range");
+  const rawBase = input.resolved_base;
+  const rawHead = input.resolved_head;
+  if (
+    typeof rawBase !== "string" ||
+    !SHA.test(rawBase) ||
+    typeof rawHead !== "string" ||
+    !SHA.test(rawHead)
+  )
     fail("invalid_range");
-  }
+  if (rawBase !== base || rawHead !== head) fail("foreign_range");
 }
 
 function validateRawStatus(raw) {
   if (!raw) return;
-  if (!new Set(["complete", "partial", "failed", "invalid"]).has(raw.status))
+  if (
+    typeof raw.status !== "string" ||
+    !raw.status.trim() ||
+    raw.status.length > 64 ||
+    [...raw.status].some((char) => {
+      const code = char.codePointAt(0);
+      return code <= 31 || code === 127;
+    })
+  )
     fail("invalid_raw_status");
 }
 
@@ -131,6 +141,8 @@ function status(value) {
   if (value === "clean" || value === "findings") return value;
   if (value === "incomplete" || value === "partial") return "incomplete";
   if (value === "failed" || value === "invalid") return value;
+  if (value === "stale") return "invalid";
+  if (value === "not_reviewed") return "incomplete";
   fail("invalid_status");
 }
 
@@ -151,8 +163,6 @@ function findingCounts(raw) {
 export function normalizeReviewArtifacts({
   reportPath,
   repositoryRoot,
-  roundId,
-  attemptId,
   observedAt,
 }) {
   const root = realpathSync(repositoryRoot);
@@ -231,8 +241,6 @@ export function normalizeReviewArtifacts({
   return {
     reportPath: reportReal,
     observedAt,
-    roundId,
-    attemptId,
     status: finalStatus,
     counts,
     usage,

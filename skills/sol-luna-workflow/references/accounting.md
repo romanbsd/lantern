@@ -132,6 +132,15 @@ The ledger preflights review and usage together, and can append a missing usage
 event after a partial write without counting the review twice. Never copy raw
 messages, source, or provider bodies into ledger events.
 
+Wrapper `stale` status is recorded as `invalid`; `not_reviewed` is recorded as
+`incomplete`. Other explicit wrapper `failed` or `invalid` results stay intact
+even when raw output is partial. A wrapper claiming `clean` or `findings` must
+have a native session, a complete raw artifact with a comments array, and a
+matching count (zero for clean, nonzero for findings). Raw range checks use the
+resolved base and head from `manifest.input`; absent or malformed resolved
+values refuse. Unknown nonempty raw status strings remain unsuccessful wrapper
+telemetry and cannot satisfy a clean/findings claim.
+
 Use wrapper `report.json` and sibling `ocr.json` as evidence. Wrapper
 `result.metrics` reports tokens; raw `comments[].severity` supplies counts. Map
 unrecognized severities to unknown. Missing/null comments mean unavailable counts,
