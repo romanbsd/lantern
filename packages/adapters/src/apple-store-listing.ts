@@ -420,6 +420,13 @@ export class AppleStoreListingCollector {
         { cause: error },
       );
     }
+    if (response.status >= 300 && response.status < 400)
+      throw new AppleStoreListingError(
+        "App Store Connect redirect was refused",
+        "contract",
+        false,
+        response.status,
+      );
     if (!response.ok) throw statusError(response);
     const body = await readBoundedText(response, MAX_PAGE_BYTES);
     try {
