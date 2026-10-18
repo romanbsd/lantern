@@ -571,7 +571,12 @@ test("HTTP errors preserve workflow reasons and fetch failures expose no provide
     const savedUnknown = readFileSync(unknownReceipt, "utf8");
     assert.deepEqual(JSON.parse(savedUnknown), unknownNetwork);
     assert.equal(savedUnknown.includes('"status":"fallback"'), true);
-    assert.equal(savedUnknown.includes("private"), false);
+    for (const sensitive of [
+      "private unknown network detail",
+      "private cause",
+      "EPRIVATE",
+    ])
+      assert.equal(savedUnknown.includes(sensitive), false);
     const wrongModel = await decide(p, state, join(repo, "wrong-model.json"), {
       cwd: repo,
       env: { TYPESAFE_API_KEY: "x" },
@@ -597,6 +602,95 @@ test("HTTP errors preserve workflow reasons and fetch failures expose no provide
       },
     );
     assert.equal(invalidJson.reason, "invalid_response");
+  }));
+
+test("aggregate network failures require bounded same-class leaf codes", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const leaf = (code) =>
+      Object.assign(new Error("PRIVATE_LEAF_MESSAGE"), {
+        code,
+        headers: { authorization: "PRIVATE_LEAF_HEADER" },
+      });
+    const nestedSameClass = new AggregateError(
+      [leaf("ENOTFOUND"), new AggregateError([leaf("EAI_AGAIN")])],
+      "PRIVATE_AGGREGATE_MESSAGE",
+    );
+    const cyclic = new AggregateError([], "PRIVATE_CYCLE_MESSAGE");
+    cyclic.errors.push(cyclic);
+    const malformed = new AggregateError([leaf("ENOTFOUND")]);
+    malformed.errors = null;
+    const tooMany = new AggregateError(
+      Array.from({ length: 33 }, () => leaf("ENOTFOUND")),
+    );
+    let tooDeep = leaf("ENOTFOUND");
+    for (let depth = 0; depth < 9; depth++)
+      tooDeep = new AggregateError([tooDeep], "PRIVATE_DEPTH_MESSAGE");
+    const cases = [
+      ["same-class", nestedSameClass, "network_dns_failure"],
+      [
+        "unknown-leaf",
+        new AggregateError([leaf("ENOTFOUND"), leaf("EPRIVATE")]),
+        "provider_failure",
+      ],
+      [
+        "mixed-classes",
+        new AggregateError([leaf("ENOTFOUND"), leaf("ECONNREFUSED")]),
+        "provider_failure",
+      ],
+      ["empty", new AggregateError([]), "provider_failure"],
+      ["cyclic", cyclic, "provider_failure"],
+      ["malformed", malformed, "provider_failure"],
+      ["too-many", tooMany, "provider_failure"],
+      ["too-deep", tooDeep, "provider_failure"],
+    ];
+    for (const [name, cause, reason] of cases) {
+      const receipt = join(repo, `aggregate-${name}.json`);
+      let calls = 0;
+      const result = await decide(p, state, receipt, {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "PRIVATE_API_KEY" },
+        fetchImpl: async () => {
+          calls += 1;
+          const error = new TypeError("PRIVATE_FETCH_MESSAGE");
+          error.cause = cause;
+          error.stack = "PRIVATE_FETCH_STACK";
+          throw error;
+        },
+      });
+      const saved = readFileSync(receipt, "utf8");
+      assert.equal(calls, 1);
+      assert.equal(result.status, "fallback");
+      assert.equal(result.reason, reason);
+      assert.equal(result.actualModel, null);
+      assert.equal(result.answers, null);
+      assert.equal(result.usage, null);
+      assert.equal(result.route, "sol");
+      assert.deepEqual(JSON.parse(saved), result);
+      for (const sensitive of [
+        "PRIVATE_API_KEY",
+        "PRIVATE_FETCH_MESSAGE",
+        "PRIVATE_FETCH_STACK",
+        "PRIVATE_AGGREGATE_MESSAGE",
+        "PRIVATE_LEAF_MESSAGE",
+        "PRIVATE_LEAF_HEADER",
+        "PRIVATE_CYCLE_MESSAGE",
+        "PRIVATE_DEPTH_MESSAGE",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+        "ECONNREFUSED",
+        "EPRIVATE",
+      ])
+        assert.equal(
+          saved.includes(sensitive),
+          false,
+          `${name} exposed ${sensitive}`,
+        );
+    }
   }));
 
 test("timeout is recorded safely and an existing pending receipt never dispatches again", async () =>
