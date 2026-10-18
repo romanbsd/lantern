@@ -27,6 +27,8 @@ import { deterministicUuid } from "./deterministic-id.js";
 import type { StoreScreenshotCaptureResult } from "./store-screenshot-capture.js";
 
 export const MAX_APPLE_SCREENSHOT_RECEIPT_BYTES = 2 * 1024 * 1024;
+export const APPLE_STORE_SCREENSHOT_VERIFICATION =
+  "observed_rendered_cdn_bytes" as const;
 
 /** An immutable source receipt precedes any image; no complete snapshot is written here. */
 export async function captureAppleStoreScreenshots(input: {
@@ -120,7 +122,7 @@ export async function captureAppleStoreScreenshots(input: {
   };
   const receiptData = {
     accountIdentity,
-    verification: "observed_rendered_cdn_bytes",
+    verification: APPLE_STORE_SCREENSHOT_VERIFICATION,
     providerResult: input.collected.providerResultSha256Input,
     sources,
   };
