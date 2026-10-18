@@ -340,15 +340,15 @@ export class PostgresStoreListingStore implements StoreListingStore {
         [latest.content, input.targetContent],
       );
       const diff = diffStoreListingContent(latest.content, input.targetContent);
-      await assertCurrentEvidence(tx, applicationId, [
-        ...latest.evidenceIds,
-        ...input.evidenceIds,
-      ]);
       if (diff.length === 0) {
         throw new StoreListingConflictError(
           "Store listing proposal must change the current listing",
         );
       }
+      await assertCurrentEvidence(tx, applicationId, [
+        ...latest.evidenceIds,
+        ...input.evidenceIds,
+      ]);
       const id = randomUUID();
       const targetContentSha256 = storeListingContentSha256(
         input.targetContent,
@@ -435,6 +435,7 @@ async function assertCurrentEvidence(
   ) {
     const batch = ids.slice(offset, offset + MODEL_EVIDENCE_BATCH_LIMIT);
     const current = await store.getManyForModel(applicationId, batch);
+    // Keep the refusal generic: do not enumerate private/ineligible references.
     if (current.length !== batch.length)
       throw new StoreListingConflictError(
         "Store listing evidence must remain current and eligible for model use",

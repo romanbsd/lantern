@@ -569,6 +569,14 @@ if (!databaseUrl) {
     );
   });
 
+  it("refuses a no-op before paying for evidence readiness checks", async () => {
+    const f = await readinessFixture();
+    await sql`UPDATE evidence_records SET expires_at = clock_timestamp() - interval '1 second' WHERE application_id = ${applicationId} AND id = ${f.base.evidenceIds[0]!}`;
+    await expect(
+      f.create({ targetContent: listingContent("Before") }),
+    ).rejects.toThrow("Store listing proposal must change the current listing");
+  });
+
   it("does not let a proposal omit unusable evidence in its immutable base", async () => {
     const f = await readinessFixture(undefined, [evidenceId]);
     const proposal = await f.create();
