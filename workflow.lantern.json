@@ -17,14 +17,14 @@
     "acceptance": [
       [
         "node",
-        "--test",
-        "skills/sol-luna-workflow/tests/workflow.test.mjs",
-        "skills/sol-luna-workflow/tests/accounting.test.mjs",
-        "skills/sol-luna-workflow/tests/install.test.mjs",
-        "skills/sol-luna-workflow/tests/worktrees.test.mjs"
-      ],
-      ["./scripts/quality.sh"],
-      ["./scripts/build.sh"]
+        "scripts/development-validation.mjs",
+        "--reason",
+        "workflow",
+        "--from",
+        "<base>",
+        "--review-report",
+        "<review-report>"
+      ]
     ]
   },
   "ocr": {
