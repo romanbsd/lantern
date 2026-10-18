@@ -577,7 +577,7 @@ export function inspectWorktree(
   const treeRoot = join(root, ".worktrees", "sol-luna");
   const suffix = relative(treeRoot, suppliedPath);
   if (!inside(treeRoot, suppliedPath)) fail("managed_worktree_outside_root");
-  if (!/^[1-9][0-9]{0,8}-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(suffix))
+  if (!MANIFEST_FILENAME_PATTERN.test(`${suffix}.json`))
     fail("managed_worktree_unregistered");
   const workersDir = join(root, ".lantern-dev", "workers");
   if (!existsSync(workersDir) || !inside(root, realpathOrFail(workersDir)))
