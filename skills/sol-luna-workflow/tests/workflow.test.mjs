@@ -653,12 +653,19 @@ test("board wrapper rejects scope overrides and passes locked argv without a she
     assert.equal(invocations[0].options.cwd, repo);
     assert.equal(invocations[0].options.stdio, "inherit");
     invocations = [];
+    let lockfLookups = 0;
     const mac = await board(p, ["show", "106"], {
       cwd: repo,
       platform: "darwin",
+      // Inject availability so this Darwin branch is covered on Linux hosts too.
+      lockfExists: (path) => {
+        lockfLookups += 1;
+        return path === "/usr/bin/lockf";
+      },
       spawn,
       timeoutMs: 1000,
     });
+    assert.equal(lockfLookups, 1);
     assert.equal(mac.code, 7);
     assert.equal(invocations[0].executable, "/usr/bin/lockf");
     assert.deepEqual(invocations[0].args, [
@@ -854,13 +861,13 @@ test("doctor reports only key presence and checks checkout/tools without asserti
 
 test("doctor and board reject the same missing macOS lock executable", async () =>
   withBoardFixture(async ({ repo, profile: p }) => {
-    const missingLockf = (path) => path !== "/usr/bin/lockf";
+    const lockfExists = (path) => path !== "/usr/bin/lockf";
     const result = doctor(p, {
       cwd: repo,
       platform: "darwin",
       pathEnv: "/bin:/usr/bin",
       env: {},
-      exists: missingLockf,
+      lockfExists,
     });
     assert.equal(result.checks.os_lock, false);
     let spawned = false;
@@ -870,7 +877,7 @@ test("doctor and board reject the same missing macOS lock executable", async () 
           cwd: repo,
           platform: "darwin",
           pathEnv: "/bin:/usr/bin",
-          exists: missingLockf,
+          lockfExists,
           spawn: () => {
             spawned = true;
           },
