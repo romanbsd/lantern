@@ -12,10 +12,19 @@ Read [the operating procedure](references/procedure.md) before starting. Helpers
 and templates live beside this skill; resolve paths from the loaded skill's actual
 directory. Run `node <skill>/scripts/workflow.mjs doctor <profile.json>` first.
 For initial setup and another project, read [setup](references/setup.md).
-For every substantive slice, follow [accounting and learning](references/accounting.md):
-start timing before planning, record available usage and every OCR attempt, then
-use verified findings to improve the next spec. Keep ceremony proportional; an
-easy change needs a short spec/estimate, not speculative instrumentation.
+For every substantive slice, follow [accounting and learning](references/accounting.md).
+Start with `accounting.mjs begin <profile> <taskId> <absolute-runDir> <estimate.json>`;
+it starts `planning-1`. Import every OCR attempt with
+`accounting.mjs import-review <profile> <runDir> <roundId> <attemptId> <wrapper-report.json>`.
+Resuming unchanged input keeps `roundId` and uses a new `attemptId`. Record
+available usage and use verified findings to improve the next spec. Keep
+ceremony proportional: an easy change needs a short estimate, not speculative
+instrumentation.
+
+Use the project's canonical acceptance entrypoint and recipes from its workflow
+profile. Lantern's profile delegates to serialized build, PostgreSQL and quality
+validation; the repository's `docs/development-validation.md` describes its
+disposable test database and current clean OCR requirements.
 
 The user authorizes Sol to delegate implementation to **GPT-6-Luna** through this
 workflow. Spawn with fresh context (`fork_turns="none"`), `agent_type="default"`,
