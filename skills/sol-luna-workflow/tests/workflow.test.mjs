@@ -458,7 +458,7 @@ test("malformed distributions, wrong maximum, unknown ids and low confidence are
     assert.equal(low.route, "sol");
   }));
 
-test("401, 429, and 500 responses and fetch failures expose no provider body or exception text", async () =>
+test("HTTP errors preserve workflow reasons and fetch failures expose no provider details", async () =>
   withRepo(async (repo) => {
     const p = {
       ...profile,
@@ -494,6 +494,89 @@ test("401, 429, and 500 responses and fetch failures expose no provider body or 
       ),
       false,
     );
+    const networkFailures = [
+      ["ENOTFOUND", "network_dns_failure"],
+      ["EAI_AGAIN", "network_dns_failure"],
+      ["ENETUNREACH", "network_unreachable"],
+      ["EHOSTUNREACH", "network_unreachable"],
+      ["ECONNREFUSED", "network_connection_refused"],
+      ["EACCES", "network_permission_denied"],
+      ["EPERM", "network_permission_denied"],
+    ];
+    for (const [causeCode, reason] of networkFailures) {
+      let calls = 0;
+      const receipt = join(repo, `${causeCode}.json`);
+      const result = await decide(p, state, receipt, {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "PRIVATE_API_KEY" },
+        fetchImpl: async () => {
+          calls += 1;
+          const error = new TypeError(
+            "PRIVATE_MESSAGE https://private.example PRIVATE_HEADER PRIVATE_API_KEY",
+          );
+          error.cause = {
+            code: causeCode,
+            message: "PRIVATE_CAUSE_MESSAGE",
+            url: "https://private-cause.example",
+            headers: { authorization: "PRIVATE_CAUSE_HEADER" },
+          };
+          error.stack = "PRIVATE_STACK PRIVATE_API_KEY";
+          throw error;
+        },
+      });
+      const saved = readFileSync(receipt, "utf8");
+      assert.deepEqual(JSON.parse(saved), result);
+      assert.equal(calls, 1);
+      assert.equal(result.status, "fallback");
+      assert.equal(result.reason, reason);
+      assert.equal(result.actualModel, null);
+      assert.equal(result.answers, null);
+      assert.equal(result.usage, null);
+      assert.equal(result.route, "sol");
+      for (const secret of [
+        "PRIVATE_MESSAGE",
+        "private.example",
+        "PRIVATE_HEADER",
+        "PRIVATE_API_KEY",
+        "PRIVATE_CAUSE_MESSAGE",
+        "private-cause.example",
+        "PRIVATE_CAUSE_HEADER",
+        "PRIVATE_STACK",
+      ])
+        assert.equal(
+          saved.includes(secret),
+          false,
+          `receipt exposed ${secret}`,
+        );
+    }
+    const unknownCause = new TypeError("private unknown network detail");
+    unknownCause.cause = { code: "EPRIVATE", message: "private cause" };
+    let unknownCalls = 0;
+    const unknownReceipt = join(repo, "unknown-network.json");
+    const unknownNetwork = await decide(p, state, unknownReceipt, {
+      cwd: repo,
+      env: { TYPESAFE_API_KEY: "x" },
+      fetchImpl: async () => {
+        unknownCalls += 1;
+        throw unknownCause;
+      },
+    });
+    assert.equal(unknownCalls, 1);
+    assert.equal(unknownNetwork.status, "fallback");
+    assert.equal(unknownNetwork.reason, "provider_failure");
+    assert.equal(unknownNetwork.actualModel, null);
+    assert.equal(unknownNetwork.answers, null);
+    assert.equal(unknownNetwork.usage, null);
+    assert.equal(unknownNetwork.route, "sol");
+    const savedUnknown = readFileSync(unknownReceipt, "utf8");
+    assert.deepEqual(JSON.parse(savedUnknown), unknownNetwork);
+    assert.equal(savedUnknown.includes('"status":"fallback"'), true);
+    for (const sensitive of [
+      "private unknown network detail",
+      "private cause",
+      "EPRIVATE",
+    ])
+      assert.equal(savedUnknown.includes(sensitive), false);
     const wrongModel = await decide(p, state, join(repo, "wrong-model.json"), {
       cwd: repo,
       env: { TYPESAFE_API_KEY: "x" },
@@ -521,6 +604,99 @@ test("401, 429, and 500 responses and fetch failures expose no provider body or 
     assert.equal(invalidJson.reason, "invalid_response");
   }));
 
+test("aggregate network failures require bounded same-class leaf codes", async () =>
+  withRepo(async (repo) => {
+    const p = {
+      ...profile,
+      repositoryRoot: repo,
+      boardDir: join(repo, "board"),
+    };
+    const leaf = (code) =>
+      Object.assign(new Error("PRIVATE_LEAF_MESSAGE"), {
+        code,
+        headers: { authorization: "PRIVATE_LEAF_HEADER" },
+      });
+    const nestedSameClass = new AggregateError(
+      [leaf("ENOTFOUND"), new AggregateError([leaf("EAI_AGAIN")])],
+      "PRIVATE_AGGREGATE_MESSAGE",
+    );
+    const cyclic = new AggregateError([], "PRIVATE_CYCLE_MESSAGE");
+    cyclic.errors.push(cyclic);
+    const malformed = new AggregateError([leaf("ENOTFOUND")]);
+    malformed.errors = null;
+    const atNodeLimit = new AggregateError(
+      Array.from({ length: 31 }, () => leaf("ENOTFOUND")),
+    );
+    const overNodeLimit = new AggregateError(
+      Array.from({ length: 32 }, () => leaf("ENOTFOUND")),
+    );
+    let tooDeep = leaf("ENOTFOUND");
+    for (let depth = 0; depth < 9; depth++)
+      tooDeep = new AggregateError([tooDeep], "PRIVATE_DEPTH_MESSAGE");
+    const cases = [
+      ["same-class", nestedSameClass, "network_dns_failure"],
+      [
+        "unknown-leaf",
+        new AggregateError([leaf("ENOTFOUND"), leaf("EPRIVATE")]),
+        "provider_failure",
+      ],
+      [
+        "mixed-classes",
+        new AggregateError([leaf("ENOTFOUND"), leaf("ECONNREFUSED")]),
+        "provider_failure",
+      ],
+      ["empty", new AggregateError([]), "provider_failure"],
+      ["cyclic", cyclic, "provider_failure"],
+      ["malformed", malformed, "provider_failure"],
+      ["at-node-limit", atNodeLimit, "network_dns_failure"],
+      ["over-node-limit", overNodeLimit, "provider_failure"],
+      ["too-deep", tooDeep, "provider_failure"],
+    ];
+    for (const [name, cause, reason] of cases) {
+      const receipt = join(repo, `aggregate-${name}.json`);
+      let calls = 0;
+      const result = await decide(p, state, receipt, {
+        cwd: repo,
+        env: { TYPESAFE_API_KEY: "PRIVATE_API_KEY" },
+        fetchImpl: async () => {
+          calls += 1;
+          const error = new TypeError("PRIVATE_FETCH_MESSAGE");
+          error.cause = cause;
+          error.stack = "PRIVATE_FETCH_STACK";
+          throw error;
+        },
+      });
+      const saved = readFileSync(receipt, "utf8");
+      assert.equal(calls, 1);
+      assert.equal(result.status, "fallback");
+      assert.equal(result.reason, reason);
+      assert.equal(result.actualModel, null);
+      assert.equal(result.answers, null);
+      assert.equal(result.usage, null);
+      assert.equal(result.route, "sol");
+      assert.deepEqual(JSON.parse(saved), result);
+      for (const sensitive of [
+        "PRIVATE_API_KEY",
+        "PRIVATE_FETCH_MESSAGE",
+        "PRIVATE_FETCH_STACK",
+        "PRIVATE_AGGREGATE_MESSAGE",
+        "PRIVATE_LEAF_MESSAGE",
+        "PRIVATE_LEAF_HEADER",
+        "PRIVATE_CYCLE_MESSAGE",
+        "PRIVATE_DEPTH_MESSAGE",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+        "ECONNREFUSED",
+        "EPRIVATE",
+      ])
+        assert.equal(
+          saved.includes(sensitive),
+          false,
+          `${name} exposed ${sensitive}`,
+        );
+    }
+  }));
+
 test("timeout is recorded safely and an existing pending receipt never dispatches again", async () =>
   withRepo(async (repo) => {
     const p = {
@@ -530,16 +706,23 @@ test("timeout is recorded safely and an existing pending receipt never dispatche
       jev: { ...profile.jev, timeoutMs: 1000 },
     };
     const receipt = join(repo, "pending.json");
+    let timeoutCalls = 0;
     const timeout = await decide(p, state, receipt, {
       cwd: repo,
       env: { TYPESAFE_API_KEY: "x" },
       fetchImpl: (_url, init) =>
-        new Promise((_, reject) =>
+        new Promise((_, reject) => {
+          timeoutCalls += 1;
           init.signal.addEventListener("abort", () =>
-            reject(new Error("do not persist")),
-          ),
-        ),
+            reject(
+              Object.assign(new TypeError("do not persist"), {
+                cause: { code: "ENOTFOUND" },
+              }),
+            ),
+          );
+        }),
     });
+    assert.equal(timeoutCalls, 1);
     assert.equal(timeout.reason, "timeout");
     assert.equal(
       readFileSync(receipt, "utf8").includes("do not persist"),

@@ -36,3 +36,6 @@ Start a new Sol session after installation and say:
 The helpers deliberately do not run an unattended loop or auto-execute model
 advice. Sol owns state freshness, worker assignment, review and actual board
 transitions. This preserves the user-selected Codex skill execution model.
+
+The helper's doctor checks local prerequisites and key presence; it does not
+test Jev service or network availability.

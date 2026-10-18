@@ -608,8 +608,68 @@ function routeFor(state, answers, uncertain) {
     return "sol";
   return "luna";
 }
+function networkReasonForCode(code) {
+  switch (code) {
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return "network_dns_failure";
+    case "ENETUNREACH":
+    case "EHOSTUNREACH":
+      return "network_unreachable";
+    case "ECONNREFUSED":
+      return "network_connection_refused";
+    case "EACCES":
+    case "EPERM":
+      return "network_permission_denied";
+    default:
+      return null;
+  }
+}
+function aggregateNetworkReason(error) {
+  const maxDepth = 8;
+  // The bound counts aggregate containers and leaves together.
+  const maxNodes = 32;
+  const pending = [{ error, depth: 0 }];
+  const seen = new Set();
+  let visited = 0;
+  let reason = null;
+  while (pending.length) {
+    if (++visited > maxNodes) return null;
+    const { error: current, depth } = pending.pop();
+    if (current instanceof AggregateError) {
+      if (
+        seen.has(current) ||
+        depth >= maxDepth ||
+        !Array.isArray(current.errors) ||
+        current.errors.length === 0 ||
+        visited + pending.length + current.errors.length > maxNodes
+      )
+        return null;
+      seen.add(current);
+      for (const child of current.errors)
+        pending.push({ error: child, depth: depth + 1 });
+      continue;
+    }
+    const code = current && typeof current === "object" ? current.code : null;
+    const leafReason = networkReasonForCode(code);
+    if (!leafReason || (reason && reason !== leafReason)) return null;
+    reason = leafReason;
+  }
+  return reason;
+}
 function errorCode(error) {
-  return error instanceof WorkflowError ? error.code : "provider_failure";
+  if (error instanceof WorkflowError) return error.code;
+  try {
+    const cause = error && typeof error === "object" ? error.cause : null;
+    if (cause instanceof AggregateError)
+      return aggregateNetworkReason(cause) ?? "provider_failure";
+    const causeCode =
+      cause && typeof cause === "object" ? cause.code : undefined;
+    return networkReasonForCode(causeCode) ?? "provider_failure";
+  } catch {
+    // Malformed exception metadata stays on the sanitized generic fallback.
+    return "provider_failure";
+  }
 }
 
 export async function decide(
