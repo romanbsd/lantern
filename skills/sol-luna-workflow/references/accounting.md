@@ -132,9 +132,12 @@ The ledger preflights review and usage together, and can append a missing usage
 event after a partial write without counting the review twice. Never copy raw
 messages, source, or provider bodies into ledger events.
 
-Wrapper `stale` status is recorded as `invalid`; `not_reviewed` is recorded as
-`incomplete`. Other explicit wrapper `failed` or `invalid` results stay intact
-even when raw output is partial. A wrapper claiming `clean` or `findings` must
+Wrapper `stale` status is recorded as `invalid` after the wrapper and raw
+resolved ranges match. The review wrapper can mark a clean result stale when
+`inputChanged` is true, even though OCR reviewed the requested range; a raw
+range mismatch still refuses. `not_reviewed` is recorded as `incomplete`. Other
+explicit wrapper `failed` or `invalid` results stay intact even when raw output
+is partial. A wrapper claiming `clean` or `findings` must
 have a native session, a complete raw artifact with a comments array, and a
 matching count (zero for clean, nonzero for findings). Raw range checks use the
 resolved base and head from `manifest.input`; absent or malformed resolved
