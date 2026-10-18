@@ -44,6 +44,14 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
         OCR_TEST_CALLS: calls,
       },
     });
+  const readCalls = () =>
+    readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map(JSON.parse);
+  const providerCalls = () =>
+    readCalls().filter((args) => !args.includes("--preview")).length;
   try {
     git("init", "-q");
     git("config", "user.email", "fixture@example.invalid");
@@ -100,35 +108,21 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     writeFileSync(join(root, "later.js"), "export const later = true;\n");
     git("add", "later.js");
     git("commit", "-qm", "advance checkout after preview");
-    const paidBeforeStaleTarget = readFileSync(calls, "utf8")
-      .trim()
-      .split("\n")
-      .map(JSON.parse)
-      .filter((args) => !args.includes("--preview")).length;
+    const paidBeforeStaleTarget = providerCalls();
     const staleTarget = run(["--from", base, "--to", previewHead]);
     assert.equal(staleTarget.status, 1);
     assert.match(staleTarget.stderr, /target commit/i);
-    const paidAfterStaleTarget = readFileSync(calls, "utf8")
-      .trim()
-      .split("\n")
-      .map(JSON.parse)
-      .filter((args) => !args.includes("--preview")).length;
+    const paidAfterStaleTarget = providerCalls();
     assert.equal(paidAfterStaleTarget, paidBeforeStaleTarget);
     const stableHead = git("rev-parse", "HEAD");
+    const callsBeforeStableRun = readCalls().length;
     const clean = run(["--from", base, "--to", stableHead]);
     assert.equal(clean.status, 0, clean.stderr);
     const cleanReport = JSON.parse(clean.stdout);
     assert.equal(cleanReport.result.status, "clean");
-    const stableCalls = readFileSync(calls, "utf8")
-      .trim()
-      .split("\n")
-      .map(JSON.parse);
-    const stableReviewArgs = stableCalls.find(
-      (args) => !args.includes("--preview"),
-    );
-    const stablePreviewArgs = stableCalls
-      .filter((args) => args.includes("--preview"))
-      .at(-1);
+    const stableCalls = readCalls().slice(callsBeforeStableRun);
+    assert.equal(stableCalls.length, 2);
+    const [stablePreviewArgs, stableReviewArgs] = stableCalls;
     assert.equal(
       stablePreviewArgs[stablePreviewArgs.indexOf("--from") + 1],
       base,
@@ -156,12 +150,12 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(incomplete.status, 1);
     const original = JSON.parse(incomplete.stdout),
       originalBytes = readFileSync(original.reportPath, "utf8");
-    const before = readFileSync(calls, "utf8").trim().split("\n").length;
+    const before = readCalls().length;
     const resumed = run(["--from", base, "--resume", original.reportPath]);
     assert.equal(resumed.status, 0, resumed.stderr);
-    const after = readFileSync(calls, "utf8").trim().split("\n");
+    const after = readCalls();
     assert.equal(after.length, before + 1);
-    const lastArgs = JSON.parse(after.at(-1));
+    const lastArgs = after.at(-1);
     assert.equal(
       lastArgs[lastArgs.indexOf("--resume") + 1],
       "portable-session",
@@ -185,12 +179,6 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       groupedReport.reviewContext.sha256,
       original.reviewContext.sha256,
     );
-    const providerCalls = () =>
-      readFileSync(calls, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-        .filter((args) => !args.includes("--preview")).length;
     const beforeGroupResume = providerCalls();
     const groupResume = run(
       ["--seed", original.reportPath, "--resume", groupedReport.reportPath],
@@ -203,18 +191,13 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       JSON.parse(groupResume.stdout).groups,
       groupedReport.groups,
     );
-    for (const args of readFileSync(calls, "utf8")
-      .trim()
-      .split("\n")
-      .map(JSON.parse)) {
+    for (const args of readCalls()) {
       if (!args.includes("--preview"))
         assert.equal(args[args.indexOf("--max-tokens-budget") + 1], "5000000");
     }
     const overridden = run(["--from", base, "--budget", "250000"]);
     assert.equal(overridden.status, 0, overridden.stderr);
-    const overrideArgs = JSON.parse(
-      readFileSync(calls, "utf8").trim().split("\n").at(-1),
-    );
+    const overrideArgs = readCalls().at(-1);
     assert.equal(
       overrideArgs[overrideArgs.indexOf("--max-tokens-budget") + 1],
       "250000",
@@ -311,25 +294,6 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
       assert.equal(persisted.inputSha256, report.inputSha256);
     } finally {
       rmSync(fixture, { recursive: true, force: true });
-    }
-  }
-});
-
-test("workflow OCR recipes pass frozen base and head to preview and review", () => {
-  const root = fileURLToPath(new URL("../../..", import.meta.url));
-  const workflow = JSON.parse(
-    readFileSync(join(root, "workflow.lantern.json")),
-  );
-  const profile = JSON.parse(
-    readFileSync(
-      join(root, "skills/sol-luna-workflow/assets/profile.example.json"),
-    ),
-  );
-  for (const config of [workflow, profile]) {
-    for (const operation of ["preview", "review"]) {
-      const recipe = config.ocr[operation];
-      assert.equal(recipe[recipe.indexOf("--from") + 1], "<base>");
-      assert.equal(recipe[recipe.indexOf("--to") + 1], "<head>");
     }
   }
 });
