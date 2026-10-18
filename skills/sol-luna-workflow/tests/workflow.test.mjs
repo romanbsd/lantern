@@ -49,6 +49,39 @@ const state = {
   phase: "implementation",
   summary: "Bounded helper implementation with focused regression evidence.",
 };
+const networkReceiptSecrets = [
+  "PRIVATE_MESSAGE",
+  "private.example",
+  "PRIVATE_HEADER",
+  "PRIVATE_API_KEY",
+  "PRIVATE_CAUSE_MESSAGE",
+  "private-cause.example",
+  "PRIVATE_CAUSE_HEADER",
+  "PRIVATE_STACK",
+  "private unknown network detail",
+  "private cause",
+  "EPRIVATE",
+  "PRIVATE_FETCH_MESSAGE",
+  "PRIVATE_FETCH_STACK",
+  "PRIVATE_AGGREGATE_MESSAGE",
+  "PRIVATE_LEAF_MESSAGE",
+  "PRIVATE_LEAF_HEADER",
+  "PRIVATE_CYCLE_MESSAGE",
+  "PRIVATE_DEPTH_MESSAGE",
+  "PRIVATE_DEPTH_LIMIT_MESSAGE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+];
+
+function assertNoNetworkReceiptSecrets(receipt, context) {
+  for (const secret of networkReceiptSecrets)
+    assert.equal(
+      receipt.includes(secret),
+      false,
+      `${context} exposed ${secret}`,
+    );
+}
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), "sol-luna-workflow-"));
@@ -625,21 +658,7 @@ test("HTTP errors preserve workflow reasons and fetch failures expose no provide
       assert.equal(result.answers, null);
       assert.equal(result.usage, null);
       assert.equal(result.route, "sol");
-      for (const secret of [
-        "PRIVATE_MESSAGE",
-        "private.example",
-        "PRIVATE_HEADER",
-        "PRIVATE_API_KEY",
-        "PRIVATE_CAUSE_MESSAGE",
-        "private-cause.example",
-        "PRIVATE_CAUSE_HEADER",
-        "PRIVATE_STACK",
-      ])
-        assert.equal(
-          saved.includes(secret),
-          false,
-          `receipt exposed ${secret}`,
-        );
+      assertNoNetworkReceiptSecrets(saved, "receipt");
     }
     const unknownCause = new TypeError("private unknown network detail");
     unknownCause.cause = { code: "EPRIVATE", message: "private cause" };
@@ -662,12 +681,7 @@ test("HTTP errors preserve workflow reasons and fetch failures expose no provide
     assert.equal(unknownNetwork.route, "sol");
     const savedUnknown = readFileSync(unknownReceipt, "utf8");
     assert.deepEqual(JSON.parse(savedUnknown), unknownNetwork);
-    for (const sensitive of [
-      "private unknown network detail",
-      "private cause",
-      "EPRIVATE",
-    ])
-      assert.equal(savedUnknown.includes(sensitive), false);
+    assertNoNetworkReceiptSecrets(savedUnknown, "unknown-cause receipt");
     const wrongModel = await decide(p, state, join(repo, "wrong-model.json"), {
       cwd: repo,
       env: { TYPESAFE_API_KEY: "x" },
@@ -721,6 +735,19 @@ test("aggregate network failures require bounded same-class leaf codes", async (
     const overNodeLimit = new AggregateError(
       Array.from({ length: 32 }, () => leaf("ENOTFOUND")),
     );
+    const aggregateWithLongerIterator = (iteratedLeaves) => {
+      const errors = [leaf("ENOTFOUND")];
+      Object.defineProperty(errors, Symbol.iterator, {
+        value: function* () {
+          for (let index = 0; index < iteratedLeaves; index++)
+            yield leaf("ENOTFOUND");
+        },
+      });
+      const aggregate = new AggregateError([], "PRIVATE_AGGREGATE_MESSAGE");
+      aggregate.errors = errors;
+      assert.equal(aggregate.errors.length, 1);
+      return aggregate;
+    };
     let atDepthLimit = leaf("ENOTFOUND");
     for (let depth = 0; depth < 8; depth++)
       atDepthLimit = new AggregateError(
@@ -747,6 +774,16 @@ test("aggregate network failures require bounded same-class leaf codes", async (
       ["malformed", malformed, "provider_failure"],
       ["at-node-limit", atNodeLimit, "network_dns_failure"],
       ["over-node-limit", overNodeLimit, "provider_failure"],
+      [
+        "iterator-at-node-limit",
+        aggregateWithLongerIterator(31),
+        "network_dns_failure",
+      ],
+      [
+        "iterator-over-node-limit",
+        aggregateWithLongerIterator(32),
+        "provider_failure",
+      ],
       ["at-depth-limit", atDepthLimit, "network_dns_failure"],
       ["too-deep", tooDeep, "provider_failure"],
     ];
@@ -773,25 +810,7 @@ test("aggregate network failures require bounded same-class leaf codes", async (
       assert.equal(result.usage, null);
       assert.equal(result.route, "sol");
       assert.deepEqual(JSON.parse(saved), result);
-      for (const sensitive of [
-        "PRIVATE_API_KEY",
-        "PRIVATE_FETCH_MESSAGE",
-        "PRIVATE_FETCH_STACK",
-        "PRIVATE_AGGREGATE_MESSAGE",
-        "PRIVATE_LEAF_MESSAGE",
-        "PRIVATE_LEAF_HEADER",
-        "PRIVATE_CYCLE_MESSAGE",
-        "PRIVATE_DEPTH_MESSAGE",
-        "ENOTFOUND",
-        "EAI_AGAIN",
-        "ECONNREFUSED",
-        "EPRIVATE",
-      ])
-        assert.equal(
-          saved.includes(sensitive),
-          false,
-          `${name} exposed ${sensitive}`,
-        );
+      assertNoNetworkReceiptSecrets(saved, `${name} aggregate receipt`);
     }
   }));
 
