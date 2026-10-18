@@ -202,14 +202,36 @@ test("import-review writes normalized findings and reported usage; identical rep
     assert.ok(before[0].source.startsWith(`ocr-review:${report}|sha256:`));
     assert.equal(before[1].sourceId, "native-session-1");
     const eventDirectory = join(repo.runDir, "events");
-    const reviewFile = join(
-      eventDirectory,
-      readdirSync(eventDirectory).sort()[0],
-    );
+    const eventNames = readdirSync(eventDirectory).sort();
+    const reviewFile = join(eventDirectory, eventNames[0]);
+    const usageFile = join(eventDirectory, eventNames[1]);
     const persistedReview = JSON.parse(readFileSync(reviewFile, "utf8"));
+    const persistedUsage = JSON.parse(readFileSync(usageFile, "utf8"));
     writeFileSync(
       reviewFile,
-      `${JSON.stringify(Object.fromEntries(Object.entries(persistedReview).reverse()), null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          ...Object.fromEntries(Object.entries(persistedReview).reverse()),
+          counts: Object.fromEntries(
+            Object.entries(persistedReview.counts).reverse(),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    writeFileSync(
+      usageFile,
+      `${JSON.stringify(
+        {
+          ...Object.fromEntries(Object.entries(persistedUsage).reverse()),
+          tokens: Object.fromEntries(
+            Object.entries(persistedUsage.tokens).reverse(),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
     );
     const replay = importReview(
       repo.profile,
@@ -507,7 +529,16 @@ test("stale and not-reviewed wrappers remain unsuccessful telemetry", () => {
     const stale = writeReview(repo, "review-stale", {
       wrapperStatus: "stale",
       metrics: {},
+      comments: [],
     });
+    const staleWrapper = JSON.parse(readFileSync(stale, "utf8"));
+    Object.assign(staleWrapper.result, {
+      inputChanged: true,
+      selected: 2,
+      findings: 0,
+      reason: "Checkout changed during review",
+    });
+    writeFileSync(stale, JSON.stringify(staleWrapper));
     const notReviewed = writeReview(repo, "review-not-reviewed", {
       wrapperStatus: "not_reviewed",
       metrics: {},
@@ -827,7 +858,19 @@ test("preview, foreign range, unsafe tokens, and external or symlink artifacts r
         ),
       "unsupported_report",
     );
-    const foreign = writeReview(repo, "foreign", { head: sha("c") });
+    const foreign = writeReview(repo, "foreign", {
+      head: sha("c"),
+      wrapperStatus: "stale",
+      comments: [],
+    });
+    const foreignWrapper = JSON.parse(readFileSync(foreign, "utf8"));
+    Object.assign(foreignWrapper.result, {
+      inputChanged: true,
+      selected: 2,
+      findings: 0,
+      reason: "Checkout changed during review",
+    });
+    writeFileSync(foreign, JSON.stringify(foreignWrapper));
     const raw = JSON.parse(
       readFileSync(join(dirname(foreign), "ocr.json"), "utf8"),
     );
