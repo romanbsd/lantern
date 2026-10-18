@@ -1,4 +1,5 @@
 "use client";
+import { readinessIssueMessage } from "../operator-ui/readiness-issue-message";
 
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -97,7 +98,12 @@ export function OperatorReliabilityDecision({
         else setPending(command);
         setMessage(
           [
-            body?.issues?.map((issue) => issue.message).join("; "),
+            Array.isArray(body?.issues)
+              ? body.issues
+                  .map(readinessIssueMessage)
+                  .filter(Boolean)
+                  .join("; ")
+              : undefined,
             body?.message,
             body?.error,
           ].find(

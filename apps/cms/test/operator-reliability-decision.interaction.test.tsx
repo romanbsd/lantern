@@ -146,6 +146,9 @@ describe("reliability decision interaction", () => {
     { message: null, error: null },
     { message: null, error: "denied" },
     { issues: [{ message: null }], message: null, error: null },
+    { issues: [null, {}, 42], message: null, error: null },
+    { issues: { unexpected: true }, message: null, error: null },
+    { issues: [null, { message: "" }], message: null, error: "denied" },
   ])("keeps a refusal with nullable messages final: %j", async (body) => {
     await act(async () => {
       changeValue(
