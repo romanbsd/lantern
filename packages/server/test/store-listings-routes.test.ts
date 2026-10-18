@@ -79,6 +79,7 @@ const proposal = StoreListingProposalSchema.parse({
 function harness() {
   const store = {
     requireSnapshot: vi.fn(async () => snapshot),
+    latestSnapshot: vi.fn(async () => null),
     listSnapshots: vi.fn(async () => [snapshot]),
     recordSnapshot: vi.fn(async () => snapshot),
     recordCollectedSnapshot: vi.fn(async () => snapshot),
