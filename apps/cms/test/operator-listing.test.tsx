@@ -354,7 +354,25 @@ describe("OperatorListing", () => {
 
   it("authenticates and reads applicationListing for the production page", async () => {
     applicationListing.mockResolvedValue(emptyListing);
-    applicationSetup.mockResolvedValue({ integrationConnections: [] });
+    applicationSetup.mockResolvedValue({
+      id: applicationId,
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "Fixture",
+        stores: { appleAppId: "123456789" },
+      }),
+      integrationConnections: [
+        {
+          id: "17171717-1717-4717-8717-171717171717",
+          scope: "application",
+          provider: "apple-app-store-connect",
+          displayName: "Healthy native Apple",
+          accountIdentity: "apps/123456789",
+          enabled: true,
+          healthStatus: "healthy",
+          secretRef: "PRIVATE_APPLE_KEY_REFERENCE",
+        },
+      ],
+    });
 
     const page = await ListingPage({
       params: Promise.resolve({ applicationId }),
@@ -369,6 +387,9 @@ describe("OperatorListing", () => {
     expect(html).toContain(
       "No store listing snapshots or proposals are available.",
     );
+    expect(html).toContain("Healthy native Apple");
+    expect(html).toContain("Queue native iOS read");
+    expect(html).not.toContain("PRIVATE_APPLE_KEY_REFERENCE");
   });
 
   it("offers only matching healthy app bindings and strips all private connection fields", async () => {
