@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   fchmodSync,
@@ -28,6 +28,7 @@ import {
 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertRepositoryScope, readProfile } from "./workflow.mjs";
+import { normalizeReviewArtifacts } from "./review-accounting.mjs";
 
 const phases = new Set(["planning", "implementation", "review", "validation"]);
 const actors = new Set(["planner", "implementer", "reviewer", "jev"]);
@@ -480,6 +481,29 @@ export function initRun(
   }
 }
 
+export function beginRun(
+  profileValue,
+  taskId,
+  runDir,
+  estimateInput,
+  deps = {},
+) {
+  const manifest = initRun(profileValue, taskId, runDir, estimateInput, deps);
+  const event = recordEvent(
+    profileValue,
+    runDir,
+    {
+      id: "planning_start",
+      type: "phase_start",
+      observedAt: manifest.startedAt,
+      attemptId: "planning-1",
+      phase: "planning",
+    },
+    deps,
+  );
+  return { manifest, attemptId: event.attemptId };
+}
+
 function applyEventState(manifest, events, event) {
   const byId = new Set(events.map((item) => item.id));
   if (byId.has(event.id)) fail("duplicate_event");
@@ -579,6 +603,113 @@ export function recordEvent(profileValue, runDir, eventInput, deps = {}) {
       `${JSON.stringify(event, null, 2)}\n`,
     );
     return event;
+  });
+}
+
+function stableEventId(prefix, value) {
+  return `${prefix}_${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function comparableEvent(event) {
+  return Object.fromEntries(
+    Object.entries(event).filter(([key]) => key !== "observedAt"),
+  );
+}
+
+export function importReview(
+  profileValue,
+  runDir,
+  roundId,
+  attemptId,
+  reportPath,
+  deps = {},
+) {
+  if (!safeIdentifier(roundId) || !safeIdentifier(attemptId))
+    fail("invalid_arguments");
+  const { profile, root } = repository(profileValue, deps);
+  const paths = runPaths(root, runDir);
+  let normalized;
+  try {
+    normalized = normalizeReviewArtifacts({
+      reportPath,
+      repositoryRoot: root,
+      roundId,
+      attemptId,
+      observedAt: (deps.now?.() ?? new Date()).toISOString(),
+    });
+  } catch (error) {
+    if (typeof error?.code === "string") fail(error.code);
+    throw error;
+  }
+  const identity = `${normalized.reportPath}\n${roundId}\n${attemptId}`;
+  const review = {
+    id: stableEventId("review", identity),
+    type: "review",
+    observedAt: normalized.observedAt,
+    roundId,
+    attemptId,
+    source: `ocr-review:${normalized.reportPath}|sha256:${normalized.provenanceSha256}`,
+    status: normalized.status,
+    counts: normalized.counts,
+  };
+  const batch = [review];
+  if (normalized.usage) {
+    batch.push({
+      id: stableEventId("usage", `${identity}\n${normalized.usage.sourceId}`),
+      type: "usage",
+      observedAt: normalized.observedAt,
+      actor: "reviewer",
+      sourceId: normalized.usage.sourceId,
+      source: `ocr-review:${normalized.reportPath}|sha256:${normalized.provenanceSha256}`,
+      tokens: normalized.usage.tokens,
+    });
+  }
+  return withLock(paths, () => {
+    const { manifest, events } = runEvents(paths, profile, root);
+    const simulated = [...events];
+    const missing = [];
+    for (const event of batch) {
+      const byIdentity = simulated.find((item) => item.id === event.id);
+      if (byIdentity) {
+        if (
+          JSON.stringify(comparableEvent(byIdentity)) !==
+          JSON.stringify(comparableEvent(event))
+        )
+          fail("conflicting_import");
+        continue;
+      }
+      const semanticDuplicate = simulated.find(
+        (item) =>
+          (event.type === "review" &&
+            item.type === "review" &&
+            item.attemptId === event.attemptId) ||
+          (event.type === "usage" &&
+            item.type === "usage" &&
+            item.sourceId === event.sourceId),
+      );
+      if (semanticDuplicate) fail("conflicting_import");
+      applyEventState(manifest, simulated, event);
+      simulated.push(event);
+      missing.push(event);
+    }
+    for (const event of missing) {
+      const path = join(
+        paths.events,
+        eventFilename(events.length + 1, event.id),
+      );
+      atomicExclusiveEvent(
+        paths.runPath,
+        path,
+        `${JSON.stringify(event, null, 2)}\n`,
+      );
+      events.push(event);
+    }
+    return {
+      roundId,
+      attemptId,
+      imported: missing.length,
+      status: review.status,
+    };
   });
 }
 
@@ -746,6 +877,23 @@ export function main(argv = process.argv.slice(2), deps = {}) {
     if (!profilePath) fail("invalid_arguments");
     if (command === "init" && args.length === 3) {
       const result = initRun(profilePath, args[0], args[1], args[2], deps);
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+      return 0;
+    }
+    if (command === "begin" && args.length === 3) {
+      const result = beginRun(profilePath, args[0], args[1], args[2], deps);
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+      return 0;
+    }
+    if (command === "import-review" && args.length === 4) {
+      const result = importReview(
+        profilePath,
+        args[0],
+        args[1],
+        args[2],
+        args[3],
+        deps,
+      );
       process.stdout.write(`${JSON.stringify(result)}\n`);
       return 0;
     }
