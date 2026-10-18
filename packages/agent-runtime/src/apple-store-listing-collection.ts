@@ -26,6 +26,7 @@ import {
 } from "@lantern/contracts";
 import {
   canonicalSha256,
+  MeasurementLimitError,
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
   PostgresMeasurementStore,
@@ -159,7 +160,10 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
           },
           "Apple screenshot capture failed; no listing snapshot recorded",
         );
-        if (error instanceof StoreScreenshotError && !error.retryable)
+        if (
+          (error instanceof StoreScreenshotError && !error.retryable) ||
+          error instanceof MeasurementLimitError
+        )
           throw new NonRetryableAgentError(error.message, { cause: error });
         throw error;
       }
