@@ -18,7 +18,11 @@ import {
   storeListingRevisionSha256,
 } from "@lantern/core";
 import { canonicalSha256 } from "./canonical-json.js";
-import { recordEvidenceInTransaction } from "./evidence-store.js";
+import {
+  MODEL_EVIDENCE_BATCH_LIMIT,
+  PostgresEvidenceStore,
+  recordEvidenceInTransaction,
+} from "./evidence-store.js";
 
 export class StoreListingNotFoundError extends Error {
   override readonly name = "StoreListingNotFoundError";
@@ -336,6 +340,10 @@ export class PostgresStoreListingStore implements StoreListingStore {
         [latest.content, input.targetContent],
       );
       const diff = diffStoreListingContent(latest.content, input.targetContent);
+      await assertCurrentEvidence(tx, applicationId, [
+        ...latest.evidenceIds,
+        ...input.evidenceIds,
+      ]);
       if (diff.length === 0) {
         throw new StoreListingConflictError(
           "Store listing proposal must change the current listing",
@@ -403,8 +411,34 @@ export class PostgresStoreListingStore implements StoreListingStore {
         proposal.opportunityIds,
         [base.content, proposal.targetContent],
       );
+      await assertCurrentEvidence(tx, applicationId, [
+        ...base.evidenceIds,
+        ...proposal.evidenceIds,
+      ]);
       return proposal;
     });
+  }
+}
+
+/** History is immutable; only fresh proposal use requires model-eligible facts. */
+async function assertCurrentEvidence(
+  sql: Sql,
+  applicationId: string,
+  evidenceIds: readonly string[],
+): Promise<void> {
+  const ids = [...new Set(evidenceIds.map((id) => id.toLowerCase()))];
+  const store = new PostgresEvidenceStore(sql);
+  for (
+    let offset = 0;
+    offset < ids.length;
+    offset += MODEL_EVIDENCE_BATCH_LIMIT
+  ) {
+    const batch = ids.slice(offset, offset + MODEL_EVIDENCE_BATCH_LIMIT);
+    const current = await store.getManyForModel(applicationId, batch);
+    if (current.length !== batch.length)
+      throw new StoreListingConflictError(
+        "Store listing evidence must remain current and eligible for model use",
+      );
   }
 }
 

@@ -200,6 +200,7 @@ describe("store listing routes", () => {
 
   it.each([
     "Store listing changed after analysis",
+    "Store listing evidence must remain current and eligible for model use",
     "Store listing screenshots must match application artifact digests and safe image metadata",
   ])("surfaces readiness refusal as a policy conflict: %s", async (message) => {
     const { app, store } = harness();

@@ -13,6 +13,7 @@ import {
 } from "./release-object-locks.js";
 
 export const MAX_EVIDENCE_CONTENT_BYTES = 32 * 1_024;
+export const MODEL_EVIDENCE_BATCH_LIMIT = 200;
 
 type EvidenceRow = {
   id: string;
@@ -167,7 +168,10 @@ export class PostgresEvidenceStore {
     evidenceIds: readonly string[],
   ): Promise<readonly Evidence[]> {
     if (evidenceIds.length === 0) return [];
-    const uniqueIds = [...new Set(evidenceIds)].slice(0, 200);
+    const uniqueIds = [...new Set(evidenceIds)].slice(
+      0,
+      MODEL_EVIDENCE_BATCH_LIMIT,
+    );
     const rows = await this.sql<EvidenceRow[]>`
       SELECT evidence.id, evidence.company_id, evidence.application_id,
              evidence.source, evidence.observed_at, evidence.content,
