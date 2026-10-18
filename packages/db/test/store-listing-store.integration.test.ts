@@ -10,6 +10,7 @@ import {
   StoreListingNotFoundError,
 } from "../src/store-listing-store.js";
 import { canonicalSha256 } from "../src/canonical-json.js";
+import { PostgresCustomerVoiceStore } from "../src/customer-voice-store.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -28,6 +29,7 @@ if (!databaseUrl) {
   const otherEvidenceId = "23232323-2323-4232-8232-232323232323";
   const opportunityId = "33333333-3333-4333-8333-333333333333";
   const screenshotArtifactId = "34343434-3434-4434-8434-343434343434";
+  const reviewConnectionId = randomUUID();
   const screenshotBytes = "image-bytes";
   const screenshotSha256 = createHash("sha256")
     .update(screenshotBytes)
@@ -50,6 +52,8 @@ if (!databaseUrl) {
       VALUES
       (${applicationId}, ${companyId}, 'listing-app', 'Listing App', 'active', 1000000),
       (${otherApplicationId}, ${companyId}, 'listing-other', 'Other App', 'active', 1000000)`;
+    await setup`INSERT INTO integration_connections (id, company_id, application_id, scope, provider, display_name, capabilities, granted_scopes, account_identity, manifest_revision, created_by)
+      VALUES (${reviewConnectionId}, ${companyId}, ${applicationId}, 'application', 'google-play-console', 'Review readiness fixture', '["evidence.collect.customer_voice"]', '["https://www.googleapis.com/auth/androidpublisher"]', 'applications/com.example.spore', 'fixture', 'fixture')`;
     await setup`INSERT INTO evidence_records
       (application_id, id, company_id, source, observed_at, content,
        content_sha256, confidence, sensitivity, trace_id, created_by_kind,
@@ -526,6 +530,220 @@ if (!databaseUrl) {
       ).rejects.toBeInstanceOf(StoreListingConflictError);
     },
   );
+
+  it.each(["expired", "confidential", "restricted"])(
+    "refuses %s evidence before creating a proposal but retains the historical snapshot",
+    async (kind) => {
+      const f = await readinessFixture();
+      const id = f.base.evidenceIds[0]!;
+      if (kind === "expired")
+        await sql`UPDATE evidence_records SET expires_at = clock_timestamp() - interval '1 second' WHERE application_id = ${applicationId} AND id = ${id}`;
+      else
+        await sql`UPDATE evidence_records SET sensitivity = ${kind} WHERE application_id = ${applicationId} AND id = ${id}`;
+      await expect(f.create()).rejects.toBeInstanceOf(
+        StoreListingConflictError,
+      );
+      expect(await f.store.listProposals(applicationId)).not.toContainEqual(
+        expect.objectContaining({ baseSnapshotId: f.base.id }),
+      );
+      expect(await f.store.requireSnapshot(applicationId, f.base.id)).toEqual(
+        f.base,
+      );
+    },
+  );
+
+  it("rechecks expiry without rewriting history or treating an idempotent receipt as current authority", async () => {
+    const f = await readinessFixture();
+    const proposal = await f.create();
+    await expect(
+      f.store.requireCurrentProposal(applicationId, proposal.id),
+    ).resolves.toEqual(proposal);
+    await sql`UPDATE evidence_records SET expires_at = clock_timestamp() - interval '1 second' WHERE application_id = ${applicationId} AND id = ${f.base.evidenceIds[0]!}`;
+    await expect(
+      f.store.requireCurrentProposal(applicationId, proposal.id),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
+    expect(await f.create()).toEqual(proposal);
+    expect(await f.store.listProposals(applicationId)).toContainEqual(proposal);
+    expect(await f.store.requireSnapshot(applicationId, f.base.id)).toEqual(
+      f.base,
+    );
+  });
+
+  it("does not let a proposal omit unusable evidence in its immutable base", async () => {
+    const f = await readinessFixture(undefined, [evidenceId]);
+    const proposal = await f.create();
+    await sql`UPDATE evidence_records SET expires_at = clock_timestamp() - interval '1 second' WHERE application_id = ${applicationId} AND id = ${f.base.evidenceIds[0]!}`;
+    await expect(
+      f.store.requireCurrentProposal(applicationId, proposal.id),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
+    await expect(f.create({ requestId: randomUUID() })).rejects.toBeInstanceOf(
+      StoreListingConflictError,
+    );
+  });
+
+  it.each([
+    "customer_voice:google-play-console:app_review",
+    "social_listening:mastodon:mention",
+  ])("refuses unmaterialized %s evidence", async (source) => {
+    const [id] = await readinessEvidence();
+    await sql`UPDATE evidence_records SET source = ${source} WHERE application_id = ${applicationId} AND id = ${id!}`;
+    const f = await readinessFixture([id!]);
+    await expect(f.create()).rejects.toBeInstanceOf(StoreListingConflictError);
+  });
+
+  it("hydrates maximum-size base and proposal citation sets, including a late batch", async () => {
+    const baseIds = await readinessEvidence(500),
+      proposalIds = await readinessEvidence(500);
+    const f = await readinessFixture(baseIds, proposalIds);
+    const proposal = await f.create();
+    expect(proposal.evidenceIds).toHaveLength(500);
+    await expect(
+      f.store.requireCurrentProposal(applicationId, proposal.id),
+    ).resolves.toEqual(proposal);
+    await sql`UPDATE evidence_records SET sensitivity = 'restricted' WHERE application_id = ${applicationId} AND id = ${proposalIds[499]!}`;
+    await expect(
+      f.store.requireCurrentProposal(applicationId, proposal.id),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
+    await expect(f.create({ requestId: randomUUID() })).rejects.toBeInstanceOf(
+      StoreListingConflictError,
+    );
+  });
+
+  it("refuses corrected customer evidence but accepts the current replacement without altering old proposals", async () => {
+    const voice = new PostgresCustomerVoiceStore(sql);
+    const original = reviewState(
+      randomBytes(32).toString("hex"),
+      "2026-10-01T00:00:00Z",
+    );
+    await voice.recordItem(original);
+    const f = await readinessFixture(undefined, [original.evidence.id]);
+    const old = await f.create();
+    const replacement = reviewState(
+      original.externalKeySha256,
+      "2026-10-02T00:00:00Z",
+    );
+    await voice.recordItem(replacement);
+    await expect(
+      f.store.requireCurrentProposal(applicationId, old.id),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
+    const current = await f.create({
+      requestId: randomUUID(),
+      evidenceIds: [replacement.evidence.id],
+    });
+    await expect(
+      f.store.requireCurrentProposal(applicationId, current.id),
+    ).resolves.toEqual(current);
+    expect(await f.store.listProposals(applicationId)).toContainEqual(old);
+  });
+
+  it("privacy deletion and suppressed recollection cannot restore proposal authority", async () => {
+    const voice = new PostgresCustomerVoiceStore(sql);
+    const original = reviewState(
+      randomBytes(32).toString("hex"),
+      "2026-10-01T00:00:00Z",
+    );
+    await voice.recordItem(original);
+    const f = await readinessFixture(undefined, [original.evidence.id]);
+    const proposal = await f.create();
+    await voice.requestPrivacyAction({
+      companyId,
+      applicationId,
+      requestedBy: "operator",
+      request: {
+        requestId: randomUUID(),
+        evidenceId: original.evidence.id,
+        action: "delete",
+        reason: "Requested erasure",
+      },
+    });
+    await expect(
+      voice.recordItem(
+        reviewState(original.externalKeySha256, "2026-10-03T00:00:00Z"),
+      ),
+    ).resolves.toBe("suppressed");
+    await expect(
+      f.store.requireCurrentProposal(applicationId, proposal.id),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
+    await expect(f.create({ requestId: randomUUID() })).rejects.toBeInstanceOf(
+      StoreListingConflictError,
+    );
+    expect(await f.store.listProposals(applicationId)).toContainEqual(proposal);
+  });
+
+  async function readinessEvidence(count = 1): Promise<string[]> {
+    const ids = Array.from({ length: count }, () => randomUUID());
+    const content = { fixture: "listing-readiness" };
+    await sql`INSERT INTO evidence_records
+      (application_id, id, company_id, source, observed_at, content, content_sha256, confidence, sensitivity, trace_id, created_by_kind, created_by_id)
+      SELECT ${applicationId}::uuid, id, ${companyId}::uuid, 'fixture:listing-readiness', clock_timestamp() - interval '1 day', ${sql.json(content)}, ${canonicalSha256(content)}, 1, 'internal', id, 'service', 'fixture'
+      FROM unnest(${ids}::uuid[]) AS id`;
+    return ids;
+  }
+
+  async function readinessFixture(baseIds?: string[], proposedIds?: string[]) {
+    const store = new PostgresStoreListingStore(sql);
+    const base = await store.recordSnapshot(
+      applicationId,
+      {
+        ...snapshotInput(randomUUID(), randomUUID(), "Before"),
+        externalAppId: `com.example.case${randomBytes(4).toString("hex")}`,
+        evidenceIds: baseIds ?? (await readinessEvidence()),
+      },
+      "collector",
+    );
+    const input = {
+      requestId: randomUUID(),
+      platform: base.platform,
+      externalAppId: base.externalAppId,
+      expectedBaseRevisionSha256: base.revisionSha256,
+      evidenceIds: proposedIds ?? base.evidenceIds.slice(),
+      opportunityIds: [],
+      targetContent: listingContent("After"),
+    };
+    const create = (overrides: Partial<typeof input> = {}) =>
+      store.createProposal(
+        applicationId,
+        { ...input, ...overrides },
+        "operator",
+      );
+    return { store, base, create };
+  }
+
+  function reviewState(key: string, updatedAt: string) {
+    const externalKeySha256 = key;
+    const content = {
+      kind: "customer_voice",
+      schemaVersion: "1.0.0",
+      sourceKind: "app_review",
+      provider: "google-play-console",
+      externalKeySha256,
+      lifecycle: "active",
+      rating: 3,
+      locale: "en",
+      text: "Author-free review fixture",
+      redactions: {},
+      untrusted: true,
+    };
+    const evidence: Evidence = {
+      ...listingEvidence(randomUUID()),
+      source: "customer_voice:google-play-console:app_review",
+      observedAt: updatedAt,
+      content,
+      contentSha256: canonicalSha256(content),
+    };
+    return {
+      companyId,
+      applicationId,
+      provider: "google-play-console",
+      stream: "customer_voice.app_review.readiness",
+      connectionId: reviewConnectionId,
+      externalKeySha256,
+      evidence,
+      lifecycle: "active" as const,
+      sourceUpdatedAt: updatedAt,
+      seenAt: updatedAt,
+    };
+  }
 
   function snapshotInput(
     requestId: string,

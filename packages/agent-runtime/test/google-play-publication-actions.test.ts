@@ -20,7 +20,10 @@ import {
   type StoreListingSnapshot,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/db";
-import { StoreListingNotFoundError } from "@lantern/db";
+import {
+  StoreListingNotFoundError,
+  StoreListingConflictError,
+} from "@lantern/db";
 import { storeListingRevisionSha256 } from "@lantern/core";
 import { SecretResolutionError } from "@lantern/config";
 import { describe, expect, it, vi } from "vitest";
@@ -290,6 +293,26 @@ function harness(
 }
 
 describe("Google Play publication external action", () => {
+  it("refuses evidence readiness failures before credentials or publication", async () => {
+    const test = harness();
+    const refusal = new StoreListingConflictError(
+      "Store listing evidence must remain current and eligible for model use",
+    );
+    test.dependencies.listings.requireCurrentProposal.mockRejectedValueOnce(
+      refusal,
+    );
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toBe(refusal);
+    expect(test.dependencies.loadSecret).not.toHaveBeenCalled();
+    expect(test.dependencies.publish).not.toHaveBeenCalled();
+    expect(test.recorded).toEqual([]);
+  });
+
   it.each(["missing", "foreign", "wrong-id", "corrupt-digest"])(
     "refuses a %s immutable base before credentials or publication",
     async (kind) => {

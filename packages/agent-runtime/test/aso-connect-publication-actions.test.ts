@@ -19,7 +19,11 @@ import {
   type StoreListingSnapshot,
 } from "@lantern/contracts";
 import { AsoConnectError } from "@lantern/adapters";
-import { canonicalSha256, StoreListingNotFoundError } from "@lantern/db";
+import {
+  canonicalSha256,
+  StoreListingNotFoundError,
+  StoreListingConflictError,
+} from "@lantern/db";
 import {
   diffStoreListingContent,
   storeListingRevisionSha256,
@@ -337,6 +341,26 @@ describe("ASO Connect publication external action", () => {
       expect(test.dependencies.publish).not.toHaveBeenCalled();
     },
   );
+
+  it("refuses evidence readiness failures before credentials or publication", async () => {
+    const test = harness();
+    const refusal = new StoreListingConflictError(
+      "Store listing evidence must remain current and eligible for model use",
+    );
+    test.dependencies.listings.requireCurrentProposal.mockRejectedValueOnce(
+      refusal,
+    );
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toBe(refusal);
+    expect(test.dependencies.loadSecret).not.toHaveBeenCalled();
+    expect(test.dependencies.publish).not.toHaveBeenCalled();
+    expect(test.recorded).toEqual([]);
+  });
 
   it("preserves unexpected base storage failures", async () => {
     const test = harness(),
