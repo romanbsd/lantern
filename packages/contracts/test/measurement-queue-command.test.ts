@@ -12,6 +12,34 @@ const base = {
   coverageCaveat: "incomplete",
 };
 describe("measurement queue logical identity", () => {
+  it("requires a logical Apple request UUID outside provider input", () => {
+    const command = {
+      type: "apple_store_listing_collection.queue",
+      applicationId,
+      input: {
+        connectionId: requestId,
+        expectedAccountIdentity: "apps/123456789",
+        platform: "IOS",
+      },
+    };
+    expect(PayloadOperatorCommandSchema.safeParse(command).success).toBe(false);
+    expect(
+      PayloadOperatorCommandSchema.safeParse({ ...command, requestId: "bad" })
+        .success,
+    ).toBe(false);
+    const parsed = PayloadOperatorCommandSchema.parse({
+      ...command,
+      requestId,
+    });
+    expect(parsed).toMatchObject({
+      requestId,
+      applicationId,
+      type: command.type,
+    });
+    expect("input" in parsed ? parsed.input : null).not.toHaveProperty(
+      "requestId",
+    );
+  });
   it.each(["ga4_collection.queue", "search_console_collection.queue"] as const)(
     "requires an explicit UUID for %s",
     (type) => {

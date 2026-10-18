@@ -9,6 +9,7 @@ import {
   Ga4CollectionInputSchema,
   SearchConsoleCollectionInputSchema,
   GooglePlayListingCollectionInputSchema,
+  AppleStoreListingCollectionInputSchema,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
@@ -22,7 +23,8 @@ type Command = Extract<
     type:
       | "ga4_collection.queue"
       | "search_console_collection.queue"
-      | "google_play_listing_collection.queue";
+      | "google_play_listing_collection.queue"
+      | "apple_store_listing_collection.queue";
   }
 >;
 type Intent = Omit<Command, "requestId">;
@@ -65,6 +67,15 @@ const intents: Intent[] = [
       includeScreenshots: true,
     }),
   },
+  {
+    type: "apple_store_listing_collection.queue",
+    applicationId: app,
+    input: AppleStoreListingCollectionInputSchema.parse({
+      connectionId,
+      expectedAccountIdentity: "apps/123456789",
+      platform: "IOS",
+    }),
+  },
 ];
 function ack(command: PayloadOperatorCommand, patch: object = {}) {
   return Response.json({
@@ -72,11 +83,13 @@ function ack(command: PayloadOperatorCommand, patch: object = {}) {
       id: "33333333-3333-4333-8333-333333333333",
       applicationId: "applicationId" in command ? command.applicationId : null,
       capability:
-        command.type === "ga4_collection.queue"
-          ? "measurement.collect.ga4"
-          : command.type === "google_play_listing_collection.queue"
-            ? "store_listing.collect.google_play"
-            : "measurement.collect.search_console",
+        command.type === "apple_store_listing_collection.queue"
+          ? "store_listing.collect.apple"
+          : command.type === "ga4_collection.queue"
+            ? "measurement.collect.ga4"
+            : command.type === "google_play_listing_collection.queue"
+              ? "store_listing.collect.google_play"
+              : "measurement.collect.search_console",
       input: "input" in command ? command.input : null,
       ...patch,
     },
@@ -118,7 +131,8 @@ describe("logical measurement queue submission", () => {
         if (
           command.type !== "ga4_collection.queue" &&
           command.type !== "search_console_collection.queue" &&
-          command.type !== "google_play_listing_collection.queue"
+          command.type !== "google_play_listing_collection.queue" &&
+          command.type !== "apple_store_listing_collection.queue"
         )
           throw new Error("Unexpected fixture command");
         return ack(command, {

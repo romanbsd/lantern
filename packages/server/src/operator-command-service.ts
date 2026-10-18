@@ -383,6 +383,7 @@ function buildOperatorCommandHandlers(
         command.applicationId,
         command.input,
         actorId,
+        command.requestId,
       ),
     "customer_voice_collection.queue": (command, actorId) =>
       collectionQueues().queueCustomerVoiceCollection(

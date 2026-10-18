@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ApplicationIdSchema,
   GooglePlayListingCollectionInputSchema,
+  AppleStoreListingCollectionInputSchema,
 } from "@lantern/contracts";
 import type { ListingCollectionConnection } from "../listing-collection-options";
 import { useCollectionSubmission } from "../operator-ui/use-collection-submission";
@@ -16,9 +17,11 @@ type Status =
 export function StoreListingCollectionControls({
   applicationId,
   connections,
+  provider = "google_play",
 }: {
   applicationId: string;
   connections: readonly ListingCollectionConnection[];
+  provider?: "google_play" | "apple";
 }) {
   const router = useRouter();
   const id = useId();
@@ -30,14 +33,19 @@ export function StoreListingCollectionControls({
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const send = useCollectionSubmission(setStatus);
   const bindingAvailable = connections.some(
-    (item) => item.id === connection?.id,
+    (item) =>
+      item.id === connection?.id &&
+      item.accountIdentity === connection.accountIdentity,
   );
   const connectionUsable = locked || bindingAvailable;
+  const originalBindingMissing =
+    locked && connection !== null && !bindingAvailable;
   useEffect(() => {
     // Clear discovery choices only; submitted intent must survive binding changes.
     if (!locked && !bindingAvailable) setConnection(null);
   }, [locked, bindingAvailable]);
-  let submitLabel = "Queue listing read";
+  let submitLabel =
+    provider === "apple" ? "Queue native iOS read" : "Queue listing read";
   if (status.kind === "loading") submitLabel = "Queuing…";
   else if (locked && !confirmed) submitLabel = "Retry same request";
   let feedback = "";
@@ -63,11 +71,20 @@ export function StoreListingCollectionControls({
       });
       return;
     }
-    const input = GooglePlayListingCollectionInputSchema.safeParse({
+    const binding = {
       connectionId: connection.id,
       expectedAccountIdentity: connection.accountIdentity,
-      includeScreenshots,
-    });
+    };
+    const input =
+      provider === "apple"
+        ? AppleStoreListingCollectionInputSchema.safeParse({
+            ...binding,
+            platform: "IOS",
+          })
+        : GooglePlayListingCollectionInputSchema.safeParse({
+            ...binding,
+            includeScreenshots,
+          });
     if (!input.success) {
       setStatus({
         kind: "error",
@@ -78,7 +95,10 @@ export function StoreListingCollectionControls({
     setLocked(true);
     if (
       await send({
-        type: "google_play_listing_collection.queue",
+        type:
+          provider === "apple"
+            ? "apple_store_listing_collection.queue"
+            : "google_play_listing_collection.queue",
         applicationId: app.data,
         input: input.data,
       })
@@ -94,7 +114,9 @@ export function StoreListingCollectionControls({
       aria-labelledby={`${id}-heading`}
     >
       <h2 id={`${id}-heading`} className="text-xl font-semibold">
-        Collect Google Play listing
+        {provider === "apple"
+          ? "Collect native Apple listing"
+          : "Collect Google Play listing"}
       </h2>
       <p className="text-sm text-lantern-ink/65">
         Queue a read of the configured app. This does not publish or change its
@@ -102,8 +124,9 @@ export function StoreListingCollectionControls({
       </p>
       {connections.length === 0 && !locked ? (
         <p>
-          No healthy application-scoped Google Play MCP connection matches the
-          configured package. Check application setup.
+          {provider === "apple"
+            ? "No healthy application-scoped App Store Connect connection matches the configured Apple app. Check application setup."
+            : "No healthy application-scoped Google Play MCP connection matches the configured package. Check application setup."}
         </p>
       ) : (
         <form onSubmit={(event) => void submit(event)} className="space-y-3">
@@ -124,29 +147,36 @@ export function StoreListingCollectionControls({
               className="rounded-md border p-2"
             >
               <option value="">Choose a connection</option>
-              {locked && connection && !bindingAvailable ? (
+              {originalBindingMissing && connection ? (
                 <option value={connection.id}>
                   {connection.displayName} — original request binding
                 </option>
               ) : null}
-              {connections.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.displayName} — {item.accountIdentity}
-                </option>
-              ))}
+              {connections
+                .filter(
+                  (item) =>
+                    !originalBindingMissing || item.id !== connection?.id,
+                )
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.displayName} — {item.accountIdentity}
+                  </option>
+                ))}
             </select>
-            <label className="block">
-              <input
-                type="checkbox"
-                checked={includeScreenshots}
-                onChange={(event) =>
-                  setIncludeScreenshots(event.target.checked)
-                }
-              />{" "}
-              Include verified screenshot bytes
-            </label>
+            {provider === "google_play" ? (
+              <label className="block">
+                <input
+                  type="checkbox"
+                  checked={includeScreenshots}
+                  onChange={(event) =>
+                    setIncludeScreenshots(event.target.checked)
+                  }
+                />{" "}
+                Include verified screenshot bytes
+              </label>
+            ) : null}
           </fieldset>
-          {locked && !confirmed && !bindingAvailable ? (
+          {originalBindingMissing && !confirmed ? (
             <p>
               This request's original connection is no longer offered. A retry
               retains that exact binding; Lantern rechecks current
@@ -154,9 +184,9 @@ export function StoreListingCollectionControls({
             </p>
           ) : null}
           <p className="text-sm text-lantern-ink/65">
-            Metadata-only by default. Screenshots require the worker's
-            configured object storage; invalid or incomplete image reads refuse
-            the capture.
+            {provider === "apple"
+              ? "Native iOS metadata only; no screenshot bytes or store writes. If publication refused source drift, wait for collection to complete, then review a new proposal and approval."
+              : "Metadata-only by default. Screenshots require the worker's configured object storage; invalid or incomplete image reads refuse the capture."}
           </p>
           <button
             type="submit"

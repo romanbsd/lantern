@@ -326,6 +326,9 @@ identity `apps/<apple-app-id>`. The worker merges localized app-level and
 selected-version text. Collection connections remain read-only; existing metadata
 publication uses separate exact-digest external actions, approval, audit, and
 resulting-state reconciliation. Screenshot writes are not enabled by capture.
+The listing workspace can queue native iOS refreshes with retained request IDs;
+see [Apple refresh controls](docs/slice-m08-apple-listing-collection-controls.md)
+for retry behavior and the renewed-proposal workflow after source drift.
 
 AppTweak keyword intelligence uses an application-scoped `apptweak`
 connection with capability `aso.keyword_metrics.collect.apptweak`, grant

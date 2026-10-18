@@ -314,8 +314,11 @@ export class CollectionQueueService {
     applicationId: string,
     rawInput: AppleStoreListingCollectionInput,
     actorId: string,
+    requestId: string,
   ): Promise<Run> {
+    applicationId = ApplicationIdSchema.parse(applicationId).toLowerCase();
     const input = AppleStoreListingCollectionInputSchema.parse(rawInput);
+    const idempotencyKey = collectionQueueKey(actorId, requestId);
     const application = await this.requireApplication(applicationId);
     const { appId } = parseAppleAppAccountIdentity(
       input.expectedAccountIdentity,
@@ -344,10 +347,11 @@ export class CollectionQueueService {
       role: "aso-release-manager",
       capability: appleStoreListingCollectionCapability,
       input,
-      idempotencyKey: `apple-store-listing:${input.connectionId}:${randomUUID()}`,
+      idempotencyKey,
       auditEventType: "store_listing.apple.queued",
       auditMessage: "App Store Connect listing collection queued",
       auditMetadata: (connection) => ({
+        requestId: requestId.toLowerCase(),
         connectionId: connection.id,
         accountIdentity: connection.accountIdentity,
         platform: input.platform,
