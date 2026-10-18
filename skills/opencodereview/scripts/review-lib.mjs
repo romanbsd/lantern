@@ -77,6 +77,12 @@ export function fingerprint(root) {
   hash.update(process.version).update(process.platform).update(process.arch);
   return hash.digest("hex");
 }
+export function checkoutChanged(root, expectedFingerprint, expectedHead) {
+  return (
+    fingerprint(root) !== expectedFingerprint ||
+    git(root, ["rev-parse", "HEAD"]) !== expectedHead
+  );
+}
 export function artifactDirectory(root, kind) {
   const directory = join(artifactBase(root), `${kind}-${randomUUID()}`);
   try {

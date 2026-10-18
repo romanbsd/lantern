@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   DEFAULT_REVIEW_BUDGET,
   artifactDirectory,
+  checkoutChanged,
   fail,
   fingerprint,
   git,
@@ -220,9 +221,6 @@ export async function reviewSlice(
       "Commit or isolate all source changes before OCR; the reviewed checkout must be stable",
     );
   const inputSha256 = fingerprint(root);
-  const checkoutChanged = () =>
-    fingerprint(root) !== inputSha256 ||
-    git(root, ["rev-parse", "HEAD"]) !== range.head;
   let previous;
   if (options.resume) {
     previous = JSON.parse(readFileSync(resolve(options.resume), "utf8"));
@@ -287,7 +285,7 @@ export async function reviewSlice(
       // A saved MCP configuration or another agent's live connection is not
       // proof that OCR can connect. Refuse provider spend on startup failure.
       report.graph = await graphProbe({ root });
-      if (checkoutChanged())
+      if (checkoutChanged(root, inputSha256, range.head))
         throw new Error("Checkout changed before OCR review dispatch");
       const phase = await runner(
         "review",
@@ -328,7 +326,7 @@ export async function reviewSlice(
           reason: `OCR process failed (exit ${phase.exitCode}); ${report.result.reason ?? report.result.status}`,
         };
     }
-    if (checkoutChanged())
+    if (checkoutChanged(root, inputSha256, range.head))
       report.result = {
         ...report.result,
         status:
