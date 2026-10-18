@@ -37,13 +37,22 @@ function isTypeScriptConfig(file) {
   return /^tsconfig(?:\..+)?\.json$/.test(file);
 }
 
+function compareStrings(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 function addFileInput(root, file, inputs) {
   const stat = lstatSync(join(root, file));
-  if (stat.isFile())
+  if (stat.isFile()) {
+    const bytes = readFileSync(join(root, file));
     inputs.push({
       path: file.split(sep).join("/"),
-      bytes: readFileSync(join(root, file)),
+      byteLength: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
     });
+  }
 }
 
 function collectWorkspaceInputs(root, packagePath, inputs) {
@@ -56,7 +65,7 @@ function collectWorkspaceInputs(root, packagePath, inputs) {
     const stat = lstatSync(absolute);
     if (!stat.isDirectory()) continue;
     const entries = readdirSync(absolute, { withFileTypes: true }).sort(
-      (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+      (a, b) => compareStrings(a.name, b.name),
     );
     for (const entry of entries) {
       const path = join(directory, entry.name);
@@ -77,7 +86,7 @@ function collectWorkspaceInputs(root, packagePath, inputs) {
 export function typedLintCacheLocation(root, packages) {
   const inputs = [];
   const rootEntries = readdirSync(root, { withFileTypes: true }).sort((a, b) =>
-    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    compareStrings(a.name, b.name),
   );
   for (const entry of rootEntries) {
     if (
@@ -97,15 +106,15 @@ export function typedLintCacheLocation(root, packages) {
     addFileInput(root, entry.name, inputs);
   }
   for (const pkg of [...packages].sort((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    compareStrings(a.path, b.path),
   )) {
     collectWorkspaceInputs(root, pkg.path, inputs);
   }
-  inputs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  inputs.sort((a, b) => compareStrings(a.path, b.path));
   const identity = inputs.map((input) => [
     input.path,
-    input.bytes.length,
-    createHash("sha256").update(input.bytes).digest("hex"),
+    input.byteLength,
+    input.sha256,
   ]);
   const hash = createHash("sha256")
     .update(JSON.stringify(identity))
