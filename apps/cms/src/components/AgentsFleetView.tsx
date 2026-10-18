@@ -1,6 +1,5 @@
-import type { AdminViewServerProps } from "payload";
 import { redirect } from "next/navigation";
 
-export function AgentsFleetView(_props: AdminViewServerProps): never {
+export function AgentsFleetView(): never {
   redirect("/agents");
 }

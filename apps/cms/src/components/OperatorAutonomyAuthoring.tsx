@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import {
@@ -15,6 +15,7 @@ import {
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { sendLanternCommand as send } from "../operator-ui/command-response";
+import { formText } from "../operator-ui/form-text";
 
 type DraftCommand = Extract<
   PayloadOperatorCommand,
@@ -47,11 +48,11 @@ export function OperatorAutonomyAuthoring({
   const locked = busy || draft !== null;
   const previewLocked = busy || (draft !== null && !pending);
 
-  function prepare(event: FormEvent<HTMLFormElement>) {
+  function prepare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked) return;
     const values = new FormData(event.currentTarget);
-    const value = (name: string) => String(values.get(name) ?? "");
+    const value = (name: string) => formText(values, name);
     const number = (name: string) =>
       value(name).trim() === "" ? Number.NaN : Number(value(name));
     try {
@@ -81,7 +82,7 @@ export function OperatorAutonomyAuthoring({
             timeWindows:
               value("windows").trim() === ""
                 ? null
-                : JSON.parse(value("windows")),
+                : (JSON.parse(value("windows")) as unknown),
             evidence: {
               minimumCount: number("evidenceCount"),
               maxAgeSeconds: number("evidenceAge"),
@@ -114,7 +115,7 @@ export function OperatorAutonomyAuthoring({
         setDraft(null);
         setPending(false);
         setMessage(
-          `Draft rejected (${response.status}). Review again before retrying.`,
+          `Draft rejected (${String(response.status)}). Review again before retrying.`,
         );
         router.refresh();
         return;
@@ -150,7 +151,7 @@ export function OperatorAutonomyAuthoring({
     }
   }
 
-  async function preview(event: FormEvent<HTMLFormElement>) {
+  async function preview(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || previewLocked) return;
     const values = new FormData(event.currentTarget);
@@ -162,11 +163,11 @@ export function OperatorAutonomyAuthoring({
         input: {
           capability,
           actionType,
-          impactClass: String(values.get("previewImpact")),
+          impactClass: formText(values, "previewImpact"),
           riskClass: Number(values.get("previewRisk")),
           reversible: values.has("previewReversible"),
-          proposedSpendMicros: String(values.get("previewSpend")),
-          audienceClass: String(values.get("previewAudience")),
+          proposedSpendMicros: formText(values, "previewSpend"),
+          audienceClass: formText(values, "previewAudience"),
           audienceSize: Number(values.get("previewSize")),
           evidence: [],
         },
@@ -346,7 +347,11 @@ export function OperatorAutonomyAuthoring({
         evidence requirements may refuse the proposal. Rolling ceilings are not
         enforced yet.
       </p>
-      <form onSubmit={preview}>
+      <form
+        onSubmit={(event) => {
+          void preview(event);
+        }}
+      >
         <fieldset disabled={previewLocked} className="space-y-3">
           <label className="block">
             Proposed impact class{" "}

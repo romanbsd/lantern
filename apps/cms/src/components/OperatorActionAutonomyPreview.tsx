@@ -50,7 +50,7 @@ export function OperatorActionAutonomyPreview({
       );
       if (!response.ok)
         throw new Error(
-          `Preview rejected (${response.status}). Refresh the action before retrying.`,
+          `Preview rejected (${String(response.status)}). Refresh the action before retrying.`,
         );
       const body = response.body;
       const parsed = ExternalActionAutonomyPreviewResultSchema.parse(

@@ -36,25 +36,22 @@ export default async function LearnPagePreview({
   });
   const page = result.docs[0];
   if (!page) notFound();
-  const seo =
-    page.seo && typeof page.seo === "object"
-      ? (page.seo as Record<string, unknown>)
-      : {};
+  const seo = page.seo;
   return (
     <main>
       <article>
         <p>Authenticated draft preview · {locale}</p>
-        <h1>{String(page.title)}</h1>
-        {page.excerpt ? <p>{String(page.excerpt)}</p> : null}
-        <div style={{ whiteSpace: "pre-wrap" }}>{String(page.content)}</div>
+        <h1>{page.title}</h1>
+        {page.excerpt ? <p>{page.excerpt}</p> : null}
+        <div style={{ whiteSpace: "pre-wrap" }}>{page.content}</div>
         <hr />
         <dl>
           <dt>SEO title</dt>
-          <dd>{String(seo.title ?? "")}</dd>
+          <dd>{seo.title}</dd>
           <dt>SEO description</dt>
-          <dd>{String(seo.description ?? "")}</dd>
+          <dd>{seo.description}</dd>
           <dt>Canonical path</dt>
-          <dd>{String(seo.canonicalPath ?? "")}</dd>
+          <dd>{seo.canonicalPath}</dd>
         </dl>
       </article>
     </main>

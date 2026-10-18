@@ -1,14 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   PaidMediaBindingInputSchema,
   PaidMediaCollectionQueueRequestSchema,
   parsePaidMediaAccountIdentity,
   type ApplicationId,
-  type IntegrationConnectionId,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import type { PaidMediaBinding } from "@lantern/db";
@@ -21,7 +20,7 @@ export type ConnectionOption = {
   accountIdentity: string;
 };
 function retryKeyFor(bindingId: string, lookbackDays: number): string {
-  return `${bindingId}:${lookbackDays}`;
+  return `${bindingId}:${String(lookbackDays)}`;
 }
 const fieldClass =
   "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm";
@@ -31,9 +30,9 @@ const buttonClass =
 /** Convert a decimal major-currency amount to integer micros without floating-point drift. */
 export function amountToMicros(value: string): number | null {
   const match = /^(\d{1,10})(?:\.(\d{1,6}))?$/.exec(value.trim());
-  if (!match) return null;
+  if (!match?.[1]) return null;
   const micros =
-    BigInt(match[1]!) * 1_000_000n + BigInt((match[2] ?? "").padEnd(6, "0"));
+    BigInt(match[1]) * 1_000_000n + BigInt((match[2] ?? "").padEnd(6, "0"));
   return micros > 0n && micros <= BigInt(Number.MAX_SAFE_INTEGER)
     ? Number(micros)
     : null;
@@ -87,7 +86,9 @@ export function OperatorPaidMediaControls({
           error?: string;
         } | null;
         setMessage(
-          body?.message ?? body?.error ?? `Command failed (${response.status})`,
+          body?.message ??
+            body?.error ??
+            `Command failed (${String(response.status)})`,
         );
         return false;
       }
@@ -105,7 +106,7 @@ export function OperatorPaidMediaControls({
     }
   }
 
-  async function createBinding(event: FormEvent<HTMLFormElement>) {
+  async function createBinding(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const micros = amountToMicros(monthlyCeiling);
     if (!selected || !identity || micros === null) {
@@ -140,7 +141,7 @@ export function OperatorPaidMediaControls({
         applicationId: applicationId as ApplicationId,
         input: {
           ...input.data,
-          connectionId: input.data.connectionId as IntegrationConnectionId,
+          connectionId: input.data.connectionId,
         },
       })
     )

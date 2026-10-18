@@ -30,7 +30,11 @@ function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
       },
       (error: unknown) => {
         clearTimeout(timer);
-        reject(error);
+        reject(
+          error instanceof Error
+            ? error
+            : new Error("schema_unavailable", { cause: error }),
+        );
       },
     );
   });

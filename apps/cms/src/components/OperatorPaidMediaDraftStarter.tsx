@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import {
   PaidMediaDraftSpecSchema,
   type PaidMediaDraftSpec,
@@ -75,7 +75,7 @@ export function OperatorPaidMediaDraftStarter({
     (item) => item.provider === binding?.upstreamProvider,
   );
 
-  function generate(event: FormEvent<HTMLFormElement>) {
+  function generate(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage("");
     const dailyMicros = amountToMicros(dailyBudget);

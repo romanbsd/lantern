@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import {
@@ -127,7 +127,7 @@ function CreditReconciliation({
   if (retained) buttonLabel = "Retry same attestation";
   if (pending) buttonLabel = "Recording…";
   if (sent) buttonLabel = "Accounting recorded";
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || sent) return;
     const form = new FormData(event.currentTarget);
@@ -171,7 +171,7 @@ function CreditReconciliation({
           refusal.success
             ? (refusalMessages.get(refusal.data.error) ??
                 "The accounting request was rejected. Review current accounting before submitting.")
-            : `Credit reconciliation refused (${response.status}).`,
+            : `Credit reconciliation refused (${String(response.status)}).`,
         );
       }
       const receipt = Receipt.safeParse(await response.json());
@@ -210,7 +210,9 @@ function CreditReconciliation({
       </p>
       {call.reconciliationAllowed && !newAccounting && (
         <form
-          onSubmit={submit}
+          onSubmit={(event) => {
+            void submit(event);
+          }}
           aria-label={`Reconcile credits for ${call.runId}`}
         >
           <fieldset

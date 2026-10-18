@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { SubmitEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApplicationSetup } from "@lantern/db";
 import {
@@ -183,7 +183,7 @@ function ApplicationConfigurationForm({ setup }: { setup: ApplicationSetup }) {
   );
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
     let configuration;
@@ -213,7 +213,9 @@ function ApplicationConfigurationForm({ setup }: { setup: ApplicationSetup }) {
   return (
     <form
       className="space-y-3"
-      onSubmit={onSubmit}
+      onSubmit={(event) => {
+        void onSubmit(event);
+      }}
       data-section={`command-configuration-${setup.id}`}
     >
       {formLabel(
@@ -256,7 +258,7 @@ function ApplicationBudgetForm({
   );
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
     const monthlyLimitMicros = parseUsdToMicros(monthlyLimitUsd);
@@ -282,7 +284,9 @@ function ApplicationBudgetForm({
   return (
     <form
       className="space-y-3"
-      onSubmit={onSubmit}
+      onSubmit={(event) => {
+        void onSubmit(event);
+      }}
       data-section={`command-budget-${applicationId}`}
     >
       {formLabel(
@@ -337,7 +341,7 @@ function ApplicationControlsForm({
     (initialControls.externalActionsEnabled && !externalActionsEnabled) ||
     (initialControls.publishingEnabled && !publishingEnabled);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
     const ok = await executeCommand(
@@ -358,7 +362,9 @@ function ApplicationControlsForm({
   return (
     <form
       className="space-y-3"
-      onSubmit={onSubmit}
+      onSubmit={(event) => {
+        void onSubmit(event);
+      }}
       data-section={`command-controls-${applicationId}`}
     >
       <fieldset className="space-y-2">
@@ -714,7 +720,7 @@ function PosthogContractScheduleControls({
     };
   }
 
-  async function requestPreview(event: FormEvent<HTMLFormElement>) {
+  async function requestPreview(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedConnectionId) {
       setStatus({ kind: "error", message: "Select a PostHog connection." });
@@ -820,7 +826,12 @@ function PosthogContractScheduleControls({
           Create and enable an application-scoped PostHog connection first.
         </EmptyState>
       ) : (
-        <form onSubmit={requestPreview} className="grid gap-3 md:grid-cols-2">
+        <form
+          onSubmit={(event) => {
+            void requestPreview(event);
+          }}
+          className="grid gap-3 md:grid-cols-2"
+        >
           <p className="md:col-span-2 text-sm">
             Contract {contract.version} · {contract.events.length} events ·{" "}
             {contract.funnels?.length ?? 0} funnels
@@ -966,7 +977,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
   const [portfolio, setPortfolio] = useState(false);
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function create(event: FormEvent<HTMLFormElement>) {
+  async function create(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const defaults = integrationProviderDefaults(provider.trim(), setup);
     const ok = await executeCommand(
@@ -1065,7 +1076,12 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           </article>
         ))
       )}
-      <form onSubmit={create} className="space-y-3">
+      <form
+        onSubmit={(event) => {
+          void create(event);
+        }}
+        className="space-y-3"
+      >
         {formLabel("Provider", `integration-provider-${setup.id}`)}
         <input
           id={`integration-provider-${setup.id}`}
@@ -1348,7 +1364,7 @@ function AppTweakKeywordMetricsControls({
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const retryIdempotencyKey = useRef<string | null>(null);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const connection = connections.find(
       (item) => item.id === selectedConnectionId,
@@ -1412,7 +1428,9 @@ function AppTweakKeywordMetricsControls({
       ) : (
         <form
           data-section={`apptweak-keywords-${setup.id}`}
-          onSubmit={submit}
+          onSubmit={(event) => {
+            void submit(event);
+          }}
           className="grid gap-3 md:grid-cols-2"
         >
           {formLabel("Connection", `apptweak-connection-${setup.id}`)}
@@ -1517,7 +1535,7 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const retryIdempotencyKey = useRef<string | null>(null);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const connection = connections.find(
       (item) => item.id === selectedConnectionId,
@@ -1573,7 +1591,9 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
       ) : (
         <form
           data-section={`app-market-${setup.id}`}
-          onSubmit={submit}
+          onSubmit={(event) => {
+            void submit(event);
+          }}
           className="grid gap-3 md:grid-cols-2"
         >
           {formLabel("Connection", `app-market-connection-${setup.id}`)}
@@ -1649,7 +1669,7 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const requestId = useRef<string | null>(null);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
       !connections.some((connection) => connection.id === selectedConnectionId)
@@ -1710,7 +1730,9 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
       ) : (
         <form
           data-section={`app-market-scan-plan-${setup.id}`}
-          onSubmit={submit}
+          onSubmit={(event) => {
+            void submit(event);
+          }}
           className="grid gap-3 md:grid-cols-2"
         >
           {formLabel("Connection", `app-market-plan-connection-${setup.id}`)}
@@ -1818,7 +1840,7 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
   const [freshnessDays, setFreshnessDays] = useState("30");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function record(event: FormEvent<HTMLFormElement>) {
+  async function record(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input: MarketClaimInput = {
       competitorName,
@@ -1846,7 +1868,9 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
 
   return (
     <form
-      onSubmit={record}
+      onSubmit={(event) => {
+        void record(event);
+      }}
       className="space-y-3"
       aria-label="Record competitor source claim"
     >
@@ -1969,7 +1993,7 @@ function CustomerVoicePrivacyControls({
   const [confirmed, setConfirmed] = useState(false);
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
-  async function apply(event: FormEvent<HTMLFormElement>) {
+  async function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!confirmed) return;
     const input: CustomerVoicePrivacyRequest = {
@@ -1996,7 +2020,9 @@ function CustomerVoicePrivacyControls({
 
   return (
     <form
-      onSubmit={apply}
+      onSubmit={(event) => {
+        void apply(event);
+      }}
       className="space-y-3"
       aria-label="Apply customer voice privacy request"
     >
@@ -2118,7 +2144,7 @@ function RepositoryBindingControls({ setup }: { setup: ApplicationSetup }) {
   const [issueProject, setIssueProject] = useState("");
   const create = useRetainedCommand();
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!connection) return;
     const input = {
@@ -2286,7 +2312,7 @@ function RepositoryBindingItem({
   const bindingId = binding.id as RepositoryBindingId;
   const target = { applicationId: asApplicationId(applicationId), bindingId };
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = {
       expectedVersion: binding.version,
@@ -2453,7 +2479,7 @@ function parseUsdToMicros(usdText: string): string | null {
   if (!/^(?:\d+)(?:\.\d+)?$/.test(value)) return null;
   if (value.startsWith("-")) return null;
   const [dollarsText = "0", fractionalText = ""] = value.split(".");
-  const fractionalDigits = fractionalText ?? "";
+  const fractionalDigits = fractionalText;
   if (fractionalDigits.length > 6) return null;
   const dollars = BigInt(dollarsText);
   const fractional = BigInt(fractionalDigits.padEnd(6, "0"));
@@ -2522,7 +2548,7 @@ async function submitCheckedCommand(
 ): Promise<void> {
   const response = await submitLanternCommand(command);
   if (response.ok) return;
-  let body: unknown = null;
+  let body: unknown;
   try {
     body = await response.json();
   } catch {
@@ -2541,7 +2567,9 @@ function messageFromResponseBody(status: number, body: unknown): string {
         const details = issues
           .map((issue) =>
             typeof issue === "object" && issue !== null
-              ? String((issue as { message?: unknown }).message ?? "")
+              ? typeof (issue as { message?: unknown }).message === "string"
+                ? (issue as { message: string }).message
+                : ""
               : "",
           )
           .filter(Boolean)
@@ -2552,5 +2580,5 @@ function messageFromResponseBody(status: number, body: unknown): string {
     if (typeof record.message === "string") return record.message;
     if (typeof record.error === "string") return record.error;
   }
-  return `Command failed with status ${status}`;
+  return `Command failed with status ${String(status)}`;
 }

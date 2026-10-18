@@ -18,7 +18,12 @@ export default tseslint.config(
       ".lantern-dev/**",
       ".turbo/**",
       "vendor/**",
-      "apps/cms/**",
+      "apps/cms/test/**",
+      "apps/cms/*.ts",
+      "apps/cms/*.js",
+      "apps/cms/*.mjs",
+      "apps/cms/src/payload-types.ts",
+      "apps/cms/src/migrations/**",
       "packages/company-model/scripts/**",
       "scripts/*.mjs",
       ...developmentScriptPatterns.map((pattern) => `!${pattern}`),
@@ -41,6 +46,12 @@ export default tseslint.config(
       "@typescript-eslint/consistent-type-definitions": "off",
       "@typescript-eslint/array-type": "off",
       "@typescript-eslint/no-confusing-void-expression": "off",
+    },
+  },
+  {
+    files: ["apps/cms/src/**/*.{ts,tsx}"],
+    languageOptions: {
+      parserOptions: { project: ["./apps/cms/tsconfig.json"] },
     },
   },
   {

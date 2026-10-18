@@ -35,8 +35,8 @@ export default async function LearnPage({
   return (
     <main>
       <article>
-        <h1>{String(page.title)}</h1>
-        <div style={{ whiteSpace: "pre-wrap" }}>{String(page.content)}</div>
+        <h1>{page.title}</h1>
+        <div style={{ whiteSpace: "pre-wrap" }}>{page.content}</div>
       </article>
     </main>
   );

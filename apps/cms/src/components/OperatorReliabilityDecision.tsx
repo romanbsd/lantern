@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   CapabilityReliabilityAuthorityChange,
@@ -96,12 +96,14 @@ export function OperatorReliabilityDecision({
         if (response.status < 500) setPending(null);
         else setPending(command);
         setMessage(
-          body?.issues?.map((issue) => issue.message).join("; ") ||
-            body?.message ||
-            body?.error ||
+          [
+            body?.issues?.map((issue) => issue.message).join("; "),
+            body?.message,
+            body?.error,
+          ].find((message) => message !== undefined && message.length > 0) ??
             (response.status < 500
-              ? `Decision rejected (${response.status}).`
-              : `Decision failed (${response.status}); outcome uncertain.`),
+              ? `Decision rejected (${String(response.status)}).`
+              : `Decision failed (${String(response.status)}); outcome uncertain.`),
         );
         return;
       }
@@ -134,7 +136,7 @@ export function OperatorReliabilityDecision({
     }
   }
 
-  function prepare(event: FormEvent<HTMLFormElement>) {
+  function prepare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (formLocked) return;
     try {

@@ -1,4 +1,5 @@
-import type { CollectionConfig } from "payload";
+import type { CollectionAfterChangeHook, CollectionConfig } from "payload";
+import type { LearnPage } from "./payload-types";
 
 export function createPayloadCollections(
   mediaStaticDir: string,
@@ -170,7 +171,7 @@ export function createPayloadCollections(
     ],
     hooks: {
       afterChange: [
-        ({ doc, operation, req }) => {
+        (({ doc, operation, req }) => {
           req.payload.logger.info(
             {
               eventType: "cms.learn_page.changed",
@@ -184,7 +185,7 @@ export function createPayloadCollections(
             "Learn page changed",
           );
           return doc;
-        },
+        }) satisfies CollectionAfterChangeHook<LearnPage>,
       ],
     },
   };

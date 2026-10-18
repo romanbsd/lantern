@@ -103,7 +103,12 @@ export function OperatorMastodonRecoveryRead({
     }
   }
   return (
-    <form onSubmit={submit} className="space-y-2 border rounded p-3">
+    <form
+      onSubmit={(event) => {
+        void submit(event);
+      }}
+      className="space-y-2 border rounded p-3"
+    >
       <p>
         {dispatchGapId === null
           ? "Request a worker read of recent statuses for this uncertain dispatch."

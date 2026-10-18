@@ -330,7 +330,7 @@ function SessionsTab({ agentKey }: { agentKey: string }) {
                       ? new Date(session.endedAt).toISOString()
                       : "—"}
                   </td>
-                  <td>{session.status ?? "—"}</td>
+                  <td>{session.status}</td>
                 </tr>
               ))}
             </tbody>
@@ -445,7 +445,7 @@ function ConfigurationTab({
   const [xmppJid, setXmppJid] = useState(agent.xmppJid ?? "");
   const { status: cmdStatus, run, setStatus: setCmdStatus } = useAgentCommand();
 
-  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (cmdStatus.kind === "loading") return;
 
@@ -507,7 +507,9 @@ function ConfigurationTab({
       </p>
       <form
         className="dashboard-snapshot__command-form"
-        onSubmit={onSubmit}
+        onSubmit={(event) => {
+          void onSubmit(event);
+        }}
         data-section={`agent-config-${id}`}
       >
         <div className="dashboard-snapshot__field-grid">
