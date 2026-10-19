@@ -121,6 +121,25 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n", {
       flag: "a",
     });
+    for (const [flag, first, second] of [
+      [
+        "--allowance",
+        join(root, ".ocr-review", "one.json"),
+        join(root, ".ocr-review", "two.json"),
+      ],
+      ["--task-budget", "1000", "2000"],
+      ["--task-minutes", "5", "10"],
+    ]) {
+      const callsBeforeDuplicate = existsSync(calls) ? readCalls().length : 0;
+      const duplicate = run(["--from", base, flag, first, flag, second]);
+      assert.equal(duplicate.status, 1);
+      assert.match(duplicate.stderr, new RegExp(`Duplicate option: ${flag}`));
+      assert.equal(
+        existsSync(calls) ? readCalls().length : 0,
+        callsBeforeDuplicate,
+        `${flag} duplicates must fail before preview or provider dispatch`,
+      );
+    }
     const zeroSourceGitTrace = join(fixture, "zero-source.git-trace");
     const noSourceCli = run(
       ["--from", base],
@@ -764,10 +783,19 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       ),
     );
     const allowanceState = JSON.parse(readFileSync(recoveryAllowance, "utf8"));
+    assert.equal(
+      allowanceState.spent.tokens,
+      100 * protectedBudgets.length,
+      "each paid fixture response settles its exact 100-token usage once",
+    );
     assert.deepEqual(allowanceState.limits, {
       tokens: 100_000,
       activeMs: 5 * 60_000,
     });
+    assert.equal(
+      groupedReport.allowance.remainingTokens,
+      allowanceState.limits.tokens - allowanceState.spent.tokens,
+    );
     const overridden = run([
       "--from",
       base,

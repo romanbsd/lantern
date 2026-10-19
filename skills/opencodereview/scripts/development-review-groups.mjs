@@ -667,6 +667,11 @@ export async function reviewGroupStep(
 export async function main(args = process.argv.slice(2), dependencies = {}) {
   try {
     const options = {};
+    const optionKeys = {
+      "--group-size": "groupSize",
+      "--task-budget": "taskBudget",
+      "--task-minutes": "taskMinutes",
+    };
     for (let i = 0; i < args.length; i += 2) {
       if (
         ![
@@ -686,14 +691,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
         throw new Error(
           "Use --seed REPORT [--resume GROUP_REPORT] [--repo CHECKOUT] [--group-size 1|2] [--background-file FILE]",
         );
-      const key =
-        args[i] === "--group-size"
-          ? "groupSize"
-          : args[i] === "--task-budget"
-            ? "taskBudget"
-            : args[i] === "--task-minutes"
-              ? "taskMinutes"
-              : args[i].slice(2);
+      const key = optionKeys[args[i]] ?? args[i].slice(2);
       if (Object.hasOwn(options, key)) throw new Error("Duplicate option");
       options[key] = ["--budget", "--task-budget", "--task-minutes"].includes(
         args[i],
