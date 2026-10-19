@@ -398,6 +398,7 @@ if (!databaseUrl) {
   async function expectRefusalWithoutPersistence(
     input: ReturnType<typeof proposalInput>,
     builderRuns = false,
+    expectedError?: RegExp,
   ) {
     const key = `github-issue:${canonicalSha256({ requestId: input.requestId })}`;
     const marker = buildGitHubIssueContent({
@@ -432,9 +433,11 @@ if (!databaseUrl) {
     };
     const before = await readState();
     const builder = vi.fn(buildAction);
-    await expect(
+    const proposal = expect(
       store.propose(applicationId, input, builder),
-    ).rejects.toThrow();
+    ).rejects;
+    if (expectedError) await proposal.toThrow(expectedError);
+    else await proposal.toThrow();
     const after = await readState();
     expect(after).toEqual(before);
     if (builderRuns) expect(builder).toHaveBeenCalledOnce();
@@ -1183,6 +1186,31 @@ if (!databaseUrl) {
       });
     },
   );
+
+  it("refuses future-dated public evidence despite an accepted current commit", async () => {
+    const evidence = randomUUID();
+    const itemId = randomUUID();
+    await insertTestEvidence(
+      evidence,
+      "public",
+      new Date(Date.now() + 24 * 60 * 60 * 1_000),
+    );
+    const decision = await createCurrentRoadmapItem(
+      itemId,
+      applicationId,
+      evidence,
+    );
+    expect(decision).toMatchObject({
+      action: "commit",
+      verdict: "accepted",
+      citedEvidenceId: evidence,
+    });
+    await expectRefusalWithoutPersistence(
+      { ...proposalInput(), roadmapItemId: itemId },
+      false,
+      /proposal was denied:.*evidence_reference_unavailable/,
+    );
+  });
 
   it("keeps old public evidence pending human approval with the stale reason persisted", async () => {
     const evidence = randomUUID();
