@@ -62,6 +62,60 @@ function LocaleGroupTable({
   );
 }
 
+function LocaleBreakdownDetails({
+  groups,
+}: {
+  groups: readonly OwnedReviewCrashLocaleGroup[] | undefined;
+}) {
+  if (groups === undefined)
+    return (
+      <p role="status">
+        Per-reported-locale breakdown is unavailable in this retained coverage
+        record.
+      </p>
+    );
+  if (groups.length === 0)
+    return (
+      <div>
+        <h4 className="font-medium">
+          Exact reported-locale breakdown (0 groups)
+        </h4>
+        <p role="status">
+          No eligible reported-locale groups in the retained sample.
+        </p>
+      </div>
+    );
+
+  return (
+    <div className="space-y-2">
+      <h4 className="font-medium">
+        Exact reported-locale breakdown ({groups.length} groups)
+      </h4>
+      <p className="text-xs">
+        Groups preserve the exact reported locale metadata spelling under the
+        same English-prefix screen; labels are not canonicalized language
+        proofs.
+      </p>
+      <LocaleGroupTable
+        groups={groups.slice(0, localePreviewLimit)}
+        label="Exact reported-locale lexical coverage"
+      />
+      {groups.length > localePreviewLimit ? (
+        <details>
+          <summary>
+            Show remaining {groups.length - localePreviewLimit} of{" "}
+            {groups.length} reported locales
+          </summary>
+          <LocaleGroupTable
+            groups={groups.slice(localePreviewLimit, ownedReviewSampleLimit)}
+            label="Remaining exact reported-locale lexical coverage"
+          />
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function EvidenceIdDetails({
   label,
   ids,
@@ -238,59 +292,9 @@ export function OwnedReviewCoveragePanel({
                 label="Matching evidence identifiers"
                 ids={coverage.crashTermMentions.matchedEvidenceIds}
               />
-              {coverage.crashTermMentions.localeBreakdown === undefined ? (
-                <p role="status">
-                  Per-reported-locale breakdown is unavailable in this retained
-                  coverage record.
-                </p>
-              ) : coverage.crashTermMentions.localeBreakdown.length === 0 ? (
-                <div>
-                  <h4 className="font-medium">
-                    Exact reported-locale breakdown (0 groups)
-                  </h4>
-                  <p role="status">
-                    No eligible reported-locale groups in the retained sample.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <h4 className="font-medium">
-                    Exact reported-locale breakdown (
-                    {coverage.crashTermMentions.localeBreakdown.length} groups)
-                  </h4>
-                  <p className="text-xs">
-                    Groups preserve the exact reported locale metadata spelling
-                    under the same English-prefix screen; labels are not
-                    canonicalized language proofs.
-                  </p>
-                  <LocaleGroupTable
-                    groups={coverage.crashTermMentions.localeBreakdown.slice(
-                      0,
-                      localePreviewLimit,
-                    )}
-                    label="Exact reported-locale lexical coverage"
-                  />
-                  {coverage.crashTermMentions.localeBreakdown.length >
-                  localePreviewLimit ? (
-                    <details>
-                      <summary>
-                        Show remaining{" "}
-                        {coverage.crashTermMentions.localeBreakdown.length -
-                          localePreviewLimit}{" "}
-                        of {coverage.crashTermMentions.localeBreakdown.length}{" "}
-                        reported locales
-                      </summary>
-                      <LocaleGroupTable
-                        groups={coverage.crashTermMentions.localeBreakdown.slice(
-                          localePreviewLimit,
-                          ownedReviewSampleLimit,
-                        )}
-                        label="Remaining exact reported-locale lexical coverage"
-                      />
-                    </details>
-                  ) : null}
-                </div>
-              )}
+              <LocaleBreakdownDetails
+                groups={coverage.crashTermMentions.localeBreakdown}
+              />
             </section>
           ) : null}
           {source === null ? (

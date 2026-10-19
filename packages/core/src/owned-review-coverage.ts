@@ -160,7 +160,11 @@ export function summarizeOwnedReviewCoverage(input: {
       }
     }
   const localeBreakdown = [...localeGroups]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(([left], [right]) => {
+      if (left < right) return -1;
+      if (left > right) return 1;
+      return 0;
+    })
     .map(([locale, group]) => ({
       locale,
       eligibleReviewCount: group.eligibleEvidenceIds.length,
