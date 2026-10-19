@@ -12,6 +12,7 @@ import {
   type StoreListingSnapshot,
   type OwnedReviewCoverage,
   type ProductFeedback,
+  type SupportRoadmapLineage,
   type RoadmapDecision,
   type RoadmapItem,
   type GoalCommitment,
@@ -53,6 +54,7 @@ import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresCustomerVoiceStore } from "./customer-voice-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresProductGoalCommitmentStore } from "./product-goal-commitment-store.js";
+import { readSupportRoadmapLineage } from "./support-roadmap-lineage-read.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
 import { PostgresExperimentDecisionStore } from "./experiment-decision-store.js";
 import { PostgresLearningPromotionStore } from "./learning-promotion-store.js";
@@ -346,6 +348,7 @@ export type ApplicationRoadmapItem = {
   decisions: readonly RoadmapDecision[];
   evidenceOptions: readonly RoadmapEvidenceOption[];
   acceptanceTarget?: GoalCommitment | null;
+  supportLineage: SupportRoadmapLineage | null;
 };
 
 export type ApplicationCampaigns = {
@@ -1270,6 +1273,18 @@ export class PostgresDashboardStore {
           item.feedbackProposal.goalCommitmentId,
         )
       : null;
+    const supportLineage = item.feedbackProposal
+      ? await this.sql.begin(
+          "isolation level repeatable read read only",
+          (tx) =>
+            readSupportRoadmapLineage(
+              tx as unknown as Sql,
+              applicationId,
+              item.feedbackProposal,
+              item.originEvidenceId,
+            ),
+        )
+      : null;
 
     return {
       applicationId: identity.id,
@@ -1278,6 +1293,7 @@ export class PostgresDashboardStore {
       decisions,
       evidenceOptions,
       acceptanceTarget,
+      supportLineage,
     };
   }
 

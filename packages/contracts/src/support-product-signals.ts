@@ -373,3 +373,44 @@ export const SupportProductMaterializationSchema = z
 export type SupportProductMaterialization = z.infer<
   typeof SupportProductMaterializationSchema
 >;
+
+export const SupportRoadmapLineageUnavailableReasonSchema = z.enum([
+  "ambiguous_receipt",
+  "feedback_mismatch",
+  "cluster_changed",
+  "member_invalid",
+  "source_unavailable",
+  "source_limit_exceeded",
+]);
+export type SupportRoadmapLineageUnavailableReason = z.infer<
+  typeof SupportRoadmapLineageUnavailableReasonSchema
+>;
+
+export const SupportRoadmapLineageSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("available"),
+      materializationId: z.uuid(),
+      feedbackId: z.uuid(),
+      clusterId: z.uuid(),
+      recordedClusterVersion: z.number().int().positive(),
+      currentClusterVersion: z.number().int().positive(),
+      signalIds: z.array(z.uuid()).min(1).max(supportProductClusterMemberLimit),
+      sourceEvidenceIds: z.array(z.uuid()).min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("unavailable"),
+      materializationId: z.uuid().nullable(),
+      feedbackId: z.uuid().nullable(),
+      clusterId: z.uuid().nullable(),
+      recordedClusterVersion: z.number().int().positive().nullable(),
+      currentClusterVersion: z.number().int().positive().nullable(),
+      reason: SupportRoadmapLineageUnavailableReasonSchema,
+      signalIds: z.array(z.uuid()).length(0),
+      sourceEvidenceIds: z.array(z.uuid()).length(0),
+    })
+    .strict(),
+]);
+export type SupportRoadmapLineage = z.infer<typeof SupportRoadmapLineageSchema>;
