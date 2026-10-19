@@ -102,6 +102,16 @@ describe("GitHub issue publication contracts", () => {
       { issueNumber: 0 },
       { issueNumber: Number.MAX_SAFE_INTEGER + 1 },
       { extra: "raw provider payload" },
+      { applicationId: ids.application.toUpperCase() },
+      { bindingId: ids.binding.toUpperCase() },
+      { roadmapItemId: ids.roadmapItem.toUpperCase() },
+      { repositoryIdentity: "github://installations/0/repositories/34" },
+      { repositoryIdentity: "github://installations/012/repositories/34" },
+      {
+        repositoryIdentity:
+          "github://installations/12/repositories/9007199254740992",
+      },
+      { repositoryIdentity: "github://invalid" },
     ]) {
       expect(
         GitHubIssueConfirmedEffectSchema.safeParse({ ...effect, ...override })

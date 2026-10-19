@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import {
   buildGitHubIssueCreateActionRequest,
   buildGitHubIssueContent,
+  gitHubIssueCreateRequestSha256,
 } from "@lantern/core";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -116,6 +117,7 @@ function issue(overrides: Record<string, unknown> = {}) {
 function fetcher(
   postResponse: Response = jsonResponse(issue(), 201),
   readResponse: Response = jsonResponse(issue()),
+  repositoryResponse: unknown = repository(),
 ) {
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const fetchImpl = vi.fn(
@@ -127,7 +129,7 @@ function fetcher(
       if (url.endsWith("/access_tokens"))
         return jsonResponse(tokenResponse(), 201);
       if (url === `https://api.github.com/repos/${owner}/${name}`)
-        return jsonResponse(repository());
+        return jsonResponse(repositoryResponse);
       if (url.endsWith("/issues") && actualInit.method === "POST")
         return postResponse;
       if (url.endsWith("/issues/42") && actualInit.method === "GET")
@@ -157,7 +159,10 @@ describe("GitHubIssueWriteClient", () => {
         url.startsWith("https://api.github.com/"),
       ),
     ).toBe(true);
-    const guard = vi.fn(async () => undefined);
+    let admissionSignal: AbortSignal | undefined;
+    const guard = vi.fn(async (signal: AbortSignal) => {
+      admissionSignal = signal;
+    });
     const effect = await prepared.create(guard);
 
     expect(guard).toHaveBeenCalledTimes(1);
@@ -190,7 +195,52 @@ describe("GitHubIssueWriteClient", () => {
         body: request.content.body,
       }),
     );
+    expect(post.init.signal).toBe(admissionSignal);
     expect(JSON.stringify(effect)).not.toContain(TOKEN);
+  });
+
+  it("accepts GitHub's canonical target casing without changing approved content or digests", async () => {
+    const canonicalOwner = owner.toLowerCase();
+    const canonicalName = name.toLowerCase();
+    const canonicalUrl = `https://api.github.com/repos/${canonicalOwner}/${canonicalName}`;
+    const canonicalRepository = {
+      ...repository(),
+      owner: { login: canonicalOwner },
+      name: canonicalName,
+      full_name: `${canonicalOwner}/${canonicalName}`,
+    };
+    const canonicalIssue = () => issue({ repository_url: canonicalUrl });
+
+    const createHttp = fetcher(
+      jsonResponse(canonicalIssue(), 201),
+      undefined,
+      canonicalRepository,
+    );
+    const prepared = await client(createHttp.fetchImpl).prepareCreate(request);
+    const effect = await prepared.create(async () => undefined);
+    expect(effect.requestSha256).toBe(gitHubIssueCreateRequestSha256(request));
+    expect(createHttp.requests[3]?.init.body).toBe(
+      JSON.stringify({
+        title: request.content.title,
+        body: request.content.body,
+      }),
+    );
+
+    const readHttp = fetcher(
+      undefined,
+      jsonResponse(canonicalIssue()),
+      canonicalRepository,
+    );
+    const readEffect = await client(readHttp.fetchImpl).readIssue(request, {
+      issueId: "555",
+      issueNumber: 42,
+    });
+    expect(readEffect.requestSha256).toBe(
+      gitHubIssueCreateRequestSha256(request),
+    );
+    expect(readHttp.requests.at(-1)?.url).toBe(
+      `https://api.github.com/repos/${owner}/${name}/issues/42`,
+    );
   });
 
   it("snapshots the validated request before callers mutate their original", async () => {
@@ -222,6 +272,20 @@ describe("GitHubIssueWriteClient", () => {
     expect(http.fetchSpy).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps the one-shot capability consumed after an invalid callback invocation", async () => {
+    const http = fetcher();
+    const prepared = await client(http.fetchImpl).prepareCreate(request);
+    await expect(prepared.create(undefined as never)).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    await expect(prepared.create(async () => undefined)).rejects.toMatchObject({
+      code: "already_dispatched",
+    });
+    expect(
+      http.requests.filter(({ url }) => url.endsWith("/issues")),
+    ).toHaveLength(0);
+  });
+
   it("allows only one concurrent use of a prepared create capability", async () => {
     const http = fetcher();
     const prepared = await client(http.fetchImpl).prepareCreate(request);
@@ -248,10 +312,71 @@ describe("GitHubIssueWriteClient", () => {
     ).toHaveLength(1);
   });
 
+  it.each(["resolve", "reject"] as const)(
+    "races caller abort against an admission callback that later %s without POST",
+    async (lateOutcome) => {
+      const http = fetcher();
+      const controller = new AbortController();
+      const prepared = await client(http.fetchImpl).prepareCreate(
+        request,
+        controller.signal,
+      );
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      const admission = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      const createPromise = prepared.create(() => admission);
+      await Promise.resolve();
+      controller.abort();
+      await expect(createPromise).rejects.toMatchObject({ code: "aborted" });
+      if (lateOutcome === "resolve") resolve();
+      else reject(new Error("late admission failure"));
+      await Promise.resolve();
+      expect(
+        http.requests.filter(
+          ({ url, init }) => url.endsWith("/issues") && init.method === "POST",
+        ),
+      ).toHaveLength(0);
+    },
+  );
+
+  it("bounds an admission callback by the shared fifteen-second operation signal", async () => {
+    const http = fetcher();
+    const timeoutController = new AbortController();
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(timeoutController.signal);
+    try {
+      const prepared = await client(http.fetchImpl).prepareCreate(request);
+      let resolveAdmission!: () => void;
+      const admission = new Promise<void>((resolve) => {
+        resolveAdmission = resolve;
+      });
+      const guard = vi.fn(() => admission);
+      const createPromise = prepared.create(guard);
+      await Promise.resolve();
+      expect(guard).toHaveBeenCalledTimes(1);
+      timeoutController.abort(new DOMException("timed out", "TimeoutError"));
+      await expect(createPromise).rejects.toMatchObject({ code: "timeout" });
+      resolveAdmission();
+      await Promise.resolve();
+      expect(
+        http.requests.filter(
+          ({ url, init }) => url.endsWith("/issues") && init.method === "POST",
+        ),
+      ).toHaveLength(0);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
   it.each([
     ["aborted after admission", "abort"],
     ["invalid clock after admission", "clock"],
     ["expired authorization after admission", "expired"],
+    ["authorization at the safety margin after admission", "margin"],
   ])("does not POST when %s", async (_label, condition) => {
     const http = fetcher();
     let now = NOW;
@@ -265,6 +390,7 @@ describe("GitHubIssueWriteClient", () => {
         if (condition === "abort") controller.abort();
         if (condition === "clock") now = Number.NaN;
         if (condition === "expired") now = NOW + 60 * 60_000;
+        if (condition === "margin") now = NOW + 60 * 60_000 - 60_000;
       }),
     ).rejects.toBeInstanceOf(GitHubIssueWriteError);
     expect(
@@ -275,7 +401,7 @@ describe("GitHubIssueWriteClient", () => {
   });
 
   it("checks abort and authorization expiry before calling the admission guard", async () => {
-    for (const condition of ["abort", "expired"] as const) {
+    for (const condition of ["abort", "expired", "margin"] as const) {
       const http = fetcher();
       let now = NOW;
       const controller = new AbortController();
@@ -286,6 +412,7 @@ describe("GitHubIssueWriteClient", () => {
       const guard = vi.fn(async () => undefined);
       if (condition === "abort") controller.abort();
       else now = NOW + 60 * 60_000;
+      if (condition === "margin") now = NOW + 60 * 60_000 - 60_000;
       await expect(prepared.create(guard)).rejects.toBeInstanceOf(
         GitHubIssueWriteError,
       );
@@ -325,6 +452,24 @@ describe("GitHubIssueWriteClient", () => {
     ).toHaveLength(0);
   });
 
+  it("refuses a known-number GET at the sixty-second token margin", async () => {
+    const http = fetcher();
+    let clockReads = 0;
+    const now = () => {
+      clockReads += 1;
+      return clockReads <= 4 ? NOW : NOW + 60 * 60_000 - 60_000;
+    };
+    await expect(
+      client(http.fetchImpl, now).readIssue(request, {
+        issueId: "555",
+        issueNumber: 42,
+      }),
+    ).rejects.toMatchObject({ code: "authorization_failed" });
+    expect(http.requests.some(({ url }) => url.endsWith("/issues/42"))).toBe(
+      false,
+    );
+  });
+
   it.each([
     ["unsafe issue ID", { id: Number.MAX_SAFE_INTEGER + 1 }],
     ["nonpositive issue ID", { id: 0 }],
@@ -336,6 +481,52 @@ describe("GitHubIssueWriteClient", () => {
     [
       "wrong repo URL",
       { repository_url: "https://api.github.com/repos/other/repo" },
+    ],
+    [
+      "foreign origin",
+      { repository_url: "https://evil.example/repos/Example-Org/Lantern_repo" },
+    ],
+    [
+      "foreign port",
+      {
+        repository_url:
+          "https://api.github.com:444/repos/Example-Org/Lantern_repo",
+      },
+    ],
+    [
+      "userinfo",
+      {
+        repository_url:
+          "https://user@api.github.com/repos/Example-Org/Lantern_repo",
+      },
+    ],
+    [
+      "query string",
+      {
+        repository_url:
+          "https://api.github.com/repos/Example-Org/Lantern_repo?x=1",
+      },
+    ],
+    [
+      "fragment",
+      {
+        repository_url:
+          "https://api.github.com/repos/Example-Org/Lantern_repo#issue",
+      },
+    ],
+    [
+      "extra path segment",
+      {
+        repository_url:
+          "https://api.github.com/repos/Example-Org/Lantern_repo/issues",
+      },
+    ],
+    [
+      "dot segment path normalization",
+      {
+        repository_url:
+          "https://api.github.com/repos/Example-Org/other/../Lantern_repo",
+      },
     ],
     ["pull request shape", { pull_request: {} }],
     ["wrong nested repository ID", { repository: { id: 999 } }],
