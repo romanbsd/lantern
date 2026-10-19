@@ -228,34 +228,85 @@ describe("OperatorRoadmap", () => {
     );
     expect(available.container.textContent).toContain(evidenceId);
     expect(available.container.textContent).toContain(
+      "Validated support signals (1)",
+    );
+    expect(available.container.textContent).toContain(
+      "Available source evidence (1)",
+    );
+    expect(available.container.textContent).toContain(
       "does not establish release attribution",
     );
     available.root.unmount();
     available.container.remove();
+  });
 
-    const unavailable = renderItem({
+  it.each([
+    "ambiguous_receipt",
+    "feedback_mismatch",
+    "cluster_changed",
+    "member_invalid",
+    "source_unavailable",
+    "source_limit_exceeded",
+  ] as const)(
+    "uses reason-agnostic wording for unavailable lineage (%s)",
+    (reason) => {
+      const unavailable = renderItem({
+        ...populatedItemDetail,
+        supportLineage: {
+          status: "unavailable",
+          materializationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          feedbackId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          clusterId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          recordedClusterVersion: 3,
+          currentClusterVersion: 5,
+          reason,
+          signalIds: [],
+          sourceEvidenceIds: [],
+        },
+      });
+      expect(unavailable.container.textContent).toContain(
+        "Current support provenance cannot be confirmed for this roadmap item.",
+      );
+      expect(unavailable.container.textContent).toContain(
+        `Reason: ${reason.replaceAll("_", " ")}`,
+      );
+      expect(unavailable.container.textContent).not.toContain(
+        "Current support sources are unavailable",
+      );
+      unavailable.root.unmount();
+      unavailable.container.remove();
+    },
+  );
+
+  it("bounds support lineage ID previews while retaining the exact total", () => {
+    const sourceEvidenceIds = Array.from(
+      { length: 500 },
+      (_, index) =>
+        `eeeeeeee-eeee-4eee-8eee-${index.toString(16).padStart(12, "0")}`,
+    );
+    const view = renderItem({
       ...populatedItemDetail,
       supportLineage: {
-        status: "unavailable",
+        status: "available",
         materializationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         feedbackId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         clusterId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
         recordedClusterVersion: 3,
-        currentClusterVersion: 5,
-        reason: "source_unavailable",
-        signalIds: [],
-        sourceEvidenceIds: [],
+        currentClusterVersion: 4,
+        signalIds: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"],
+        sourceEvidenceIds,
       },
     });
-    expect(unavailable.container.textContent).toContain(
-      "Current support sources are unavailable",
+    const text = view.container.textContent ?? "";
+    expect(text).toContain("Available source evidence (500)");
+    expect(text).toContain(
+      "Showing first 20 of 500; 480 omitted from this preview.",
     );
-    expect(unavailable.container.textContent).toContain("source unavailable");
-    expect(unavailable.container.textContent).not.toContain(
-      "Available source evidence",
-    );
-    unavailable.root.unmount();
-    unavailable.container.remove();
+    expect(text).toContain(sourceEvidenceIds[0]!);
+    expect(text).toContain(sourceEvidenceIds[19]!);
+    expect(text).not.toContain(sourceEvidenceIds[20]!);
+    view.root.unmount();
+    view.container.remove();
   });
 
   it("clears feedback-specific intent when choosing another source", async () => {

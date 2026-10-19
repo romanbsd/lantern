@@ -1,5 +1,7 @@
 import Link from "next/link";
 import {
+  ownedReviewCrashMentionsLocaleMaxLength,
+  ownedReviewCrashMentionsTextMaxLength,
   ownedReviewSampleLimit,
   ownedReviewWindowDays,
   type OwnedReviewCoverage,
@@ -20,6 +22,31 @@ const evidenceIdPreviewLimit = 20;
 function cursorDescription(partial: boolean | null): string {
   if (partial === null) return "unknown";
   return partial ? "pending provider pages" : "provider page end";
+}
+
+function EvidenceIdDetails({
+  label,
+  ids,
+}: {
+  label: string;
+  ids: readonly string[];
+}) {
+  if (ids.length === 0) return null;
+  const preview = ids.slice(0, evidenceIdPreviewLimit);
+  return (
+    <details>
+      <summary>
+        {label} (first {preview.length} of {ids.length})
+      </summary>
+      <ul>
+        {preview.map((id) => (
+          <li key={id}>
+            <code>{id}</code>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 export function OwnedReviewCoveragePanel({
@@ -120,6 +147,7 @@ export function OwnedReviewCoveragePanel({
               retained reviews are not shown or scored.
             </p>
           ) : null}
+          {/* Keep this explanation aligned with CRASH_TERM_PATTERN and rule v1 in packages/core/src/owned-review-coverage.ts. */}
           {coverage.crashTermMentions ? (
             <section
               aria-label="English crash-term mentions"
@@ -132,6 +160,15 @@ export function OwnedReviewCoveragePanel({
                 {coverage.crashTermMentions.ruleVersion}. This is not an
                 incident count; sentiment is unclassified and negation is not
                 interpreted.
+              </p>
+              <p className="text-xs">
+                The text screen checks retained rated and unrated reviews only
+                when their locale is English (at most{" "}
+                {ownedReviewCrashMentionsLocaleMaxLength} characters) and text
+                is nonempty (at most{" "}
+                {ownedReviewCrashMentionsTextMaxLength.toLocaleString("en-US")}{" "}
+                characters). Excluded counts cover non-English or otherwise
+                ineligible locales, empty text, and overlong text.
               </p>
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div>
@@ -157,27 +194,10 @@ export function OwnedReviewCoveragePanel({
                 coverage.crashTermMentions.matchedReviewCount === 0 && (
                   <p>No lexical matches in the eligible retained sample.</p>
                 )}
-              {coverage.crashTermMentions.matchedEvidenceIds.length > 0 ? (
-                <details>
-                  <summary>
-                    Matching evidence identifiers (first{" "}
-                    {Math.min(
-                      evidenceIdPreviewLimit,
-                      coverage.crashTermMentions.matchedEvidenceIds.length,
-                    )}{" "}
-                    of {coverage.crashTermMentions.matchedEvidenceIds.length})
-                  </summary>
-                  <ul>
-                    {coverage.crashTermMentions.matchedEvidenceIds
-                      .slice(0, evidenceIdPreviewLimit)
-                      .map((id) => (
-                        <li key={id}>
-                          <code>{id}</code>
-                        </li>
-                      ))}
-                  </ul>
-                </details>
-              ) : null}
+              <EvidenceIdDetails
+                label="Matching evidence identifiers"
+                ids={coverage.crashTermMentions.matchedEvidenceIds}
+              />
             </section>
           ) : null}
           {source === null ? (
@@ -199,24 +219,10 @@ export function OwnedReviewCoveragePanel({
               </p>
             </div>
           )}
-          {coverage.evidenceIds.length > 0 ? (
-            <details>
-              <summary>
-                Evidence identifiers (first{" "}
-                {Math.min(evidenceIdPreviewLimit, coverage.evidenceIds.length)}{" "}
-                of {coverage.evidenceIds.length})
-              </summary>
-              <ul>
-                {coverage.evidenceIds
-                  .slice(0, evidenceIdPreviewLimit)
-                  .map((id) => (
-                    <li key={id}>
-                      <code>{id}</code>
-                    </li>
-                  ))}
-              </ul>
-            </details>
-          ) : null}
+          <EvidenceIdDetails
+            label="Evidence identifiers"
+            ids={coverage.evidenceIds}
+          />
           <p className="text-sm">
             Apple reviews are not supported by this view.
           </p>
