@@ -12,6 +12,7 @@ import {
 } from "@lantern/contracts";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
+import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
 
 export class AssetReviewNotFoundError extends Error {
   override readonly name = "AssetReviewNotFoundError";
@@ -132,15 +133,8 @@ export class PostgresAssetReviewStore implements AssetReviewStore {
        WHERE evidence.application_id = ${applicationId}
          AND evidence.id = ANY(${evidenceIds}::uuid[])
          AND evidence.sensitivity IN ('public', 'internal')
-         AND (
-           evidence.source NOT LIKE 'customer_voice:%'
-           OR EXISTS (
-             SELECT 1 FROM customer_voice_items item
-              WHERE item.application_id = evidence.application_id
-                AND item.current_evidence_id = evidence.id
-                AND item.lifecycle = 'active'
-           )
-         )
+         AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
+         AND ${currentModelEvidenceSource(this.sql)}
     `;
     return new Set(rows.map(({ id }) => id));
   }
