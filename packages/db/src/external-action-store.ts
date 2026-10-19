@@ -7,6 +7,10 @@ import {
   ExternalActionAutonomyCandidateSchema,
   type ExternalActionAutonomyCandidate,
 } from "@lantern/contracts";
+import { gitHubIssueCreateRequestSha256 } from "@lantern/core";
+import { canonicalSha256 } from "./canonical-json.js";
+
+const GITHUB_ISSUE_CREATE_CAPABILITY = "repository.issue.create.github";
 
 export type ExternalActionApproval = {
   id: string;
@@ -496,9 +500,35 @@ export class PostgresExternalActionStore {
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
+    beforeResolve?: (
+      transaction: TransactionSql,
+      action: ExternalAction,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction;
+      const preloaded = await readExternalAction(
+        transaction,
+        applicationId,
+        actionId,
+      );
+      if (!preloaded)
+        throw new ExternalActionNotFoundError("External action not found");
+
+      const isGitHubIssueCreate =
+        preloaded.capability === GITHUB_ISSUE_CREATE_CAPABILITY;
+      if (status === "approved" && isGitHubIssueCreate && !beforeResolve) {
+        throw new ExternalActionApprovalStateError(
+          "GitHub issue approval requires a pre-resolution guard",
+        );
+      }
+
+      if (beforeResolve) {
+        assertResolutionRequestDigest(preloaded);
+        await beforeResolve(transaction, preloaded, status);
+      }
+
       const rows = await transaction<ExternalActionRow[]>`
         SELECT id, company_id, application_id, run_id, approval_id, action_type,
                risk_class, request, idempotency_key, request_sha256, status,
@@ -508,10 +538,12 @@ export class PostgresExternalActionStore {
          WHERE application_id = ${applicationId} AND id = ${actionId}
          FOR UPDATE
       `;
-      const action = rows[0];
-      if (!action)
+      const locked = rows[0];
+      if (!locked)
         throw new ExternalActionNotFoundError("External action not found");
-      if (!action.approval_id || action.status !== "pending_approval") {
+      const action = mapAction(locked);
+      if (beforeResolve) assertUnchangedResolutionRequest(preloaded, action);
+      if (!action.approvalId || action.status !== "pending_approval") {
         throw new ExternalActionApprovalStateError(
           `External action cannot be resolved from ${action.status}`,
         );
@@ -520,9 +552,9 @@ export class PostgresExternalActionStore {
         UPDATE external_action_approvals
            SET status = ${status}, resolved_at = now(), resolved_by = ${actorId},
                reason = ${reason}
-         WHERE application_id = ${applicationId} AND id = ${action.approval_id}
+         WHERE application_id = ${applicationId} AND id = ${action.approvalId}
            AND external_action_id = ${actionId} AND status = 'pending'
-           AND request_sha256 = ${action.request_sha256}
+           AND request_sha256 = ${action.requestSha256}
         RETURNING id, application_id, external_action_id, request_sha256,
                   status, requested_at, resolved_at, resolved_by, reason
       `;
@@ -534,7 +566,7 @@ export class PostgresExternalActionStore {
       const updated = await transaction<ExternalActionRow[]>`
         UPDATE external_actions
            SET status = ${status},
-               approved_request_sha256 = ${status === "approved" ? action.request_sha256 : null}
+               approved_request_sha256 = ${status === "approved" ? action.requestSha256 : null}
          WHERE application_id = ${applicationId} AND id = ${actionId}
         RETURNING id, company_id, application_id, run_id, approval_id,
                   action_type, risk_class, request, idempotency_key,
@@ -549,14 +581,14 @@ export class PostgresExternalActionStore {
         await onResolved(transaction, mapAction(resolved), status);
       }
       await insertCompanyEvent(transaction, {
-        companyId: action.company_id,
+        companyId: action.companyId,
         applicationId,
-        runId: action.run_id,
+        runId: action.runId,
         eventType: `external_action.${status}`,
         aggregateType: "external_action",
         aggregateId: actionId,
-        idempotencyKey: `${action.idempotency_key}:${status}`,
-        payload: { requestSha256: action.request_sha256, actorId, reason },
+        idempotencyKey: `${action.idempotencyKey}:${status}`,
+        payload: { requestSha256: action.requestSha256, actorId, reason },
       });
       return mapAction(resolved);
     });
@@ -629,6 +661,46 @@ export async function readExternalAction(
     JOIN applications app ON app.id = ea.application_id AND app.company_id = ea.company_id
     WHERE ea.application_id = ${applicationId} AND ea.id = ${id}`;
   return rows[0] ? mapAction(rows[0]) : null;
+}
+
+function assertResolutionRequestDigest(action: ExternalAction): void {
+  try {
+    const digest =
+      action.capability === GITHUB_ISSUE_CREATE_CAPABILITY
+        ? gitHubIssueCreateRequestSha256(action.request)
+        : canonicalSha256(action.request);
+    if (
+      digest !== action.requestSha256 ||
+      (action.capability === GITHUB_ISSUE_CREATE_CAPABILITY &&
+        (action.request as { applicationId?: unknown }).applicationId !==
+          action.applicationId)
+    ) {
+      throw new Error("request digest or scope mismatch");
+    }
+  } catch {
+    throw new ExternalActionApprovalStateError(
+      "External action request is invalid for approval resolution",
+    );
+  }
+}
+
+function assertUnchangedResolutionRequest(
+  preloaded: ExternalAction,
+  locked: ExternalAction,
+): void {
+  assertResolutionRequestDigest(locked);
+  if (
+    preloaded.id !== locked.id ||
+    preloaded.companyId !== locked.companyId ||
+    preloaded.applicationId !== locked.applicationId ||
+    preloaded.capability !== locked.capability ||
+    preloaded.requestSha256 !== locked.requestSha256 ||
+    canonicalSha256(preloaded.request) !== canonicalSha256(locked.request)
+  ) {
+    throw new ExternalActionApprovalStateError(
+      "External action changed during approval resolution",
+    );
+  }
 }
 
 function mapAction(row: ExternalActionRow): ExternalAction {
