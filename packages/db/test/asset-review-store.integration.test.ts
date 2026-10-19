@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   AssetApprovalPolicyError,
   AssetReviewConflictError,
+  PostgresEvidenceStore,
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
 } from "../src/index.js";
@@ -362,6 +363,83 @@ if (!databaseUrl) {
     await expect(
       reviewStore.modelEvidenceIds(applicationId, []),
     ).resolves.toEqual(new Set());
+  });
+
+  it("uses literal source prefixes and filters sensitivity before the model limit", async () => {
+    const evidenceStore = new PostgresEvidenceStore(sql);
+    const insertEvidence = async (input: {
+      source: string;
+      sensitivity: "public" | "internal" | "confidential" | "restricted";
+      observedAt: Date;
+    }) => {
+      const id = randomUUID();
+      await sql`
+        INSERT INTO evidence_records (
+          application_id, id, company_id, source, observed_at, content,
+          content_sha256, confidence, sensitivity, trace_id,
+          created_by_kind, created_by_id
+        ) VALUES (
+          ${applicationId}, ${id}, ${companyId}, ${input.source},
+          ${input.observedAt}, ${sql.json({ id })}, ${canonicalSha256({ id })},
+          1, ${input.sensitivity}, ${id}, 'service', 'test'
+        )
+      `;
+      return id;
+    };
+    const oldObservedAt = new Date(Date.now() - 60_000);
+    const recentObservedAt = new Date();
+    const publicId = await insertEvidence({
+      source: "fixture:model-public",
+      sensitivity: "public",
+      observedAt: oldObservedAt,
+    });
+    const internalId = await insertEvidence({
+      source: "fixture:model-internal",
+      sensitivity: "internal",
+      observedAt: oldObservedAt,
+    });
+    const nearMissVoiceId = await insertEvidence({
+      source: "customerXvoice:unowned",
+      sensitivity: "public",
+      observedAt: recentObservedAt,
+    });
+    const nearMissSocialId = await insertEvidence({
+      source: "socialXlistening:unowned",
+      sensitivity: "internal",
+      observedAt: recentObservedAt,
+    });
+    // These public/internal rows isolate the literal-prefix currentness gate;
+    // privacy exclusion is exercised independently by the confidential rows.
+    const chatwootWebhookId = await insertEvidence({
+      source: "customer_voice:chatwoot_webhook",
+      sensitivity: "public",
+      observedAt: recentObservedAt,
+    });
+    const chatwootInvestigationId = await insertEvidence({
+      source: "customer_voice:chatwoot_investigation_read",
+      sensitivity: "internal",
+      observedAt: recentObservedAt,
+    });
+    const confidentialIds: string[] = [];
+    for (let index = 0; index < 55; index++) {
+      confidentialIds.push(
+        await insertEvidence({
+          source: "fixture:model-confidential",
+          sensitivity: "confidential",
+          observedAt: recentObservedAt,
+        }),
+      );
+    }
+
+    const modelEvidence = await evidenceStore.listForModel(applicationId, 50);
+    const ids = new Set(modelEvidence.map((evidence) => evidence.id));
+    expect(ids.has(publicId)).toBe(true);
+    expect(ids.has(internalId)).toBe(true);
+    expect(ids.has(nearMissVoiceId)).toBe(true);
+    expect(ids.has(nearMissSocialId)).toBe(true);
+    expect(ids.has(chatwootWebhookId)).toBe(false);
+    expect(ids.has(chatwootInvestigationId)).toBe(false);
+    expect(confidentialIds.some((id) => ids.has(id))).toBe(false);
   });
 
   it("requires distinct independent reviewers for the exact content and policy revision", async () => {

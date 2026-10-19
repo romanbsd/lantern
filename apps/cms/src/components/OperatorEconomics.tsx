@@ -12,6 +12,20 @@ import {
 } from "@lantern/contracts";
 
 const sourceArtifactPreviewLimit = 10;
+const costProvenanceLabels = {
+  eve_model: "Eve model",
+  billed_tool: "Billed tool",
+  unattributed: "Unattributed",
+} satisfies Record<
+  Exclude<
+    keyof ApplicationEconomicsReport["costs"]["provenance"],
+    "attributionConflictCount"
+  >,
+  string
+>;
+const costProvenanceEntries = Object.entries(costProvenanceLabels) as Array<
+  [keyof typeof costProvenanceLabels, string]
+>;
 
 function reservationNoun(count: number): string {
   return count === 1 ? "reservation" : "reservations";
@@ -370,29 +384,26 @@ export function OperatorEconomics({
               {report.costs.provenance.attributionConflictCount}
             </p>
             <ul>
-              {(
-                [
-                  ["Eve model", report.costs.provenance.eve_model],
-                  ["Billed tool", report.costs.provenance.billed_tool],
-                  ["Unattributed", report.costs.provenance.unattributed],
-                ] as const
-              ).map(([label, bucket]) => (
-                <li key={label}>
-                  {label}: {bucket.reservationCount}{" "}
-                  {reservationNoun(bucket.reservationCount)} · actual settled{" "}
-                  {formatEconomicsMicros(
-                    bucket.settledMicros,
-                    report.costs.currency,
-                  )}{" "}
-                  · held estimate{" "}
-                  {formatEconomicsMicros(
-                    bucket.reservedMicros,
-                    report.costs.currency,
-                  )}{" "}
-                  · {bucket.unresolvedCount} unresolved · {bucket.releasedCount}{" "}
-                  released
-                </li>
-              ))}
+              {costProvenanceEntries.map(([key, label]) => {
+                const bucket = report.costs.provenance[key];
+                return (
+                  <li key={key}>
+                    {label}: {bucket.reservationCount}{" "}
+                    {reservationNoun(bucket.reservationCount)} · actual settled{" "}
+                    {formatEconomicsMicros(
+                      bucket.settledMicros,
+                      report.costs.currency,
+                    )}{" "}
+                    · held estimate{" "}
+                    {formatEconomicsMicros(
+                      bucket.reservedMicros,
+                      report.costs.currency,
+                    )}{" "}
+                    · {bucket.unresolvedCount} unresolved ·{" "}
+                    {bucket.releasedCount} released
+                  </li>
+                );
+              })}
             </ul>
             <p>
               Expenses outside these classified automation reservations,

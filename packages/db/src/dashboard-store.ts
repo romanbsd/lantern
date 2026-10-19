@@ -1290,7 +1290,7 @@ export class PostgresDashboardStore {
           ),
           this.sql.begin("isolation level repeatable read read only", (tx) =>
             readSupportRoadmapLineage(
-              tx as unknown as Sql,
+              tx,
               identity.id,
               proposal,
               item.originEvidenceId,

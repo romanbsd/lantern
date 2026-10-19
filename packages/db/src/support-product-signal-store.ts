@@ -30,7 +30,7 @@ import {
   supportSignalCanonicalSha256,
   type HydratedSupportSource,
 } from "@lantern/core";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import { recordCustomerVoiceItemInTransaction } from "./customer-voice-store.js";
 
@@ -1207,7 +1207,7 @@ async function clusterEvidenceIds(
 // before and after a validated cluster is materialized.
 // Metadata-only reads return content:null; admission keeps the full default.
 export async function hydrateSupportSources(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   evidenceIds: readonly string[],
   options: { metadataOnly?: boolean } = {},
 ): Promise<HydratedSupportSource[]> {
