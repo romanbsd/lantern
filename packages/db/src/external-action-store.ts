@@ -5,8 +5,11 @@ import type { Sql, TransactionSql } from "postgres";
 import { insertCompanyEvent } from "./company-event-store.js";
 import {
   ExternalActionAutonomyCandidateSchema,
+  githubIssueCreateCapability,
   type ExternalActionAutonomyCandidate,
 } from "@lantern/contracts";
+import { gitHubIssueCreateRequestSha256 } from "@lantern/core";
+import { canonicalSha256 } from "./canonical-json.js";
 
 export type ExternalActionApproval = {
   id: string;
@@ -496,9 +499,42 @@ export class PostgresExternalActionStore {
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
+    /**
+     * Trusted internal callback; never derived from HTTP input. Runs after an
+     * unlocked preload and before this resolver's action-row lock, so ordered
+     * policy and intent locks must be acquired here. It is a read-only guard,
+     * not an action writer; its mapped action graph is deeply frozen at
+     * runtime and typed read-only. Throwing rolls back the resolution transaction.
+     * Required for GitHub issue approvals and invoked for rejections too; on
+     * rejection, callers must not impose current approval-authority policy,
+     * and rejection remains available when the stored request digest is stale.
+     * The action row lock and update belong to this resolver; `onResolved`
+     * remains the post-update callback inside the same transaction.
+     */
+    beforeResolve?: (
+      transaction: TransactionSql,
+      action: Readonly<ExternalAction>,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction;
+      const loaded = beforeResolve
+        ? await readExternalAction(transaction, applicationId, actionId)
+        : undefined;
+      const preloaded = loaded
+        ? freezeExternalActionSnapshot(loaded)
+        : undefined;
+      const preloadedSnapshotSha256 = preloaded
+        ? canonicalSha256(preloaded)
+        : undefined;
+      if (beforeResolve) {
+        if (!preloaded)
+          throw new ExternalActionNotFoundError("External action not found");
+        if (status === "approved") assertResolutionRequestDigest(preloaded);
+        await beforeResolve(transaction, preloaded, status);
+      }
+
       const rows = await transaction<ExternalActionRow[]>`
         SELECT id, company_id, application_id, run_id, approval_id, action_type,
                risk_class, request, idempotency_key, request_sha256, status,
@@ -508,10 +544,26 @@ export class PostgresExternalActionStore {
          WHERE application_id = ${applicationId} AND id = ${actionId}
          FOR UPDATE
       `;
-      const action = rows[0];
-      if (!action)
+      const locked = rows[0];
+      if (!locked)
         throw new ExternalActionNotFoundError("External action not found");
-      if (!action.approval_id || action.status !== "pending_approval") {
+      const action = mapAction(locked);
+      if (beforeResolve && preloadedSnapshotSha256) {
+        assertUnchangedResolutionAction(preloadedSnapshotSha256, action);
+        // Recheck semantics on the locked row as defense in depth; the full
+        // snapshot comparison separately enforces that the guarded row stayed unchanged.
+        if (status === "approved") assertResolutionRequestDigest(action);
+      }
+      if (
+        status === "approved" &&
+        action.capability === githubIssueCreateCapability &&
+        !beforeResolve
+      ) {
+        throw new ExternalActionApprovalStateError(
+          "GitHub issue approval requires a pre-resolution guard",
+        );
+      }
+      if (!action.approvalId || action.status !== "pending_approval") {
         throw new ExternalActionApprovalStateError(
           `External action cannot be resolved from ${action.status}`,
         );
@@ -520,9 +572,9 @@ export class PostgresExternalActionStore {
         UPDATE external_action_approvals
            SET status = ${status}, resolved_at = now(), resolved_by = ${actorId},
                reason = ${reason}
-         WHERE application_id = ${applicationId} AND id = ${action.approval_id}
+         WHERE application_id = ${applicationId} AND id = ${action.approvalId}
            AND external_action_id = ${actionId} AND status = 'pending'
-           AND request_sha256 = ${action.request_sha256}
+           AND request_sha256 = ${action.requestSha256}
         RETURNING id, application_id, external_action_id, request_sha256,
                   status, requested_at, resolved_at, resolved_by, reason
       `;
@@ -534,7 +586,7 @@ export class PostgresExternalActionStore {
       const updated = await transaction<ExternalActionRow[]>`
         UPDATE external_actions
            SET status = ${status},
-               approved_request_sha256 = ${status === "approved" ? action.request_sha256 : null}
+               approved_request_sha256 = ${status === "approved" ? action.requestSha256 : null}
          WHERE application_id = ${applicationId} AND id = ${actionId}
         RETURNING id, company_id, application_id, run_id, approval_id,
                   action_type, risk_class, request, idempotency_key,
@@ -549,14 +601,14 @@ export class PostgresExternalActionStore {
         await onResolved(transaction, mapAction(resolved), status);
       }
       await insertCompanyEvent(transaction, {
-        companyId: action.company_id,
+        companyId: action.companyId,
         applicationId,
-        runId: action.run_id,
+        runId: action.runId,
         eventType: `external_action.${status}`,
         aggregateType: "external_action",
         aggregateId: actionId,
-        idempotencyKey: `${action.idempotency_key}:${status}`,
-        payload: { requestSha256: action.request_sha256, actorId, reason },
+        idempotencyKey: `${action.idempotencyKey}:${status}`,
+        payload: { requestSha256: action.requestSha256, actorId, reason },
       });
       return mapAction(resolved);
     });
@@ -629,6 +681,60 @@ export async function readExternalAction(
     JOIN applications app ON app.id = ea.application_id AND app.company_id = ea.company_id
     WHERE ea.application_id = ${applicationId} AND ea.id = ${id}`;
   return rows[0] ? mapAction(rows[0]) : null;
+}
+
+function assertResolutionRequestDigest(action: ExternalAction): void {
+  try {
+    const digest =
+      action.capability === githubIssueCreateCapability
+        ? gitHubIssueCreateRequestSha256(action.request)
+        : canonicalSha256(action.request);
+    if (
+      digest !== action.requestSha256 ||
+      (action.capability === githubIssueCreateCapability &&
+        (action.request as { applicationId?: unknown }).applicationId !==
+          action.applicationId)
+    ) {
+      throw new Error("request digest or scope mismatch");
+    }
+  } catch (error) {
+    throw new ExternalActionApprovalStateError(
+      "External action request is invalid for approval resolution",
+      { cause: error },
+    );
+  }
+}
+
+function assertUnchangedResolutionAction(
+  preloadedSnapshotSha256: string,
+  locked: ExternalAction,
+): void {
+  if (preloadedSnapshotSha256 !== canonicalSha256(locked)) {
+    throw new ExternalActionApprovalStateError(
+      "External action changed during approval resolution",
+    );
+  }
+}
+
+function freezeExternalActionSnapshot(
+  action: ExternalAction,
+): Readonly<ExternalAction> {
+  const visited = new WeakSet<object>();
+  const pending: object[] = [action];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (!value || visited.has(value)) continue;
+    visited.add(value);
+
+    const children = Object.values(value as Record<string, unknown>);
+    for (const nested of children) {
+      if (nested !== null && typeof nested === "object") {
+        pending.push(nested);
+      }
+    }
+    Object.freeze(value);
+  }
+  return action;
 }
 
 function mapAction(row: ExternalActionRow): ExternalAction {
