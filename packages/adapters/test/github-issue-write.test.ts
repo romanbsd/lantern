@@ -199,6 +199,37 @@ describe("GitHubIssueWriteClient", () => {
     expect(JSON.stringify(effect)).not.toContain(TOKEN);
   });
 
+  it("does not create after authorization body abort and preserves null provider status", async () => {
+    const controller = new AbortController();
+    const http = fetcher();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (String(input) === `https://api.github.com/repos/${owner}/${name}`) {
+        const body = new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.enqueue(new TextEncoder().encode('{"id":222'));
+            },
+            pull() {
+              controller.abort();
+            },
+          }),
+          { status: 200 },
+        );
+        return body;
+      }
+      return http.fetchImpl(input, init);
+    };
+
+    await expect(
+      client(fetchImpl).prepareCreate(request, controller.signal),
+    ).rejects.toMatchObject({ code: "aborted", statusCode: null });
+    expect(
+      http.requests.filter(
+        ({ url, init }) => url.endsWith("/issues") && init.method === "POST",
+      ),
+    ).toHaveLength(0);
+  });
+
   it("accepts GitHub's canonical target casing without changing approved content or digests", async () => {
     const canonicalOwner = owner.toLowerCase();
     const canonicalName = name.toLowerCase();
@@ -659,9 +690,10 @@ describe("GitHubIssueWriteClient", () => {
     }
   });
 
-  it("cancels a partially read response when the caller aborts", async () => {
+  it("cancels a partially read response when the caller aborts without provider status", async () => {
     const controller = new AbortController();
     const http = fetcher();
+    let bodyCancelled = false;
     const fetchImpl: typeof fetch = async (input, init) => {
       if (String(input).endsWith("/issues") && init?.method === "POST") {
         http.requests.push({ url: String(input), init });
@@ -669,8 +701,13 @@ describe("GitHubIssueWriteClient", () => {
           start(stream) {
             stream.enqueue(new TextEncoder().encode('{"id":555'));
           },
+          pull() {
+            controller.abort();
+          },
+          cancel() {
+            bodyCancelled = true;
+          },
         });
-        controller.abort();
         return new Response(body, {
           status: 201,
           headers: { "content-type": "application/json" },
@@ -684,12 +721,74 @@ describe("GitHubIssueWriteClient", () => {
     );
     await expect(prepared.create(async () => undefined)).rejects.toMatchObject({
       code: "aborted",
+      statusCode: null,
     });
     expect(
       http.requests.filter(
         ({ url, init }) => url.endsWith("/issues") && init.method === "POST",
       ),
     ).toHaveLength(1);
+    await vi.waitFor(() => expect(bodyCancelled).toBe(true));
+  });
+
+  it("reports a body deadline without provider status and consumes the create capability", async () => {
+    const deadline = new AbortController();
+    const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+    let timeoutCalls = 0;
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((milliseconds) => {
+        timeoutCalls += 1;
+        return timeoutCalls === 1
+          ? nativeTimeout(milliseconds)
+          : deadline.signal;
+      });
+    let bodyCancelled = false;
+    const http = fetcher(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode('{"id":555'));
+          },
+          cancel() {
+            bodyCancelled = true;
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      ),
+    );
+    try {
+      const prepared = await client(http.fetchImpl).prepareCreate(request);
+      const pending = prepared.create(async () => undefined);
+      await vi.waitFor(() =>
+        expect(
+          http.requests.filter(
+            ({ url, init }) =>
+              url.endsWith("/issues") && init.method === "POST",
+          ),
+        ).toHaveLength(1),
+      );
+      deadline.abort(
+        new DOMException("private timeout reason", "TimeoutError"),
+      );
+      await expect(pending).rejects.toMatchObject({
+        code: "timeout",
+        statusCode: null,
+      });
+      await vi.waitFor(() => expect(bodyCancelled).toBe(true));
+      await expect(
+        prepared.create(async () => undefined),
+      ).rejects.toMatchObject({
+        code: "already_dispatched",
+      });
+      expect(
+        http.requests.filter(
+          ({ url, init }) => url.endsWith("/issues") && init.method === "POST",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it("rejects a known-issue read mismatch without any create request", async () => {

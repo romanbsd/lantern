@@ -600,19 +600,32 @@ describe("GitHubIssueInstallationAuthClient", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("stops after an abort while reading the installation response", async () => {
+  it("stops after a midstream abort while reading installation without provider status", async () => {
     const controller = new AbortController();
-    const fetchImpl = vi.fn(async () => {
-      controller.abort();
-      return jsonResponse(installation());
-    });
+    let cancelled = false;
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode('{"id":9876'));
+        },
+        pull() {
+          controller.abort();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 200 },
+    );
+    const fetchImpl = vi.fn(async () => response);
     await expect(
       client(fetchImpl as unknown as typeof fetch).authorize(
         scope(),
         controller.signal,
       ),
-    ).rejects.toMatchObject({ code: "aborted" });
+    ).rejects.toMatchObject({ code: "aborted", statusCode: null });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(cancelled).toBe(true);
   });
 
   it("applies the overall deadline to a pending installation response body", async () => {
@@ -642,7 +655,7 @@ describe("GitHubIssueInstallationAuthClient", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      expect(thrown).toMatchObject({ code: "timeout" });
+      expect(thrown).toMatchObject({ code: "timeout", statusCode: null });
       expect((thrown as Error).message).not.toContain("secret timeout reason");
       expect((thrown as Error).cause).toBeUndefined();
       await vi.waitFor(() => expect(cancelled).toBe(true));

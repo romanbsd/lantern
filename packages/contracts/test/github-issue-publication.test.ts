@@ -7,6 +7,7 @@ import {
   githubIssueCreateAdapterRevision,
   githubIssueWriteConnectionManifestRevision,
   githubIssueWriteConnectionProvider,
+  GitHubCanonicalPositiveIdSchema,
 } from "../src/github-issue-publication.js";
 
 const ids = {
@@ -81,6 +82,17 @@ const actionRequest = {
 };
 
 describe("GitHub issue publication contracts", () => {
+  it("shares one canonical positive safe GitHub provider ID rule", () => {
+    expect(GitHubCanonicalPositiveIdSchema.parse("9007199254740991")).toBe(
+      "9007199254740991",
+    );
+    for (const value of ["0", "01", "-1", "9007199254740992"]) {
+      expect(GitHubCanonicalPositiveIdSchema.safeParse(value).success).toBe(
+        false,
+      );
+    }
+  });
+
   it("accepts only a scope-bound normalized confirmed effect with safe IDs", () => {
     const effect = {
       schemaVersion: "1.0.0",
