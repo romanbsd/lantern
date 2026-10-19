@@ -87,6 +87,15 @@ export const EconomicsObservationSchema = z.object({
   normalizedAt: z.iso.datetime(),
   freshUntil: z.iso.datetime(),
 });
+const EconomicsCostProvenanceBucketSchema = z
+  .object({
+    reservationCount: z.number().int().nonnegative(),
+    settledMicros: SignedMicrosSchema.nullable(),
+    reservedMicros: SignedMicrosSchema.nullable(),
+    unresolvedCount: z.number().int().nonnegative(),
+    releasedCount: z.number().int().nonnegative(),
+  })
+  .strict();
 export const ApplicationEconomicsReportSchema = z.object({
   applicationId: ApplicationIdSchema,
   applicationName: z.string(),
@@ -118,6 +127,14 @@ export const ApplicationEconomicsReportSchema = z.object({
     releasedCount: z.number().int().nonnegative(),
     reservationIds: z.array(z.uuid()),
     truncated: z.boolean(),
+    provenance: z
+      .object({
+        eve_model: EconomicsCostProvenanceBucketSchema,
+        billed_tool: EconomicsCostProvenanceBucketSchema,
+        unattributed: EconomicsCostProvenanceBucketSchema,
+        attributionConflictCount: z.number().int().nonnegative(),
+      })
+      .strict(),
   }),
   observedContributionMicros: SignedMicrosSchema.nullable(),
   advertising: EconomicsAdvertisingSchema,

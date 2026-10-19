@@ -13,6 +13,10 @@ import {
 
 const sourceArtifactPreviewLimit = 10;
 
+function reservationNoun(count: number): string {
+  return count === 1 ? "reservation" : "reservations";
+}
+
 function ExcludedEvidenceIds({
   label,
   ids,
@@ -333,7 +337,11 @@ export function OperatorEconomics({
             )}
           </p>
           <p>
-            {report.costs.unresolvedCount} unresolved reservations ·{" "}
+            {report.costs.truncated
+              ? "Retained prefix only — not period totals: "
+              : ""}
+            {report.costs.unresolvedCount} unresolved{" "}
+            {reservationNoun(report.costs.unresolvedCount)} ·{" "}
             {report.costs.releasedCount} released
           </p>
           <p>
@@ -344,8 +352,53 @@ export function OperatorEconomics({
             )}
           </p>
           {report.costs.truncated && (
-            <p role="alert">Cost row limit exceeded; totals withheld.</p>
+            <p role="alert">
+              Cost row limit exceeded; amounts withheld. All reservation and
+              provenance counts cover the retained prefix only, not the whole
+              period.
+            </p>
           )}
+          <details>
+            <summary>Recorded cost provenance</summary>
+            <p>
+              Settled values use recorded actual costs; reserved values are
+              estimates. Unattributed reservations have no single canonical
+              source link. Conflicting dual attribution is kept unattributed.
+            </p>
+            <p>
+              Attribution conflicts:{" "}
+              {report.costs.provenance.attributionConflictCount}
+            </p>
+            <ul>
+              {(
+                [
+                  ["Eve model", report.costs.provenance.eve_model],
+                  ["Billed tool", report.costs.provenance.billed_tool],
+                  ["Unattributed", report.costs.provenance.unattributed],
+                ] as const
+              ).map(([label, bucket]) => (
+                <li key={label}>
+                  {label}: {bucket.reservationCount}{" "}
+                  {reservationNoun(bucket.reservationCount)} · actual settled{" "}
+                  {formatEconomicsMicros(
+                    bucket.settledMicros,
+                    report.costs.currency,
+                  )}{" "}
+                  · held estimate{" "}
+                  {formatEconomicsMicros(
+                    bucket.reservedMicros,
+                    report.costs.currency,
+                  )}{" "}
+                  · {bucket.unresolvedCount} unresolved · {bucket.releasedCount}{" "}
+                  released
+                </li>
+              ))}
+            </ul>
+            <p>
+              Expenses outside these classified automation reservations,
+              including infrastructure and other business costs, are excluded.
+            </p>
+          </details>
         </article>
         <article className="rounded-lg border bg-white p-4">
           <h2>Observed proceeds less automation cost</h2>

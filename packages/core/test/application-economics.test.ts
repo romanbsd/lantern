@@ -246,6 +246,72 @@ describe("exact application economics", () => {
     });
     expect(result.observedContributionMicros).toBeNull();
   });
+  it("breaks automation ledger totals into canonical provenance without guessing", () => {
+    const result = report({
+      costs: [
+        cost({ source: "eve_model", actualMicros: "9007199254740993000001" }),
+        cost({
+          source: "billed_tool",
+          status: "reserved",
+          estimatedMicros: "7",
+        }),
+        cost({
+          source: "unattributed",
+          status: "released",
+          actualMicros: null,
+        }),
+        cost({
+          source: "unattributed",
+          actualMicros: null,
+          attributionConflict: true,
+        }),
+      ],
+    });
+    expect(result.costs).toMatchObject({
+      settledMicros: "9007199254740993000001",
+      reservedMicros: "7",
+      unresolvedCount: 2,
+      releasedCount: 1,
+      provenance: {
+        eve_model: {
+          reservationCount: 1,
+          settledMicros: "9007199254740993000001",
+          reservedMicros: "0",
+          unresolvedCount: 0,
+          releasedCount: 0,
+        },
+        billed_tool: {
+          reservationCount: 1,
+          settledMicros: "0",
+          reservedMicros: "7",
+          unresolvedCount: 1,
+          releasedCount: 0,
+        },
+        unattributed: {
+          reservationCount: 2,
+          settledMicros: "0",
+          reservedMicros: "0",
+          unresolvedCount: 1,
+          releasedCount: 1,
+        },
+        attributionConflictCount: 1,
+      },
+    });
+  });
+  it("defaults omitted legacy cost source to unattributed and fails closed on invalid values", () => {
+    expect(report().costs.provenance.unattributed.reservationCount).toBe(1);
+    expect(() =>
+      report({ costs: [cost({ source: "guessed" } as never)] }),
+    ).toThrow("Unknown economics cost source");
+    expect(() =>
+      report({ costs: [cost({ status: "pending" } as never)] }),
+    ).toThrow("Unknown economics cost status");
+    expect(() =>
+      report({
+        costs: [cost({ source: "eve_model", attributionConflict: true })],
+      }),
+    ).toThrow("Conflicting economics attribution must be unattributed");
+  });
   it("does not invent spend when the ledger is empty", () =>
     expect(report({ costs: [] }).costs.settledMicros).toBe("0"));
   it("refuses a truncated observation or cost prefix", () => {
@@ -255,6 +321,9 @@ describe("exact application economics", () => {
     const result = report({ costsTruncated: true });
     expect(result.costs.settledMicros).toBeNull();
     expect(result.costs.reservedMicros).toBeNull();
+    expect(result.costs.provenance.eve_model.settledMicros).toBeNull();
+    expect(result.costs.provenance.billed_tool.reservedMicros).toBeNull();
+    expect(result.costs.provenance.unattributed.settledMicros).toBeNull();
     expect(result.observedContributionMicros).toBeNull();
   });
   it("handles Google currency proceeds without mixing USD ledger costs", () => {
