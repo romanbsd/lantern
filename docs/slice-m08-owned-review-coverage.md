@@ -59,3 +59,29 @@ Test the real collector/materialization/read path with fixture provider pages an
 PostgreSQL, plus privacy actions, rebinding and independent UI expectations.
 Run focused checks, configured committed-range OCR, serialized full acceptance
 and post-merge checks before closing the task. No live-provider proof is claimed.
+
+## Exact reported-locale lexical coverage
+
+Current summaries retain the same v1 English-prefix lexical screen and global
+counts, and additionally group eligible review evidence by the exact locale
+string reported with each review. Labels remain metadata rather than normalized
+BCP 47 tags or language proof. Case and spelling are preserved, so `en-US`,
+`en-us`, `en`, and `en-GB` remain separate groups. Groups sort by raw locale
+byte order; evidence identifiers within each group retain canonical sample order.
+
+Each group carries its eligible and lexical-match denominators and corresponding
+evidence identifiers. The shared contract checks unique locales, counts, order,
+disjoint eligible identifiers, membership in retained coverage evidence, global
+denominator totals, and equality between global and grouped matched-ID sets.
+Older retained DTOs may omit this optional field; current summaries always emit
+an array, including an empty array when no review is eligible.
+
+The read-only CMS panel shows the first 20 groups and exposes remaining groups
+in a collapsed details section, bounded by the existing 500-review sample cap.
+Matching identifiers in each group use the existing 20-item evidence preview.
+The panel continues to state that lexical matches do not classify sentiment or
+negation, count incidents, establish cause, or describe the full store.
+
+The current scoped materialized-evidence query already supplies locale and text,
+so this grouping uses the same authorized current evidence without a new query,
+provider action, or persistence change.

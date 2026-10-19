@@ -6,15 +6,11 @@ import {
   ownedReviewCrashMentionsRuleVersion,
   ownedReviewCrashMentionsLocaleMaxLength,
   ownedReviewCrashMentionsTextMaxLength,
+  ownedReviewReportedLocalePattern,
   type OwnedReviewCoverage,
   type OwnedReviewSource,
 } from "@lantern/contracts";
 
-// Rule v1 treats locale metadata as an English-prefix heuristic: `en` may be
-// followed by 2–8 alphanumeric characters per subtag. This is not complete
-// BCP 47 validation or language detection; changing accepted shapes needs a
-// rule-version decision.
-const ENGLISH_LOCALE_PATTERN = /^en(?:-[a-z0-9]{2,8})*$/i;
 const CRASH_TERM_PATTERN =
   /(?:^|[^A-Za-z0-9_])(?:crash|crashes|crashed|crashing)(?![A-Za-z0-9_])/;
 
@@ -41,7 +37,7 @@ function hasEligibleCrashMentionText(
   return (
     typeof review.locale === "string" &&
     review.locale.length <= ownedReviewCrashMentionsLocaleMaxLength &&
-    ENGLISH_LOCALE_PATTERN.test(review.locale) &&
+    ownedReviewReportedLocalePattern.test(review.locale) &&
     typeof review.text === "string" &&
     review.text.length <= ownedReviewCrashMentionsTextMaxLength &&
     review.text.trim().length > 0
@@ -116,6 +112,10 @@ export function summarizeOwnedReviewCoverage(input: {
   let eligibleReviewCount = 0;
   let excludedReviewCount = 0;
   const matchedEvidenceIds: string[] = [];
+  const localeGroups = new Map<
+    string,
+    { eligibleEvidenceIds: string[]; matchedEvidenceIds: string[] }
+  >();
   // A missing package or no usable source cannot turn supplied data into facts.
   const usable =
     input.externalAppId !== null &&
@@ -144,9 +144,30 @@ export function summarizeOwnedReviewCoverage(input: {
         continue;
       }
       eligibleReviewCount++;
-      if (containsCrashTerm(review.text))
+      let group = localeGroups.get(review.locale);
+      if (!group) {
+        group = { eligibleEvidenceIds: [], matchedEvidenceIds: [] };
+        localeGroups.set(review.locale, group);
+      }
+      group.eligibleEvidenceIds.push(review.evidenceId);
+      if (containsCrashTerm(review.text)) {
         matchedEvidenceIds.push(review.evidenceId);
+        group.matchedEvidenceIds.push(review.evidenceId);
+      }
     }
+  const localeBreakdown = [...localeGroups]
+    .sort(([left], [right]) => {
+      if (left < right) return -1;
+      if (left > right) return 1;
+      return 0;
+    })
+    .map(([locale, group]) => ({
+      locale,
+      eligibleReviewCount: group.eligibleEvidenceIds.length,
+      matchedReviewCount: group.matchedEvidenceIds.length,
+      eligibleEvidenceIds: group.eligibleEvidenceIds,
+      matchedEvidenceIds: group.matchedEvidenceIds,
+    }));
   const sampleLimitReached =
     usable && input.reviews.length > ownedReviewSampleLimit;
   let state: OwnedReviewCoverage["state"] = "unavailable";
@@ -185,6 +206,7 @@ export function summarizeOwnedReviewCoverage(input: {
       excludedReviewCount,
       matchedReviewCount: matchedEvidenceIds.length,
       matchedEvidenceIds,
+      localeBreakdown,
     },
   });
 }
