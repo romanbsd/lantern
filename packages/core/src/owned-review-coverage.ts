@@ -4,6 +4,8 @@ import {
   ownedReviewWindowMilliseconds,
   ownedReviewCrashMentionsRuleId,
   ownedReviewCrashMentionsRuleVersion,
+  ownedReviewCrashMentionsLocaleMaxLength,
+  ownedReviewCrashMentionsTextMaxLength,
   type OwnedReviewCoverage,
   type OwnedReviewSource,
 } from "@lantern/contracts";
@@ -34,10 +36,10 @@ function hasEligibleCrashMentionText(
 ): review is OwnedReviewSample & { locale: string; text: string } {
   return (
     typeof review.locale === "string" &&
-    review.locale.length <= 35 &&
+    review.locale.length <= ownedReviewCrashMentionsLocaleMaxLength &&
     ENGLISH_LOCALE_PATTERN.test(review.locale) &&
     typeof review.text === "string" &&
-    review.text.length <= 4_000 &&
+    review.text.length <= ownedReviewCrashMentionsTextMaxLength &&
     review.text.trim().length > 0
   );
 }
