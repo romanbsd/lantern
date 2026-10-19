@@ -715,7 +715,6 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
     const hardlinkTarget = join(fixture, "foreign-hardlink-target.json");
     writeFileSync(hardlinkTarget, foreignBytes);
     chmodSync(hardlinkTarget, 0o644);
-    const hardlinkTargetCount = statSync(hardlinkTarget).nlink;
     const foreignLinkCount = statSync(foreignArtifact).nlink;
     const paidBeforePreviewLink = providerCalls();
     const previewLink = run(
@@ -790,6 +789,9 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
       const allowancePath = join(root, ".ocr-review", `${mode}-task.json`);
       const targetPath =
         mode === "raw-hardlink" ? hardlinkTarget : foreignArtifact;
+      const targetLinkCount = statSync(targetPath).nlink;
+      let expectedTargetLinkCount = targetLinkCount;
+      if (mode === "raw-hardlink") expectedTargetLinkCount++;
       const before = providerCalls();
       const result = run(
         [
@@ -831,10 +833,7 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
         foreignSha,
       );
       assert.equal(statSync(targetPath).mode & 0o777, 0o644);
-      assert.equal(
-        statSync(targetPath).nlink,
-        hardlinkTargetCount + (mode === "raw-hardlink" ? 1 : 0),
-      );
+      assert.equal(statSync(targetPath).nlink, expectedTargetLinkCount);
       const artifactPath = report.rawOutput;
       if (mode === "raw-missing") assert.equal(existsSync(artifactPath), false);
       if (mode === "raw-directory")
