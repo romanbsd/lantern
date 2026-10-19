@@ -703,7 +703,11 @@ export class PostgresDashboardStore {
         action.action_type AS subject, action.risk_class::text AS risk,
         approval.requested_at, approval.request_sha256,
         action.request -> 'previewDiff' AS preview_diff,
-        action.request AS action_request,
+        CASE
+          WHEN action.action_type = ${githubIssueCreateCapability}
+          THEN action.request
+          ELSE NULL::jsonb
+        END AS action_request,
         action.request_sha256 AS action_request_sha256,
         action.approval_id::text AS action_approval_id,
         action.status AS action_status

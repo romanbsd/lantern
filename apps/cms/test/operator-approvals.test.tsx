@@ -235,16 +235,29 @@ describe("OperatorApprovals", () => {
     root.unmount();
   });
 
-  it.each(["unavailable", undefined] as const)(
-    "blocks GitHub approval for preview state %s while preserving rejection",
-    async (state) => {
+  it.each([
+    { label: "unavailable state", state: "unavailable", previewDiff: null },
+    { label: "missing state", state: undefined, previewDiff: null },
+    {
+      label: "valid state with null preview",
+      state: "valid",
+      previewDiff: null,
+    },
+    {
+      label: "valid state with empty preview",
+      state: "valid",
+      previewDiff: [],
+    },
+  ] as const)(
+    "blocks GitHub approval for $label while preserving rejection",
+    async ({ state, previewDiff }) => {
       vi.mocked(submitLanternCommand).mockResolvedValue(
         Response.json({ ok: true }),
       );
       const approval = {
         ...githubApproval,
         githubIssuePreviewState: state,
-        previewDiff: null,
+        previewDiff,
       } as DashboardPendingApproval;
       const { container, root } = await renderApprovals([approval]);
       expect(container.textContent).toContain(
