@@ -95,7 +95,7 @@ const GitHubRepositoryNameSchema = z
 // A subset of git check-ref-format: no whitespace, control characters, or
 // ref metacharacters; no leading/trailing slash, empty segment, segment
 // starting with a dot, ".lock" segment suffix, trailing dot, "..", or "@{".
-const GitHubBranchNameSchema = z
+export const GitHubBranchNameSchema = z
   .string()
   .min(1)
   .max(250)

@@ -15,6 +15,7 @@ import {
 } from "./github-issue-actions.js";
 import {
   GitHubRepositoryIdentitySchema,
+  GitHubBranchNameSchema,
   githubProvider,
   RepositoryBindingInputSchema,
 } from "./repository-ci-evidence.js";
@@ -32,7 +33,8 @@ const NonblankText = (max: number) =>
     .string()
     .min(1)
     .max(max)
-    .refine((value) => value.trim().length > 0);
+    .refine((value) => value.trim().length > 0)
+    .refine((value) => !/[\p{Cc}]/u.test(value));
 
 // Reuse the content helper's exact title/body bounds. Its semantic checks are
 // run by the canonical issue-content parser in core once all scoped IDs exist.
@@ -71,11 +73,7 @@ export const GitHubIssueCreateProposalInputSchema = z
     bindingId: RepositoryBindingIdSchema,
     roadmapItemId: RoadmapItemIdSchema,
     writeConnectionId: IntegrationConnectionIdSchema,
-    baseBranch: z
-      .string()
-      .min(1)
-      .max(250)
-      .refine((value) => value.trim().length > 0 && !/[\p{Cc}]/u.test(value)),
+    baseBranch: GitHubBranchNameSchema,
     title: IssueTextShape.title,
     body: IssueTextShape.body,
   })
@@ -93,7 +91,7 @@ const RepositorySnapshotSchema = z
     repositoryIdentity: GitHubRepositoryIdentitySchema,
     owner: RepositoryBindingInputSchema.shape.owner,
     name: RepositoryBindingInputSchema.shape.name,
-    baseBranch: z.string().min(1).max(250),
+    baseBranch: GitHubBranchNameSchema,
   })
   .strict();
 
@@ -110,7 +108,7 @@ const WriteConnectionSnapshotSchema = z
   .object({
     id: IntegrationConnectionIdSchema,
     version: SnapshotVersionSchema,
-    manifestRevision: NonblankText(200),
+    manifestRevision: z.literal(githubIssueWriteConnectionManifestRevision),
     accountIdentity: GitHubRepositoryIdentitySchema,
   })
   .strict();
@@ -150,20 +148,6 @@ function validateRequestRelationships(
   },
   context: z.RefinementCtx,
 ) {
-  const repositoryInput = RepositoryBindingInputSchema.safeParse({
-    connectionId: value.repository.readConnectionId,
-    repositoryIdentity: value.repository.repositoryIdentity,
-    owner: value.repository.owner,
-    name: value.repository.name,
-    allowedBaseBranches: [value.repository.baseBranch],
-  });
-  if (!repositoryInput.success)
-    addIssue(
-      context,
-      ["repository", "baseBranch"],
-      "Base branch must satisfy the repository binding branch rules",
-    );
-
   if (value.applicationId !== value.content.applicationId)
     addIssue(
       context,

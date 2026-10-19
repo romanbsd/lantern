@@ -64,7 +64,7 @@ const actionRequest = {
   writeConnection: {
     id: ids.writeConnection,
     version: 8,
-    manifestRevision: "github-manifest-v4",
+    manifestRevision: githubIssueWriteConnectionManifestRevision,
     accountIdentity: "github://installations/12/repositories/34",
   },
   previewDiff: [
@@ -94,14 +94,20 @@ describe("GitHub issue publication contracts", () => {
       { body: "x".repeat(20_001) },
       { baseBranch: " \t " },
       { baseBranch: "release/next\u0000" },
+      { baseBranch: "feature branch" },
+      { baseBranch: "a..b" },
+      { baseBranch: "x.lock" },
       { extra: "untrusted" },
     ]) {
-      expect(
-        GitHubIssueCreateProposalInputSchema.safeParse({
-          ...proposal,
-          ...override,
-        }).success,
-      ).toBe(false);
+      const result = GitHubIssueCreateProposalInputSchema.safeParse({
+        ...proposal,
+        ...override,
+      });
+      expect(result.success).toBe(false);
+      if (!result.success && "baseBranch" in override)
+        expect(result.error.issues.map((issue) => issue.path)).toContainEqual([
+          "baseBranch",
+        ]);
     }
   });
 
@@ -135,4 +141,55 @@ describe("GitHub issue publication contracts", () => {
       }).success,
     ).toBe(false);
   });
+
+  it.each(["bad-manifest.v2", "github-issue-write.v1\n"])(
+    "rejects unsupported write manifest revision %j",
+    (manifestRevision) => {
+      const result = GitHubIssueCreateActionRequestSchema.safeParse({
+        ...actionRequest,
+        writeConnection: { ...actionRequest.writeConnection, manifestRevision },
+      });
+      expect(result.success).toBe(false);
+      if (!result.success)
+        expect(result.error.issues.map((issue) => issue.path)).toContainEqual([
+          "writeConnection",
+          "manifestRevision",
+        ]);
+    },
+  );
+
+  it.each(["policy-v2\r", "policy-v2\n", "policy-v2\u000b"])(
+    "rejects control characters in policy version %j",
+    (policyVersion) => {
+      const result = GitHubIssueCreateActionRequestSchema.safeParse({
+        ...actionRequest,
+        decision: { ...actionRequest.decision, policyVersion },
+      });
+      expect(result.success).toBe(false);
+      if (!result.success)
+        expect(result.error.issues.map((issue) => issue.path)).toContainEqual([
+          "decision",
+          "policyVersion",
+        ]);
+    },
+  );
+
+  it.each([
+    ["owner", { owner: "bad owner" }],
+    ["name", { name: "bad name" }],
+  ])(
+    "reports an invalid %s without a misleading base-branch issue",
+    (_label, override) => {
+      const result = GitHubIssueCreateActionRequestSchema.safeParse({
+        ...actionRequest,
+        repository: { ...actionRequest.repository, ...override },
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const paths = result.error.issues.map((issue) => issue.path);
+        expect(paths).toContainEqual(["repository", _label]);
+        expect(paths).not.toContainEqual(["repository", "baseBranch"]);
+      }
+    },
+  );
 });

@@ -51,7 +51,7 @@ const input = {
   writeConnection: {
     id: ids.writeConnection,
     version: 8,
-    manifestRevision: "github-manifest-v4",
+    manifestRevision: "github-issue-write.v1",
     accountIdentity: "github://installations/12/repositories/34",
   },
 } as const;
@@ -110,7 +110,7 @@ describe("GitHub issue publication request", () => {
       .digest("hex");
     expect(actual).toBe(independent);
     expect(actual).toBe(
-      "53030d62130be45d3c7b061b319f6e8023daf9f7a729695625bd88b8b0f2e4d3",
+      "ced3884be0f1e006abd6b06b5ba265bf2626371c4cdb17a59c0f4128b422a763",
     );
   });
 
