@@ -8,36 +8,57 @@ import {
 /** Lantern authorization labels; neither implies a GitHub provider grant. */
 export const githubIssueCreateCapability = "repository.issue.create.github";
 export const githubIssueWriteScope = "issues:write";
+export const githubIssueContentTitleLimit = 200;
+export const githubIssueContentBodyLimit = 20_000;
+export const githubIssueMarkerPrefix = "<!-- lantern:github-issue:v1:";
+export const githubIssueMarkerSuffix = " -->";
+export const githubIssueContentBodySeparator = "\n\n";
+export const githubIssueScopeUuidLength = 36;
+export const githubIssueMarkerLength =
+  githubIssueMarkerPrefix.length +
+  3 * githubIssueScopeUuidLength +
+  2 + // The two colons between the three scoped UUIDs.
+  githubIssueMarkerSuffix.length;
+export const githubIssueContentBodyMaxLength =
+  githubIssueContentBodyLimit +
+  githubIssueContentBodySeparator.length +
+  githubIssueMarkerLength;
+
+const defaultIgnorableCodePoint = /\p{Default_Ignorable_Code_Point}/gu;
+const markerLikeComment = /<!--[\p{White_Space}]*lantern[\p{White_Space}]*:/iu;
+const meaningfulText = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
+const titleControlOrBidi = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 
 export const GitHubIssueContentInputSchema = z
   .object({
     applicationId: ApplicationIdSchema,
     bindingId: RepositoryBindingIdSchema,
     roadmapItemId: RoadmapItemIdSchema,
-    title: z.string().min(1).max(200),
-    body: z.string().min(1).max(20_000),
+    title: z.string().min(1).max(githubIssueContentTitleLimit),
+    body: z.string().min(1).max(githubIssueContentBodyLimit),
   })
   .strict()
   .superRefine((value, context) => {
-    if (!hasNonWhitespace(value.title)) {
+    if (!hasMeaningfulText(value.title)) {
       context.addIssue({
         code: "custom",
         path: ["title"],
-        message: "Title must not be blank",
+        message: "Title must contain non-whitespace, non-format text",
       });
     }
-    if (hasTitleControlCharacters(value.title)) {
+    if (titleControlOrBidi.test(value.title)) {
       context.addIssue({
         code: "custom",
         path: ["title"],
-        message: "Title must not contain control characters",
+        message:
+          "Title must not contain control or bidirectional formatting characters",
       });
     }
-    if (!hasNonWhitespace(value.body)) {
+    if (!hasMeaningfulText(value.body)) {
       context.addIssue({
         code: "custom",
         path: ["body"],
-        message: "Body must not be blank",
+        message: "Body must contain non-whitespace, non-format text",
       });
     }
     if (hasBodyControlCharacters(value.body)) {
@@ -47,11 +68,11 @@ export const GitHubIssueContentInputSchema = z
         message: "Body contains a forbidden control character",
       });
     }
-    if (value.body.toLowerCase().includes("<!-- lantern:")) {
+    if (containsMarkerLikeComment(value.body)) {
       context.addIssue({
         code: "custom",
         path: ["body"],
-        message: "Body must not contain a Lantern marker",
+        message: "Body must not contain a Lantern marker-like comment",
       });
     }
   });
@@ -65,9 +86,9 @@ export const GitHubIssueContentIntentSchema = z
     applicationId: ApplicationIdSchema,
     bindingId: RepositoryBindingIdSchema,
     roadmapItemId: RoadmapItemIdSchema,
-    title: z.string().min(1).max(200),
-    body: z.string().min(1).max(20_400),
-    marker: z.string().min(1).max(300),
+    title: z.string().min(1).max(githubIssueContentTitleLimit),
+    body: z.string().min(1).max(githubIssueContentBodyMaxLength),
+    marker: z.string().length(githubIssueMarkerLength),
     contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
@@ -75,13 +96,14 @@ export type GitHubIssueContentIntent = z.infer<
   typeof GitHubIssueContentIntentSchema
 >;
 
-function hasNonWhitespace(value: string): boolean {
-  return value.trim().length > 0;
+function hasMeaningfulText(value: string): boolean {
+  return meaningfulText.test(value);
 }
 
-function hasTitleControlCharacters(value: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /[\u0000-\u001f\u007f]/.test(value);
+function containsMarkerLikeComment(value: string): boolean {
+  // Detection only: preserve the original input for approval and dispatch.
+  const detectionCopy = value.replace(defaultIgnorableCodePoint, "");
+  return markerLikeComment.test(detectionCopy);
 }
 
 // Keep CR/LF and TAB exactly as supplied in issue Markdown.

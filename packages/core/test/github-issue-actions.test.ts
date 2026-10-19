@@ -4,6 +4,7 @@ import {
   buildGitHubIssueContent,
   parseGitHubIssueContentIntent,
 } from "../src/github-issue-actions.js";
+import { canonicalSha256 } from "../src/canonical-json.js";
 
 const upperInput = {
   applicationId: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
@@ -62,6 +63,18 @@ describe("GitHub issue content intent", () => {
     expect(parseGitHubIssueContentIntent(intent)).toEqual(intent);
   });
 
+  it("preserves visible joined text and does not normalize format characters", () => {
+    const input = {
+      ...upperInput,
+      title: "👩‍💻 नमस्ते",
+      body: "Visible\u200btext with an intentional bidi mark \u202e kept",
+    };
+    const intent = buildGitHubIssueContent(input);
+    expect(intent.title).toBe(input.title);
+    expect(intent.body).toBe(`${input.body}\n\n${expectedMarker}`);
+    expect(parseGitHubIssueContentIntent(intent)).toEqual(intent);
+  });
+
   it("is deterministic and binds content changes into the digest", () => {
     const first = buildGitHubIssueContent(upperInput);
     const replay = buildGitHubIssueContent({ ...upperInput });
@@ -112,7 +125,71 @@ describe("GitHub issue content intent", () => {
   it("rejects a whitespace-only title for blankness when other fields are valid", () => {
     expect(() =>
       buildGitHubIssueContent({ ...upperInput, title: "   " }),
-    ).toThrow(/Title must not be blank/);
+    ).toThrow(/Title must contain non-whitespace, non-format text/);
+  });
+
+  it.each([
+    [
+      "format-only title",
+      { title: "\u200b\u2060" },
+      ["title"],
+      "Title must contain non-whitespace, non-format text",
+    ],
+    [
+      "format-only body",
+      { body: "\u200b\u2060" },
+      ["body"],
+      "Body must contain non-whitespace, non-format text",
+    ],
+    [
+      "bidi formatting in title",
+      { title: "Visible\u202e text" },
+      ["title"],
+      "Title must not contain control or bidirectional formatting characters",
+    ],
+    [
+      "reserved marker variant",
+      { body: "Visible <!-- lan\u200btern : forged -->" },
+      ["body"],
+      "Body must not contain a Lantern marker-like comment",
+    ],
+  ])(
+    "rejects %s at the intended input path",
+    (_label, override, path, message) => {
+      try {
+        buildGitHubIssueContent({ ...upperInput, ...override });
+        throw new Error("expected invalid issue input to be refused");
+      } catch (error) {
+        expect(error).toMatchObject({
+          issues: [expect.objectContaining({ path, message })],
+        });
+      }
+    },
+  );
+
+  it("rejects a reserved marker variant in a recomputed persisted intent", () => {
+    const intent = buildGitHubIssueContent(upperInput);
+    const userBody = "User text <!-- lan\u200btern : forged -->";
+    const body = `${userBody}\n\n${intent.marker}`;
+    const recomputed = {
+      ...intent,
+      body,
+      contentSha256: canonicalSha256({ title: intent.title, body }),
+    };
+
+    try {
+      parseGitHubIssueContentIntent(recomputed);
+      throw new Error("expected reserved marker variant to be refused");
+    } catch (error) {
+      expect(error).toMatchObject({
+        issues: [
+          expect.objectContaining({
+            path: ["body"],
+            message: "Body must not contain a Lantern marker-like comment",
+          }),
+        ],
+      });
+    }
   });
 
   it("accepts one-character and maximum-length title/body values", () => {
@@ -129,7 +206,8 @@ describe("GitHub issue content intent", () => {
 
     expect(shortest.title).toBe("x");
     expect(maximum.title).toHaveLength(200);
-    expect(maximum.body).toHaveLength(20_000 + 2 + expectedMarker.length);
+    expect(expectedMarker).toHaveLength(143);
+    expect(maximum.body).toHaveLength(20_000 + 2 + 143);
     expect(maximum.body.length).toBeLessThanOrEqual(20_400);
   });
 
