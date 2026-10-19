@@ -1,7 +1,6 @@
 import type { SupportRoadmapLineage } from "@lantern/contracts";
 import { Card } from "../operator-ui/card";
-
-const lineageIdentifierPreviewLimit = 20;
+import { identifierPreviewLimit } from "./identifier-preview";
 
 function LineageIdentifiers({
   label,
@@ -10,7 +9,7 @@ function LineageIdentifiers({
   label: string;
   ids: readonly string[];
 }) {
-  const preview = ids.slice(0, lineageIdentifierPreviewLimit);
+  const preview = ids.slice(0, identifierPreviewLimit);
   return (
     <>
       <p>

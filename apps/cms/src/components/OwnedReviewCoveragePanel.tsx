@@ -8,6 +8,7 @@ import {
 } from "@lantern/contracts";
 import { Card } from "../operator-ui/card";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { identifierPreviewLimit } from "./identifier-preview";
 
 const tones: Record<OwnedReviewCoverage["state"], StatusTone> = {
   unavailable: "neutral",
@@ -17,8 +18,6 @@ const tones: Record<OwnedReviewCoverage["state"], StatusTone> = {
   degraded: "warning",
   stale: "warning",
 };
-const evidenceIdPreviewLimit = 20;
-
 function cursorDescription(partial: boolean | null): string {
   if (partial === null) return "unknown";
   return partial ? "pending provider pages" : "provider page end";
@@ -32,7 +31,7 @@ function EvidenceIdDetails({
   ids: readonly string[];
 }) {
   if (ids.length === 0) return null;
-  const preview = ids.slice(0, evidenceIdPreviewLimit);
+  const preview = ids.slice(0, identifierPreviewLimit);
   return (
     <details>
       <summary>
