@@ -81,11 +81,17 @@ function validatePacketCompatibility(seedPacket, artifact, label, range) {
     throw new Error(`Legacy ${label} cannot satisfy a packet-bearing seed`);
   }
   if (!seedPacket && artifact.reviewPacket)
-    throw new Error("Legacy seed cannot acquire a review packet");
+    throw new Error(
+      `Packet-bearing ${label} is incompatible with a legacy seed`,
+    );
   if (!seedPacket && artifact.schemaVersion >= 2)
     throw new Error(`New ${label} is missing its required review packet`);
   if (!seedPacket) return;
   validateReviewPacket(artifact.reviewPacket, range);
+  if (!artifact.reviewContext)
+    throw new Error(
+      `Packet-bearing ${label} is missing its required review context`,
+    );
   validatePacketContext(artifact.reviewPacket, artifact.reviewContext);
   if (artifact.reviewPacket.sha256 !== seedPacket.sha256)
     throw new Error(`${label} review packet differs from seed packet`);

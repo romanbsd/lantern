@@ -418,7 +418,8 @@ describe("bounded group execution", () => {
   it.each([
     {
       kind: "legacy_previous_acquires_packet",
-      expected: "Legacy seed cannot acquire a review packet",
+      expected:
+        "Packet-bearing grouped report is incompatible with a legacy seed",
     },
     {
       kind: "new_previous_missing_packet",
@@ -431,6 +432,11 @@ describe("bounded group execution", () => {
     {
       kind: "changed_previous_packet",
       expected: "grouped report review packet differs from seed packet",
+    },
+    {
+      kind: "packet_previous_missing_context",
+      expected:
+        "Packet-bearing grouped report is missing its required review context",
     },
   ])(
     "refuses incompatible previous grouped report: $kind",
@@ -467,14 +473,14 @@ describe("bounded group execution", () => {
       } else if (kind === "legacy_previous_on_packet_seed") {
         previous.schemaVersion = 1;
         delete previous.reviewPacket;
-      } else {
+      } else if (kind === "changed_previous_packet") {
         const changedPacket = packetFor(f, ["different-path"]);
         assignPacket(
           previous as Parameters<typeof assignPacket>[0],
           changedPacket,
           createPacketReviewContext("Requirements stay intact.", changedPacket),
         );
-      }
+      } else delete previous.reviewContext;
       writeFileSync(first.reportPath, JSON.stringify(previous));
       calls.length = 0;
 
@@ -484,7 +490,7 @@ describe("bounded group execution", () => {
           { runner: fakeRunner(f, calls) },
         ),
       ).rejects.toThrow(expected);
-      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+      expect(calls.some((args) => !args.includes("--preview"))).toBe(false);
     },
   );
 
@@ -495,7 +501,13 @@ describe("bounded group execution", () => {
     },
     {
       kind: "legacy_seed_packet_child",
-      expected: "Legacy seed cannot acquire a review packet",
+      expected:
+        "Packet-bearing completed group is incompatible with a legacy seed",
+    },
+    {
+      kind: "packet_child_missing_context",
+      expected:
+        "Packet-bearing completed group is missing its required review context",
     },
   ])(
     "refuses incompatible completed group reports: $kind",
@@ -504,7 +516,10 @@ describe("bounded group execution", () => {
         calls: string[][] = [];
       let packet: ReturnType<typeof packetFor>;
       let context: { background: string; sha256: string };
-      if (kind === "packet_seed_legacy_child") {
+      if (
+        kind === "packet_seed_legacy_child" ||
+        kind === "packet_child_missing_context"
+      ) {
         ({ packet, context } = packetizeSeed(f));
       } else {
         packet = packetFor(f);
@@ -526,6 +541,8 @@ describe("bounded group execution", () => {
       if (kind === "packet_seed_legacy_child") {
         child.schemaVersion = 1;
         delete child.reviewPacket;
+      } else if (kind === "packet_child_missing_context") {
+        delete child.reviewContext;
       } else assignPacket(child, packet!, context);
       writeFileSync(first.groups[0]!, JSON.stringify(child));
       calls.length = 0;
@@ -536,7 +553,7 @@ describe("bounded group execution", () => {
           { runner: fakeRunner(f, calls) },
         ),
       ).rejects.toThrow(expected);
-      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+      expect(calls.some((args) => !args.includes("--preview"))).toBe(false);
     },
   );
 
@@ -548,7 +565,13 @@ describe("bounded group execution", () => {
     },
     {
       kind: "legacy_seed_packet_pending",
-      expected: "Legacy seed cannot acquire a review packet",
+      expected:
+        "Packet-bearing previous group attempt is incompatible with a legacy seed",
+    },
+    {
+      kind: "packet_pending_missing_context",
+      expected:
+        "Packet-bearing previous group attempt is missing its required review context",
     },
   ])(
     "refuses incompatible pending group attempts: $kind",
@@ -557,7 +580,10 @@ describe("bounded group execution", () => {
         calls: string[][] = [];
       let packet: ReturnType<typeof packetFor>;
       let context: { background: string; sha256: string };
-      if (kind === "packet_seed_legacy_pending") {
+      if (
+        kind === "packet_seed_legacy_pending" ||
+        kind === "packet_pending_missing_context"
+      ) {
         ({ packet, context } = packetizeSeed(f));
       } else {
         packet = packetFor(f);
@@ -580,6 +606,8 @@ describe("bounded group execution", () => {
       if (kind === "packet_seed_legacy_pending") {
         attempt.schemaVersion = 1;
         delete attempt.reviewPacket;
+      } else if (kind === "packet_pending_missing_context") {
+        delete attempt.reviewContext;
       } else assignPacket(attempt, packet!, context);
       writeFileSync(failed.attempts[0]!, JSON.stringify(attempt));
       calls.length = 0;
@@ -590,7 +618,7 @@ describe("bounded group execution", () => {
           { runner: fakeRunner(f, calls) },
         ),
       ).rejects.toThrow(expected);
-      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+      expect(calls.some((args) => !args.includes("--preview"))).toBe(false);
     },
   );
 
@@ -602,7 +630,13 @@ describe("bounded group execution", () => {
     },
     {
       kind: "legacy_seed_packet_native",
-      expected: "Legacy seed cannot acquire a review packet",
+      expected:
+        "Packet-bearing native group attempt is incompatible with a legacy seed",
+    },
+    {
+      kind: "packet_native_missing_context",
+      expected:
+        "Packet-bearing native group attempt is missing its required review context",
     },
   ])(
     "rechecks packet compatibility for a native attempt after group preview: $kind",
@@ -611,7 +645,10 @@ describe("bounded group execution", () => {
         calls: string[][] = [];
       let packet: ReturnType<typeof packetFor>;
       let context: { background: string; sha256: string };
-      if (kind === "packet_seed_legacy_native") {
+      if (
+        kind === "packet_seed_legacy_native" ||
+        kind === "packet_native_missing_context"
+      ) {
         ({ packet, context } = packetizeSeed(f));
       } else {
         packet = packetFor(f);
@@ -648,6 +685,8 @@ describe("bounded group execution", () => {
                 if (kind === "packet_seed_legacy_native") {
                   native.schemaVersion = 1;
                   delete native.reviewPacket;
+                } else if (kind === "packet_native_missing_context") {
+                  delete native.reviewContext;
                 } else assignPacket(native, packet!, context);
                 writeFileSync(first.attempts[0]!, JSON.stringify(native));
               }
