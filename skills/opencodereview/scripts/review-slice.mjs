@@ -200,6 +200,21 @@ export function parseReviewPreview(raw) {
     throw new Error("Inconsistent OCR preview evidence");
   return preview;
 }
+function readReviewPreview(path) {
+  let contents;
+  try {
+    contents = readFileSync(path, "utf8");
+  } catch {
+    throw new Error(`OCR preview output missing or unreadable: ${path}`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(contents);
+  } catch {
+    throw new Error(`OCR preview output is not valid JSON: ${path}`);
+  }
+  return parseReviewPreview(raw);
+}
 export function parseReviewOptions(args) {
   const result = { to: "HEAD", budget: DEFAULT_REVIEW_BUDGET, preview: false };
   for (let i = 0; i < args.length; i++) {
@@ -306,6 +321,7 @@ export async function reviewSlice(
       root,
     ];
     if (!previous) {
+      report.preview = { path: previewOutput };
       const previewPhase = await runner(
         "preview",
         "ocr",
@@ -315,11 +331,9 @@ export async function reviewSlice(
       report.phases.push(previewPhase);
       if (previewPhase.exitCode)
         throw new Error(`OCR preview failed; inspect ${previewPhase.log}`);
-      const preview = parseReviewPreview(
-        JSON.parse(readFileSync(previewOutput, "utf8")),
-      );
+      const preview = readReviewPreview(previewOutput);
       report.preview = {
-        path: previewOutput,
+        ...report.preview,
         totalFiles: preview.total_files,
         reviewable: preview.reviewable_count,
         excluded: preview.excluded_count,
