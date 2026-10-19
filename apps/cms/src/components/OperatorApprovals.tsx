@@ -73,8 +73,11 @@ function ApprovalDecisionCard({
   const isGitHubIssue =
     approval.kind === "external_action" &&
     approval.subject === githubIssueCreateCapability;
-  const canApprove =
-    !isGitHubIssue || approval.githubIssuePreviewState === "valid";
+  const hasValidGitHubPreview =
+    approval.githubIssuePreviewState === "valid" &&
+    Array.isArray(approval.previewDiff) &&
+    approval.previewDiff.length > 0;
+  const canApprove = !isGitHubIssue || hasValidGitHubPreview;
 
   async function resolve(nextStatus: "approved" | "rejected") {
     if (
@@ -155,7 +158,7 @@ function ApprovalDecisionCard({
           </p>
         ) : null}
 
-        {isGitHubIssue && !canApprove ? (
+        {isGitHubIssue && !hasValidGitHubPreview ? (
           <p className="rounded-xl bg-lantern-ink/[0.04] px-4 py-3 text-sm text-lantern-ink/60">
             Exact GitHub issue preview is unavailable. Refresh or reject this
             request.

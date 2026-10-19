@@ -41,6 +41,7 @@ describe("deriveAttention", () => {
             requestedAt: "2026-09-07T11:00:00.000Z",
             requestSha256: "a".repeat(64),
             previewDiff: null,
+            githubIssuePreviewState: null,
           },
         ],
         operationalAlerts: [

@@ -61,8 +61,10 @@ describe("PostgresDashboardStore", () => {
 
   it("loads and maps the bounded approvals inbox independently", async () => {
     const queries: string[] = [];
-    const sql = ((strings: TemplateStringsArray) => {
+    const queryBindings: unknown[][] = [];
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
       queries.push(strings.join(""));
+      queryBindings.push(values);
       return Promise.resolve([
         {
           approval_kind: "external_action",
@@ -116,7 +118,9 @@ describe("PostgresDashboardStore", () => {
     ]);
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain("LIMIT 100");
-    expect(queries[0]).toContain("action.request AS action_request");
+    expect(queries[0]).toContain("THEN action.request");
+    expect(queries[0]).not.toContain(githubIssueCreateCapability);
+    expect(queryBindings[0]).toContain(githubIssueCreateCapability);
     expect(queries[0]).toContain(
       "action.approval_id::text AS action_approval_id",
     );
@@ -178,12 +182,17 @@ describe("PostgresDashboardStore", () => {
       action_approval_id: approvalId,
       action_status: "pending_approval",
     };
-    const sql = ((strings: TemplateStringsArray) => {
-      expect(strings.join(" ")).toContain("action.request AS action_request");
+    const queryBindings: unknown[][] = [];
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      const query = strings.join(" ");
+      expect(query).toContain("THEN action.request");
+      expect(query).not.toContain(githubIssueCreateCapability);
+      queryBindings.push(values);
       return Promise.resolve([baseRow]);
     }) as unknown as Sql;
 
     const [approval] = await new PostgresDashboardStore(sql).pendingApprovals();
+    expect(queryBindings[0]).toContain(githubIssueCreateCapability);
     expect(approval?.githubIssuePreviewState).toBe("valid");
     expect(approval?.previewDiff).toEqual([
       { type: "CREATE", path: ["title"], value: "Create a useful guide" },
@@ -224,6 +233,20 @@ describe("PostgresDashboardStore", () => {
   });
 
   it.each([
+    [
+      "foreign scoped request with matching stored digests",
+      (() => {
+        const foreignRequest = buildInvalidRequest(
+          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        );
+        const foreignDigest = gitHubIssueCreateRequestSha256(foreignRequest);
+        return {
+          action_request: foreignRequest,
+          action_request_sha256: foreignDigest,
+          request_sha256: foreignDigest,
+        };
+      })(),
+    ],
     ["missing request", { action_request: null }],
     [
       "wrong application",
@@ -363,8 +386,9 @@ describe("PostgresDashboardStore", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  function buildInvalidRequest() {
-    const applicationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  function buildInvalidRequest(
+    applicationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  ) {
     return buildGitHubIssueCreateActionRequest({
       schemaVersion: "1.0.0",
       kind: "github_issue_create",
