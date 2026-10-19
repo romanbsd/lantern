@@ -1,4 +1,4 @@
-import type { Opportunity } from "@lantern/contracts";
+import { IsoDateTimeSchema, type Opportunity } from "@lantern/contracts";
 
 export function OpportunityDerivationDetails({
   applicationId,
@@ -10,10 +10,16 @@ export function OpportunityDerivationDetails({
   const derivation = opportunity.derivation;
   if (!derivation || opportunity.applicationId !== applicationId) return null;
 
-  const cooldownUntil = new Date(derivation.cooldownUntil);
-  const cooldownUntilIso = Number.isFinite(cooldownUntil.getTime())
-    ? cooldownUntil.toISOString()
+  const recordedCooldownUntil = IsoDateTimeSchema.safeParse(
+    derivation.cooldownUntil,
+  );
+  const cooldownUntil = recordedCooldownUntil.success
+    ? new Date(recordedCooldownUntil.data)
     : null;
+  const cooldownUntilIso =
+    cooldownUntil !== null && Number.isFinite(cooldownUntil.getTime())
+      ? cooldownUntil.toISOString()
+      : null;
 
   return (
     <section

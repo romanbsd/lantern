@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { AttentionItem } from "@lantern/db";
-import { formatUtcDateTime } from "./date-time.js";
+import { formatUtcDateTime } from "./date-time";
 import { StatusPill } from "./status-pill";
 
 export function AttentionRow({ item }: { item: AttentionItem }) {

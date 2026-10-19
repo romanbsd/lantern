@@ -123,4 +123,36 @@ describe("OpportunityDerivationDetails", () => {
     expect(view.container.textContent).not.toContain("UTC");
     view.unmount();
   });
+
+  it.each(["2026-02-30T00:00:00.000Z", "2025-02-29T00:00:00.000Z"])(
+    "rejects impossible recorded calendar dates: %s",
+    (date) => {
+      const opportunity = automaticOpportunity();
+      opportunity.derivation!.cooldownUntil = date as NonNullable<
+        Opportunity["derivation"]
+      >["cooldownUntil"];
+      const view = mount(opportunity);
+
+      expect(view.container.querySelector("time")).toBeNull();
+      expect(view.container.textContent).toContain(
+        `invalid recorded date: ${date}`,
+      );
+      expect(view.container.textContent).not.toContain(" UTC");
+      view.unmount();
+    },
+  );
+
+  it("accepts a valid leap-day timestamp and renders its recorded UTC instant", () => {
+    const opportunity = automaticOpportunity();
+    opportunity.derivation!.cooldownUntil = "2024-02-29T02:00:00.000+02:00";
+    const view = mount(opportunity);
+
+    expect(view.container.querySelector("time")?.getAttribute("datetime")).toBe(
+      "2024-02-29T00:00:00.000Z",
+    );
+    expect(view.container.textContent).toContain(
+      "2024-02-29T00:00:00.000Z UTC",
+    );
+    view.unmount();
+  });
 });

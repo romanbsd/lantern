@@ -14,7 +14,7 @@ import { EmptyState } from "../operator-ui/empty-state";
 import { FieldDiff } from "../operator-ui/field-diff";
 import { PageHeader } from "../operator-ui/page-header";
 import { StatusPill } from "../operator-ui/status-pill";
-import { formatUtcDateTime } from "../operator-ui/date-time.js";
+import { formatUtcDateTime } from "../operator-ui/date-time";
 
 type DecisionStatus =
   | { kind: "idle" }

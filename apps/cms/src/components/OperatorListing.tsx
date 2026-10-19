@@ -9,7 +9,7 @@ import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { FieldDiff } from "../operator-ui/field-diff";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
-import { formatUtcDateTime } from "../operator-ui/date-time.js";
+import { formatUtcDateTime } from "../operator-ui/date-time";
 import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
 import { StoreListingCollectionControls } from "./StoreListingCollectionControls";
 import type { ListingCollectionConnection } from "../listing-collection-options";

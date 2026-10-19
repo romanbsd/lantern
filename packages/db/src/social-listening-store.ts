@@ -291,9 +291,14 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
     `;
 
     return rows.map((row) => {
-      const parsedContent = MastodonMentionEvidenceContentSchema.parse(
+      const parsed = MastodonMentionEvidenceContentSchema.safeParse(
         row.content,
       );
+      if (!parsed.success)
+        throw new SocialListeningProjectionError(
+          `Persisted Mastodon mention content is invalid for application ${row.application_id}, evidence ${row.evidence_id}`,
+        );
+      const parsedContent = parsed.data;
       if (
         row.application_id !== applicationId ||
         row.lifecycle !== parsedContent.lifecycle ||
@@ -301,12 +306,12 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
         parsedContent.externalKeySha256 !== row.external_key_sha256
       ) {
         throw new SocialListeningProjectionError(
-          "Persisted Mastodon mention projection is inconsistent",
+          `Persisted Mastodon mention projection is inconsistent for application ${row.application_id}, evidence ${row.evidence_id}`,
         );
       }
       if (canonicalSha256(parsedContent) !== row.content_sha256)
         throw new EvidenceDigestMismatchError(
-          "Canonical social listening evidence digest mismatch",
+          `Canonical social listening evidence digest mismatch for application ${row.application_id}, evidence ${row.evidence_id}`,
         );
 
       return SocialListeningOperatorMentionSchema.parse({
