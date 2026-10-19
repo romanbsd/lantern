@@ -167,7 +167,8 @@ export function OwnedReviewCoveragePanel({
                 is nonempty (at most{" "}
                 {ownedReviewCrashMentionsTextMaxLength.toLocaleString("en-US")}{" "}
                 characters). Longer original reviews may be truncated before
-                screening. Excluded counts apply to retained records with
+                screening. Malformed-rating records are excluded before text
+                screening. Other excluded counts apply to retained records with
                 ineligible locales, empty text, or text beyond these bounds.
               </p>
               <dl className="grid grid-cols-2 gap-3 text-sm">

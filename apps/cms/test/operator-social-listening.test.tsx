@@ -195,4 +195,41 @@ describe("operator social listening inbox", () => {
     );
     expect(navigation).toContain('aria-current="page"');
   });
+
+  it.each(["", " \n\t "])(
+    "uses the unavailable placeholder for blank mention text %j",
+    (text) => {
+      const markup = renderToStaticMarkup(
+        <OperatorSocialListeningMentions
+          mentions={[
+            {
+              ...mention,
+              content: { ...mention.content, text },
+            },
+          ]}
+        />,
+      );
+
+      expect(markup).toMatch(
+        /<p class="whitespace-pre-wrap break-words text-sm">Text unavailable\.<\/p>/,
+      );
+    },
+  );
+
+  it("preserves outer whitespace in nonblank retained mention text", () => {
+    const text = "  retained text  ";
+    const markup = renderToStaticMarkup(
+      <OperatorSocialListeningMentions
+        mentions={[
+          {
+            ...mention,
+            content: { ...mention.content, text },
+          },
+        ]}
+      />,
+    );
+
+    expect(markup).toContain(`>${text}</p>`);
+    expect(markup).not.toContain("Text unavailable.");
+  });
 });
