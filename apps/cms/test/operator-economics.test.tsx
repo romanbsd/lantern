@@ -118,9 +118,11 @@ describe("operator economics workspace", () => {
   });
   it("renders unknown source counts, empty states and explicitly bounded artifact previews", () => {
     const data = result();
-    expect(renderToStaticMarkup(<OperatorEconomics report={data} />)).toContain(
-      "No daily comparisons are available",
+    const emptyMarkup = renderToStaticMarkup(
+      <OperatorEconomics report={data} />,
     );
+    expect(emptyMarkup).toContain("No daily comparisons are available");
+    expect(emptyMarkup).toContain("0 unresolved reservations · 0 released");
     data.revenue.sourceAudit = {
       status: "partial",
       issues: [],
@@ -246,6 +248,7 @@ describe("operator economics workspace", () => {
   });
   it("labels cost provenance, dual-attribution conflicts, prefix bounds and excluded expenses", () => {
     const complete = result();
+    complete.costs.unresolvedCount = 1;
     complete.costs.provenance.eve_model = {
       reservationCount: 2,
       settledMicros: "1000000",
@@ -259,6 +262,7 @@ describe("operator economics workspace", () => {
     expect(completeMarkup).toContain(
       "actual settled USD 1.000000 · held estimate USD 2.000000",
     );
+    expect(completeMarkup).toContain("1 unresolved reservation · 0 released");
     expect(completeMarkup).toContain("Eve model: 2 reservations");
     expect(completeMarkup).toContain("Billed tool: 0 reservations");
     expect(completeMarkup).toContain("Unattributed: 0 reservations");
