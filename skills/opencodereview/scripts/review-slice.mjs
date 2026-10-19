@@ -292,9 +292,14 @@ function normalizeCompletedOutput(
           cause: error,
         },
       );
+    if (error.code === "ELOOP")
+      throw new Error(
+        `OCR ${description} output is a symlink or cannot be opened without following symlinks (ELOOP): ${path}`,
+        { cause: error },
+      );
     if (error.code)
       throw new Error(
-        `OCR ${description} output could not be opened without following symlinks as an owned regular file (${error.code}): ${path}`,
+        `OCR ${description} output validation failed (${error.code}): ${path}`,
         { cause: error },
       );
     throw error;
@@ -515,11 +520,13 @@ export async function reviewSlice(
         } catch (error) {
           artifactFailure = error;
         }
-        const reason = previewPhase.timedOut
-          ? `OCR preview exceeded the task active-time allowance (exit ${previewPhase.exitCode}); inspect ${previewPhase.log}`
-          : previewPhase.cancelled
-            ? `OCR preview was cancelled (exit ${previewPhase.exitCode}); inspect ${previewPhase.log}`
-            : `OCR preview failed; inspect ${previewPhase.log}`;
+        let reason;
+        if (previewPhase.timedOut)
+          reason = `OCR preview exceeded the task active-time allowance (exit ${previewPhase.exitCode})`;
+        else if (previewPhase.cancelled)
+          reason = `OCR preview was cancelled (exit ${previewPhase.exitCode})`;
+        else reason = "OCR preview failed";
+        reason += `; inspect ${previewPhase.log}`;
         throw new Error(
           artifactFailure
             ? `${reason}; artifact validation failed: ${errorMessage(artifactFailure)}`
