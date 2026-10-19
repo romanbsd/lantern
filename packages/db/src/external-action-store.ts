@@ -503,7 +503,8 @@ export class PostgresExternalActionStore {
      * Trusted internal callback; never derived from HTTP input. Runs after an
      * unlocked preload and before this resolver's action-row lock, so ordered
      * policy and intent locks must be acquired here. It is a read-only guard,
-     * not an action writer; throwing rolls back the resolution transaction.
+     * not an action writer; its mapped action graph is deeply frozen at
+     * runtime and typed read-only. Throwing rolls back the resolution transaction.
      * Required for GitHub issue approvals and invoked for rejections too; on
      * rejection, callers must not impose current approval-authority policy,
      * and rejection remains available when the stored request digest is stale.
@@ -512,14 +513,17 @@ export class PostgresExternalActionStore {
      */
     beforeResolve?: (
       transaction: TransactionSql,
-      action: ExternalAction,
+      action: Readonly<ExternalAction>,
       status: "approved" | "rejected",
     ) => Promise<void>,
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction;
-      const preloaded = beforeResolve
+      const loaded = beforeResolve
         ? await readExternalAction(transaction, applicationId, actionId)
+        : undefined;
+      const preloaded = loaded
+        ? freezeExternalActionSnapshot(loaded)
         : undefined;
       const preloadedSnapshotSha256 = preloaded
         ? canonicalSha256(preloaded)
@@ -708,6 +712,27 @@ function assertUnchangedResolutionAction(
       "External action changed during approval resolution",
     );
   }
+}
+
+function freezeExternalActionSnapshot(
+  action: ExternalAction,
+): Readonly<ExternalAction> {
+  const visited = new WeakSet<object>();
+  const pending: object[] = [action];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (!value || visited.has(value)) continue;
+    visited.add(value);
+
+    const children = Object.values(value as Record<string, unknown>);
+    for (const nested of children) {
+      if (nested !== null && typeof nested === "object") {
+        pending.push(nested);
+      }
+    }
+    Object.freeze(value);
+  }
+  return action;
 }
 
 function mapAction(row: ExternalActionRow): ExternalAction {

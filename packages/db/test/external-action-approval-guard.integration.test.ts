@@ -514,7 +514,7 @@ if (!databaseUrl) {
     expect(changedApprovalRow[0]?.approval_id).toBe(replacementApprovalId);
   });
 
-  it("does not let callback mutation launder a concurrently changed action snapshot", async () => {
+  it("refuses callback mutation while preserving an independent concurrent writer", async () => {
     const action = await propose();
     const changedRequest = githubRequest();
     const changedDigest = gitHubIssueCreateRequestSha256(changedRequest);
@@ -527,17 +527,16 @@ if (!databaseUrl) {
         null,
         undefined,
         async (_transaction, preloaded) => {
-          preloaded.request = changedRequest;
-          preloaded.requestSha256 = changedDigest;
           await writer`UPDATE external_action_approvals
             SET request_sha256 = ${changedDigest}
             WHERE application_id = ${applicationId} AND external_action_id = ${action.id}`;
           await writer`UPDATE external_actions
             SET request = ${writer.json(changedRequest)}, request_sha256 = ${changedDigest}
             WHERE application_id = ${applicationId} AND id = ${action.id}`;
+          (preloaded as ExternalAction).request = changedRequest;
         },
       ),
-    ).rejects.toThrow("External action changed during approval resolution");
+    ).rejects.toBeInstanceOf(TypeError);
     await expect(state(action)).resolves.toMatchObject({
       action: {
         status: "pending_approval",
@@ -545,6 +544,94 @@ if (!databaseUrl) {
         request_sha256: changedDigest,
       },
       approval: { status: "pending", request_sha256: changedDigest },
+      events: ["external_action.proposed"],
+    });
+  });
+
+  it("deeply freezes the action passed to the pre-resolution guard", async () => {
+    const riskAction = await propose("social.publish", {
+      channel: "social",
+      text: "runtime freeze risk fixture",
+    });
+    const riskGuard = vi.fn(async (_transaction, preloaded) => {
+      (preloaded as ExternalAction).riskClass = 0;
+    });
+    await expect(
+      store.resolve(
+        applicationId,
+        riskAction.id,
+        "approved",
+        "operator-1",
+        null,
+        undefined,
+        riskGuard,
+      ),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(riskGuard).toHaveBeenCalledOnce();
+    await expect(state(riskAction)).resolves.toMatchObject({
+      action: { status: "pending_approval" },
+      approval: { status: "pending" },
+      events: ["external_action.proposed"],
+    });
+    const riskRow = await sql<Array<{ risk_class: number }>>`
+      SELECT risk_class FROM external_actions
+       WHERE application_id = ${applicationId} AND id = ${riskAction.id}
+    `;
+    expect(riskRow[0]?.risk_class).toBe(2);
+
+    const requestAction = await propose();
+    const requestGuard = vi.fn(async (_transaction, preloaded) => {
+      const mutable = preloaded as ExternalAction;
+      const request = mutable.request as GitHubIssueCreateActionRequest;
+      request.content.title = "Mutated only in guard memory";
+    });
+    await expect(
+      store.resolve(
+        applicationId,
+        requestAction.id,
+        "approved",
+        "operator-1",
+        null,
+        undefined,
+        requestGuard,
+      ),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(requestGuard).toHaveBeenCalledOnce();
+    await expect(state(requestAction)).resolves.toMatchObject({
+      action: {
+        status: "pending_approval",
+        request: requestAction.request,
+      },
+      approval: { status: "pending" },
+      events: ["external_action.proposed"],
+    });
+
+    const arrayAction = await propose();
+    const arrayGuard = vi.fn(async (_transaction, preloaded) => {
+      const request = (preloaded as ExternalAction)
+        .request as GitHubIssueCreateActionRequest;
+      const firstDiff = request.previewDiff[0];
+      if (!firstDiff) throw new Error("GitHub request has no preview diff");
+      request.previewDiff.push(firstDiff);
+    });
+    await expect(
+      store.resolve(
+        applicationId,
+        arrayAction.id,
+        "approved",
+        "operator-1",
+        null,
+        undefined,
+        arrayGuard,
+      ),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(arrayGuard).toHaveBeenCalledOnce();
+    await expect(state(arrayAction)).resolves.toMatchObject({
+      action: {
+        status: "pending_approval",
+        request: arrayAction.request,
+      },
+      approval: { status: "pending" },
       events: ["external_action.proposed"],
     });
   });
