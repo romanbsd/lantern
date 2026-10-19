@@ -1,5 +1,5 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   ApplicationConfigurationSchema,
@@ -98,6 +98,270 @@ if (!databaseUrl) {
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
     await sql.end({ timeout: 5 });
+  });
+
+  it("exposes only unexpired evidence at the active current model-source pointer", async () => {
+    const voiceConnectionId = randomUUID();
+    const otherVoiceConnectionId = randomUUID();
+    const socialConnectionId = randomUUID();
+    const otherSocialConnectionId = randomUUID();
+    await sql`
+      INSERT INTO integration_connections (
+        id, company_id, application_id, scope, provider, display_name,
+        capabilities, granted_scopes, account_identity, manifest_revision,
+        created_by
+      ) VALUES
+        (${voiceConnectionId}, ${companyId}, ${applicationId}, 'application',
+          'fixture-voice', 'Review voice fixture', ${sql.json(["fixture.voice"])},
+          '[]', 'review-voice', 'v1', 'test'),
+        (${otherVoiceConnectionId}, ${companyId}, ${otherApplicationId}, 'application',
+          'fixture-voice', 'Other review voice fixture', ${sql.json(["fixture.voice"])},
+          '[]', 'other-review-voice', 'v1', 'test'),
+        (${socialConnectionId}, ${companyId}, ${applicationId}, 'application',
+          'mastodon', 'Review social fixture',
+          ${sql.json(["evidence.collect.social_listening.mastodon_mentions"])},
+          '[]', 'review-social', 'v1', 'test'),
+        (${otherSocialConnectionId}, ${companyId}, ${otherApplicationId}, 'application',
+          'mastodon', 'Other review social fixture',
+          ${sql.json(["evidence.collect.social_listening.mastodon_mentions"])},
+          '[]', 'other-review-social', 'v1', 'test')
+    `;
+
+    const ids = {
+      ordinaryPublic: randomUUID(),
+      restricted: randomUUID(),
+      expiredInternal: randomUUID(),
+      expiredPublic: randomUUID(),
+      voiceCurrent: randomUUID(),
+      voiceOld: randomUUID(),
+      voiceReplacement: randomUUID(),
+      voiceDeleted: randomUUID(),
+      voiceForeign: randomUUID(),
+      socialActive: randomUUID(),
+      socialOld: randomUUID(),
+      socialReplacement: randomUUID(),
+      socialDeleted: randomUUID(),
+      socialForeign: randomUUID(),
+    };
+    const observedAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const expiredAt = new Date(Date.now() - 60 * 60 * 1000);
+    const evidenceRows = [
+      {
+        id: ids.ordinaryPublic,
+        app: applicationId,
+        source: "fixture",
+        sensitivity: "public",
+        expiresAt: null,
+      },
+      {
+        id: ids.restricted,
+        app: applicationId,
+        source: "fixture",
+        sensitivity: "restricted",
+        expiresAt: null,
+      },
+      {
+        id: ids.expiredInternal,
+        app: applicationId,
+        source: "fixture",
+        sensitivity: "internal",
+        expiresAt: expiredAt,
+      },
+      {
+        id: ids.expiredPublic,
+        app: applicationId,
+        source: "fixture",
+        sensitivity: "public",
+        expiresAt: expiredAt,
+      },
+      ...[
+        ids.voiceCurrent,
+        ids.voiceOld,
+        ids.voiceReplacement,
+        ids.voiceDeleted,
+      ].map((id) => ({
+        id,
+        app: applicationId,
+        source: "customer_voice:fixture",
+        sensitivity: "internal",
+        expiresAt: null,
+      })),
+      {
+        id: ids.voiceForeign,
+        app: otherApplicationId,
+        source: "customer_voice:fixture",
+        sensitivity: "internal",
+        expiresAt: null,
+      },
+      ...[
+        ids.socialActive,
+        ids.socialOld,
+        ids.socialReplacement,
+        ids.socialDeleted,
+      ].map((id) => ({
+        id,
+        app: applicationId,
+        source: "social_listening:mastodon_mention",
+        sensitivity: "internal",
+        expiresAt: null,
+      })),
+      {
+        id: ids.socialForeign,
+        app: otherApplicationId,
+        source: "social_listening:mastodon_mention",
+        sensitivity: "internal",
+        expiresAt: null,
+      },
+    ] as const;
+    for (const row of evidenceRows) {
+      await sql`
+        INSERT INTO evidence_records (
+          application_id, id, company_id, source, observed_at, content,
+          content_sha256, confidence, sensitivity, expires_at, trace_id,
+          created_by_kind, created_by_id
+        ) VALUES (
+          ${row.app}, ${row.id}, ${companyId}, ${row.source}, ${observedAt},
+          ${sql.json({ evidenceId: row.id })}, ${canonicalSha256({ id: row.id })},
+          1, ${row.sensitivity}, ${row.expiresAt}, ${row.id}, 'service', 'test'
+        )
+      `;
+    }
+
+    const voiceItem = async (input: {
+      app: string;
+      connection: string;
+      evidence: string;
+      key: string;
+      lifecycle: "active" | "deleted";
+    }) => {
+      await sql`
+        INSERT INTO customer_voice_items (
+          application_id, company_id, provider, stream, connection_id,
+          external_key_sha256, current_evidence_id, lifecycle,
+          source_updated_at, first_seen_at, last_seen_at
+        ) VALUES (
+          ${input.app}, ${companyId}, 'fixture-voice', 'asset-review-test',
+          ${input.connection}, ${canonicalSha256({ key: input.key })},
+          ${input.evidence}, ${input.lifecycle}, ${observedAt}, ${observedAt}, ${observedAt}
+        )
+      `;
+    };
+    await voiceItem({
+      app: applicationId,
+      connection: voiceConnectionId,
+      evidence: ids.voiceCurrent,
+      key: "voice-current",
+      lifecycle: "active",
+    });
+    await voiceItem({
+      app: applicationId,
+      connection: voiceConnectionId,
+      evidence: ids.voiceOld,
+      key: "voice-corrected",
+      lifecycle: "active",
+    });
+    await sql`
+      UPDATE customer_voice_items
+      SET current_evidence_id = ${ids.voiceReplacement}
+      WHERE application_id = ${applicationId}
+        AND provider = 'fixture-voice'
+        AND stream = 'asset-review-test'
+        AND external_key_sha256 = ${canonicalSha256({ key: "voice-corrected" })}
+    `;
+    await sql`
+      INSERT INTO customer_voice_items (
+        application_id, company_id, provider, stream, connection_id,
+        external_key_sha256, current_evidence_id, lifecycle,
+        source_updated_at, first_seen_at, last_seen_at
+      ) VALUES (
+        ${applicationId}, ${companyId}, 'fixture-voice', 'asset-review-test',
+        ${voiceConnectionId}, ${canonicalSha256({ key: "voice-deleted" })},
+        ${ids.voiceDeleted}, 'deleted', ${observedAt}, ${observedAt}, ${observedAt}
+      )
+    `;
+    await voiceItem({
+      app: otherApplicationId,
+      connection: otherVoiceConnectionId,
+      evidence: ids.voiceForeign,
+      key: "voice-foreign",
+      lifecycle: "active",
+    });
+
+    const socialItem = async (input: {
+      app: string;
+      connection: string;
+      evidence: string;
+      key: string;
+      lifecycle: "active" | "deleted";
+    }) => {
+      await sql`
+        INSERT INTO social_listening_mentions (
+          application_id, company_id, provider, connection_id,
+          external_key_sha256, current_evidence_id, lifecycle,
+          source_updated_at, first_seen_at, last_seen_at
+        ) VALUES (
+          ${input.app}, ${companyId}, 'mastodon', ${input.connection},
+          ${canonicalSha256({ key: input.key })}, ${input.evidence},
+          ${input.lifecycle}, ${observedAt}, ${observedAt}, ${observedAt}
+        )
+      `;
+    };
+    await socialItem({
+      app: applicationId,
+      connection: socialConnectionId,
+      evidence: ids.socialActive,
+      key: "social-active",
+      lifecycle: "active",
+    });
+    await socialItem({
+      app: applicationId,
+      connection: socialConnectionId,
+      evidence: ids.socialOld,
+      key: "social-corrected",
+      lifecycle: "active",
+    });
+    await sql`
+      UPDATE social_listening_mentions
+      SET current_evidence_id = ${ids.socialReplacement}
+      WHERE application_id = ${applicationId}
+        AND provider = 'mastodon'
+        AND external_key_sha256 = ${canonicalSha256({ key: "social-corrected" })}
+    `;
+    await sql`
+      INSERT INTO social_listening_mentions (
+        application_id, company_id, provider, connection_id,
+        external_key_sha256, current_evidence_id, lifecycle,
+        source_updated_at, first_seen_at, last_seen_at
+      ) VALUES (
+        ${applicationId}, ${companyId}, 'mastodon', ${socialConnectionId},
+        ${canonicalSha256({ key: "social-deleted" })}, ${ids.socialDeleted},
+        'deleted', ${observedAt}, ${observedAt}, ${observedAt}
+      )
+    `;
+    await socialItem({
+      app: otherApplicationId,
+      connection: otherSocialConnectionId,
+      evidence: ids.socialForeign,
+      key: "social-foreign",
+      lifecycle: "active",
+    });
+
+    const requestedIds = [evidenceId, otherEvidenceId, ...Object.values(ids)];
+    await expect(
+      reviewStore.modelEvidenceIds(applicationId, requestedIds),
+    ).resolves.toEqual(
+      new Set([
+        evidenceId,
+        ids.ordinaryPublic,
+        ids.voiceCurrent,
+        ids.voiceReplacement,
+        ids.socialActive,
+        ids.socialReplacement,
+      ]),
+    );
+    await expect(
+      reviewStore.modelEvidenceIds(applicationId, []),
+    ).resolves.toEqual(new Set());
   });
 
   it("requires distinct independent reviewers for the exact content and policy revision", async () => {
