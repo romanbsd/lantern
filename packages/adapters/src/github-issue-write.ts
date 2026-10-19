@@ -1,4 +1,5 @@
 import {
+  GitHubCanonicalPositiveIdSchema,
   GitHubIssueConfirmedEffectSchema,
   type GitHubIssueConfirmedEffect,
 } from "@lantern/contracts";
@@ -23,7 +24,6 @@ import {
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
-const POSITIVE_CANONICAL_ID = /^[1-9][0-9]*$/;
 
 export type GitHubIssueWriteErrorCode =
   | "invalid_request"
@@ -186,10 +186,12 @@ function sameRepositoryUrl(observed: unknown, expected: string): boolean {
 function expectedRepositoryId(
   request: ReturnType<typeof parseRequest>,
 ): number {
-  const match = /\/repositories\/([1-9][0-9]*)$/.exec(
+  const match = /\/repositories\/([^/]+)$/.exec(
     request.repository.repositoryIdentity,
   );
-  return match ? Number(match[1]) : Number.NaN;
+  if (!match || !GitHubCanonicalPositiveIdSchema.safeParse(match[1]).success)
+    return Number.NaN;
+  return Number(match[1]);
 }
 
 function normalizeIssue(
@@ -346,9 +348,7 @@ export class GitHubIssueWriteClient {
     if (
       !isRecord(rawExpected) ||
       typeof rawExpected.issueId !== "string" ||
-      !POSITIVE_CANONICAL_ID.test(rawExpected.issueId) ||
-      rawExpected.issueId.length > 16 ||
-      !Number.isSafeInteger(Number(rawExpected.issueId)) ||
+      !GitHubCanonicalPositiveIdSchema.safeParse(rawExpected.issueId).success ||
       !isPositiveSafeNumber(rawExpected.issueNumber) ||
       Object.keys(rawExpected).some(
         (key) => key !== "issueId" && key !== "issueNumber",

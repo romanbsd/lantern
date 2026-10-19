@@ -1,6 +1,7 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import {
   ApplicationIdSchema,
+  GitHubCanonicalPositiveIdSchema,
   GitHubRepositoryIdentitySchema,
   IsoDateTimeSchema,
   RepositoryBindingIdSchema,
@@ -30,15 +31,9 @@ export const GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS = 60_000;
 const MIN_INSTALLATION_TOKEN_REMAINING_MS =
   GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS;
 
-const CanonicalPositiveIdSchema = z
-  .string()
-  .max(16)
-  .regex(/^[1-9][0-9]*$/)
-  .refine((value) => Number.isSafeInteger(Number(value)));
-
 export const GitHubIssueAppCredentialsSchema = z
   .object({
-    appId: CanonicalPositiveIdSchema,
+    appId: GitHubCanonicalPositiveIdSchema,
     privateKey: z.string().min(1).max(MAX_PRIVATE_KEY_BYTES),
   })
   .strict();
@@ -189,10 +184,10 @@ function parseInput(value: unknown): {
   const identity = parseGitHubRepositoryIdentity(
     parsed.data.repositoryIdentity,
   );
-  const installationId = CanonicalPositiveIdSchema.safeParse(
+  const installationId = GitHubCanonicalPositiveIdSchema.safeParse(
     identity.installationId,
   );
-  const repositoryId = CanonicalPositiveIdSchema.safeParse(
+  const repositoryId = GitHubCanonicalPositiveIdSchema.safeParse(
     identity.repositoryId,
   );
   const branchPolicy =

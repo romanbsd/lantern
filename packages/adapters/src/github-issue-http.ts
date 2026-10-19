@@ -3,7 +3,7 @@ export type GitHubIssueHttpBodyErrorCode =
 
 export type GitHubIssueHttpErrorFactory = (
   code: GitHubIssueHttpBodyErrorCode,
-  statusCode: number,
+  statusCode: number | null,
 ) => Error;
 
 export type GitHubIssueBoundedJsonOptions = {
@@ -58,7 +58,7 @@ export async function readGitHubIssueBoundedJson(
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () =>
-      reject(options.error(githubIssueAbortErrorCode(signal), statusCode));
+      reject(options.error(githubIssueAbortErrorCode(signal), null));
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
   });
@@ -74,11 +74,11 @@ export async function readGitHubIssueBoundedJson(
       chunks.push(next.value);
     }
     if (signal.aborted)
-      throw options.error(githubIssueAbortErrorCode(signal), statusCode);
+      throw options.error(githubIssueAbortErrorCode(signal), null);
   } catch {
     void reader.cancel().catch(() => undefined);
     if (signal.aborted)
-      throw options.error(githubIssueAbortErrorCode(signal), statusCode);
+      throw options.error(githubIssueAbortErrorCode(signal), null);
     throw options.error("invalid_provider_response", statusCode);
   } finally {
     if (onAbort) signal.removeEventListener("abort", onAbort);

@@ -28,12 +28,15 @@ export const githubIssueWriteConnectionManifestRevision =
   "github-issue-write.v1";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+const MAX_SAFE_ID_DIGITS = String(Number.MAX_SAFE_INTEGER).length;
+export const GitHubCanonicalPositiveIdSchema = z
+  .string()
+  .max(MAX_SAFE_ID_DIGITS)
+  .regex(/^[1-9][0-9]*$/)
+  .refine((value) => Number.isSafeInteger(Number(value)));
+
 function isCanonicalPositiveSafeId(value: string): boolean {
-  return (
-    /^[1-9][0-9]*$/.test(value) &&
-    value.length <= 16 &&
-    Number.isSafeInteger(Number(value))
-  );
+  return GitHubCanonicalPositiveIdSchema.safeParse(value).success;
 }
 
 /** The provider identity with the request path's canonical numeric ID rules. */
@@ -79,11 +82,7 @@ export const GitHubIssueConfirmedEffectSchema = z
     repositoryIdentity: CanonicalGitHubRepositoryIdentitySchema,
     requestSha256: Sha256Schema,
     contentSha256: Sha256Schema,
-    issueId: z
-      .string()
-      .max(16)
-      .regex(/^[1-9][0-9]*$/)
-      .refine((value) => Number.isSafeInteger(Number(value))),
+    issueId: GitHubCanonicalPositiveIdSchema,
     issueNumber: z.number().int().positive(),
   })
   .strict();
