@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { performance } from "node:perf_hooks";
 
 const VERSION = 1;
 const MAX_PACKET_CHARS = 5_000;
@@ -13,15 +14,53 @@ const MAX_REFERENCES_PER_SYMBOL = 2;
 const MAX_GREP_SOURCE_PATHS = 8_192;
 const MAX_GREP_PATHS_PER_BATCH = 256;
 const MAX_GREP_PATH_BYTES_PER_BATCH = 32 * 1024;
+const MAX_SEARCHED_SYMBOLS = 20;
+const MAX_SELECTED_SYMBOLS = 40;
+const MAX_GIT_CALL_MS = 5_000;
+const MAX_PACKET_GIT_MS = 30_000;
+export const REVIEW_CONTEXT_PREFIX =
+  "Automatic review context (advisory candidates; verify against source and tests): ";
 
-const git = (root, args) =>
-  execFileSync("git", args, {
+const git = (root, args, deadline, now) => {
+  const remaining = deadline - now();
+  if (remaining <= 0)
+    throw new Error(
+      "Review packet generation exceeded its 30000 ms read-only Git budget",
+    );
+  const result = spawnSync("git", args, {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    timeout: Math.min(MAX_GIT_CALL_MS, remaining),
+    killSignal: "SIGKILL",
   });
+  if (result.error?.code === "ETIMEDOUT")
+    throw new Error(
+      "Review packet Git command exceeded its bounded read-only time budget",
+    );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const error = new Error(
+      result.stderr || `git exited with status ${result.status}`,
+    );
+    error.status = result.status;
+    throw error;
+  }
+  return result.stdout;
+};
 const digest = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
+function trimFields({ getLength, limit, fields, floor }) {
+  for (const { items, onOmit } of fields) {
+    while (getLength() > limit && items.length > floor) {
+      items.pop();
+      onOmit();
+    }
+  }
+}
+const incrementOmission = (omissions, field) => {
+  omissions[field] = (omissions[field] ?? 0) + 1;
+};
 const safePath = (path) =>
   !path.startsWith("/") &&
   !path.split("/").some((part) => !part || part === "." || part === "..") &&
@@ -35,10 +74,13 @@ const safePath = (path) =>
         part.startsWith(".env"),
     );
 
-function treeModes(root, revision) {
-  const entries = git(root, ["ls-tree", "-r", "-l", "-z", revision]).split(
-    "\0",
-  );
+function treeModes(root, revision, deadline, now) {
+  const entries = git(
+    root,
+    ["ls-tree", "-r", "-l", "-z", revision],
+    deadline,
+    now,
+  ).split("\0");
   return new Map(
     entries.filter(Boolean).map((entry) => {
       const tab = entry.indexOf("\t");
@@ -108,11 +150,12 @@ function matchesTestStem(path, stem) {
 }
 
 function declarationCandidate(text) {
-  const functionOrClass = text.match(
-    /\b(export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)/,
+  const declaration = text.replace(/^[+-]/, "");
+  const functionOrClass = declaration.match(
+    /^\s*(?:(export)\s+(?:default\s+)?)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)\b/,
   );
-  const exportedBinding = text.match(
-    /\bexport\s+(?:default\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/,
+  const exportedBinding = declaration.match(
+    /^\s*export\s+(?:default\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\b/,
   );
   if (functionOrClass)
     return {
@@ -129,29 +172,39 @@ function declarationCandidate(text) {
   return null;
 }
 
-export function createReviewPacket(root, range) {
+export function createReviewPacket(
+  root,
+  range,
+  { now = () => performance.now() } = {},
+) {
   if (
     !/^[0-9a-f]{40,64}$/i.test(range?.base ?? "") ||
     !/^[0-9a-f]{40,64}$/i.test(range?.head ?? "")
   )
     throw new Error("Review packet requires resolved commit IDs");
-  const allChanged = git(root, [
-    "diff",
-    "--name-only",
-    "-z",
-    range.base,
-    range.head,
-  ])
+  const deadline = now() + MAX_PACKET_GIT_MS;
+  const allChanged = git(
+    root,
+    ["diff", "--name-only", "-z", range.base, range.head],
+    deadline,
+    now,
+  )
     .split("\0")
     .filter(Boolean);
-  const changed = allChanged.filter(
-    (path) => safePath(path) && path.length <= MAX_PATH_CHARS,
+  const safePaths = allChanged.filter(safePath);
+  const boundedPaths = safePaths.filter(
+    (path) => path.length <= MAX_PATH_CHARS,
   );
-  const modes = [treeModes(root, range.base), treeModes(root, range.head)];
-  const eligible = changed.filter((path) =>
+  const modes = [
+    treeModes(root, range.base, deadline, now),
+    treeModes(root, range.head, deadline, now),
+  ];
+  const eligible = boundedPaths.filter((path) =>
     modes.every((tree) => isRegularTreeEntry(tree.get(path))),
   );
-  const omittedUnsafe = allChanged.length - eligible.length;
+  const omittedUnsafeComponents = allChanged.length - safePaths.length;
+  const omittedOversizedPaths = safePaths.length - boundedPaths.length;
+  const omittedNonRegularTreeEntries = boundedPaths.length - eligible.length;
   const paths = eligible.slice(0, MAX_PATHS);
   const omittedPaths = eligible.length - paths.length;
   const hunks = [];
@@ -180,34 +233,44 @@ export function createReviewPacket(root, range) {
       unknownHunkFiles++;
       continue;
     }
-    const numstat = git(root, [
-      "--literal-pathspecs",
-      "diff",
-      "--numstat",
-      "-z",
-      "--no-ext-diff",
-      "--no-textconv",
-      range.base,
-      range.head,
-      "--",
-      path,
-    ]);
+    const numstat = git(
+      root,
+      [
+        "--literal-pathspecs",
+        "diff",
+        "--numstat",
+        "-z",
+        "--no-ext-diff",
+        "--no-textconv",
+        range.base,
+        range.head,
+        "--",
+        path,
+      ],
+      deadline,
+      now,
+    );
     if (numstat.startsWith("-\t-\t")) {
       binaryFiles++;
       unknownHunkFiles++;
       continue;
     }
-    const diff = git(root, [
-      "--literal-pathspecs",
-      "diff",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--unified=0",
-      range.base,
-      range.head,
-      "--",
-      path,
-    ]);
+    const diff = git(
+      root,
+      [
+        "--literal-pathspecs",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--unified=0",
+        range.base,
+        range.head,
+        "--",
+        path,
+      ],
+      deadline,
+      now,
+    );
     for (const line of diff.split("\n")) {
       if (line.startsWith("@@")) {
         const location = line.match(
@@ -257,7 +320,7 @@ export function createReviewPacket(root, range) {
     ...principalSymbols,
     ...allSymbols.filter((candidate) => !principalSymbols.includes(candidate)),
   ];
-  const selectedSymbols = orderedSymbols.slice(0, 40);
+  const selectedSymbols = orderedSymbols.slice(0, MAX_SELECTED_SYMBOLS);
   const symbolsByName = new Map();
   for (const candidate of orderedSymbols) {
     const pathsForSymbol = symbolsByName.get(candidate.symbol) ?? new Set();
@@ -288,26 +351,31 @@ export function createReviewPacket(root, range) {
   const referencePaths = new Map();
   for (const [symbol, definitionPaths] of [...symbolsByName.entries()].slice(
     0,
-    20,
+    MAX_SEARCHED_SYMBOLS,
   )) {
     searchedSymbols++;
     for (const pathBatch of pathspecBatches(searchPaths)) {
       let hits = "";
       try {
-        hits = git(root, [
-          "--literal-pathspecs",
-          "grep",
-          "-n",
-          "-z",
-          "-I",
-          "-F",
-          "-w",
-          "-e",
-          symbol,
-          range.head,
-          "--",
-          ...pathBatch,
-        ]);
+        hits = git(
+          root,
+          [
+            "--literal-pathspecs",
+            "grep",
+            "-n",
+            "-z",
+            "-I",
+            "-F",
+            "-w",
+            "-e",
+            symbol,
+            range.head,
+            "--",
+            ...pathBatch,
+          ],
+          deadline,
+          now,
+        );
       } catch (error) {
         if (error.status !== 1) throw error;
       }
@@ -357,7 +425,9 @@ export function createReviewPacket(root, range) {
     testCandidates: candidateTests,
     lexicalReferences: references,
     omissions: {
-      unsafeOrSymlinkPaths: omittedUnsafe,
+      unsafeComponents: omittedUnsafeComponents,
+      oversizedPaths: omittedOversizedPaths,
+      nonRegularTreeEntries: omittedNonRegularTreeEntries,
       paths: omittedPaths,
       hunks: omittedHunks,
       oversizedFiles,
@@ -378,38 +448,48 @@ export function createReviewPacket(root, range) {
     },
   };
   let serialized = JSON.stringify(payload);
+  // Packet storage prioritizes independent source metadata; context has its own
+  // priorities because it must fit beside the user's unchanged review brief.
   for (const floor of [5, 0]) {
-    for (const [field, omission] of [
-      ["lexicalReferences", "lexicalReferences"],
-      ["testCandidates", "tests"],
-      ["hunks", "hunks"],
-      ["paths", "paths"],
-    ]) {
-      while (
-        serialized.length > MAX_PACKET_CHARS &&
-        payload[field].length > floor
-      ) {
-        payload[field].pop();
-        if (field === "lexicalReferences")
-          payload.omissions.lexicalReferenceHitsOmittedByPacketLimit++;
-        else payload.omissions[omission]++;
-        serialized = JSON.stringify(payload);
-      }
-    }
+    trimFields({
+      getLength: () => (serialized = JSON.stringify(payload)).length,
+      limit: MAX_PACKET_CHARS,
+      floor,
+      fields: [
+        {
+          items: payload.lexicalReferences,
+          onOmit: () =>
+            payload.omissions.lexicalReferenceHitsOmittedByPacketLimit++,
+        },
+        {
+          items: payload.testCandidates,
+          onOmit: () => payload.omissions.tests++,
+        },
+        { items: payload.hunks, onOmit: () => payload.omissions.hunks++ },
+        { items: payload.paths, onOmit: () => payload.omissions.paths++ },
+      ],
+    });
   }
   const principalFloor = Math.min(8, principalSymbols.length);
   for (const floor of [principalFloor, 0]) {
-    while (
-      serialized.length > MAX_PACKET_CHARS &&
-      payload.changedSymbols.length > floor
-    ) {
-      payload.changedSymbols.pop();
-      payload.omissions.changedSymbols++;
-      serialized = JSON.stringify(payload);
-    }
+    trimFields({
+      getLength: () => (serialized = JSON.stringify(payload)).length,
+      limit: MAX_PACKET_CHARS,
+      floor,
+      fields: [
+        {
+          items: payload.changedSymbols,
+          onOmit: () => payload.omissions.changedSymbols++,
+        },
+      ],
+    });
   }
   if (serialized.length > MAX_PACKET_CHARS)
     throw new Error("Review packet metadata exceeds its bounded size");
+  if (now() >= deadline)
+    throw new Error(
+      "Review packet generation exceeded its 30000 ms read-only Git budget",
+    );
   return { payload, sha256: digest(payload) };
 }
 
@@ -426,8 +506,7 @@ export function validateReviewPacket(value, range) {
 }
 
 export function validatePacketContext(packet, context) {
-  const marker =
-    "\n\nAutomatic review context (advisory candidates; verify against source and tests): ";
+  const marker = `\n\n${REVIEW_CONTEXT_PREFIX}`;
   const background = context?.background;
   const markerAt =
     typeof background === "string" ? background.lastIndexOf(marker) : -1;
@@ -456,22 +535,41 @@ export function packetBackground(packet, maxChars = 5_000) {
     lexicalReferences: [...packet.payload.lexicalReferences],
     omissions: { ...packet.payload.omissions },
   };
-  const prefix =
-    "Automatic review context (advisory candidates; verify against source and tests): ";
-  const serialized = () => `${prefix}${JSON.stringify(summary)}`;
+  const serialized = () => `${REVIEW_CONTEXT_PREFIX}${JSON.stringify(summary)}`;
   const trim = (floor) => {
-    for (const [field, omission] of [
-      ["lexicalReferences", "lexicalReferenceHitsOmittedByContextLimit"],
-      ["changedSymbols", "changedSymbols"],
-      ["testCandidates", "tests"],
-      ["hunks", "hunks"],
-      ["paths", "paths"],
-    ]) {
-      while (serialized().length > maxChars && summary[field].length > floor) {
-        summary[field].pop();
-        summary.omissions[omission] = (summary.omissions[omission] ?? 0) + 1;
-      }
-    }
+    // This is intentionally derived from the saved payload and uses separate
+    // context priorities; it must not mutate or regenerate packet metadata.
+    trimFields({
+      getLength: () => serialized().length,
+      limit: maxChars,
+      floor,
+      fields: [
+        {
+          items: summary.lexicalReferences,
+          onOmit: () => {
+            summary.omissions.lexicalReferenceHitsOmittedByContextLimit =
+              (summary.omissions.lexicalReferenceHitsOmittedByContextLimit ??
+                0) + 1;
+          },
+        },
+        {
+          items: summary.changedSymbols,
+          onOmit: () => incrementOmission(summary.omissions, "changedSymbols"),
+        },
+        {
+          items: summary.testCandidates,
+          onOmit: () => incrementOmission(summary.omissions, "tests"),
+        },
+        {
+          items: summary.hunks,
+          onOmit: () => incrementOmission(summary.omissions, "hunks"),
+        },
+        {
+          items: summary.paths,
+          onOmit: () => incrementOmission(summary.omissions, "paths"),
+        },
+      ],
+    });
   };
   trim(5);
   if (serialized().length > maxChars) trim(0);
