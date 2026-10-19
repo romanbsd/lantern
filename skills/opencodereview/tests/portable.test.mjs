@@ -270,31 +270,78 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     excluded_count: 0,
   };
   const invalidCases = [
-    ["missing output", null, /missing or unreadable/],
-    ["malformed JSON", "{", /not valid JSON/],
-    ["missing counts", { files: validSource.files }],
-    [
-      "wrong flag type",
-      { ...validSource, files: [{ path: "code.js", will_review: "true" }] },
-    ],
-    [
-      "empty path",
-      { ...validSource, files: [{ path: "", will_review: true }] },
-    ],
-    [
-      "missing selection flag",
-      { ...validSource, files: [{ path: "code.js" }] },
-    ],
-    ["negative count", { ...validZero, excluded_count: -1 }],
-    ["fractional count", { ...validZero, total_files: 1.5 }],
-    [
-      "unsafe count",
-      { ...validZero, total_files: Number.MAX_SAFE_INTEGER + 1 },
-    ],
-    ["count mismatch", { ...validZero, total_files: 2 }],
-    [
-      "duplicate path",
-      {
+    {
+      label: "missing output",
+      rawPreview: null,
+      expectedReason: "OCR preview output missing or unreadable",
+      pathInReason: true,
+    },
+    {
+      label: "malformed JSON",
+      rawPreview: "{",
+      expectedReason: "OCR preview output is not valid JSON",
+      pathInReason: true,
+    },
+    {
+      label: "missing counts",
+      rawPreview: { files: validSource.files },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "wrong flag type",
+      rawPreview: {
+        ...validSource,
+        files: [{ path: "code.js", will_review: "true" }],
+      },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "empty path",
+      rawPreview: {
+        ...validSource,
+        files: [{ path: "", will_review: true }],
+      },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "missing selection flag",
+      rawPreview: { ...validSource, files: [{ path: "code.js" }] },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "negative count",
+      rawPreview: { ...validZero, excluded_count: -1 },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "fractional count",
+      rawPreview: { ...validZero, total_files: 1.5 },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "unsafe count",
+      rawPreview: {
+        ...validZero,
+        total_files: Number.MAX_SAFE_INTEGER + 1,
+      },
+      expectedReason: "Missing or malformed OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "count mismatch",
+      rawPreview: { ...validZero, total_files: 2 },
+      expectedReason: "Inconsistent OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "duplicate path",
+      rawPreview: {
         files: [
           { path: "README.md", will_review: false },
           { path: "README.md", will_review: false },
@@ -303,8 +350,15 @@ test("zero-source previews stop before graph readiness and malformed previews fa
         reviewable_count: 0,
         excluded_count: 2,
       },
-    ],
-    ["contradictory zero", { ...validSource, reviewable_count: 0 }],
+      expectedReason: "Inconsistent OCR preview evidence",
+      pathInReason: false,
+    },
+    {
+      label: "contradictory zero",
+      rawPreview: { ...validSource, reviewable_count: 0 },
+      expectedReason: "Inconsistent OCR preview evidence",
+      pathInReason: false,
+    },
   ];
   const run = async ({
     root,
@@ -386,29 +440,19 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     assert.equal(previewOnly.report.result.status, "preview_only");
     assert.deepEqual(previewOnly.calls, ["preview"]);
 
-    for (const [label, rawPreview, expectedReason] of invalidCases) {
+    for (const {
+      label,
+      rawPreview,
+      expectedReason,
+      pathInReason,
+    } of invalidCases) {
       const invalid = await run({ root, base, head, rawPreview });
       assert.equal(invalid.report.result.status, "failed", label);
       assert.match(invalid.report.preview.path, /preview\.json$/, label);
-      if (expectedReason) {
-        assert.match(invalid.report.result.reason, expectedReason, label);
-        assert.ok(
-          invalid.report.result.reason.includes(invalid.report.preview.path),
-          label,
-        );
-      }
-      if (label === "missing counts")
-        assert.match(
-          invalid.report.result.reason,
-          /Missing or malformed OCR preview evidence/,
-          label,
-        );
-      if (label === "count mismatch")
-        assert.match(
-          invalid.report.result.reason,
-          /Inconsistent OCR preview evidence/,
-          label,
-        );
+      const reason = pathInReason
+        ? `${expectedReason}: ${invalid.report.preview.path}`
+        : expectedReason;
+      assert.equal(invalid.report.result.reason, reason, label);
       assert.deepEqual(invalid.calls, ["preview"], label);
     }
 
