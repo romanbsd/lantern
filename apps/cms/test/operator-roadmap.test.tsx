@@ -193,6 +193,7 @@ const emptyItemDetail: ApplicationRoadmapItem = {
   item: roadmapItem,
   decisions: [],
   evidenceOptions,
+  supportLineage: null,
 };
 
 const populatedItemDetail: ApplicationRoadmapItem = {
@@ -201,9 +202,62 @@ const populatedItemDetail: ApplicationRoadmapItem = {
   item: roadmapItem,
   decisions: [acceptedDecision, refusedDecision],
   evidenceOptions,
+  supportLineage: null,
 };
 
 describe("OperatorRoadmap", () => {
+  it("shows recorded support provenance while withholding unavailable source details", () => {
+    const available = renderItem({
+      ...populatedItemDetail,
+      supportLineage: {
+        status: "available",
+        materializationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        feedbackId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        clusterId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        recordedClusterVersion: 3,
+        currentClusterVersion: 4,
+        signalIds: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"],
+        sourceEvidenceIds: [evidenceId],
+      },
+    });
+    expect(available.container.textContent).toContain(
+      "Recorded support lineage",
+    );
+    expect(available.container.textContent).toContain(
+      "revision 3 was materialized",
+    );
+    expect(available.container.textContent).toContain(evidenceId);
+    expect(available.container.textContent).toContain(
+      "does not establish release attribution",
+    );
+    available.root.unmount();
+    available.container.remove();
+
+    const unavailable = renderItem({
+      ...populatedItemDetail,
+      supportLineage: {
+        status: "unavailable",
+        materializationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        feedbackId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        clusterId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        recordedClusterVersion: 3,
+        currentClusterVersion: 5,
+        reason: "source_unavailable",
+        signalIds: [],
+        sourceEvidenceIds: [],
+      },
+    });
+    expect(unavailable.container.textContent).toContain(
+      "Current support sources are unavailable",
+    );
+    expect(unavailable.container.textContent).toContain("source unavailable");
+    expect(unavailable.container.textContent).not.toContain(
+      "Available source evidence",
+    );
+    unavailable.root.unmount();
+    unavailable.container.remove();
+  });
+
   it("clears feedback-specific intent when choosing another source", async () => {
     const container = document.createElement("div");
     document.body.append(container);
