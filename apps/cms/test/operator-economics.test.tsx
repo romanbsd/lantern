@@ -259,6 +259,9 @@ describe("operator economics workspace", () => {
     expect(completeMarkup).toContain(
       "actual settled USD 1.000000 · held estimate USD 2.000000",
     );
+    expect(completeMarkup).toContain("Eve model: 2 reservations");
+    expect(completeMarkup).toContain("Billed tool: 0 reservations");
+    expect(completeMarkup).toContain("Unattributed: 0 reservations");
 
     const data = result();
     data.costs.truncated = true;
@@ -294,7 +297,7 @@ describe("operator economics workspace", () => {
       "All reservation and provenance counts cover the retained prefix only, not the whole period.",
     );
     expect(markup).toContain("Eve model: 2 reservations");
-    expect(markup).toContain("Billed tool: 1 reservations");
+    expect(markup).toContain("Billed tool: 1 reservation");
     expect(markup).toContain("Unattributed: 3 reservations");
     expect(markup).toContain("Attribution conflicts: 1");
     expect(markup).toContain(

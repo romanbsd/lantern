@@ -52,6 +52,16 @@ type EconomicsCostBucket = {
 type EconomicsCostSource = "eve_model" | "billed_tool" | "unattributed";
 type EconomicsCostStatus = "settled" | "reserved" | "released";
 
+function emptyEconomicsCostBucket(): EconomicsCostBucket {
+  return {
+    reservationCount: 0,
+    settled: 0n,
+    reserved: 0n,
+    unresolvedCount: 0,
+    releasedCount: 0,
+  };
+}
+
 function isEconomicsCostSource(value: unknown): value is EconomicsCostSource {
   return (
     value === "eve_model" || value === "billed_tool" || value === "unattributed"
@@ -261,33 +271,11 @@ export function buildApplicationEconomicsReport(input: {
     if (!observedDays.has(day)) missingDays.push(day);
   }
   const costBuckets = {
-    eve_model: {
-      reservationCount: 0,
-      settled: 0n,
-      reserved: 0n,
-      unresolvedCount: 0,
-      releasedCount: 0,
-    },
-    billed_tool: {
-      reservationCount: 0,
-      settled: 0n,
-      reserved: 0n,
-      unresolvedCount: 0,
-      releasedCount: 0,
-    },
-    unattributed: {
-      reservationCount: 0,
-      settled: 0n,
-      reserved: 0n,
-      unresolvedCount: 0,
-      releasedCount: 0,
-    },
+    eve_model: emptyEconomicsCostBucket(),
+    billed_tool: emptyEconomicsCostBucket(),
+    unattributed: emptyEconomicsCostBucket(),
   };
   let attributionConflictCount = 0;
-  let settled = 0n;
-  let reserved = 0n;
-  let unresolvedCount = 0;
-  let releasedCount = 0;
   for (const cost of input.costs) {
     const sourceValue: unknown = cost.source ?? "unattributed";
     if (!isEconomicsCostSource(sourceValue))
@@ -308,23 +296,27 @@ export function buildApplicationEconomicsReport(input: {
     bucket.reservationCount++;
     if (cost.attributionConflict === true) attributionConflictCount++;
     if (costStatus === "released") {
-      releasedCount++;
       bucket.releasedCount++;
     } else if (costStatus === "reserved") {
       const estimate = BigInt(cost.estimatedMicros);
-      reserved += estimate;
       bucket.reserved += estimate;
-      unresolvedCount++;
       bucket.unresolvedCount++;
     } else if (cost.actualMicros === null) {
-      unresolvedCount++;
       bucket.unresolvedCount++;
     } else {
       const actual = BigInt(cost.actualMicros);
-      settled += actual;
       bucket.settled += actual;
     }
   }
+  const costTotals = Object.values(costBuckets).reduce(
+    (totals, bucket) => ({
+      settled: totals.settled + bucket.settled,
+      reserved: totals.reserved + bucket.reserved,
+      unresolvedCount: totals.unresolvedCount + bucket.unresolvedCount,
+      releasedCount: totals.releasedCount + bucket.releasedCount,
+    }),
+    { settled: 0n, reserved: 0n, unresolvedCount: 0, releasedCount: 0 },
+  );
   const sourceAudit = reconcileEconomicsSource({
     query,
     snapshots: input.sourceSnapshots ?? [],
@@ -360,9 +352,9 @@ export function buildApplicationEconomicsReport(input: {
   const observedContributionMicros =
     status === "covered" &&
     query.currency === "USD" &&
-    !unresolvedCount &&
+    !costTotals.unresolvedCount &&
     !input.costsTruncated
-      ? proceeds - settled
+      ? proceeds - costTotals.settled
       : null;
   return ApplicationEconomicsReportSchema.parse({
     applicationId,
@@ -404,10 +396,14 @@ export function buildApplicationEconomicsReport(input: {
     },
     costs: {
       currency: "USD",
-      settledMicros: input.costsTruncated ? null : settled.toString(),
-      reservedMicros: input.costsTruncated ? null : reserved.toString(),
-      unresolvedCount,
-      releasedCount,
+      settledMicros: input.costsTruncated
+        ? null
+        : costTotals.settled.toString(),
+      reservedMicros: input.costsTruncated
+        ? null
+        : costTotals.reserved.toString(),
+      unresolvedCount: costTotals.unresolvedCount,
+      releasedCount: costTotals.releasedCount,
       reservationIds: input.costs.map((cost) => cost.id),
       truncated: input.costsTruncated,
       provenance: {
