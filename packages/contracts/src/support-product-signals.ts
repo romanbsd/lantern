@@ -112,6 +112,37 @@ const EvidenceIdListSchema = z
     }
   });
 
+function availableLineageIdListSchema(max: number, label: string) {
+  return z
+    .array(z.uuid())
+    .min(1)
+    .max(max)
+    .transform((ids) => ids.map((id) => id.toLowerCase()))
+    .superRefine((ids, context) => {
+      for (let index = 1; index < ids.length; index += 1) {
+        const previous = ids[index - 1];
+        const current = ids[index];
+        if (
+          previous !== undefined &&
+          current !== undefined &&
+          previous >= current
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: [index],
+            message: `${label} must be unique and sorted by lowercase UUID`,
+          });
+        }
+      }
+    });
+}
+
+const AvailableClusterVersionSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER);
+
 const OccurredRangeSchema = z
   .object({
     start: z.iso.datetime(),
@@ -394,15 +425,30 @@ export const SupportRoadmapLineageSchema = z.discriminatedUnion("status", [
       materializationId: z.uuid(),
       feedbackId: z.uuid(),
       clusterId: z.uuid(),
-      recordedClusterVersion: z.number().int().positive(),
-      currentClusterVersion: z.number().int().positive(),
-      signalIds: z.array(z.uuid()).min(1).max(supportProductClusterMemberLimit),
-      sourceEvidenceIds: z
-        .array(z.uuid())
-        .min(1)
-        .max(supportRoadmapLineageSourceLimit),
+      recordedClusterVersion: AvailableClusterVersionSchema.max(
+        Number.MAX_SAFE_INTEGER - 1,
+      ),
+      currentClusterVersion: AvailableClusterVersionSchema,
+      signalIds: availableLineageIdListSchema(
+        supportProductClusterMemberLimit,
+        "Signal ids",
+      ),
+      sourceEvidenceIds: availableLineageIdListSchema(
+        supportRoadmapLineageSourceLimit,
+        "Source evidence ids",
+      ),
     })
-    .strict(),
+    .strict()
+    .superRefine((value, context) => {
+      if (value.currentClusterVersion !== value.recordedClusterVersion + 1) {
+        context.addIssue({
+          code: "custom",
+          path: ["currentClusterVersion"],
+          message:
+            "Current cluster version must immediately follow the recorded version",
+        });
+      }
+    }),
   z
     .object({
       status: z.literal("unavailable"),
