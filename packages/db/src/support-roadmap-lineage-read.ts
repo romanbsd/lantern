@@ -6,6 +6,7 @@ import type {
 import {
   SupportRoadmapLineageSchema,
   supportProductClusterMemberLimit,
+  supportRoadmapLineageSourceLimit,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
 import {
@@ -14,7 +15,7 @@ import {
 } from "./support-product-signal-store.js";
 
 const maxSignals = supportProductClusterMemberLimit;
-const maxSources = 500;
+const maxSources = supportRoadmapLineageSourceLimit;
 
 type ReceiptRow = {
   id: string;
