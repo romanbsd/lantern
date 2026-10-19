@@ -550,6 +550,8 @@ export class PostgresExternalActionStore {
       const action = mapAction(locked);
       if (beforeResolve && preloadedSnapshotSha256) {
         assertUnchangedResolutionAction(preloadedSnapshotSha256, action);
+        // Recheck semantics on the locked row as defense in depth; the full
+        // snapshot comparison separately enforces that the guarded row stayed unchanged.
         if (status === "approved") assertResolutionRequestDigest(action);
       }
       if (
