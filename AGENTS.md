@@ -165,6 +165,11 @@ not required unless requested.
   or let this lane replace canonical build, serial PostgreSQL, quality,
   integration, or cleanup gates. See [the review skill](skills/opencodereview/SKILL.md)
   for the opt-in procedure.
+- Batch related findings from one review round into one tested, committed fix
+  range. Do not create a review/card per comment. Keep the same review allowance
+  across full review, resumes, groups and fixes; exhaustion or unchanged
+  no-progress requires a reported replan, never an automatic fresh allowance.
+  See [review allowances](docs/slice-review-allowance.md).
 - Start with shared contracts and the authoritative service/store seam, then
   wire transports and UI. Batch portfolio reads; avoid per-application query
   fan-out.
