@@ -46,6 +46,14 @@ describe("GitHub issue action contracts", () => {
     expect(GitHubIssueContentInputSchema.parse(input)).toEqual(input);
   });
 
+  it("preserves Arabic text, ZWNJ, and emoji ZWJ in titles", () => {
+    const input = {
+      ...valid,
+      title: "👩‍💻 فارسی می\u200cخواهم العربية",
+    };
+    expect(GitHubIssueContentInputSchema.parse(input)).toEqual(input);
+  });
+
   it("derives the persisted marker and body bounds from the marker format", () => {
     expect(githubIssueMarkerLength).toBe(
       githubIssueMarkerPrefix.length +
@@ -157,7 +165,12 @@ describe("GitHub issue action contracts", () => {
     },
   );
 
-  it.each(["bad\u0000title", "visible\u202e text", "visible\u2069text"])(
+  it.each([
+    "bad\u0000title",
+    "visible\u202e text",
+    "visible\u2069text",
+    "visible\u061ctext",
+  ])(
     "rejects title control or bidi formatting (%j) at the title path",
     (title) => {
       const result = GitHubIssueContentInputSchema.safeParse({

@@ -27,7 +27,7 @@ export const githubIssueContentBodyMaxLength =
 const defaultIgnorableCodePoint = /\p{Default_Ignorable_Code_Point}/gu;
 const markerLikeComment = /<!--[\p{White_Space}]*lantern[\p{White_Space}]*:/iu;
 const meaningfulText = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
-const titleControlOrBidi = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+const titleControlOrBidi = /[\p{Cc}\p{Bidi_Control}]/u;
 
 export const GitHubIssueContentInputSchema = z
   .object({
