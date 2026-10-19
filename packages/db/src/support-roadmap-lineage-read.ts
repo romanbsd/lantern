@@ -46,6 +46,10 @@ function unavailable(
   });
 }
 
+/**
+ * The caller must provide a read-only REPEATABLE READ transaction so every
+ * lineage check describes one consistent snapshot.
+ */
 export async function readSupportRoadmapLineage(
   sql: Sql,
   applicationId: string,
@@ -62,10 +66,13 @@ export async function readSupportRoadmapLineage(
      ORDER BY created_at, id
      LIMIT 2
   `;
-  if (receipts.length === 0) return null;
-  if (receipts.length !== 1) return unavailable({}, "ambiguous_receipt");
-  const receipt = receipts[0];
+  const [receipt] = receipts;
   if (!receipt) return null;
+  if (receipts.length !== 1)
+    return unavailable(
+      { feedback_id: proposal.feedbackId },
+      "ambiguous_receipt",
+    );
 
   const feedbackRows = await sql<
     Array<{
@@ -89,7 +96,6 @@ export async function readSupportRoadmapLineage(
   const feedback = feedbackRows[0];
   if (!feedback) return unavailable(receipt, "feedback_mismatch");
   if (
-    receipt.feedback_id !== proposal.feedbackId ||
     receipt.evidence_id !== originEvidenceId ||
     feedback.version !== proposal.feedbackVersion ||
     feedback.lifecycle !== "active" ||
@@ -129,6 +135,8 @@ export async function readSupportRoadmapLineage(
   const cluster = clusterRows[0];
   if (!cluster) return unavailable(receipt, "cluster_changed");
   const currentVersion = cluster.version;
+  // Materialization atomically advances the cluster version and appends the
+  // matching validated event at that same sequence.
   if (
     cluster.version !== receipt.cluster_version + 1 ||
     cluster.canonical_sha256 !== receipt.cluster_sha256 ||

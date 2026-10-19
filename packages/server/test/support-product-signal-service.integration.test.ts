@@ -655,6 +655,58 @@ if (!databaseUrl) {
         item.originEvidenceId,
       ),
     ).toBeNull();
+    const ambiguousReceiptId = randomUUID();
+    const ambiguousRequestId = randomUUID();
+    await sql`
+      INSERT INTO support_product_materializations (
+        application_id, id, cluster_id, cluster_version, cluster_sha256,
+        request_id, request_sha256, feedback_id, evidence_id, category
+      ) VALUES (
+        ${applicationId}, ${ambiguousReceiptId}, ${materialized.clusterId},
+        ${materialized.clusterVersion + 1}, ${materialized.clusterSha256},
+        ${ambiguousRequestId}, ${"c".repeat(64)}, ${materialized.feedbackId},
+        ${materialized.evidenceId}, ${materialized.category}
+      )
+    `;
+    const sameFeedbackReceipts = await sql<
+      Array<{
+        row_count: number;
+        distinct_materializations: number;
+        distinct_requests: number;
+      }>
+    >`
+      SELECT count(*)::int AS row_count,
+             count(DISTINCT id)::int AS distinct_materializations,
+             count(DISTINCT request_id)::int AS distinct_requests
+        FROM support_product_materializations
+       WHERE application_id = ${applicationId}
+         AND feedback_id = ${materialized.feedbackId}
+    `;
+    expect(sameFeedbackReceipts[0]).toEqual({
+      row_count: 2,
+      distinct_materializations: 2,
+      distinct_requests: 2,
+    });
+    expect(
+      await readSupportRoadmapLineage(
+        sql,
+        applicationId,
+        input.feedbackProposal,
+        item.originEvidenceId,
+      ),
+    ).toEqual({
+      status: "unavailable",
+      materializationId: null,
+      feedbackId: materialized.feedbackId,
+      clusterId: null,
+      recordedClusterVersion: null,
+      currentClusterVersion: null,
+      reason: "ambiguous_receipt",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`DELETE FROM support_product_materializations
+      WHERE application_id = ${applicationId} AND id = ${ambiguousReceiptId}`;
     const event = await sql<
       Array<{
         request_id: string;
