@@ -1,15 +1,15 @@
 import {
   ApplicationIdSchema,
+  githubIssueContentBodySeparator,
   GitHubIssueContentInputSchema,
   GitHubIssueContentIntentSchema,
+  githubIssueMarkerPrefix,
+  githubIssueMarkerSuffix,
   RepositoryBindingIdSchema,
   RoadmapItemIdSchema,
   type GitHubIssueContentIntent,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
-
-const markerPrefix = "<!-- lantern:github-issue:v1:";
-const bodySuffixSeparator = "\n\n";
 
 /**
  * Build exact provider content from validated operator text and Lantern scope.
@@ -30,7 +30,7 @@ export function buildGitHubIssueContent(
     input.roadmapItemId.toLowerCase(),
   );
   const marker = markerFor(applicationId, bindingId, roadmapItemId);
-  const body = `${input.body}${bodySuffixSeparator}${marker}`;
+  const body = `${input.body}${githubIssueContentBodySeparator}${marker}`;
 
   return GitHubIssueContentIntentSchema.parse({
     schemaVersion: "1.0.0",
@@ -70,7 +70,7 @@ export function parseGitHubIssueContentIntent(
       "GitHub issue intent must contain exactly one scope marker",
     );
   }
-  const suffix = `${bodySuffixSeparator}${expectedMarker}`;
+  const suffix = `${githubIssueContentBodySeparator}${expectedMarker}`;
   if (!intent.body.endsWith(suffix)) {
     throw new Error("GitHub issue intent marker must be the final body suffix");
   }
@@ -97,5 +97,5 @@ function markerFor(
   bindingId: string,
   roadmapItemId: string,
 ): string {
-  return `${markerPrefix}${applicationId}:${bindingId}:${roadmapItemId} -->`;
+  return `${githubIssueMarkerPrefix}${applicationId}:${bindingId}:${roadmapItemId}${githubIssueMarkerSuffix}`;
 }
