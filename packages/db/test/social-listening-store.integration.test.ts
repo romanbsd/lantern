@@ -334,9 +334,18 @@ if (!databaseUrl) {
     if (!evidence) throw new Error("Expected projected evidence fixture");
     await sql`UPDATE evidence_records SET content_sha256 = ${"0".repeat(64)}
       WHERE id = ${rows[0]?.evidenceId}`;
-    await expect(
-      store.listOperatorMentions(projectionApplicationId),
-    ).rejects.toThrow(EvidenceDigestMismatchError);
+    const digestFailure = await store
+      .listOperatorMentions(projectionApplicationId)
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(digestFailure).toBeInstanceOf(EvidenceDigestMismatchError);
+    if (digestFailure instanceof Error) {
+      expect(digestFailure.message).toContain(projectionApplicationId);
+      expect(digestFailure.message).toContain(rows[0]!.evidenceId);
+      expect(digestFailure.message).not.toContain("Eligible public mention");
+    }
     await sql`UPDATE evidence_records SET content_sha256 = ${canonicalSha256(evidence.content)}
       WHERE id = ${rows[0]?.evidenceId}`;
 
@@ -353,9 +362,22 @@ if (!databaseUrl) {
         connectionId: projectionConnectionId,
       }),
     );
-    await expect(
-      store.listOperatorMentions(projectionApplicationId),
-    ).rejects.toThrow(SocialListeningProjectionError);
+    const projectionFailure = await store
+      .listOperatorMentions(projectionApplicationId)
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(projectionFailure).toBeInstanceOf(SocialListeningProjectionError);
+    if (projectionFailure instanceof Error) {
+      expect(projectionFailure.message).toContain(projectionApplicationId);
+      expect(projectionFailure.message).toContain(
+        "79797979-7979-4979-8979-797979797979",
+      );
+      expect(projectionFailure.message).not.toContain(
+        "Mismatched persisted source key",
+      );
+    }
   });
 
   it("fails closed when persisted evidence content is malformed", async () => {
@@ -373,9 +395,23 @@ if (!databaseUrl) {
       }),
     );
 
-    await expect(
-      store.listOperatorMentions(malformedApplicationId),
-    ).rejects.toThrow();
+    const malformedFailure = await store
+      .listOperatorMentions(malformedApplicationId)
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(malformedFailure).toBeInstanceOf(SocialListeningProjectionError);
+    if (malformedFailure instanceof Error) {
+      expect(malformedFailure.message).toContain(malformedApplicationId);
+      expect(malformedFailure.message).toContain(
+        "80808080-8080-4080-8080-808080808080",
+      );
+      expect(malformedFailure.message).not.toContain("unexpected_social_kind");
+      expect(malformedFailure.message).not.toContain(
+        "Malformed evidence content",
+      );
+    }
   });
 
   it("uses the shared durable collection cursor", async () => {

@@ -164,8 +164,11 @@ export async function readSupportRoadmapLineage(
      ORDER BY member.signal_id
      LIMIT ${maxSignals + 1}
   `;
+  if (members.length === 0)
+    return unavailable(receipt, "member_invalid", currentVersion);
+  if (members.length > maxSignals)
+    return unavailable(receipt, "member_limit_exceeded", currentVersion);
   if (
-    members.length === 0 ||
     members.some(
       (member) =>
         member.membership_state !== "validated" ||
@@ -173,8 +176,6 @@ export async function readSupportRoadmapLineage(
     )
   )
     return unavailable(receipt, "member_invalid", currentVersion);
-  if (members.length > maxSignals)
-    return unavailable(receipt, "member_limit_exceeded", currentVersion);
 
   const sourceRows = await sql<Array<{ evidence_id: string }>>`
     SELECT evidence_id::text

@@ -18,6 +18,8 @@ export default async function SocialListeningPage({
   if (!applicationId.success) notFound();
 
   const normalizedApplicationId = applicationId.data.toLowerCase();
+  // Page and layout work may run independently; this page must verify its own
+  // application before loading the operator mention projection.
   const exists = await getLanternDashboardStore().applicationExists(
     normalizedApplicationId,
   );

@@ -1,11 +1,14 @@
 import type { SocialListeningOperatorMention } from "@lantern/contracts";
-import { formatUtcDateTime } from "../operator-ui/date-time.js";
+import { formatUtcDateTime } from "../operator-ui/date-time";
 
-const escalationLabels = [
-  ["crisis", "Crisis"],
-  ["privacy", "Privacy"],
-  ["security", "Security"],
-] as const;
+const escalationLabels = {
+  crisis: "Crisis",
+  privacy: "Privacy",
+  security: "Security",
+} satisfies Record<
+  keyof SocialListeningOperatorMention["content"]["escalation"],
+  string
+>;
 
 export function OperatorSocialListeningMentions({
   mentions,
@@ -32,9 +35,9 @@ export function OperatorSocialListeningMentions({
       ) : (
         <ol className="space-y-3">
           {mentions.map((mention) => {
-            const flags = escalationLabels.filter(
-              ([key]) => mention.content.escalation[key],
-            );
+            const flags = (
+              Object.keys(escalationLabels) as (keyof typeof escalationLabels)[]
+            ).filter((key) => mention.content.escalation[key]);
             return (
               <li
                 key={mention.evidenceId}
@@ -81,7 +84,7 @@ export function OperatorSocialListeningMentions({
                   <p className="text-xs">
                     Recorded escalation flags:{" "}
                     {flags.length
-                      ? flags.map(([, label]) => label).join(", ")
+                      ? flags.map((key) => escalationLabels[key]).join(", ")
                       : "None"}
                   </p>
                 </article>

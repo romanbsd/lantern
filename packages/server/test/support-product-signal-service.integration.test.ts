@@ -48,7 +48,7 @@ if (!databaseUrl) {
   const schema = `lantern_signals_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const applicationId = "51515151-5151-4151-8151-515151515151";
+  const applicationId = "a5151515-a515-4151-8151-a51515151515";
   const otherApplicationId = "52525252-5252-4252-8252-525252525252";
   const connectionId = "61616161-6161-4161-8161-616161616161";
   const otherConnectionId = "62626262-6262-4262-8262-626262626262";
@@ -620,6 +620,16 @@ if (!databaseUrl) {
       signalIds: [expect.any(String)],
       sourceEvidenceIds: [sourceId],
     });
+    const uppercaseApplicationId = applicationId.toUpperCase();
+    expect(uppercaseApplicationId).not.toBe(applicationId);
+    const uppercaseDetail = await dashboard.applicationRoadmapItem(
+      uppercaseApplicationId,
+      item.id,
+    );
+    expect(uppercaseDetail).toMatchObject({
+      applicationId,
+      supportLineage: detail?.supportLineage,
+    });
     expect(
       await readSupportRoadmapLineage(
         sql,
@@ -870,6 +880,23 @@ if (!databaseUrl) {
     });
     await sql`UPDATE support_product_signals SET status = 'validated'
       WHERE application_id = ${applicationId} AND id = ${membership[0]!.signal_id}`;
+    await sql`DELETE FROM support_product_signal_cluster_members
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND signal_id = ${membership[0]!.signal_id}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "member_invalid",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`INSERT INTO support_product_signal_cluster_members (
+      application_id, cluster_id, signal_id, membership_state
+    ) VALUES (
+      ${applicationId}, ${materialized.clusterId}, ${membership[0]!.signal_id}, 'validated'
+    )`;
 
     const baselineMembers = await sql<Array<{ signal_id: string }>>`
       SELECT signal_id::text FROM support_product_signal_cluster_members
@@ -925,6 +952,23 @@ if (!databaseUrl) {
       signalIds: [],
       sourceEvidenceIds: [],
     });
+    await sql`UPDATE support_product_signal_cluster_members
+      SET membership_state = 'rejected'
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND signal_id = ${extraSignalIds[0]}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "member_limit_exceeded",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE support_product_signal_cluster_members
+      SET membership_state = 'validated'
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND signal_id = ${extraSignalIds[0]}`;
     await sql`DELETE FROM support_product_signal_cluster_members
       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
         AND signal_id = ANY(${extraSignalIds}::uuid[])`;
