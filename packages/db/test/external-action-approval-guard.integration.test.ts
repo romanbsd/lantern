@@ -447,6 +447,108 @@ if (!databaseUrl) {
     });
   });
 
+  it("rejects risk-class and approval-reference substitutions after the guard", async () => {
+    const changedRisk = await propose("social.publish", {
+      channel: "social",
+      text: "risk-class race",
+    });
+    await expect(
+      store.resolve(
+        applicationId,
+        changedRisk.id,
+        "approved",
+        "operator-1",
+        null,
+        undefined,
+        async () => {
+          await writer`UPDATE external_actions SET risk_class = 1
+            WHERE application_id = ${applicationId} AND id = ${changedRisk.id}`;
+        },
+      ),
+    ).rejects.toThrow("External action changed during approval resolution");
+    await expect(state(changedRisk)).resolves.toMatchObject({
+      action: { status: "pending_approval" },
+      approval: { status: "pending" },
+      events: ["external_action.proposed"],
+    });
+    const changedRiskRow = await sql<Array<{ risk_class: number }>>`
+      SELECT risk_class FROM external_actions
+       WHERE application_id = ${applicationId} AND id = ${changedRisk.id}
+    `;
+    expect(changedRiskRow[0]?.risk_class).toBe(1);
+
+    const changedApproval = await propose("social.publish", {
+      channel: "social",
+      text: "approval reference race",
+    });
+    const replacementApproval = await propose("social.publish", {
+      channel: "social",
+      text: "replacement approval reference",
+    });
+    const replacementApprovalId = replacementApproval.approvalId;
+    if (!replacementApprovalId)
+      throw new Error("Replacement action did not receive an approval");
+    await expect(
+      store.resolve(
+        applicationId,
+        changedApproval.id,
+        "approved",
+        "operator-1",
+        null,
+        undefined,
+        async () => {
+          await writer`UPDATE external_actions SET approval_id = ${replacementApprovalId}
+            WHERE application_id = ${applicationId} AND id = ${changedApproval.id}`;
+        },
+      ),
+    ).rejects.toThrow("External action changed during approval resolution");
+    await expect(state(changedApproval)).resolves.toMatchObject({
+      action: { status: "pending_approval" },
+      approval: { status: "pending" },
+      events: ["external_action.proposed"],
+    });
+    const changedApprovalRow = await sql<Array<{ approval_id: string }>>`
+      SELECT approval_id FROM external_actions
+       WHERE application_id = ${applicationId} AND id = ${changedApproval.id}
+    `;
+    expect(changedApprovalRow[0]?.approval_id).toBe(replacementApprovalId);
+  });
+
+  it("does not let callback mutation launder a concurrently changed action snapshot", async () => {
+    const action = await propose();
+    const changedRequest = githubRequest();
+    const changedDigest = gitHubIssueCreateRequestSha256(changedRequest);
+    await expect(
+      store.resolve(
+        applicationId,
+        action.id,
+        "approved",
+        "operator-1",
+        null,
+        undefined,
+        async (_transaction, preloaded) => {
+          preloaded.request = changedRequest;
+          preloaded.requestSha256 = changedDigest;
+          await writer`UPDATE external_action_approvals
+            SET request_sha256 = ${changedDigest}
+            WHERE application_id = ${applicationId} AND external_action_id = ${action.id}`;
+          await writer`UPDATE external_actions
+            SET request = ${writer.json(changedRequest)}, request_sha256 = ${changedDigest}
+            WHERE application_id = ${applicationId} AND id = ${action.id}`;
+        },
+      ),
+    ).rejects.toThrow("External action changed during approval resolution");
+    await expect(state(action)).resolves.toMatchObject({
+      action: {
+        status: "pending_approval",
+        request: changedRequest,
+        request_sha256: changedDigest,
+      },
+      approval: { status: "pending", request_sha256: changedDigest },
+      events: ["external_action.proposed"],
+    });
+  });
+
   it("refuses pending approval digest mismatch and malformed GitHub semantic snapshots", async () => {
     const digestMismatch = await propose();
     await sql`UPDATE external_action_approvals SET request_sha256 = ${"b".repeat(64)}
@@ -485,7 +587,10 @@ if (!databaseUrl) {
         undefined,
         async () => undefined,
       ),
-    ).rejects.toBeInstanceOf(ExternalActionApprovalStateError);
+    ).rejects.toMatchObject({
+      name: "ExternalActionApprovalStateError",
+      cause: expect.any(Error),
+    });
     await expect(state(malformed)).resolves.toMatchObject({
       action: { status: "pending_approval" },
       approval: { status: "pending" },
@@ -519,6 +624,37 @@ if (!databaseUrl) {
       },
       approval: { status: "pending" },
       events: ["external_action.proposed"],
+    });
+  });
+
+  it("keeps guarded rejection available for a corrupt GitHub request", async () => {
+    const action = await propose();
+    const invalidRequest = {
+      ...(action.request as GitHubIssueCreateActionRequest),
+      previewDiff: [],
+    };
+    await sql`UPDATE external_actions SET request = ${sql.json(invalidRequest)}
+       WHERE application_id = ${applicationId} AND id = ${action.id}`;
+    const guard = vi.fn(async (_transaction, _preloaded, status) => {
+      expect(status).toBe("rejected");
+    });
+
+    await expect(
+      store.resolve(
+        applicationId,
+        action.id,
+        "rejected",
+        "operator-1",
+        "request preview is corrupt",
+        undefined,
+        guard,
+      ),
+    ).resolves.toMatchObject({ status: "rejected" });
+    expect(guard).toHaveBeenCalledOnce();
+    await expect(state(action)).resolves.toMatchObject({
+      action: { status: "rejected", request: invalidRequest },
+      approval: { status: "rejected" },
+      events: ["external_action.proposed", "external_action.rejected"],
     });
   });
 

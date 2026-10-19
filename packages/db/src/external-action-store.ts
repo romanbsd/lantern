@@ -499,6 +499,17 @@ export class PostgresExternalActionStore {
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
+    /**
+     * Trusted internal callback; never derived from HTTP input. Runs after an
+     * unlocked preload and before this resolver's action-row lock, so ordered
+     * policy and intent locks must be acquired here. It is a read-only guard,
+     * not an action writer; throwing rolls back the resolution transaction.
+     * Required for GitHub issue approvals and invoked for rejections too; on
+     * rejection, callers must not impose current approval-authority policy,
+     * and rejection remains available when the stored request digest is stale.
+     * The action row lock and update belong to this resolver; `onResolved`
+     * remains the post-update callback inside the same transaction.
+     */
     beforeResolve?: (
       transaction: TransactionSql,
       action: ExternalAction,
@@ -510,10 +521,13 @@ export class PostgresExternalActionStore {
       const preloaded = beforeResolve
         ? await readExternalAction(transaction, applicationId, actionId)
         : undefined;
+      const preloadedSnapshotSha256 = preloaded
+        ? canonicalSha256(preloaded)
+        : undefined;
       if (beforeResolve) {
         if (!preloaded)
           throw new ExternalActionNotFoundError("External action not found");
-        assertResolutionRequestDigest(preloaded);
+        if (status === "approved") assertResolutionRequestDigest(preloaded);
         await beforeResolve(transaction, preloaded, status);
       }
 
@@ -530,8 +544,10 @@ export class PostgresExternalActionStore {
       if (!locked)
         throw new ExternalActionNotFoundError("External action not found");
       const action = mapAction(locked);
-      if (beforeResolve && preloaded)
-        assertUnchangedResolutionRequest(preloaded, action);
+      if (beforeResolve && preloadedSnapshotSha256) {
+        assertUnchangedResolutionAction(preloadedSnapshotSha256, action);
+        if (status === "approved") assertResolutionRequestDigest(action);
+      }
       if (
         status === "approved" &&
         action.capability === githubIssueCreateCapability &&
@@ -675,26 +691,19 @@ function assertResolutionRequestDigest(action: ExternalAction): void {
     ) {
       throw new Error("request digest or scope mismatch");
     }
-  } catch {
+  } catch (error) {
     throw new ExternalActionApprovalStateError(
       "External action request is invalid for approval resolution",
+      { cause: error },
     );
   }
 }
 
-function assertUnchangedResolutionRequest(
-  preloaded: ExternalAction,
+function assertUnchangedResolutionAction(
+  preloadedSnapshotSha256: string,
   locked: ExternalAction,
 ): void {
-  assertResolutionRequestDigest(locked);
-  if (
-    preloaded.id !== locked.id ||
-    preloaded.companyId !== locked.companyId ||
-    preloaded.applicationId !== locked.applicationId ||
-    preloaded.capability !== locked.capability ||
-    preloaded.requestSha256 !== locked.requestSha256 ||
-    canonicalSha256(preloaded.request) !== canonicalSha256(locked.request)
-  ) {
+  if (preloadedSnapshotSha256 !== canonicalSha256(locked)) {
     throw new ExternalActionApprovalStateError(
       "External action changed during approval resolution",
     );
