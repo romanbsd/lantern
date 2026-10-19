@@ -114,6 +114,13 @@ const opportunityPlanning = OpportunityPlanningSnapshotSchema.parse({
         estimatedHalfLifeDays: 30,
         confidence: 0.8,
         risk: "low",
+        derivation: {
+          method: "deterministic",
+          ruleId: "aso.keyword_visibility_gap",
+          ruleVersion: "1.0.0",
+          deduplicationKey: "private-key-not-rendered",
+          cooldownUntil: "2026-10-16T02:45:00.000Z",
+        },
       },
       evaluation: null,
       disposition: null,
@@ -392,6 +399,9 @@ describe("OperatorLearning", () => {
     );
 
     expect(learningHtml).toMatch(/input[^>]*id="ranking-weight-/);
+    expect(learningHtml).toContain("aso.keyword_visibility_gap");
+    expect(learningHtml).toContain("2026-10-16T02:45:00.000Z UTC");
+    expect(learningHtml).not.toContain("private-key-not-rendered");
     expect(overviewHtml).not.toMatch(/ranking-weight-/);
     expect(overviewHtml).not.toContain("Save ranking policy");
   });

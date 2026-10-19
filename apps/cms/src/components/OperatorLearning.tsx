@@ -32,6 +32,7 @@ import { EmptyState } from "../operator-ui/empty-state";
 import { Stat } from "../operator-ui/stat";
 import { StatusPill } from "../operator-ui/status-pill";
 import { LearningPromotionsSection } from "./LearningPromotionsSection";
+import { OpportunityDerivationDetails } from "./OpportunityDerivationDetails";
 
 type FormStatus =
   | { kind: "idle" }
@@ -823,6 +824,10 @@ function OpportunityCard({
         <p className="text-sm leading-6">
           Suggested hypothesis: {ranking.opportunity.suggestedHypothesis}
         </p>
+        <OpportunityDerivationDetails
+          applicationId={applicationId}
+          opportunity={ranking.opportunity}
+        />
         {evaluation ? (
           <p className="text-sm">
             Score: {(evaluation.score * 100).toFixed(1)}% · Policy v
