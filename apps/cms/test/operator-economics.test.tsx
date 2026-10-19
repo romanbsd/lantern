@@ -244,6 +244,61 @@ describe("operator economics workspace", () => {
     );
     expect(markup).toContain("Unavailable");
   });
+  it("labels cost provenance, dual-attribution conflicts, prefix bounds and excluded expenses", () => {
+    const complete = result();
+    complete.costs.provenance.eve_model = {
+      reservationCount: 2,
+      settledMicros: "1000000",
+      reservedMicros: "2000000",
+      unresolvedCount: 1,
+      releasedCount: 0,
+    };
+    const completeMarkup = renderToStaticMarkup(
+      <OperatorEconomics report={complete} />,
+    );
+    expect(completeMarkup).toContain(
+      "actual settled USD 1.000000 · held estimate USD 2.000000",
+    );
+
+    const data = result();
+    data.costs.truncated = true;
+    data.costs.provenance.eve_model = {
+      reservationCount: 2,
+      settledMicros: null,
+      reservedMicros: null,
+      unresolvedCount: 1,
+      releasedCount: 0,
+    };
+    data.costs.provenance.billed_tool = {
+      reservationCount: 1,
+      settledMicros: null,
+      reservedMicros: null,
+      unresolvedCount: 0,
+      releasedCount: 1,
+    };
+    data.costs.provenance.unattributed = {
+      reservationCount: 3,
+      settledMicros: null,
+      reservedMicros: null,
+      unresolvedCount: 1,
+      releasedCount: 0,
+    };
+    data.costs.provenance.attributionConflictCount = 1;
+    const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(markup).toContain(
+      "Provenance counts cover the retained reservation prefix only",
+    );
+    expect(markup).toContain("Eve model: 2 reservations");
+    expect(markup).toContain("Billed tool: 1 reservations");
+    expect(markup).toContain("Unattributed: 3 reservations");
+    expect(markup).toContain("Attribution conflicts: 1");
+    expect(markup).toContain(
+      "actual settled Unavailable · held estimate Unavailable",
+    );
+    expect(markup).toContain(
+      "Expenses outside these classified automation reservations",
+    );
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     report.mockResolvedValue(result());
