@@ -70,6 +70,13 @@ package manager and normal frozen install. Package-manager download stores may
 be shared; mutable `node_modules`, `dist`, generated outputs and build caches must
 not point into another active checkout. Do not blindly copy `.env` or credentials.
 Each worker receives only the environment needed by authorized checks.
+Respect the repository's dependency-build policy during that install. Avoid
+blanket `--ignore-scripts` when a pinned source dependency requires an approved
+preparation/build step. If package exports are missing, verify its complete
+runtime and declaration output before attributing downstream type errors to
+product code. Rebuild from the pinned source/configuration within the isolated
+checkout; do not substitute hand-written declarations or another checkout's
+mutable build output.
 Configure graph/memory/project tools for the actual worker checkout and verify
 coverage there. A primary-checkout graph verdict cannot certify changed worker
 source. If the project's required OCR preflight cannot verify the worktree,

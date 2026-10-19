@@ -114,3 +114,26 @@ Do not treat database integration success as evidence that independent query
 doubles still assert the intended argument order. Tentative and project-scoped;
 verify the helper, assertion and task report before reuse. Keep here rather than
 adding another repository-wide rule; evaluate on the next comparable SQL change.
+
+### SLW-007 — verify dependency preparation before diagnosing source types
+
+Observed 2026-10-20; applies to fresh isolated checkouts with source Git
+dependencies. The task169 install used `--ignore-scripts` despite the pinned
+Mnemon dependency being explicitly allowed in `pnpm-workspace.yaml`. Its missing
+output, followed by an incomplete entrypoint-only declaration build, produced
+`unknown` results and missing type narrowing in unchanged memory code. Rebuilding
+all 26 source modules from commit `c0c48defa6f63ef3975081cd1723d0283dacea66`
+and its exact official TypeScript configuration restored the full 104-file
+runtime/declaration/map output. The server dependency build then passed, as did
+94 related PostgreSQL tests after the approval fixes. No product casts or
+hand-written declarations were needed.
+
+Use the normal frozen install with the repository's approved build policy. If
+an earlier suppressed install is cached, repeating install alone may do no work;
+verify re-exported runtime and declaration modules, then perform the exact pinned
+upstream build independently. The coordinator repeated that independent build
+from source and compared every source file with the pinned Git object; evidence
+is retained in `.lantern-dev/mnemon-independent-build/` of the integration
+checkout pending accepted-evidence archival. Do not copy mutable output across
+worktrees or patch consumers around incomplete vendor types. This is a tentative
+planning lesson; final combined acceptance and archived evidence remain required.
