@@ -1,5 +1,57 @@
 import { describe, expect, it } from "vitest";
-import { boundUntrustedRepositoryText } from "../src/repository-ci-evidence.js";
+import {
+  boundUntrustedRepositoryText,
+  repositoryBindingConnectionRejection,
+} from "../src/repository-ci-evidence.js";
+
+describe("repositoryBindingConnectionRejection", () => {
+  const applicationId = "11111111-1111-4111-8111-111111111111";
+  const repositoryIdentity = "github://installations/7/repositories/1001";
+  const connection = {
+    scope: "application" as const,
+    applicationId,
+    provider: "github",
+    enabled: true,
+    accountIdentity: repositoryIdentity,
+    capabilities: ["evidence.collect.repository_ci.github"],
+    grantedScopes: ["repo:read"],
+    secretRef: "GITHUB_INSTALLATION_TOKEN",
+  };
+
+  it("preserves the exact scoped read-connection policy", () => {
+    expect(
+      repositoryBindingConnectionRejection(
+        connection,
+        applicationId,
+        repositoryIdentity,
+      ),
+    ).toBeNull();
+    expect(
+      repositoryBindingConnectionRejection(
+        { ...connection, scope: "portfolio", applicationId: null },
+        applicationId,
+        repositoryIdentity,
+      ),
+    ).toMatch(/belong/);
+    expect(
+      repositoryBindingConnectionRejection(
+        {
+          ...connection,
+          accountIdentity: "github://installations/8/repositories/1001",
+        },
+        applicationId,
+        repositoryIdentity,
+      ),
+    ).toMatch(/identity/);
+    expect(
+      repositoryBindingConnectionRejection(
+        { ...connection, grantedScopes: ["repo:write"] },
+        applicationId,
+        repositoryIdentity,
+      ),
+    ).toMatch(/read scope/);
+  });
+});
 
 describe("boundUntrustedRepositoryText", () => {
   it("passes null and undefined through as null", () => {

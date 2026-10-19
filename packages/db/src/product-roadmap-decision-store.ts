@@ -68,6 +68,37 @@ export type RoadmapItemSummary = {
   activeDecision: RoadmapDecision | null;
 };
 
+/** Locked canonical source used by GitHub issue proposal and approval guards. */
+export async function readRoadmapIssueSourceInTransaction(
+  transaction: TransactionSql,
+  applicationId: string,
+  roadmapItemId: string,
+): Promise<RoadmapItemSummary | null> {
+  const rows = await transaction<ItemRow[]>`
+    SELECT ${transaction.unsafe(itemColumns)}
+      FROM product_roadmap_items
+     WHERE application_id = ${applicationId} AND id = ${roadmapItemId}
+     FOR SHARE
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  const item = mapItem(row);
+  await transaction`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(${`${applicationId}:roadmap-decision:${roadmapItemId}`}, 0)
+    )
+  `;
+  const activeDecisionId = await activeDecisionIdFor(
+    transaction,
+    applicationId,
+    roadmapItemId,
+  );
+  const activeDecision = activeDecisionId
+    ? await decisionById(transaction, applicationId, activeDecisionId)
+    : null;
+  return { item, activeDecision };
+}
+
 const itemColumns = `
   id::text, application_id::text, request_id::text, request_sha256,
   title, problem, origin_evidence_id::text,
