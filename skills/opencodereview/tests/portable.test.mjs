@@ -15,11 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  parseReviewPreview,
-  reviewExitCode,
-  reviewSlice,
-} from "../scripts/review-slice.mjs";
+import { parseReviewPreview, reviewSlice } from "../scripts/review-slice.mjs";
 const groupScript = fileURLToPath(
   new URL("../scripts/development-review-groups.mjs", import.meta.url),
 );
@@ -74,7 +70,18 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
 const fs = require('node:fs');
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 fs.appendFileSync(process.env.OCR_TEST_CALLS, JSON.stringify(args) + '\\n');
-if (args.includes('--preview')) { if (args.includes('--output')) { const files=[{path:'code.js',status:'modified',insertions:1,deletions:0,will_review:true}]; fs.writeFileSync(value('--output'), JSON.stringify({files,total_files:1,reviewable_count:1,excluded_count:0})); } process.exit(0); }
+if (args.includes('--preview')) {
+  if (args.includes('--output')) {
+    const zero = process.env.OCR_TEST_MODE === 'zero-source';
+    const files = zero
+      ? [{path:'README.md',status:'modified',insertions:1,deletions:0,will_review:false}]
+      : [{path:'code.js',status:'modified',insertions:1,deletions:0,will_review:true}];
+    fs.writeFileSync(value('--output'), JSON.stringify({
+      files, total_files: 1, reviewable_count: zero ? 0 : 1, excluded_count: zero ? 1 : 0
+    }));
+  }
+  process.exit(0);
+}
 const item = { item_id: 'code', path: 'code.js', fingerprint: 'fixed-diff' };
 const report = {
  status: 'complete', session_id: 'portable-session', comments: [],
@@ -98,6 +105,16 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n", {
       flag: "a",
     });
+    const noSourceCli = run(["--from", base], "zero-source");
+    assert.equal(noSourceCli.status, 1, noSourceCli.stderr);
+    const noSourceCliReport = JSON.parse(noSourceCli.stdout);
+    assert.equal(noSourceCliReport.result.status, "not_reviewed");
+    assert.match(noSourceCliReport.result.reason, /No source files selected/);
+    assert.deepEqual(
+      readCalls().map((args) => args.includes("--preview")),
+      [true],
+    );
+    assert.equal(providerCalls(), 0);
     const launcher = join(bin, "review.mjs");
     symlinkSync(script, launcher);
     const linked = run(["--from", base, "--preview"], "clean", launcher);
@@ -258,6 +275,14 @@ test("zero-source previews stop before graph readiness and malformed previews fa
       "wrong flag type",
       { ...validSource, files: [{ path: "code.js", will_review: "true" }] },
     ],
+    [
+      "empty path",
+      { ...validSource, files: [{ path: "", will_review: true }] },
+    ],
+    [
+      "missing selection flag",
+      { ...validSource, files: [{ path: "code.js" }] },
+    ],
     ["negative count", { ...validZero, excluded_count: -1 }],
     ["fractional count", { ...validZero, total_files: 1.5 }],
     [
@@ -339,13 +364,9 @@ test("zero-source previews stop before graph readiness and malformed previews fa
 
     const noSource = await run({ root, base, head, rawPreview: validZero });
     assert.equal(noSource.report.result.status, "not_reviewed");
-    assert.equal(
-      noSource.report.result.reason,
-      "No source files selected; inspect excluded files locally",
-    );
+    assert.match(noSource.report.result.reason, /No source files selected/);
     assert.deepEqual(noSource.calls, ["preview"]);
     assert.equal(existsSync(noSource.report.preview.path), true);
-    assert.equal(reviewExitCode(noSource.report.result.status), 1);
 
     const emptyRange = await run({ root, base, head, rawPreview: validEmpty });
     assert.equal(emptyRange.report.result.status, "not_reviewed");
@@ -360,7 +381,6 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     });
     assert.equal(previewOnly.report.result.status, "preview_only");
     assert.deepEqual(previewOnly.calls, ["preview"]);
-    assert.equal(reviewExitCode(previewOnly.report.result.status), 2);
 
     for (const [label, rawPreview] of invalidCases) {
       const invalid = await run({ root, base, head, rawPreview });
@@ -384,11 +404,11 @@ test("zero-source previews stop before graph readiness and malformed previews fa
 });
 
 test("preview validation preserves exact Git path identity", () => {
-  const paths = [" code.js", "code.js "];
+  const paths = [" code.js", "code.js ", "   "];
   const preview = parseReviewPreview({
     files: paths.map((path) => ({ path, will_review: true })),
-    total_files: 2,
-    reviewable_count: 2,
+    total_files: 3,
+    reviewable_count: 3,
     excluded_count: 0,
   });
   assert.deepEqual(
