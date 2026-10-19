@@ -102,6 +102,12 @@ export function artifactDirectory(root, kind) {
 export function writeReport(path, report) {
   writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
 }
+function phaseExitCode(timedOut, cancelledBy, childExitCode) {
+  if (timedOut) return 124;
+  if (cancelledBy === "SIGINT") return 130;
+  if (cancelledBy === "SIGTERM") return 143;
+  return childExitCode ?? 1;
+}
 export async function runPhase(
   name,
   command,
@@ -137,14 +143,19 @@ export async function runPhase(
       let settled = false;
       let childExited = false;
       let forcedCleanupComplete = false;
+      let forcedCleanupAttempted = false;
       let childExitCode = 1;
       let cleanupError;
       let killTimer, deadline;
       const settleExit = () => {
+        const cleanupFailureCanSettle =
+          cleanupError && forcedCleanupAttempted && !forcedCleanupComplete;
         if (
           settled ||
-          !childExited ||
-          ((timedOut || cancelledBy) && !forcedCleanupComplete)
+          (!childExited && !cleanupFailureCanSettle) ||
+          ((timedOut || cancelledBy) &&
+            !forcedCleanupComplete &&
+            !cleanupFailureCanSettle)
         )
           return;
         settled = true;
@@ -153,18 +164,18 @@ export async function runPhase(
         process.removeListener("SIGINT", onInterrupt);
         process.removeListener("SIGTERM", onTerminate);
         if (cleanupError) {
-          reject(cleanupError);
+          const lifetime = forcedCleanupComplete
+            ? "forced cleanup was signaled and child exit was observed"
+            : `child/process-tree lifetime is unknown (child pid ${child.pid ?? "unknown"})`;
+          const failure = new Error(
+            `Review process-tree cleanup failed: ${errorMessage(cleanupError)}; ${lifetime}; allowance reservation remains pending`,
+            { cause: cleanupError },
+          );
+          if (!childExited) child.unref();
+          reject(failure);
           return;
         }
-        accept(
-          timedOut
-            ? 124
-            : cancelledBy === "SIGINT"
-              ? 130
-              : cancelledBy === "SIGTERM"
-                ? 143
-                : (childExitCode ?? 1),
-        );
+        accept(phaseExitCode(timedOut, cancelledBy, childExitCode));
       };
       const stopTree = (signal) => {
         try {
@@ -178,8 +189,8 @@ export async function runPhase(
       };
       const forceCleanup = () => {
         clearTimeout(killTimer);
+        forcedCleanupAttempted = true;
         forcedCleanupComplete = stopTree("SIGKILL");
-        if (childExited && !forcedCleanupComplete) forcedCleanupComplete = true;
         settleExit();
       };
       const scheduleKill = () => {
@@ -240,13 +251,7 @@ export async function runPhase(
     return {
       name,
       elapsedMs: Math.round(performance.now() - started),
-      exitCode: timedOut
-        ? 124
-        : cancelledBy === "SIGINT"
-          ? 130
-          : cancelledBy === "SIGTERM"
-            ? 143
-            : exitCode,
+      exitCode: phaseExitCode(timedOut, cancelledBy, exitCode),
       timedOut,
       cancelled: Boolean(cancelledBy),
       log,

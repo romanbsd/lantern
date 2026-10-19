@@ -249,6 +249,7 @@ function readReviewPreview(path) {
 }
 export function parseReviewOptions(args) {
   const result = { to: "HEAD", budget: DEFAULT_REVIEW_BUDGET, preview: false };
+  const seenValues = new Set();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag === "--preview") result.preview = true;
@@ -264,6 +265,8 @@ export function parseReviewOptions(args) {
         "--task-minutes",
       ].includes(flag)
     ) {
+      if (seenValues.has(flag)) throw new Error(`Duplicate option: ${flag}`);
+      seenValues.add(flag);
       const value = args[++i];
       if (!value || value.startsWith("--"))
         throw new Error(`Missing value for ${flag}`);
