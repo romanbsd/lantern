@@ -15,6 +15,10 @@ export function groupReviewEvidence(root, ...args) {
   reviewDependencies(root);
   return shared.groupReviewEvidence(root, ...args);
 }
+/**
+ * @param {Parameters<typeof shared.reviewGroupStep>[0]} options
+ * @param {import("./opencodereview-skill.mjs").LanternReviewDependencies} dependencies
+ */
 export function reviewGroupStep(options, dependencies = {}) {
   const root = options.repo ?? repositoryRoot;
   return shared.reviewGroupStep(

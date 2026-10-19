@@ -11,7 +11,7 @@ export {
 } from "../skills/opencodereview/scripts/review-slice.mjs";
 /**
  * @param {Parameters<typeof shared.reviewSlice>[0]} options
- * @param {NonNullable<Parameters<typeof shared.reviewSlice>[1]>} dependencies
+ * @param {import("./opencodereview-skill.mjs").LanternReviewDependencies} dependencies
  */
 export function reviewSlice(options, dependencies = {}) {
   return shared.reviewSlice(

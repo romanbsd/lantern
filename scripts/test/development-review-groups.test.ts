@@ -26,6 +26,8 @@ const reviewGroupStep: typeof reviewGroupStepWithGraph = (
   dependencies,
 ) =>
   reviewGroupStepWithGraph(options, {
+    versionProbe: async () =>
+      "open-code-review v1.13.1+lantern.1 (8eb8334+reasoning-replay) darwin/arm64",
     graphProbe: async () => ({ status: "ready" }),
     ...dependencies,
   });
