@@ -425,7 +425,9 @@ export const SupportRoadmapLineageSchema = z.discriminatedUnion("status", [
       materializationId: z.uuid(),
       feedbackId: z.uuid(),
       clusterId: z.uuid(),
-      recordedClusterVersion: AvailableClusterVersionSchema,
+      recordedClusterVersion: AvailableClusterVersionSchema.max(
+        Number.MAX_SAFE_INTEGER - 1,
+      ),
       currentClusterVersion: AvailableClusterVersionSchema,
       signalIds: availableLineageIdListSchema(
         supportProductClusterMemberLimit,
