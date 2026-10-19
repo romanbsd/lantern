@@ -10,9 +10,12 @@ import {
   realpathSync,
 } from "node:fs";
 import { join, resolve, relative } from "node:path";
+import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_REVIEW_BUDGET = 5_000_000;
+const CLEANUP_GRACE_MS = 1_000;
+const PROCESS_GROUP_POLL_INTERVAL_MS = 25;
 
 export const repositoryRoot = () =>
   git(process.cwd(), ["rev-parse", "--show-toplevel"]);
@@ -101,31 +104,232 @@ export function artifactDirectory(root, kind) {
 export function writeReport(path, report) {
   writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
 }
+function phaseExitCode(timedOut, cancelledBy, childExitCode) {
+  if (timedOut) return 124;
+  if (cancelledBy === "SIGINT") return 130;
+  if (cancelledBy === "SIGTERM") return 143;
+  return childExitCode ?? 1;
+}
 export async function runPhase(
   name,
   command,
   args,
-  { root, directory, env = process.env } = {},
+  {
+    root,
+    directory,
+    env = process.env,
+    timeoutMs,
+    signalProcessTree = (child, signal) => {
+      if (process.platform !== "win32" && child.pid)
+        process.kill(-child.pid, signal);
+      else child.kill(signal);
+    },
+  } = {},
 ) {
   if (!root || !directory)
     throw new Error("Phase root and artifact directory are required");
   const started = performance.now();
   const log = join(directory, `${name}.log`);
   const descriptor = openSync(log, "wx", 0o600);
+  let timedOut = false;
+  let cancelledBy;
   try {
     const exitCode = await new Promise((accept, reject) => {
+      const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
       const child = spawn(command, args, {
         cwd: root,
         env,
         stdio: ["ignore", descriptor, descriptor],
+        detached: bounded && process.platform !== "win32",
       });
-      child.once("error", reject);
-      child.once("exit", (code) => accept(code ?? 1));
+      const ownedProcessGroupId =
+        bounded && process.platform !== "win32" ? child.pid : undefined;
+      let settled = false;
+      let childExited = false;
+      let forcedSignalAttemptSucceeded = false;
+      let cleanupGraceExpired = false;
+      let cleanupGraceStarted = false;
+      let processGroupAbsent = false;
+      let childExitCode = 1;
+      let cleanupError;
+      let processGroupProbeError;
+      let killTimer, deadline, cleanupGraceTimer, processGroupProbeTimer;
+      const probeOwnedProcessGroup = () => {
+        if (ownedProcessGroupId === undefined) {
+          processGroupProbeError ??= new Error(
+            "POSIX owned process-group absence probe is unsupported",
+          );
+          processGroupAbsent = false;
+          return;
+        }
+        try {
+          process.kill(-ownedProcessGroupId, 0);
+          processGroupAbsent = false;
+        } catch (error) {
+          if (error.code === "ESRCH") {
+            processGroupAbsent = true;
+            return;
+          }
+          processGroupAbsent = false;
+          processGroupProbeError ??= error;
+        }
+      };
+      const pollOwnedProcessGroup = () => {
+        if (settled || cleanupGraceExpired) return;
+        probeOwnedProcessGroup();
+        settleExit();
+        if (!settled && !cleanupGraceExpired)
+          processGroupProbeTimer = setTimeout(
+            pollOwnedProcessGroup,
+            PROCESS_GROUP_POLL_INTERVAL_MS,
+          );
+      };
+      const startCleanupGrace = () => {
+        if (cleanupGraceStarted) return;
+        cleanupGraceStarted = true;
+        cleanupGraceTimer = setTimeout(() => {
+          cleanupGraceExpired = true;
+          probeOwnedProcessGroup();
+          settleExit();
+        }, CLEANUP_GRACE_MS);
+        pollOwnedProcessGroup();
+      };
+      const settleExit = () => {
+        if (settled) return;
+        const cleanupStarted = timedOut || Boolean(cancelledBy);
+        const cleanupConfirmed =
+          cleanupStarted &&
+          childExited &&
+          forcedSignalAttemptSucceeded &&
+          processGroupAbsent;
+        if (!cleanupStarted && !childExited) return;
+        if (cleanupStarted && !cleanupConfirmed && !cleanupGraceExpired) return;
+        settled = true;
+        clearTimeout(deadline);
+        clearTimeout(killTimer);
+        clearTimeout(cleanupGraceTimer);
+        clearTimeout(processGroupProbeTimer);
+        process.removeListener("SIGINT", onInterrupt);
+        process.removeListener("SIGTERM", onTerminate);
+        if (
+          cleanupError ||
+          processGroupProbeError ||
+          (cleanupStarted && !cleanupConfirmed)
+        ) {
+          const processTreeState = cleanupConfirmed
+            ? `owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
+            : `child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
+          let reason;
+          if (cleanupError) {
+            reason = `signal failure: ${errorMessage(cleanupError)}`;
+          } else if (processGroupProbeError) {
+            reason = `process-group probe failed: ${errorMessage(processGroupProbeError)}`;
+          } else if (!childExited) {
+            reason =
+              "no direct-child exit was observed before the cleanup grace expired";
+          } else if (!forcedSignalAttemptSucceeded) {
+            reason =
+              "forced process-tree signal was not confirmed before the cleanup grace expired";
+          } else if (!processGroupAbsent) {
+            reason =
+              "owned process group remained present through the cleanup grace";
+          } else {
+            reason =
+              "process-tree cleanup did not complete within the cleanup grace";
+          }
+          const failure = new Error(
+            `Review process-tree cleanup is uncertain: ${reason}; ${processTreeState}; allowance reservation remains pending`,
+            (cleanupError ?? processGroupProbeError)
+              ? { cause: cleanupError ?? processGroupProbeError }
+              : undefined,
+          );
+          if (!childExited) child.unref();
+          reject(failure);
+          return;
+        }
+        accept(phaseExitCode(timedOut, cancelledBy, childExitCode));
+      };
+      const stopTree = (signal) => {
+        try {
+          signalProcessTree(child, signal);
+          return true;
+        } catch (error) {
+          if (error.code === "ESRCH") return true;
+          cleanupError ??= error;
+          return false;
+        }
+      };
+      const forceCleanup = () => {
+        clearTimeout(killTimer);
+        forcedSignalAttemptSucceeded = stopTree("SIGKILL");
+        settleExit();
+      };
+      const scheduleKill = () => {
+        killTimer = setTimeout(() => {
+          forceCleanup();
+        }, 250);
+      };
+      const onInterrupt = () => {
+        if (cancelledBy) {
+          forceCleanup();
+          return;
+        }
+        cancelledBy = "SIGINT";
+        clearTimeout(deadline);
+        startCleanupGrace();
+        stopTree("SIGINT");
+        scheduleKill();
+      };
+      const onTerminate = () => {
+        if (cancelledBy) {
+          forceCleanup();
+          return;
+        }
+        cancelledBy = "SIGTERM";
+        clearTimeout(deadline);
+        startCleanupGrace();
+        stopTree("SIGTERM");
+        scheduleKill();
+      };
+      if (bounded) {
+        process.on("SIGINT", onInterrupt);
+        process.on("SIGTERM", onTerminate);
+      }
+      deadline = bounded
+        ? setTimeout(() => {
+            timedOut = true;
+            startCleanupGrace();
+            stopTree("SIGTERM");
+            scheduleKill();
+          }, timeoutMs)
+        : undefined;
+      const done = (code) => {
+        if (settled) return;
+        childExited = true;
+        childExitCode = code ?? 1;
+        clearTimeout(deadline);
+        settleExit();
+      };
+      child.once("error", (error) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(deadline);
+          clearTimeout(killTimer);
+          clearTimeout(cleanupGraceTimer);
+          clearTimeout(processGroupProbeTimer);
+          process.removeListener("SIGINT", onInterrupt);
+          process.removeListener("SIGTERM", onTerminate);
+          reject(error);
+        }
+      });
+      child.once("exit", (code) => done(code));
     });
     return {
       name,
       elapsedMs: Math.round(performance.now() - started),
-      exitCode,
+      exitCode: phaseExitCode(timedOut, cancelledBy, exitCode),
+      timedOut,
+      cancelled: Boolean(cancelledBy),
       log,
     };
   } finally {
