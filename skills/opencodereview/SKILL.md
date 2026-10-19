@@ -60,8 +60,22 @@ commands and full acceptance gates are in the Lantern checkout's
 `docs/development-validation.md`. The reusable helper API is in
 [`scripts/delegate-review.mjs`](scripts/delegate-review.mjs).
 
-Native review reports also retain a bounded Git-derived context packet with the
-exact range and digest. Its hunk locations, declared-name candidates, related test paths and
+Full review, resume, grouped recovery and fixes share a persistent allowance:
+5,000,000 reported tokens and 20 active review minutes by default. The default
+file stays in the checkout's ignored artifact directory across commit changes.
+Use `--allowance FILE` under `.ocr-review` or `.lantern-dev` to share it across
+worktrees or explicitly fund a different task; fix reviews must retain the same file. `--task-budget TOKENS` and
+`--task-minutes MINUTES` set limits on creation, not a reset on every invocation.
+The native per-call budget is capped by the remaining task allowance. Existing
+limits cannot silently change. Missing usage consumes the reserved tokens;
+unfinished reservations/locks require inspection before any recovery. Historical
+attempts before this tracking began are not retroactively counted. Preview is
+free. An identical continuation that adds no coverage blocks the next identical
+dispatch; changed source/group scope can replan within the remaining allowance.
+Exhaustion/no progress never means clean review or permission to waive coverage.
+
+Review reports retain a bounded Git-derived context packet with the exact range
+and digest. Its hunk locations, declared-name candidates, related test paths and
 lexical references are advisory discovery hints. Inspect the first result from a
 gateway and narrow queries before optionally fetching more pages. Cursor pages are
 not review coverage, and built-in OCR file/search tools are outside the gateway
@@ -77,6 +91,11 @@ node <skill-directory>/scripts/review-slice.mjs --from <base> --to <head> --resu
 ```
 
 Omit `--background-file` to inherit its recorded context. A supplied brief must recreate it exactly. Never combine preview/resume. Finish unfinished review before edits when practical, then batch verified fixes, test them and review the new committed fix range.
+
+Keep related findings in one fix batch and review that committed fix range once.
+Do not run a separate OCR round for each comment or automatically re-review an
+already covered original range. New combined source still needs its integration
+review. Preserve the same allowance through every round of the task.
 
 Packet-bearing reports reuse their saved packet and context; they do not rebuild
 discovery metadata during resume. New-format reports missing a packet or with a

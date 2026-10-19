@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 
 import {
@@ -24,6 +24,12 @@ import {
   validatePacketContext,
   validateReviewPacket,
 } from "./review-packet.mjs";
+import {
+  allowancePath,
+  dispatchWithAllowance,
+  validatedAllowancePath,
+  validatedCoverageCount,
+} from "./review-allowance.mjs";
 
 const Item = z.object({
   item_id: z.string().min(1),
@@ -247,14 +253,27 @@ export function parseReviewOptions(args) {
     const flag = args[i];
     if (flag === "--preview") result.preview = true;
     else if (
-      ["--from", "--to", "--resume", "--background-file", "--budget"].includes(
-        flag,
-      )
+      [
+        "--from",
+        "--to",
+        "--resume",
+        "--background-file",
+        "--budget",
+        "--allowance",
+        "--task-budget",
+        "--task-minutes",
+      ].includes(flag)
     ) {
       const value = args[++i];
       if (!value || value.startsWith("--"))
         throw new Error(`Missing value for ${flag}`);
-      result[flag.slice(2)] = flag === "--budget" ? Number(value) : value;
+      result[flag.slice(2)] = [
+        "--budget",
+        "--task-budget",
+        "--task-minutes",
+      ].includes(flag)
+        ? Number(value)
+        : value;
     } else throw new Error(`Unsupported review option: ${flag}`);
   }
   if (
@@ -265,6 +284,20 @@ export function parseReviewOptions(args) {
     throw new Error("--from and a positive integer --budget are required");
   if (result.preview && result.resume)
     throw new Error("Preview and resume are separate operations");
+  if (
+    result["task-budget"] !== undefined &&
+    (!Number.isSafeInteger(result["task-budget"]) || result["task-budget"] <= 0)
+  )
+    throw new Error("--task-budget must be a positive integer");
+  if (
+    result["task-minutes"] !== undefined &&
+    (!Number.isSafeInteger(result["task-minutes"]) ||
+      result["task-minutes"] <= 0 ||
+      result["task-minutes"] > 1440)
+  )
+    throw new Error(
+      "--task-minutes must be a positive integer no greater than 1440",
+    );
   return result;
 }
 export function reviewExitCode(status) {
@@ -312,6 +345,31 @@ export async function reviewSlice(
         "New review report is missing its required review packet",
       );
   }
+  const savedAllowance = previous?.allowancePath
+    ? validatedAllowancePath(root, previous.allowancePath)
+    : undefined;
+  const requestedAllowance = options.allowance
+    ? validatedAllowancePath(root, options.allowance)
+    : undefined;
+  if (
+    savedAllowance &&
+    requestedAllowance &&
+    resolve(savedAllowance) !== requestedAllowance
+  )
+    throw new Error("Cannot resume with a different review allowance");
+  const selectedAllowance =
+    savedAllowance ?? requestedAllowance ?? allowancePath(root);
+  const taskBudget = options.taskBudget ?? options["task-budget"];
+  const taskMinutes = options.taskMinutes ?? options["task-minutes"];
+  const limits =
+    taskBudget !== undefined || taskMinutes !== undefined
+      ? {
+          ...(taskBudget !== undefined ? { tokens: taskBudget } : {}),
+          ...(taskMinutes !== undefined
+            ? { activeMs: taskMinutes * 60_000 }
+            : {}),
+        }
+      : undefined;
   const suppliedBrief = options["background-file"]
     ? readFileSync(resolve(options["background-file"]), "utf8")
     : undefined;
@@ -411,36 +469,80 @@ export async function reviewSlice(
       report.graph = await graphProbe({ root });
       if (checkoutChanged(root, inputSha256, range.head))
         throw new Error("Checkout changed before OCR review dispatch");
-      const phase = await runner(
-        "review",
-        "ocr",
-        [
-          ...common,
-          "--audience",
-          "agent",
-          "--format",
-          "json",
-          "--effort",
-          "medium",
-          "--concurrency",
-          "3",
-          "--timeout",
-          "4",
-          "--max-tokens-budget",
-          String(options.budget),
-          "--output",
-          output,
-          ...(previous ? ["--resume", previous.result.sessionId] : []),
-          "--background",
-          reviewContext.background,
-        ],
-        { root, directory },
-      );
+      const dispatchArgs = [
+        ...common,
+        "--audience",
+        "agent",
+        "--format",
+        "json",
+        "--effort",
+        "medium",
+        "--concurrency",
+        "3",
+        "--timeout",
+        "4",
+        "--max-tokens-budget",
+        String(options.budget),
+        "--output",
+        output,
+        ...(previous ? ["--resume", previous.result.sessionId] : []),
+        "--background",
+        reviewContext.background,
+      ];
+      let priorCoverage = 0;
+      let selectedCount;
+      if (previous) {
+        try {
+          const priorRaw = JSON.parse(
+            readFileSync(
+              join(dirname(resolve(options.resume)), "ocr.json"),
+              "utf8",
+            ),
+          );
+          priorCoverage = validatedCoverageCount(priorRaw, undefined, range);
+          const selected = priorRaw?.manifest?.coverage?.selected;
+          if (Array.isArray(selected)) selectedCount = selected.length;
+        } catch (error) {
+          if (error.code !== "ENOENT")
+            throw new Error(
+              "Saved native OCR evidence is unreadable or corrupt",
+              { cause: error },
+            );
+        }
+      }
+      const dispatch = await dispatchWithAllowance({
+        root,
+        requestedPath: selectedAllowance,
+        limits,
+        report,
+        identity: "full-review",
+        previousCoverage: priorCoverage,
+        selectedCount,
+        budget: options.budget,
+        args: dispatchArgs,
+        runner,
+        directory,
+      });
+      const phase = dispatch.phase;
+      report.allowancePath = dispatch.allowancePath;
+      report.allowance = {
+        effectiveBudget: dispatch.effectiveBudget,
+        remainingTokens: dispatch.remainingTokens,
+        remainingMs: dispatch.remainingMs,
+      };
       report.phases.push(phase);
-      report.result = classifyReview(
-        JSON.parse(readFileSync(output, "utf8")),
-        range,
-      );
+      let raw;
+      try {
+        raw = JSON.parse(readFileSync(output, "utf8"));
+      } catch (error) {
+        const reason = phase.timedOut
+          ? "OCR exceeded the task active-time allowance"
+          : phase.cancelled
+            ? "OCR was cancelled"
+            : "OCR output is missing or malformed";
+        throw new Error(`${reason} (exit ${phase.exitCode})`, { cause: error });
+      }
+      report.result = classifyReview(raw, range);
       // Detect a daemon disappearing between preflight and OCR's own connect.
       assertGraph(phase);
       if (phase.exitCode)
@@ -478,7 +580,7 @@ export async function reviewSlice(
 export async function main(args = process.argv.slice(2), dependencies = {}) {
   if (args.includes("--help"))
     process.stdout.write(
-      "node scripts/review-slice.mjs --from REF [--to REF] [--preview | --resume REPORT] [--budget TOKENS] [--background-file FILE]\nConfigured provider/model are never overridden. Only a complete clean review exits zero.\n",
+      "node scripts/review-slice.mjs --from REF [--to REF] [--preview | --resume REPORT] [--budget TOKENS] [--task-budget TOKENS] [--task-minutes MINUTES] [--allowance FILE] [--background-file FILE]\nConfigured provider/model are never overridden. Only a complete clean review exits zero.\n",
     );
   else {
     try {
