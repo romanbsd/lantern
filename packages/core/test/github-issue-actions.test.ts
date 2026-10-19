@@ -97,7 +97,6 @@ describe("GitHub issue content intent", () => {
     ["a forged marker", { body: "User text <!-- lantern:forged -->" }],
     ["a case-insensitive forged marker", { body: "<!-- LANTERN:forged -->" }],
     ["a blank body", { body: " \r\n\t " }],
-    ["a blank title", { title: " \t " }],
     ["a control in the title", { title: "bad\n title" }],
     ["a forbidden control in the body", { body: "bad\u000bbody" }],
     ["an overlong title", { title: "x".repeat(201) }],
@@ -108,6 +107,12 @@ describe("GitHub issue content intent", () => {
     expect(() =>
       buildGitHubIssueContent({ ...upperInput, ...override }),
     ).toThrow();
+  });
+
+  it("rejects a whitespace-only title for blankness when other fields are valid", () => {
+    expect(() =>
+      buildGitHubIssueContent({ ...upperInput, title: "   " }),
+    ).toThrow(/Title must not be blank/);
   });
 
   it("accepts one-character and maximum-length title/body values", () => {
