@@ -107,7 +107,7 @@ function LocaleBreakdownDetails({
             {groups.length} reported locales
           </summary>
           <LocaleGroupTable
-            groups={groups.slice(localePreviewLimit, ownedReviewSampleLimit)}
+            groups={groups.slice(localePreviewLimit)}
             label="Remaining exact reported-locale lexical coverage"
           />
         </details>

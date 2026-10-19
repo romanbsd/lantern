@@ -6,15 +6,11 @@ import {
   ownedReviewCrashMentionsRuleVersion,
   ownedReviewCrashMentionsLocaleMaxLength,
   ownedReviewCrashMentionsTextMaxLength,
+  ownedReviewReportedLocalePattern,
   type OwnedReviewCoverage,
   type OwnedReviewSource,
 } from "@lantern/contracts";
 
-// Rule v1 treats locale metadata as an English-prefix heuristic: `en` may be
-// followed by 2–8 alphanumeric characters per subtag. This is not complete
-// BCP 47 validation or language detection; changing accepted shapes needs a
-// rule-version decision.
-const ENGLISH_LOCALE_PATTERN = /^en(?:-[a-z0-9]{2,8})*$/i;
 const CRASH_TERM_PATTERN =
   /(?:^|[^A-Za-z0-9_])(?:crash|crashes|crashed|crashing)(?![A-Za-z0-9_])/;
 
@@ -41,7 +37,7 @@ function hasEligibleCrashMentionText(
   return (
     typeof review.locale === "string" &&
     review.locale.length <= ownedReviewCrashMentionsLocaleMaxLength &&
-    ENGLISH_LOCALE_PATTERN.test(review.locale) &&
+    ownedReviewReportedLocalePattern.test(review.locale) &&
     typeof review.text === "string" &&
     review.text.length <= ownedReviewCrashMentionsTextMaxLength &&
     review.text.trim().length > 0

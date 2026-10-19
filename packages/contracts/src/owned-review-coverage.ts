@@ -15,7 +15,7 @@ export const ownedReviewCrashMentionsRuleVersion = "v1";
 export const ownedReviewCrashMentionsLocaleMaxLength = 35;
 export const ownedReviewCrashMentionsTextMaxLength = 4_000;
 const count = z.number().int().nonnegative();
-const ENGLISH_REPORTED_LOCALE_PATTERN = /^en(?:-[a-z0-9]{2,8})*$/i;
+export const ownedReviewReportedLocalePattern = /^en(?:-[a-z0-9]{2,8})*$/i;
 const uniqueEvidenceIds = (ids: readonly string[]) =>
   new Set(ids).size === ids.length;
 export const OwnedReviewCrashLocaleGroupSchema = z
@@ -24,7 +24,7 @@ export const OwnedReviewCrashLocaleGroupSchema = z
       .string()
       .min(1)
       .max(ownedReviewCrashMentionsLocaleMaxLength)
-      .regex(ENGLISH_REPORTED_LOCALE_PATTERN),
+      .regex(ownedReviewReportedLocalePattern),
     eligibleReviewCount: count.min(1).max(ownedReviewSampleLimit),
     matchedReviewCount: count.max(ownedReviewSampleLimit),
     eligibleEvidenceIds: EvidenceIdSchema.array().max(ownedReviewSampleLimit),
@@ -115,10 +115,12 @@ export const OwnedReviewCoverageSchema = z
   .refine(
     (value) => {
       const evidenceIdSet = new Set(value.evidenceIds);
-      const localeBreakdown = value.crashTermMentions?.localeBreakdown;
+      const crashTermMentions = value.crashTermMentions;
+      const localeBreakdown = crashTermMentions?.localeBreakdown;
       const localeEligibleIds = new Set<string>();
       const localeMatchedIds = new Set<string>();
       const localeBreakdownValid =
+        crashTermMentions === undefined ||
         localeBreakdown === undefined ||
         (localeBreakdown.every((group, index) => {
           const previous = localeBreakdown[index - 1];
@@ -134,14 +136,14 @@ export const OwnedReviewCoverageSchema = z
           localeBreakdown.reduce(
             (sum, group) => sum + group.eligibleReviewCount,
             0,
-          ) === value.crashTermMentions?.eligibleReviewCount &&
+          ) === crashTermMentions.eligibleReviewCount &&
           localeBreakdown.reduce(
             (sum, group) => sum + group.matchedReviewCount,
             0,
-          ) === value.crashTermMentions.matchedReviewCount &&
+          ) === crashTermMentions.matchedReviewCount &&
           localeMatchedIds.size ===
-            value.crashTermMentions.matchedEvidenceIds.length &&
-          value.crashTermMentions.matchedEvidenceIds.every((id) =>
+            crashTermMentions.matchedEvidenceIds.length &&
+          crashTermMentions.matchedEvidenceIds.every((id) =>
             localeMatchedIds.has(id),
           ));
       const rated = Object.values(value.ratingCounts).reduce(
@@ -159,12 +161,12 @@ export const OwnedReviewCoverageSchema = z
         value.reviewCount === rated + value.unratedReviewCount &&
         value.reviewCount + value.invalidReviewCount <=
           ownedReviewSampleLimit &&
-        (value.crashTermMentions === undefined ||
-          (value.crashTermMentions.eligibleReviewCount +
-            value.crashTermMentions.excludedReviewCount ===
+        (crashTermMentions === undefined ||
+          (crashTermMentions.eligibleReviewCount +
+            crashTermMentions.excludedReviewCount ===
             value.reviewCount &&
             localeBreakdownValid &&
-            value.crashTermMentions.matchedEvidenceIds.every((id) =>
+            crashTermMentions.matchedEvidenceIds.every((id) =>
               evidenceIdSet.has(id),
             ))) &&
         value.evidenceIds.length === value.reviewCount &&
