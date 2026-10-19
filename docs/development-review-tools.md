@@ -32,6 +32,12 @@ The checker performs real MCP retrieval, including an independently expected
 TypeScript symbol and Context7 documentation lookup. It makes no OCR model calls;
 network-backed services retain their own access/cost policies. Its pass does not
 prove OCR used a tool during review: inspect OCR's tool-call evidence separately.
+Oversized gateway responses use optional cursor pages over a bounded in-memory
+snapshot. The checker reconstructs pages only up to its own page and byte limits,
+then verifies the original JSON digest. Agents should inspect the first fragment
+and narrow evidence queries before continuing; page retrieval does not add review
+coverage. OCR's built-in file-read and code-search tools do not pass through this
+gateway and are not covered by its response bound.
 
 ## Available capabilities
 
@@ -81,3 +87,17 @@ paid OCR; keep stderr private because backends may emit local paths/context.
 Remove an optional server entry to disable it; reapplying restores all six.
 Before restoring a saved config backup, compare it with current settings so newer
 unrelated changes are not lost.
+
+## Review context packets
+
+The portable review wrapper records a deterministic packet derived from the exact
+resolved Git range: changed paths, hunk line locations, declared-name candidates,
+related tracked tests and bounded lexical references. These are discovery hints,
+not verified callers or evidence that a test ran. Large or unsafe paths are
+reported in omission counts; packet generation does not read untracked files,
+environment files, ignored build output or symlink targets. A compact packet
+summary joins the user brief within the existing 8,000-character context cap.
+The full packet, range and digest stay in the owner-only report and are reused on
+native resume and grouped recovery. New packet-bearing reports validate that
+metadata before review evidence can be accepted; legacy packet-free reports keep
+their original behavior.

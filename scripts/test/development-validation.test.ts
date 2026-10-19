@@ -9,13 +9,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
+import { createPacketReviewContext } from "../../skills/opencodereview/scripts/review-slice.mjs";
+import { validatePacketContext } from "../../skills/opencodereview/scripts/review-packet.mjs";
 import {
   parseValidationOptions,
   validateDevelopment,
   usesDatabaseGuard,
   postgresSuites,
   testCounts,
+  reviewEvidence,
 } from "../development-validation.mjs";
 
 const directories: string[] = [];
@@ -114,6 +118,88 @@ function cleanReview(f: ReturnType<typeof fixture>) {
   return path;
 }
 describe("serialized development validation", () => {
+  it("requires an intact packet bound to context for new review evidence", () => {
+    const f = fixture();
+    const reportPath = cleanReview(f);
+    const report = JSON.parse(readFileSync(reportPath, "utf8"));
+    const payload = {
+      version: 1,
+      range: { base: f.base, head: f.head },
+      paths: [],
+      hunks: [],
+      changedSymbols: [],
+      testCandidates: [],
+      lexicalReferences: [],
+      omissions: {},
+    };
+    const sha256 = createHash("sha256")
+      .update(JSON.stringify(payload))
+      .digest("hex");
+    report.schemaVersion = 2;
+    report.reviewPacket = { payload, sha256 };
+    report.reviewContext = createPacketReviewContext("", report.reviewPacket);
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ).status,
+    ).toBe("clean");
+    report.reviewContext.background = String(
+      report.reviewContext.background,
+    ).replace(
+      "Review the committed tracked source range.",
+      "Edited review guidance.",
+    );
+    expect(() => {
+      validatePacketContext(report.reviewPacket, report.reviewContext);
+    }).not.toThrow();
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(() =>
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ),
+    ).toThrow(/context/);
+    report.reviewContext = {
+      background: `packet ${sha256}`,
+      sha256: createHash("sha256").update(`packet ${sha256}`).digest("hex"),
+    };
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(() =>
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ),
+    ).toThrow(/context/);
+    delete report.reviewPacket;
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(() =>
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ),
+    ).toThrow(/packet/);
+    report.reviewPacket = { payload, sha256: "0".repeat(64) };
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(() =>
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ),
+    ).toThrow(/packet/);
+  });
+
   it.each(["passed", "failed", "stale"])(
     "preserves the %s outcome's diagnostics when owned lock cleanup fails",
     async (outcome) => {

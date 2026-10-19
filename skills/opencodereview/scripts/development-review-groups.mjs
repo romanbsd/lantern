@@ -6,9 +6,14 @@ import { z } from "zod";
 
 import {
   classifyReview,
+  createPacketReviewContext,
   createReviewContext,
   validateReviewContext,
 } from "./review-slice.mjs";
+import {
+  validatePacketContext,
+  validateReviewPacket,
+} from "./review-packet.mjs";
 import {
   DEFAULT_REVIEW_BUDGET,
   checkoutChanged,
@@ -68,6 +73,28 @@ function matches(value, range, hash) {
     value.range?.base === range.base &&
     value.range?.head === range.head
   );
+}
+function validatePacketCompatibility(seedPacket, artifact, label, range) {
+  if (seedPacket && !artifact.reviewPacket) {
+    if (artifact.schemaVersion >= 2)
+      throw new Error(`New ${label} is missing its required review packet`);
+    throw new Error(`Legacy ${label} cannot satisfy a packet-bearing seed`);
+  }
+  if (!seedPacket && artifact.reviewPacket)
+    throw new Error(
+      `Packet-bearing ${label} is incompatible with a legacy seed`,
+    );
+  if (!seedPacket && artifact.schemaVersion >= 2)
+    throw new Error(`New ${label} is missing its required review packet`);
+  if (!seedPacket) return;
+  validateReviewPacket(artifact.reviewPacket, range);
+  if (!artifact.reviewContext)
+    throw new Error(
+      `Packet-bearing ${label} is missing its required review context`,
+    );
+  validatePacketContext(artifact.reviewPacket, artifact.reviewContext);
+  if (artifact.reviewPacket.sha256 !== seedPacket.sha256)
+    throw new Error(`${label} review packet differs from seed packet`);
 }
 export function expectedGroupItems(seed, raw, paths, range, hash) {
   if (
@@ -188,7 +215,19 @@ export function groupReviewEvidence(
       "Grouped review is not clean: resolve findings or incomplete coverage",
     );
   const { report: seed, raw: rawSeed } = reportPair(root, value.seed);
+  if (value.schemaVersion >= 2 && !value.reviewPacket)
+    throw new Error("New grouped report is missing its required review packet");
+  if (seed.schemaVersion >= 2 && !seed.reviewPacket)
+    throw new Error("New grouped seed is missing its required review packet");
+  if (seed.schemaVersion >= 2 && !seed.reviewContext)
+    throw new Error("New grouped seed is missing its required review context");
   const context = validateReviewContext(value.reviewContext);
+  const seedPacket = seed.reviewPacket ?? null;
+  if (seedPacket) {
+    validateReviewPacket(seedPacket, range);
+    validatePacketContext(seedPacket, seed.reviewContext);
+  }
+  validatePacketCompatibility(seedPacket, value, "grouped report", range);
   if (
     seed.reviewContext &&
     validateReviewContext(seed.reviewContext).sha256 !== context.sha256
@@ -202,9 +241,11 @@ export function groupReviewEvidence(
     hash,
   );
   const entries = value.groups.map((path) => reportPair(root, path));
-  for (const { report } of entries)
+  for (const { report } of entries) {
+    validatePacketCompatibility(seedPacket, report, "group", range);
     if (validateReviewContext(report.reviewContext).sha256 !== context.sha256)
       throw new Error("Group review context differs from grouped context");
+  }
   const result = combineReviewGroups(items, entries, range, hash);
   if (result.status !== "clean")
     throw new Error("Combined review omits required source files");
@@ -233,11 +274,21 @@ export async function reviewGroupStep(
   const previous = options.resume
     ? readGroupArtifact(root, options.resume)
     : null;
-  const suppliedContext = options["background-file"]
-    ? createReviewContext(
-        readFileSync(resolve(options["background-file"]), "utf8"),
-      )
+  const reviewPacket = seed.reviewPacket
+    ? validateReviewPacket(seed.reviewPacket, seed.range)
     : null;
+  if (seed.schemaVersion >= 2 && !reviewPacket)
+    throw new Error("New grouped seed is missing its required review packet");
+  if (reviewPacket && !seed.reviewContext)
+    throw new Error("New grouped seed is missing its required review context");
+  if (reviewPacket) validatePacketContext(reviewPacket, seed.reviewContext);
+  let suppliedContext = null;
+  if (options["background-file"]) {
+    const brief = readFileSync(resolve(options["background-file"]), "utf8");
+    if (reviewPacket)
+      suppliedContext = createPacketReviewContext(brief, reviewPacket);
+    else suppliedContext = createReviewContext(brief);
+  }
   let reviewContext;
   if (seed.reviewContext)
     reviewContext = validateReviewContext(seed.reviewContext);
@@ -286,11 +337,12 @@ export async function reviewGroupStep(
     hash,
   );
   const report = {
-    schemaVersion: 1,
+    schemaVersion: reviewPacket ? 2 : 1,
     kind: "ocr-review-groups",
     range,
     inputSha256: hash,
     reviewContext,
+    ...(reviewPacket ? { reviewPacket } : {}),
     nodeVersion: process.version,
     seed: seedPath,
     preview,
@@ -303,11 +355,20 @@ export async function reviewGroupStep(
     if (
       previous.kind !== report.kind ||
       !matches(previous, range, hash) ||
-      realpathSync(previous.seed) !== realpathSync(seedPath) ||
-      validateReviewContext(previous.reviewContext).sha256 !==
-        reviewContext.sha256
+      realpathSync(previous.seed) !== realpathSync(seedPath)
     )
       throw new Error("Cannot resume changed grouped inputs");
+    validatePacketCompatibility(
+      reviewPacket,
+      previous,
+      "grouped report",
+      range,
+    );
+    if (
+      validateReviewContext(previous.reviewContext).sha256 !==
+      reviewContext.sha256
+    )
+      throw new Error("Cannot resume changed grouped review context");
     report.groups = previous.groups;
     report.attempts = previous.attempts;
     // An omitted flag retains the prior mode; old reports used two files.
@@ -318,14 +379,22 @@ export async function reviewGroupStep(
     report.groupSize = groupSize;
   }
   const entries = report.groups.map((path) => reportPair(root, path));
-  for (const { report: group } of entries)
+  for (const { report: group } of entries) {
+    validatePacketCompatibility(reviewPacket, group, "completed group", range);
     if (
       validateReviewContext(group.reviewContext).sha256 !== reviewContext.sha256
     )
       throw new Error("Completed group review context changed");
+  }
   const lastAttempt = report.attempts.at(-1);
   if (lastAttempt && !report.groups.includes(lastAttempt)) {
     const entry = reportPair(root, lastAttempt);
+    validatePacketCompatibility(
+      reviewPacket,
+      entry.report,
+      "previous group attempt",
+      range,
+    );
     if (
       validateReviewContext(entry.report.reviewContext).sha256 !==
       reviewContext.sha256
@@ -392,6 +461,13 @@ export async function reviewGroupStep(
         previousRaw.manifest?.input?.resolved_head !== range.head)
     )
       throw new Error("Cannot resume stale native group evidence");
+    if (previousAttempt)
+      validatePacketCompatibility(
+        reviewPacket,
+        previousAttempt,
+        "native group attempt",
+        range,
+      );
     // Narrowing is explicit recovery. Widening an unfinished native group
     // would discard its resume identity and repeat already attempted work.
     if (
@@ -421,11 +497,12 @@ export async function reviewGroupStep(
     const background = reviewContext.background;
     const graph = await graphProbe({ root });
     const group = {
-      schemaVersion: 1,
+      schemaVersion: reviewPacket ? 2 : 1,
       kind: "ocr-review",
       range,
       inputSha256: hash,
       reviewContext,
+      ...(reviewPacket ? { reviewPacket } : {}),
       nodeVersion: process.version,
       plannedGroupSize: next.length,
       graph,
