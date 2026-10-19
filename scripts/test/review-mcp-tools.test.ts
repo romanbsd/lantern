@@ -22,6 +22,7 @@ import {
   reviewRepository,
   backendConfiguration,
   readOnlyHandlers,
+  callReviewToolBounded,
   scopedReviewArguments,
   reviewTools,
   validateSerenaReviewHome,
@@ -501,6 +502,95 @@ describe("allowlisted read operations", () => {
       handlers.call({ name: tools[0]!, arguments: { _reviewCursor: cursor } }),
     ).rejects.toThrow("unknown, expired or evicted");
     expect(client.callTool).toHaveBeenCalledTimes(9);
+  });
+
+  it("reconstructs more than 32 bounded pages and refuses empty non-progress pages", async () => {
+    const tool = reviewTools.memory[0]!;
+    const signal = new AbortController().signal;
+    const original = {
+      content: [{ type: "text", text: `${"\\\n雪".repeat(32_000)}tail` }],
+    };
+    const backend = { callTool: vi.fn(async () => original) };
+    const handlers = readOnlyHandlers(backend, "memory", temporary());
+    const client = {
+      callTool: vi.fn(
+        async (
+          params: { name: string; arguments: Record<string, unknown> },
+          _schema: unknown,
+          options: { signal?: AbortSignal } | undefined,
+        ) => {
+          // The handler is JavaScript; its boundary result is the MCP tool result.
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+          return handlers.call(params, options?.signal);
+        },
+      ),
+    };
+    const reconstructed = await callReviewToolBounded(
+      client,
+      tool,
+      {},
+      { signal },
+    );
+    expect(reconstructed).toEqual(original);
+    expect(client.callTool.mock.calls.length).toBeGreaterThan(32);
+    expect(backend.callTool).toHaveBeenCalledTimes(1);
+    expect(
+      client.callTool.mock.calls.every((call) => call[2]?.signal === signal),
+    ).toBe(true);
+
+    const brokenClient = {
+      callTool: vi.fn(async () => ({
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              _reviewPage: 1,
+              sha256: "digest",
+              offset: 0,
+              totalLength: 1,
+              fragment: "",
+              nextCursor: "cursor",
+            }),
+          },
+        ],
+      })),
+    };
+    await expect(callReviewToolBounded(brokenClient, tool, {})).rejects.toThrow(
+      "page sequence is invalid",
+    );
+    expect(brokenClient.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconstructs a near-limit escape-heavy MCP result within the shared reader cap", async () => {
+    const tool = reviewTools.graph[0]!;
+    const original = {
+      content: [{ type: "text", text: '"'.repeat(900_000) }],
+    };
+    const serverClient = {
+      listTools: vi.fn(async () => ({ tools: [{ name: tool }] })),
+      callTool: vi.fn(async () => original),
+    };
+    const handlers = readOnlyHandlers(serverClient, "graph", temporary());
+    const client = {
+      listTools: serverClient.listTools,
+      callTool: vi.fn(
+        async (request: {
+          name: string;
+          arguments: Record<string, unknown>;
+        }) => {
+          // The handler is JavaScript; its boundary result is the MCP tool result.
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+          return handlers.call(request);
+        },
+      ),
+    };
+
+    const reconstructed = await callReviewToolBounded(client, tool, {});
+
+    expect(reconstructed).toEqual(original);
+    expect(serverClient.callTool).toHaveBeenCalledTimes(1);
+    expect(client.callTool.mock.calls.length).toBeGreaterThan(32);
+    expect(client.callTool.mock.calls.length).toBeLessThanOrEqual(1_100);
   });
 
   it("expires snapshots and refuses oversized originals without redispatching continuations", async () => {

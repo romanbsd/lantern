@@ -13,10 +13,15 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import {
   createReviewPacket,
+  minimumPacketBackgroundLength,
   packetBackground,
+  validatePacketContext,
   validateReviewPacket,
 } from "../scripts/review-packet.mjs";
-import { createPacketReviewContext } from "../scripts/review-slice.mjs";
+import {
+  createPacketReviewContext,
+  createReviewContext,
+} from "../scripts/review-slice.mjs";
 
 test("packet uses exact Git range metadata, hunk locations, test and lexical candidates", () => {
   const fixture = mkdtempSync(join(tmpdir(), "ocr-packet-"));
@@ -43,6 +48,11 @@ test("packet uses exact Git range metadata, hunk locations, test and lexical can
       "processOrder();\n",
     );
     writeFileSync(join(root, "old.js"), "export const oldValue = 1;\n");
+    writeFileSync(join(root, "ab.js"), "export const ab = 1;\n");
+    writeFileSync(join(root, ".processOrder.js"), "export const hidden = 1;\n");
+    writeFileSync(join(root, "test/ab.test.js"), "export {};\n");
+    writeFileSync(join(root, "test/abacus.test.js"), "export {};\n");
+    writeFileSync(join(root, "test/.processOrder.test.js"), "export {};\n");
     writeFileSync(
       join(root, "src/quoted path.ts"),
       "export function quotedThing() {\n  return 1;\n}\n",
@@ -58,6 +68,8 @@ test("packet uses exact Git range metadata, hunk locations, test and lexical can
       "export function processOrder() {\n  return 2;\n}\n",
     );
     rmSync(join(root, "old.js"));
+    writeFileSync(join(root, "ab.js"), "export const ab = 2;\n");
+    writeFileSync(join(root, ".processOrder.js"), "export const hidden = 2;\n");
     writeFileSync(
       join(root, "src/quoted path.ts"),
       "export function quotedThing() {\n  return 2;\n}\n",
@@ -95,6 +107,11 @@ test("packet uses exact Git range metadata, hunk locations, test and lexical can
       ),
     );
     assert.ok(packet.payload.testCandidates.includes("test/service.test.js"));
+    assert.ok(!packet.payload.testCandidates.includes("test/ab.test.js"));
+    assert.ok(!packet.payload.testCandidates.includes("test/abacus.test.js"));
+    assert.ok(
+      !packet.payload.testCandidates.includes("test/.processOrder.test.js"),
+    );
     assert.ok(
       packet.payload.lexicalReferences.some(
         (item) =>
@@ -168,6 +185,31 @@ test("packet summary preserves required briefs within the existing context budge
   assert.ok(context.background.length <= 8_000);
   assert.ok(context.background.includes(packet.sha256));
   assert.match(packetBackground(packet, 1_000), /packetSha256/);
+  assert.doesNotThrow(() => validatePacketContext(packet, context));
+  assert.throws(
+    () =>
+      validatePacketContext(packet, {
+        background: `${brief}\n\npacket ${packet.sha256}`,
+      }),
+    /context/,
+  );
+  const minimum = minimumPacketBackgroundLength(packet);
+  const requiredBackgroundLength = createPacketReviewContext("", packet)
+    .background.length;
+  const tightBrief = "x".repeat(
+    8_000 - requiredBackgroundLength + brief.length,
+  );
+  assert.ok(
+    createPacketReviewContext(tightBrief, packet).background.length <= 8_000,
+  );
+  const preambleLength = createReviewContext("").background.length;
+  const briefAtHeadroomLimit = "x".repeat(
+    Math.max(0, 8_000 - preambleLength - 2 - minimum + 1),
+  );
+  assert.throws(
+    () => createPacketReviewContext(briefAtHeadroomLimit, packet),
+    /needs at least .* characters of OCR context headroom/,
+  );
   assert.throws(
     () => createPacketReviewContext("x".repeat(8_000), packet),
     /combined background exceeds 8000 characters including built-in guidance; supplied brief may contain at most/,
@@ -250,6 +292,15 @@ test("lexical candidates favor exported symbols and changed source callers over 
     );
     writeFileSync(join(root, "README.md"), "keyHelper result documentation\n");
     writeFileSync(join(root, ".serena/project.yml"), "keyHelper: result\n");
+    for (let index = 0; index < 270; index++)
+      writeFileSync(
+        join(root, `src/batch-${String(index).padStart(3, "0")}.mjs`),
+        "export const unrelated = true;\n",
+      );
+    writeFileSync(
+      join(root, "src/zzz-caller.mjs"),
+      "export function invoke() { return null; }\n",
+    );
     git("add", ".");
     git("commit", "-qm", "base");
     const base = git("rev-parse", "HEAD");
@@ -261,6 +312,10 @@ test("lexical candidates favor exported symbols and changed source callers over 
     writeFileSync(
       join(root, "src/caller.mjs"),
       'import { keyHelper } from "./api.mjs";\nexport function invoke() { return keyHelper(); }\n',
+    );
+    writeFileSync(
+      join(root, "src/zzz-caller.mjs"),
+      'import { keyHelper } from "./api.mjs";\nexport function invokeLate() { return keyHelper(); }\n',
     );
     writeFileSync(
       join(root, "src/noise.mjs"),
@@ -283,6 +338,13 @@ test("lexical candidates favor exported symbols and changed source callers over 
       packet.payload.lexicalReferences.some(
         (item) => item.symbol === "keyHelper" && item.path === "src/caller.mjs",
       ),
+    );
+    assert.ok(
+      packet.payload.lexicalReferences.some(
+        (item) =>
+          item.symbol === "keyHelper" && item.path === "src/zzz-caller.mjs",
+      ),
+      JSON.stringify(packet.payload.lexicalReferences),
     );
     assert.ok(
       packet.payload.lexicalReferences.every(

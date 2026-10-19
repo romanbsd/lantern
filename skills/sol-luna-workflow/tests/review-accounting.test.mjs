@@ -87,7 +87,7 @@ function writeReview(repo, name, options = {}) {
   const base = options.base ?? sha("a");
   const head = options.head ?? sha("b");
   const wrapper = {
-    schemaVersion: 1,
+    schemaVersion: options.schemaVersion ?? 1,
     kind: "ocr-review",
     range: { base, head },
     result: {
@@ -770,6 +770,7 @@ test("clean imports require complete empty comments; contradictory wrapper claim
   try {
     start(repo);
     const clean = writeReview(repo, "review-clean", {
+      schemaVersion: 2,
       wrapperStatus: "clean",
       comments: [],
     });
@@ -793,6 +794,7 @@ test("clean imports require complete empty comments; contradictory wrapper claim
       raw: false,
     });
     const incompleteRaw = writeReview(repo, "review-findings-partial", {
+      schemaVersion: 2,
       wrapperStatus: "findings",
       rawStatus: "partial",
       comments: [{ severity: "high" }],
@@ -831,6 +833,27 @@ test("clean imports require complete empty comments; contradictory wrapper claim
         { cwd: repo.root },
       ).status,
       "incomplete",
+    );
+    assert.equal(eventFiles(repo).length, 3);
+
+    const unsupportedVersion = writeReview(repo, "review-v3", {
+      schemaVersion: 3,
+      wrapperStatus: "clean",
+      comments: [],
+    });
+    reject(
+      () =>
+        importReview(
+          repo.profile,
+          repo.runDir,
+          "round-3",
+          "attempt-7",
+          unsupportedVersion,
+          {
+            cwd: repo.root,
+          },
+        ),
+      "unsupported_report",
     );
     assert.equal(eventFiles(repo).length, 3);
   } finally {

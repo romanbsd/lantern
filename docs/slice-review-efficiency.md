@@ -72,21 +72,25 @@ reports without packets and their exact original reviewContext; do not require
 re-review or silently attach a packet to an existing native session. Altered packet,
 context, range or dirty/drifted source refuses before provider dispatch. Preview
 remains non-billed; no-source behavior must preserve current project contracts.
+Native acceptance validates the context's own digest before canonical packet
+binding. Standalone workflow accounting accepts the new report version while
+preserving its existing raw-status, session, range and provenance checks.
 
 ## Adverse cases and independent expectations
 
-| Trigger                                                             | Required observable result                                                         |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Oversized Unicode/escaped JSON from each backend kind               | Every envelope bounded; all fragments reconstruct exact original with valid digest |
-| Continuation after backend source changes                           | Same snapshot; backend called once; replay identical                               |
-| Wrong tool/handler, malformed/mixed/unknown cursor, expiry/eviction | Explicit refusal; no backend call                                                  |
-| Backend isError/throw or cancelled request                          | Failure remains failure, never successful evidence                                 |
-| Small result                                                        | Original exact content/structured data preserved                                   |
-| Fresh real temporary Git range                                      | Packet exact SHAs, locations and known test candidates; no provider/memory lookup  |
-| Large/deleted/renamed/binary files or unsafe/symlink paths          | Metadata bounded, explicit omissions; no unsafe content read                       |
-| Native resume and grouped recovery                                  | Original packet/context retained, no regeneration or loss of requirements          |
-| Changed context/packet/range/source                                 | Refusal before paid call with unrelated gates otherwise valid                      |
-| Legacy packet-free report                                           | Existing unchanged-input behavior preserved                                        |
+| Trigger                                                             | Required observable result                                                          |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Oversized Unicode/escaped JSON from each backend kind               | Every envelope bounded; all fragments reconstruct exact original with valid digest  |
+| Continuation after backend source changes                           | Same snapshot; backend called once; replay identical                                |
+| Wrong tool/handler, malformed/mixed/unknown cursor, expiry/eviction | Explicit refusal; no backend call                                                   |
+| Backend isError/throw or cancelled request                          | Failure remains failure, never successful evidence                                  |
+| Small result                                                        | Original exact content/structured data preserved                                    |
+| Fresh real temporary Git range                                      | Packet exact SHAs, locations and known test candidates; no provider/memory lookup   |
+| Large/deleted/renamed/binary files or unsafe/symlink paths          | Metadata bounded, explicit omissions; no unsafe content read                        |
+| Native resume and grouped recovery                                  | Original packet/context retained, no regeneration or loss of requirements           |
+| Changed context/packet/range/source                                 | Refusal before paid call with unrelated gates otherwise valid                       |
+| Legacy packet-free report                                           | Existing unchanged-input behavior preserved                                         |
+| New report imported into standalone accounting                      | Sourced metrics retained; contradictory raw status and unsupported versions refused |
 
 ## Ownership and acceptance
 
