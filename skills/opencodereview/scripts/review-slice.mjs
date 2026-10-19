@@ -17,6 +17,13 @@ import {
   writeReport,
   errorMessage,
 } from "./review-lib.mjs";
+import {
+  createReviewPacket,
+  minimumPacketBackgroundLength,
+  packetBackground,
+  validatePacketContext,
+  validateReviewPacket,
+} from "./review-packet.mjs";
 
 const Item = z.object({
   item_id: z.string().min(1),
@@ -49,6 +56,23 @@ const BACKGROUND_LIMIT = 8000;
 const BACKGROUND_SEPARATOR = "\n\n";
 const NO_SOURCE_SELECTED_REASON =
   "No source files selected; inspect excluded files locally";
+export function createPacketReviewContext(brief, packet) {
+  const requiredContext = createReviewContext(brief);
+  const available =
+    BACKGROUND_LIMIT -
+    requiredContext.background.length -
+    BACKGROUND_SEPARATOR.length;
+  const minimum = minimumPacketBackgroundLength(packet);
+  if (available < minimum)
+    throw new Error(
+      `Automatic review packet needs at least ${minimum} characters of OCR context headroom; the supplied brief leaves ${Math.max(0, available)} characters. Reduce the brief only if its requirements remain complete.`,
+    );
+  const background = `${requiredContext.background}${BACKGROUND_SEPARATOR}${packetBackground(packet, available)}`;
+  return validateReviewContext({
+    background,
+    sha256: createHash("sha256").update(background).digest("hex"),
+  });
+}
 
 export function createReviewContext(brief = "") {
   const background = [REVIEW_BACKGROUND_PREAMBLE, brief]
@@ -281,28 +305,51 @@ export async function reviewSlice(
       throw new Error(
         "Cannot resume changed inputs or a report without a session; review the new fix range instead",
       );
+    if (previous.schemaVersion >= 2 && !previous.reviewPacket)
+      throw new Error(
+        "New review report is missing its required review packet",
+      );
   }
+  const suppliedBrief = options["background-file"]
+    ? readFileSync(resolve(options["background-file"]), "utf8")
+    : undefined;
+  let reviewPacket;
+  if (previous?.reviewPacket) {
+    validateReviewPacket(previous.reviewPacket, range);
+    reviewPacket = previous.reviewPacket;
+  } else if (!previous) reviewPacket = createReviewPacket(root, range);
   let reviewContext;
-  if (options["background-file"])
-    reviewContext = createReviewContext(
-      readFileSync(resolve(options["background-file"]), "utf8"),
-    );
-  else if (previous)
+  if (previous) {
+    // Resume always starts with the saved context and packet. A repeated brief
+    // is only an assertion that those original requirements are still supplied.
     reviewContext = validateReviewContext(previous.reviewContext);
-  else reviewContext = createReviewContext();
-  if (
-    previous &&
-    validateReviewContext(previous.reviewContext).sha256 !==
-      reviewContext.sha256
-  )
-    throw new Error("Cannot resume changed OCR review context");
+    if (reviewPacket) validatePacketContext(reviewPacket, reviewContext);
+    if (suppliedBrief !== undefined) {
+      let repeatedContext;
+      try {
+        repeatedContext = reviewPacket
+          ? createPacketReviewContext(suppliedBrief, reviewPacket)
+          : createReviewContext(suppliedBrief);
+      } catch {
+        throw new Error("Cannot resume changed OCR review context");
+      }
+      if (repeatedContext.sha256 !== reviewContext.sha256)
+        throw new Error("Cannot resume changed OCR review context");
+    }
+  } else if (reviewPacket)
+    reviewContext = createPacketReviewContext(
+      suppliedBrief ?? "",
+      reviewPacket,
+    );
+  else throw new Error("New review report has no review packet");
   const directory = artifactDirectory(root, "review");
   const report = {
-    schemaVersion: 1,
+    schemaVersion: reviewPacket ? 2 : 1,
     kind: "ocr-review",
     range,
     inputSha256,
     reviewContext,
+    ...(reviewPacket ? { reviewPacket } : {}),
     nodeVersion: process.version,
     phases: [],
     result: { status: "failed" },
@@ -348,6 +395,8 @@ export async function reviewSlice(
         dispatchReview = false;
       }
     }
+    // Preview persists the exact packet/context and catches headroom failures
+    // before any paid review is dispatched.
     if (options.preview) report.result = { status: "preview_only" };
     else if (dispatchReview) {
       // A saved MCP configuration or another agent's live connection is not

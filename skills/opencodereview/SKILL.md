@@ -26,6 +26,14 @@ Each fresh review also saves OCR's structured `--format json --preview` output a
 
 After upgrading the installed OCR CLI, smoke-test the structured preview contract on a committed range with `ocr review --from <base> --to <head> --repo <root> --preview --format json --output <preview.json>` and verify the output shape and counts. The portable helper tests use a fake OCR executable and do not verify compatibility with a globally installed CLI; this preview-only smoke does not dispatch a provider review.
 
+New reports also retain a bounded Git-derived context packet with the exact range
+and digest. Its hunk locations, declared-name candidates, related test paths and
+lexical references are advisory discovery hints. Inspect the first result from a
+gateway and narrow queries before optionally fetching more pages. Cursor pages are
+not review coverage, and built-in OCR file/search tools are outside the gateway
+response bound. The packet summary shares the existing context limit with the
+full user brief; an overlong required brief refuses before provider dispatch.
+
 ## Resume and bounded recovery
 
 Resume the wrapper report, not raw `ocr.json`, against identical source, range and context:
@@ -35,6 +43,11 @@ node <skill-directory>/scripts/review-slice.mjs --from <base> --to <head> --resu
 ```
 
 Omit `--background-file` to inherit its recorded context. A supplied brief must recreate it exactly. Never combine preview/resume. Finish unfinished review before edits when practical, then batch verified fixes, test them and review the new committed fix range.
+
+Packet-bearing reports reuse their saved packet and context; they do not rebuild
+discovery metadata during resume. New-format reports missing a packet or with a
+packet/context digest mismatch refuse. Older packet-free reports retain their
+recorded context and resume behavior.
 
 For budget-incomplete work, use one bounded group invocation at a time:
 

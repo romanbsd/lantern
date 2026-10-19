@@ -173,7 +173,7 @@ export function normalizeReviewArtifacts({
   const wrapper = parse(wrapperBytes);
   if (
     !object(wrapper) ||
-    wrapper.schemaVersion !== 1 ||
+    ![1, 2].includes(wrapper.schemaVersion) ||
     wrapper.kind !== "ocr-review" ||
     !object(wrapper.result) ||
     !object(wrapper.range) ||
