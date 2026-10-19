@@ -35,10 +35,10 @@ export type EconomicsObservation = {
 };
 export type EconomicsCost = {
   id: string;
-  status: "settled" | "reserved" | "released";
+  status: EconomicsCostStatus;
   estimatedMicros: string;
   actualMicros: string | null;
-  source?: "eve_model" | "billed_tool" | "unattributed";
+  source?: EconomicsCostSource;
   attributionConflict?: boolean;
 };
 

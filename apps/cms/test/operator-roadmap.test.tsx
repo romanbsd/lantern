@@ -245,6 +245,7 @@ describe("OperatorRoadmap", () => {
     "feedback_mismatch",
     "cluster_changed",
     "member_invalid",
+    "member_limit_exceeded",
     "source_unavailable",
     "source_limit_exceeded",
   ] as const)(
@@ -254,11 +255,17 @@ describe("OperatorRoadmap", () => {
         ...populatedItemDetail,
         supportLineage: {
           status: "unavailable",
-          materializationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          materializationId:
+            reason === "ambiguous_receipt"
+              ? null
+              : "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           feedbackId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-          clusterId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-          recordedClusterVersion: 3,
-          currentClusterVersion: 5,
+          clusterId:
+            reason === "ambiguous_receipt"
+              ? null
+              : "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          recordedClusterVersion: reason === "ambiguous_receipt" ? null : 3,
+          currentClusterVersion: reason === "ambiguous_receipt" ? null : 5,
           reason,
           signalIds: [],
           sourceEvidenceIds: [],

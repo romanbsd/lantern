@@ -115,6 +115,14 @@ describe("operator social listening inbox", () => {
       "Current public mentions collected for this application",
     );
     expect(markup).toContain("Crisis, Security");
+    expect(markup).toContain("Source updated Oct 18, 2026, 10:00 AM UTC");
+    expect(markup).toContain("First seen <time");
+    expect(markup).toContain("Oct 18, 2026, 9:00 AM UTC</time>");
+    expect(markup).toContain("Last seen <time");
+    expect(markup).toContain("Oct 18, 2026, 10:01 AM UTC</time>");
+    expect(markup).toMatch(/<time[^>]+dateTime="2026-10-18T10:00:00\.000Z"/i);
+    expect(markup).toMatch(/<time[^>]+dateTime="2026-10-18T09:00:00\.000Z"/i);
+    expect(markup).toMatch(/<time[^>]+dateTime="2026-10-18T10:01:00\.000Z"/i);
     expect(markup).not.toMatch(/<p[^>]*aria-label="Recorded escalation flags"/);
     expect(markup).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(markup).toContain("javascript:alert(&#x27;source&#x27;)");

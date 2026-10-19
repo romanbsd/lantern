@@ -3,6 +3,7 @@ import {
   ApplicationIdSchema,
   MastodonMentionEvidenceContentSchema,
   SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
+  SocialListeningOperatorMentionContentSchema,
   SocialListeningOperatorMentionSchema,
   mastodonProvider,
   type SocialListeningOperatorMention,
@@ -315,20 +316,10 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
         firstSeenAt: row.first_seen_at.toISOString(),
         lastSeenAt: row.last_seen_at.toISOString(),
         lifecycle: "active",
-        content: {
-          kind: parsedContent.kind,
-          schemaVersion: parsedContent.schemaVersion,
-          provider: parsedContent.provider,
-          lifecycle: parsedContent.lifecycle,
-          visibility: parsedContent.visibility,
-          sourceUrl: parsedContent.sourceUrl,
-          remoteId: parsedContent.remoteId,
-          threadId: parsedContent.threadId,
-          authorHandle: parsedContent.authorHandle,
-          text: parsedContent.text,
-          escalation: parsedContent.escalation,
-          untrusted: parsedContent.untrusted,
-        },
+        content:
+          SocialListeningOperatorMentionContentSchema.strip().parse(
+            parsedContent,
+          ),
       });
     });
   }
