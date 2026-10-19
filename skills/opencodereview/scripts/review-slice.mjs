@@ -250,7 +250,14 @@ function normalizeCompletedOutput(path, description) {
     );
   let descriptor;
   try {
-    descriptor = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    if (!Number.isInteger(fsConstants.O_NONBLOCK))
+      throw new Error(
+        `Nonblocking output validation is unavailable on this platform`,
+      );
+    descriptor = openSync(
+      path,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+    );
     const before = fstatSync(descriptor);
     if (
       !before.isFile() ||
@@ -565,6 +572,7 @@ export async function reviewSlice(
             );
         }
       }
+      let normalizedRawContents;
       const dispatch = await dispatchWithAllowance({
         root,
         requestedPath: selectedAllowance,
@@ -575,7 +583,24 @@ export async function reviewSlice(
         selectedCount,
         budget: options.budget,
         args: dispatchArgs,
-        runner,
+        runner: async (...runnerArgs) => {
+          const phase = await runner(...runnerArgs);
+          try {
+            normalizedRawContents = normalizeCompletedOutput(output, "review");
+          } catch (error) {
+            report.phases.push(phase);
+            if (phase.timedOut || phase.cancelled) {
+              const reason = phase.timedOut
+                ? "OCR exceeded the task active-time allowance"
+                : "OCR was cancelled";
+              throw new Error(`${reason} (exit ${phase.exitCode})`, {
+                cause: error,
+              });
+            }
+            throw error;
+          }
+          return phase;
+        },
         directory,
       });
       const phase = dispatch.phase;
@@ -588,7 +613,7 @@ export async function reviewSlice(
       report.phases.push(phase);
       let raw;
       try {
-        raw = JSON.parse(normalizeCompletedOutput(output, "review"));
+        raw = JSON.parse(normalizedRawContents);
       } catch (error) {
         let reason = "OCR output is missing or malformed";
         if (phase.timedOut) {
