@@ -5,12 +5,51 @@ import {
   PostgresEvidenceStore,
 } from "../src/evidence-store.js";
 
+type SqlFragment = PromiseLike<never[]> & {
+  text: string;
+  values: unknown[];
+};
+
+function lazySql(
+  execute: (text: string, values: unknown[]) => Promise<never[]>,
+): Sql {
+  const query = (strings: TemplateStringsArray, ...raw: unknown[]) => {
+    let text = strings[0] ?? "";
+    const values: unknown[] = [];
+    raw.forEach((value, index) => {
+      const nested = value as Partial<SqlFragment> | null;
+      if (
+        nested &&
+        typeof nested.text === "string" &&
+        Array.isArray(nested.values) &&
+        typeof nested.then === "function"
+      ) {
+        text += nested.text;
+        values.push(...nested.values);
+      } else values.push(value);
+      text += strings[index + 1] ?? "";
+    });
+    const fragment: SqlFragment = {
+      text,
+      values,
+      then: (resolve, reject) =>
+        Promise.resolve()
+          .then(() => execute(text, values))
+          .then(resolve, reject),
+    };
+    return fragment;
+  };
+  return query as unknown as Sql;
+}
+
 describe("canonical evidence hydration bound", () => {
   it("keeps the existing 200-ID boundary, deduplicating before it truncates", async () => {
-    const query = vi.fn<(...args: unknown[]) => Promise<never[]>>(
-      async () => [],
-    );
-    const store = new PostgresEvidenceStore(query as unknown as Sql);
+    const executions: Array<{ text: string; values: unknown[] }> = [];
+    const execute = vi.fn(async (text: string, values: unknown[]) => {
+      executions.push({ text, values });
+      return [] as never[];
+    });
+    const store = new PostgresEvidenceStore(lazySql(execute));
     const ids = Array.from(
       { length: 201 },
       (_, index) =>
@@ -21,21 +60,21 @@ describe("canonical evidence hydration bound", () => {
       store.getManyForModel(applicationId, [ids[0]!, ...ids]),
     ).resolves.toEqual([]);
     expect(MODEL_EVIDENCE_BATCH_LIMIT).toBe(200);
-    expect(query).toHaveBeenCalledOnce();
-    expect(query.mock.calls[0]?.slice(1)).toEqual([
+    expect(execute).toHaveBeenCalledOnce();
+    expect(executions[0]?.values).toEqual([
       applicationId,
       ids.slice(0, 200),
       ids.slice(0, 200),
     ]);
   });
   it("does not issue a database query for an empty selection", async () => {
-    const query = vi.fn(async () => []);
+    const execute = vi.fn(async () => [] as never[]);
     await expect(
-      new PostgresEvidenceStore(query as unknown as Sql).getManyForModel(
+      new PostgresEvidenceStore(lazySql(execute)).getManyForModel(
         "11111111-1111-4111-8111-111111111111",
         [],
       ),
     ).resolves.toEqual([]);
-    expect(query).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 });
