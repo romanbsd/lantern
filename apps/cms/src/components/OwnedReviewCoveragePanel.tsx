@@ -166,8 +166,9 @@ export function OwnedReviewCoveragePanel({
                 {ownedReviewCrashMentionsLocaleMaxLength} characters) and text
                 is nonempty (at most{" "}
                 {ownedReviewCrashMentionsTextMaxLength.toLocaleString("en-US")}{" "}
-                characters). Excluded counts cover non-English or otherwise
-                ineligible locales, empty text, and overlong text.
+                characters). Longer original reviews may be truncated before
+                screening. Excluded counts apply to retained records with
+                ineligible locales, empty text, or text beyond these bounds.
               </p>
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div>
