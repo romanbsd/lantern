@@ -147,14 +147,16 @@ export function OwnedReviewCoveragePanel({
                   <dd>{coverage.crashTermMentions.matchedReviewCount}</dd>
                 </div>
               </dl>
-              {coverage.crashTermMentions.eligibleReviewCount === 0 ? (
+              {coverage.crashTermMentions.eligibleReviewCount === 0 && (
                 <p role="status">
                   No eligible review evidence for this text screen; this does
                   not indicate that crash mentions or incidents are absent.
                 </p>
-              ) : coverage.crashTermMentions.matchedReviewCount === 0 ? (
-                <p>No lexical matches in the eligible retained sample.</p>
-              ) : null}
+              )}
+              {coverage.crashTermMentions.eligibleReviewCount > 0 &&
+                coverage.crashTermMentions.matchedReviewCount === 0 && (
+                  <p>No lexical matches in the eligible retained sample.</p>
+                )}
               {coverage.crashTermMentions.matchedEvidenceIds.length > 0 ? (
                 <details>
                   <summary>

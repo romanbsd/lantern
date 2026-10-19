@@ -28,7 +28,10 @@ type SourceRow = {
   fresh_until: Date | null;
 };
 
-/** One privacy-aware current-state projection; never copies review text. */
+/**
+ * Projects current coverage without returning or logging review text; bounded
+ * text is inspected in-process only to derive lexical mention counts.
+ */
 export async function readOwnedReviewCoverage(
   sql: Sql,
   rawApplicationId: string,
