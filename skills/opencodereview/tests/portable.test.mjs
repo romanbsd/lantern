@@ -56,6 +56,7 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
     entrypoint = script,
     gitTrace,
     extraEnv = {},
+    timeoutMs,
   ) =>
     spawnSync(process.execPath, [entrypoint, ...args], {
       cwd: join(root, "sub"),
@@ -69,6 +70,7 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
         OCR_TEST_OUTPUTS: outputs,
         ...extraEnv,
       },
+      ...(timeoutMs ? { timeout: timeoutMs } : {}),
     });
   const readCalls = () =>
     readFileSync(calls, "utf8")
@@ -104,12 +106,19 @@ const crypto = require('node:crypto');
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 const recordOutput = path => fs.appendFileSync(process.env.OCR_TEST_OUTPUTS,
   JSON.stringify({path, sha256: crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex'), mode: fs.statSync(path).mode & 0o777}) + '\\n');
+const recordSpecial = path => fs.appendFileSync(process.env.OCR_TEST_OUTPUTS,
+  JSON.stringify({path, fifo: fs.statSync(path).isFIFO(), mode: fs.statSync(path).mode & 0o777, nlink: fs.statSync(path).nlink, size: fs.statSync(path).size}) + '\\n');
 fs.appendFileSync(process.env.OCR_TEST_CALLS, JSON.stringify(args) + '\\n');
 if (args.includes('--preview')) {
   if (args.includes('--output')) {
     const output = value('--output');
     if (process.env.OCR_TEST_MODE === 'preview-symlink') {
       fs.symlinkSync(process.env.OCR_TEST_TARGET, output);
+      process.exit(0);
+    }
+    if (process.env.OCR_TEST_MODE === 'preview-fifo') {
+      require('node:child_process').execFileSync('mkfifo', [output]);
+      recordSpecial(output);
       process.exit(0);
     }
     const zero = process.env.OCR_TEST_MODE === 'zero-source';
@@ -138,6 +147,11 @@ const output = value('--output');
 if (process.env.OCR_TEST_MODE === 'raw-missing') process.exit(0);
 if (process.env.OCR_TEST_MODE === 'raw-symlink') {
   fs.symlinkSync(process.env.OCR_TEST_TARGET, output);
+  process.exit(0);
+}
+if (process.env.OCR_TEST_MODE === 'raw-fifo') {
+  require('node:child_process').execFileSync('mkfifo', [output]);
+  recordSpecial(output);
   process.exit(0);
 }
 if (process.env.OCR_TEST_MODE === 'raw-directory') {
@@ -749,6 +763,82 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
       if (mode === "raw-missing") assert.equal(existsSync(artifactPath), false);
       if (mode === "raw-directory")
         assert.equal(statSync(artifactPath).isDirectory(), true);
+    }
+    if (process.platform !== "win32") {
+      const paidBeforePreviewFifo = providerCalls();
+      const previewFifo = run(
+        ["--from", base],
+        "preview-fifo",
+        script,
+        undefined,
+        {},
+        10_000,
+      );
+      assert.equal(previewFifo.error, undefined);
+      assert.equal(previewFifo.status, 1);
+      const previewFifoReport = JSON.parse(previewFifo.stdout);
+      assert.equal(previewFifoReport.result.status, "failed");
+      assert.match(previewFifoReport.result.reason, /owned regular file/);
+      assert.equal(providerCalls(), paidBeforePreviewFifo);
+      const previewFifoBefore = readOutputs().find(
+        ({ path }) => path === previewFifoReport.preview.path,
+      );
+      const previewFifoAfter = statSync(previewFifoReport.preview.path);
+      assert.equal(previewFifoBefore.fifo, true);
+      assert.equal(previewFifoAfter.isFIFO(), true);
+      assert.equal(previewFifoAfter.mode & 0o777, previewFifoBefore.mode);
+      assert.equal(previewFifoAfter.nlink, previewFifoBefore.nlink);
+      assert.equal(previewFifoAfter.size, previewFifoBefore.size);
+
+      const rawFifoAllowance = join(root, ".ocr-review", "raw-fifo-task.json");
+      const paidBeforeRawFifo = providerCalls();
+      const rawFifo = spawnSync(
+        process.execPath,
+        [
+          script,
+          "--from",
+          base,
+          "--allowance",
+          rawFifoAllowance,
+          "--task-budget",
+          "500000",
+          "--task-minutes",
+          "120",
+        ],
+        {
+          cwd: join(root, "sub"),
+          encoding: "utf8",
+          timeout: 10_000,
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            OCR_TEST_MODE: "raw-fifo",
+            OCR_TEST_CALLS: calls,
+            OCR_TEST_OUTPUTS: outputs,
+          },
+        },
+      );
+      assert.equal(rawFifo.error, undefined);
+      assert.equal(rawFifo.status, 1);
+      const rawFifoReport = JSON.parse(rawFifo.stdout);
+      assert.equal(rawFifoReport.result.status, "failed");
+      assert.match(rawFifoReport.result.reason, /owned regular file/);
+      assert.equal(rawFifoReport.phases.length, 2);
+      assert.equal(providerCalls(), paidBeforeRawFifo + 1);
+      const rawFifoBefore = readOutputs().find(
+        ({ path }) => path === rawFifoReport.rawOutput,
+      );
+      const rawFifoAfter = statSync(rawFifoReport.rawOutput);
+      assert.equal(rawFifoBefore.fifo, true);
+      assert.equal(rawFifoAfter.isFIFO(), true);
+      assert.equal(rawFifoAfter.mode & 0o777, rawFifoBefore.mode);
+      assert.equal(rawFifoAfter.nlink, rawFifoBefore.nlink);
+      assert.equal(rawFifoAfter.size, rawFifoBefore.size);
+      const unsettledAllowance = JSON.parse(
+        readFileSync(rawFifoAllowance, "utf8"),
+      );
+      assert.ok(unsettledAllowance.pending);
+      assert.equal(unsettledAllowance.spent.tokens, 0);
     }
     const nonzero = run(["--from", base], "raw-nonzero");
     assert.equal(nonzero.status, 1);
