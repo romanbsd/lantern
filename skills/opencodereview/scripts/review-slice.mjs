@@ -364,15 +364,12 @@ export async function reviewSlice(
     savedAllowance ?? requestedAllowance ?? allowancePath(root);
   const taskBudget = options.taskBudget ?? options["task-budget"];
   const taskMinutes = options.taskMinutes ?? options["task-minutes"];
-  const limits =
-    taskBudget !== undefined || taskMinutes !== undefined
-      ? {
-          ...(taskBudget !== undefined ? { tokens: taskBudget } : {}),
-          ...(taskMinutes !== undefined
-            ? { activeMs: taskMinutes * 60_000 }
-            : {}),
-        }
-      : undefined;
+  let limits;
+  if (taskBudget !== undefined || taskMinutes !== undefined) {
+    limits = {};
+    if (taskBudget !== undefined) limits.tokens = taskBudget;
+    if (taskMinutes !== undefined) limits.activeMs = taskMinutes * 60_000;
+  }
   const suppliedBrief = options["background-file"]
     ? readFileSync(resolve(options["background-file"]), "utf8")
     : undefined;
@@ -538,11 +535,12 @@ export async function reviewSlice(
       try {
         raw = JSON.parse(readFileSync(output, "utf8"));
       } catch (error) {
-        const reason = phase.timedOut
-          ? "OCR exceeded the task active-time allowance"
-          : phase.cancelled
-            ? "OCR was cancelled"
-            : "OCR output is missing or malformed";
+        let reason = "OCR output is missing or malformed";
+        if (phase.timedOut) {
+          reason = "OCR exceeded the task active-time allowance";
+        } else if (phase.cancelled) {
+          reason = "OCR was cancelled";
+        }
         throw new Error(`${reason} (exit ${phase.exitCode})`, { cause: error });
       }
       report.result = classifyReview(raw, range);
