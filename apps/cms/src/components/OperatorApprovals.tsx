@@ -14,6 +14,7 @@ import { EmptyState } from "../operator-ui/empty-state";
 import { FieldDiff } from "../operator-ui/field-diff";
 import { PageHeader } from "../operator-ui/page-header";
 import { StatusPill } from "../operator-ui/status-pill";
+import { formatUtcDateTime } from "../operator-ui/date-time.js";
 
 type DecisionStatus =
   | { kind: "idle" }
@@ -128,7 +129,7 @@ function ApprovalDecisionCard({
               {approval.subject}
             </h2>
             <p className="mt-1 text-xs text-lantern-ink/50">
-              Requested {formatDateTime(approval.requestedAt)}
+              Requested {formatUtcDateTime(approval.requestedAt)}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -226,12 +227,4 @@ async function responseMessage(response: Response): Promise<string> {
     return text;
   }
   return `Command failed with status ${String(response.status)}`;
-}
-
-function formatDateTime(value: string): string {
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
 }
