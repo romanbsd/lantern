@@ -144,6 +144,27 @@ not required unless requested.
   fixed committed range, bounded token budget, exact fail-closed coverage. Resume
   its unchanged report before editing; never combine preview/resume or restart a
   whole review merely to recover timed-out items. Inspect excluded files locally.
+- Native OpenCodeReview remains the default. Use the separate Luna delegate lane
+  when actual native reports/attempts show a bottleneck and only within the
+  user's explicit scope authority. Sol records that instruction in a separate
+  authorization file; do not seek approval again when it already covers the
+  review. Prefer unchanged-input
+  native resume to reuse completed items. Use bounded native groups when they
+  are likely to make progress; follow the review skill's group-resume rules and
+  do not repeat zero-progress calls just to exhaust recovery.
+  Require full current-range proof. Keep native reports/findings immutable and
+  label them as native evidence, not delegate coverage or a clean native result.
+  Treat native comments as hypotheses: require `nativeCommentDispositions` with
+  exactly one source-backed receipt per raw native comment across all groups.
+  Fix actionable findings from either lane. A clean delegate proof can satisfy
+  the authorized delegate review gate while the native report remains findings;
+  this neither relabels native evidence nor waives real bugs. The delegate
+  must identify the actual host-selected Luna reviewer, cover each selected
+  file exactly once, and inspect every excluded file. Never infer authorization
+  from an embedded report, waive findings/failures, fabricate reviewer evidence,
+  or let this lane replace canonical build, serial PostgreSQL, quality,
+  integration, or cleanup gates. See [the review skill](skills/opencodereview/SKILL.md)
+  for the opt-in procedure.
 - Start with shared contracts and the authoritative service/store seam, then
   wire transports and UI. Batch portfolio reads; avoid per-application query
   fan-out.
