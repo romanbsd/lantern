@@ -28,6 +28,7 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "14141414-1414-4414-8414-141414141414";
+  const existenceApplicationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const otherApplicationId = "24242424-2424-4424-8424-242424242424";
   const runId = "22222222-2222-4222-8222-222222222222";
   let sql: ReturnType<typeof postgres>;
@@ -53,6 +54,9 @@ if (!databaseUrl) {
     await sql`INSERT INTO applications (
       id, company_id, slug, name, status, default_monthly_budget_micros, timezone
     ) VALUES (${applicationId}, ${companyId}, 'dashboard-spore', 'Spore', 'active', 10000000, 'UTC')`;
+    await sql`INSERT INTO applications (
+      id, company_id, slug, name, status, default_monthly_budget_micros, timezone
+    ) VALUES (${existenceApplicationId}, ${companyId}, 'dashboard-existence', 'Existence fixture', 'active', 0, 'UTC')`;
     await sql`INSERT INTO application_controls (
       application_id, model_actions_enabled, external_actions_enabled, publishing_enabled
     ) VALUES (${applicationId}, true, true, false)`;
@@ -231,6 +235,17 @@ if (!databaseUrl) {
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
     await sql.end({ timeout: 5 });
+  });
+
+  it("checks a known and unknown application using the scoped primary key", async () => {
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(
+      store.applicationExists(` ${existenceApplicationId.toUpperCase()} `),
+    ).resolves.toBe(true);
+    await expect(store.applicationExists(otherApplicationId)).resolves.toBe(
+      false,
+    );
   });
 
   it("assembles the bounded operator portfolio read model from PostgreSQL", async () => {
