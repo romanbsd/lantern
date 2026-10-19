@@ -5,7 +5,8 @@ import {
   type Experiment,
   type LearningPromotion,
 } from "@lantern/contracts";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
+import { canonicalSha256 } from "./canonical-json.js";
 import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
 
 export type LearningPromotionCandidate = {
@@ -32,6 +33,14 @@ export class LearningPromotionActiveConflictError extends Error {
 
 export class LearningPromotionNotFoundError extends Error {
   override readonly name = "LearningPromotionNotFoundError";
+}
+
+export class LearningPromotionEvidenceUnavailableError extends Error {
+  override readonly name = "LearningPromotionEvidenceUnavailableError";
+
+  constructor() {
+    super("One or more learning-promotion citations are unavailable");
+  }
 }
 
 export interface LearningPromotionStore {
@@ -124,8 +133,17 @@ export class PostgresLearningPromotionStore
           throw new LearningPromotionRequestConflictError(
             "Learning-promotion request ID was reused with different input",
           );
+        if (isEligiblePendingPromotion(parsed))
+          await requireAvailablePromotionEvidence(transaction, parsed);
         return { promotion: parsed, replayed: true };
       }
+
+      if (promotion.status !== "pending")
+        throw new LearningPromotionRequestConflictError(
+          "A new learning promotion must begin in pending status",
+        );
+      if (isEligiblePendingPromotion(promotion))
+        await requireAvailablePromotionEvidence(transaction, promotion);
 
       try {
         await transaction`
@@ -167,16 +185,39 @@ export class PostgresLearningPromotionStore
         );
       const current = LearningPromotionSchema.parse(rows[0].specification);
       if (current.status !== "pending") return current;
+      if (parsed.status !== "promoted" && parsed.status !== "rejected")
+        throw new LearningPromotionRequestConflictError(
+          "A pending learning promotion may only complete as promoted or rejected",
+        );
+      if (
+        canonicalSha256(withoutCompletionFields(parsed)) !==
+        canonicalSha256(withoutCompletionFields(current))
+      )
+        throw new LearningPromotionRequestConflictError(
+          "Learning-promotion completion cannot change its stored request",
+        );
+      if (parsed.status === "promoted") {
+        if (!isEligiblePendingPromotion(current))
+          throw new LearningPromotionRequestConflictError(
+            "An ineligible learning promotion cannot be promoted",
+          );
+        await requireAvailablePromotionEvidence(transaction, current);
+      }
+      const completed = LearningPromotionSchema.parse({
+        ...current,
+        status: parsed.status,
+        decidedAt: parsed.decidedAt,
+      });
       await transaction`
         UPDATE learning_promotions
-        SET status = ${parsed.status},
-            memory_id = ${parsed.memoryId},
-            specification = ${transaction.json(parsed)},
-            updated_at = ${parsed.decidedAt ?? parsed.createdAt}
+        SET status = ${completed.status},
+            memory_id = ${completed.memoryId},
+            specification = ${transaction.json(completed)},
+            updated_at = ${completed.decidedAt ?? completed.createdAt}
         WHERE application_id = ${parsed.applicationId}
           AND id = ${parsed.id}
       `;
-      return parsed;
+      return completed;
     });
   }
 
@@ -208,31 +249,45 @@ export class PostgresLearningPromotionStore
         ON memory.id = promotion.memory_id
        AND memory.application_id = promotion.application_id
       WHERE promotion.application_id = ${applicationId}
-        AND promotion.status IN ('promoted', 'invalidation_pending')
+        AND promotion.status IN ('promoted', 'invalidation_pending', 'pending')
         AND (
           promotion.status = 'invalidation_pending'
-          OR memory.id IS NULL
-          OR memory.invalidated_at IS NOT NULL
-          OR memory.valid_until <= ${now}
-          OR EXISTS (
-            SELECT 1 FROM memory_records newer
-            WHERE newer.supersedes_id = memory.id
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM jsonb_array_elements_text(
-              promotion.specification->'evidenceIds'
-            ) cited(id)
-            LEFT JOIN evidence_records evidence
-              ON evidence.application_id = promotion.application_id
-             AND evidence.id = cited.id::uuid
-            WHERE evidence.id IS NULL
-               OR evidence.expires_at <= ${now}
-               OR NOT ${currentModelEvidenceSource(this.sql)}
+          OR (
+            promotion.status IN ('promoted', 'pending')
+            AND (
+              promotion.status <> 'pending'
+              OR (
+                promotion.specification->'reasonCodes' = '[]'::jsonb
+                AND memory.id IS NOT NULL
+              )
+            )
+            AND (
+              (promotion.status = 'promoted' AND memory.id IS NULL)
+              OR memory.invalidated_at IS NOT NULL
+              OR memory.valid_until <= ${now}
+              OR EXISTS (
+                SELECT 1 FROM memory_records newer
+                WHERE newer.supersedes_id = memory.id
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements_text(
+                  promotion.specification->'evidenceIds'
+                ) cited(id)
+                LEFT JOIN evidence_records evidence
+                  ON evidence.application_id = promotion.application_id
+                 AND evidence.id = cited.id::uuid
+                WHERE evidence.id IS NULL
+                   OR evidence.expires_at <= ${now}
+                   OR evidence.sensitivity NOT IN ('public', 'internal')
+                   OR NOT ${currentModelEvidenceSource(this.sql)}
+              )
+            )
           )
         )
       ORDER BY
         (promotion.status = 'invalidation_pending') DESC,
+        (promotion.status = 'pending') ASC,
         promotion.created_at,
         promotion.id
       LIMIT ${Math.min(Math.max(limit, 1), 500)}
@@ -254,6 +309,7 @@ export class PostgresLearningPromotionStore
             WHERE evidence.application_id = ${applicationId}
               AND evidence.id = ANY(${evidenceIds}::uuid[])
               AND (evidence.expires_at IS NULL OR evidence.expires_at > ${now})
+              AND evidence.sensitivity IN ('public', 'internal')
               AND ${currentModelEvidenceSource(this.sql)}
           `;
     const currentEvidenceIds = new Set(currentEvidence.map((row) => row.id));
@@ -301,7 +357,17 @@ export class PostgresLearningPromotionStore
         current.status === "invalidated"
       )
         return current;
-      if (current.status !== "promoted") return current;
+      if (current.status === "pending") {
+        if (current.reasonCodes.length > 0 || !current.memoryId) return current;
+        const [memory] = await transaction<Array<{ memory_exists: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM memory_records
+            WHERE id = ${current.memoryId}
+              AND application_id = ${applicationId}
+          ) AS memory_exists
+        `;
+        if (!memory?.memory_exists) return current;
+      } else if (current.status !== "promoted") return current;
       const pending = LearningPromotionSchema.parse({
         ...current,
         status: "invalidation_pending",
@@ -367,6 +433,41 @@ export class PostgresLearningPromotionStore
     `;
     return rows.map((row) => LearningPromotionSchema.parse(row.specification));
   }
+}
+
+function isEligiblePendingPromotion(promotion: LearningPromotion): boolean {
+  return promotion.status === "pending" && promotion.reasonCodes.length === 0;
+}
+
+function withoutCompletionFields(promotion: LearningPromotion) {
+  return Object.fromEntries(
+    Object.entries(promotion).filter(
+      ([key]) => key !== "status" && key !== "decidedAt",
+    ),
+  );
+}
+
+async function requireAvailablePromotionEvidence(
+  sql: TransactionSql,
+  promotion: LearningPromotion,
+): Promise<void> {
+  const evidenceIds = [
+    ...new Set(promotion.evidenceIds.map((id) => id.toLowerCase())),
+  ];
+  if (evidenceIds.length === 0)
+    throw new LearningPromotionEvidenceUnavailableError();
+  const rows = await sql<Array<{ id: string }>>`
+    SELECT evidence.id::text AS id
+    FROM evidence_records evidence
+    WHERE evidence.application_id = ${promotion.applicationId}
+      AND evidence.id = ANY(${evidenceIds}::uuid[])
+      AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
+      AND evidence.sensitivity IN ('public', 'internal')
+      AND ${currentModelEvidenceSource(sql)}
+  `;
+  const available = new Set(rows.map((row) => row.id.toLowerCase()));
+  if (evidenceIds.some((id) => !available.has(id)))
+    throw new LearningPromotionEvidenceUnavailableError();
 }
 
 function isUniqueViolation(error: unknown): boolean {

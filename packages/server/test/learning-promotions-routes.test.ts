@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import type { LearningPromotion } from "@lantern/contracts";
+import { LearningPromotionEvidenceUnavailableError } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
 import type { LearningPromotionService } from "../src/learning-promotion-service.js";
 import { createLearningPromotionsRouter } from "../src/routes/learning-promotions.js";
@@ -9,6 +10,7 @@ import { createLearningPromotionsRouter } from "../src/routes/learning-promotion
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const experimentId = "22222222-2222-4222-8222-222222222222";
 const requestId = "55555555-5555-4555-8555-555555555555";
+const evidenceId = "44444444-4444-4444-8444-444444444444";
 
 function appWith(service: Partial<LearningPromotionService>) {
   const app = express();
@@ -82,6 +84,28 @@ describe("learning promotion routes", () => {
     expect(response.status).toBe(400);
     expect(promote).not.toHaveBeenCalled();
   });
+
+  it("maps unavailable promotion evidence to a safe 409 response", async () => {
+    const promote = vi.fn(async () => {
+      throw new LearningPromotionEvidenceUnavailableError();
+    });
+    const response = await request(appWith({ promote }))
+      .post(`/api/applications/${applicationId}/learning-promotions`)
+      .send({
+        requestId,
+        experimentId,
+        applicability: "New users",
+        validUntil: null,
+        supersedesMemoryId: null,
+      });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: "LearningPromotionEvidenceUnavailableError",
+      message: "One or more learning-promotion citations are unavailable",
+    });
+    expect(JSON.stringify(response.body)).not.toContain(evidenceId);
+  });
 });
 
 function record(): LearningPromotion {
@@ -100,7 +124,7 @@ function record(): LearningPromotion {
     memoryId: "80000000-0000-4000-8000-000000000001",
     learning: "Short onboarding improved activation",
     confidence: 0.82,
-    evidenceIds: ["44444444-4444-4444-8444-444444444444"],
+    evidenceIds: [evidenceId],
     createdBy: "operator-1",
     createdAt: "2026-09-20T00:00:00.000Z",
     decidedAt: "2026-09-20T00:01:00.000Z",

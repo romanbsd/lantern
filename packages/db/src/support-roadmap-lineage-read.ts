@@ -8,7 +8,7 @@ import {
   supportProductClusterMemberLimit,
   supportRoadmapLineageSourceLimit,
 } from "@lantern/contracts";
-import type { Sql, TransactionSql } from "postgres";
+import type { TransactionSql } from "postgres";
 import {
   hydrateSupportSources,
   supportSourceRecallBlocked,
@@ -29,7 +29,7 @@ type ReceiptRow = {
 };
 
 function unavailable(
-  receipt: Partial<ReceiptRow> & { id?: string; feedback_id?: string },
+  receipt: Partial<ReceiptRow>,
   reason: SupportRoadmapLineageUnavailableReason,
   currentClusterVersion: number | null = null,
 ): SupportRoadmapLineage {
@@ -51,7 +51,7 @@ function unavailable(
  * lineage check describes one consistent snapshot.
  */
 export async function readSupportRoadmapLineage(
-  sql: Sql | TransactionSql,
+  sql: TransactionSql,
   applicationId: string,
   proposal: FeedbackRoadmapProposal | undefined,
   originEvidenceId: string,

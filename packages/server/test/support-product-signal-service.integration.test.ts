@@ -480,6 +480,19 @@ if (!databaseUrl) {
   });
 
   it("takes a validated support cluster through authenticated proposal, refusal and human rejection", async () => {
+    const readLineage = (
+      lineageApplicationId: string,
+      proposal: Parameters<typeof readSupportRoadmapLineage>[2],
+      originEvidenceId: string,
+    ) =>
+      sql.begin("isolation level repeatable read read only", (transaction) =>
+        readSupportRoadmapLineage(
+          transaction,
+          lineageApplicationId,
+          proposal,
+          originEvidenceId,
+        ),
+      );
     const sourceId = await recordSupportEvidence(applicationId, connectionId);
     const { materialized } = await materializeSource(sourceId);
     const seriesId = randomUUID();
@@ -631,16 +644,14 @@ if (!databaseUrl) {
       supportLineage: detail?.supportLineage,
     });
     expect(
-      await readSupportRoadmapLineage(
-        sql,
+      await readLineage(
         applicationId,
         input.feedbackProposal,
         item.originEvidenceId,
       ),
     ).toMatchObject({ status: "available", sourceEvidenceIds: [sourceId] });
     expect(
-      await readSupportRoadmapLineage(
-        sql,
+      await readLineage(
         applicationId,
         {
           ...input.feedbackProposal,
@@ -650,20 +661,14 @@ if (!databaseUrl) {
       ),
     ).toBeNull();
     expect(
-      await readSupportRoadmapLineage(
-        sql,
+      await readLineage(
         otherApplicationId,
         input.feedbackProposal,
         item.originEvidenceId,
       ),
     ).toBeNull();
     expect(
-      await readSupportRoadmapLineage(
-        sql,
-        applicationId,
-        undefined,
-        item.originEvidenceId,
-      ),
+      await readLineage(applicationId, undefined, item.originEvidenceId),
     ).toBeNull();
     const ambiguousReceiptId = randomUUID();
     const ambiguousRequestId = randomUUID();
@@ -698,8 +703,7 @@ if (!databaseUrl) {
       distinct_requests: 2,
     });
     expect(
-      await readSupportRoadmapLineage(
-        sql,
+      await readLineage(
         applicationId,
         input.feedbackProposal,
         item.originEvidenceId,

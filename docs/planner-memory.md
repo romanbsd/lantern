@@ -96,3 +96,21 @@ independent assertion of the retained state. Constructed aftermath fixtures can
 test readers but cannot alone prove the writer's recovery contract. Verify the
 current failure injection/control before reuse; evaluate recurrence on the next
 durable writer. The existing AGENTS.md production-path testing rule is sufficient.
+
+### SLW-006 — check default SQL bindings as well as PostgreSQL behavior
+
+Observed 2026-10-19; applies to changes that compose shared SQL fragments or
+parameterized predicates. The task135 real PostgreSQL coverage passed while the
+default DB unit run still found one stale bound-value expectation after the
+current-evidence source predicate added parameters. The production query was
+correct; the independent fixture had not been updated. See
+`packages/db/src/current-model-evidence-source.ts` and the binding assertion in
+`packages/db/test/evidence-hydration.test.ts`; the observed run is recorded in
+`.lantern-dev/default-db-unit-f7.log`.
+
+For shared SQL fragment or parameter changes, run the package's default unit
+suite and inspect exact binding expectations alongside real PostgreSQL tests.
+Do not treat database integration success as evidence that independent query
+doubles still assert the intended argument order. Tentative and project-scoped;
+verify the helper, assertion and task report before reuse. Keep here rather than
+adding another repository-wide rule; evaluate on the next comparable SQL change.

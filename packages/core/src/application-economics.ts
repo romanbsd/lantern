@@ -74,6 +74,13 @@ function isEconomicsCostStatus(value: unknown): value is EconomicsCostStatus {
   return value === "settled" || value === "reserved" || value === "released";
 }
 
+function economicsCostRefusal(reason: string, reservationId: unknown): Error {
+  const parsedId = economicsReservationIdSchema.safeParse(reservationId);
+  return new Error(
+    parsedId.success ? `${reason} for reservation ${parsedId.data}` : reason,
+  );
+}
+
 function economicsCostProvenanceBucket(
   bucket: EconomicsCostBucket,
   truncated: boolean,
@@ -281,25 +288,26 @@ export function buildApplicationEconomicsReport(input: {
   for (const cost of input.costs) {
     const sourceValue: unknown = cost.source ?? "unattributed";
     if (!isEconomicsCostSource(sourceValue)) {
-      const reservationId = economicsReservationIdSchema.safeParse(cost.id);
-      throw new Error(
-        reservationId.success
-          ? `Unknown economics cost source for reservation ${reservationId.data}`
-          : "Unknown economics cost source",
-      );
+      throw economicsCostRefusal("Unknown economics cost source", cost.id);
     }
     const source = sourceValue;
     const statusValue: unknown = cost.status;
     if (!isEconomicsCostStatus(statusValue))
-      throw new Error("Unknown economics cost status");
+      throw economicsCostRefusal("Unknown economics cost status", cost.id);
     const costStatus = statusValue;
     if (
       cost.attributionConflict !== undefined &&
       typeof cost.attributionConflict !== "boolean"
     )
-      throw new Error("Invalid economics attribution conflict flag");
+      throw economicsCostRefusal(
+        "Invalid economics attribution conflict flag",
+        cost.id,
+      );
     if (cost.attributionConflict && source !== "unattributed")
-      throw new Error("Conflicting economics attribution must be unattributed");
+      throw economicsCostRefusal(
+        "Conflicting economics attribution must be unattributed",
+        cost.id,
+      );
     const bucket = costBuckets[source];
     bucket.reservationCount++;
     if (cost.attributionConflict === true) attributionConflictCount++;

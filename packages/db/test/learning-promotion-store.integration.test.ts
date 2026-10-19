@@ -11,6 +11,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   LearningPromotionActiveConflictError,
+  LearningPromotionEvidenceUnavailableError,
   LearningPromotionRequestConflictError,
   PostgresLearningPromotionStore,
 } from "../src/learning-promotion-store.js";
@@ -138,7 +139,7 @@ if (!databaseUrl) {
         ${applicationId}, ${evidenceId}, ${companyId}, 'metric',
         '2026-09-19T00:00:00.000Z',
         ${setup.json({ metric: "activation" })}, ${"a".repeat(64)}, 0.9,
-        'internal', '2026-09-20T00:02:00.000Z', ${evidenceId},
+        'internal', NULL, ${evidenceId},
         'service', 'measurement'
       )
     `;
@@ -174,9 +175,21 @@ if (!databaseUrl) {
       promotion: value,
       replayed: true,
     });
+    await sql`
+      UPDATE evidence_records SET sensitivity = 'confidential'
+      WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
+    await expect(store.begin(value)).rejects.toMatchObject({
+      name: "LearningPromotionEvidenceUnavailableError",
+      message: "One or more learning-promotion citations are unavailable",
+    });
     await expect(
       store.begin({ ...value, requestSha256: "b".repeat(64) }),
     ).rejects.toBeInstanceOf(LearningPromotionRequestConflictError);
+    await sql`
+      UPDATE evidence_records SET sensitivity = 'internal'
+      WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
     await expect(
       store.begin(promotion({ id: randomUUID(), requestId: randomUUID() })),
     ).rejects.toBeInstanceOf(LearningPromotionActiveConflictError);
@@ -188,12 +201,361 @@ if (!databaseUrl) {
       decidedAt: "2026-09-20T00:01:00.000Z",
     });
     await expect(store.complete(completed)).resolves.toEqual(completed);
+    await sql`
+      UPDATE evidence_records SET sensitivity = 'restricted'
+      WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
     await expect(store.list(applicationId)).resolves.toEqual([completed]);
+    await expect(store.begin(value)).resolves.toEqual({
+      promotion: completed,
+      replayed: true,
+    });
+  });
+
+  it("admits only complete eligible citation sets and keeps ineligible bookkeeping", async () => {
+    const store = new PostgresLearningPromotionStore(sql);
+    const evidence = async (
+      options: {
+        appId?: string;
+        sensitivity?: string;
+        expiresAt?: string | null;
+        source?: string;
+      } = {},
+    ) => {
+      const id = randomUUID();
+      await sql`
+        INSERT INTO evidence_records (
+          application_id, id, company_id, source, observed_at, content,
+          content_sha256, confidence, sensitivity, expires_at, trace_id,
+          created_by_kind, created_by_id
+        ) VALUES (
+          ${options.appId ?? applicationId}, ${id}, ${companyId},
+          ${options.source ?? "metric"},
+          ${options.expiresAt ? "1999-01-01T00:00:00Z" : "2026-10-19T00:00:00Z"},
+          ${sql.json({ id })},
+          ${createHash("sha256").update(id).digest("hex")}, 0.9,
+          ${options.sensitivity ?? "internal"}, ${options.expiresAt ?? null},
+          ${id}, 'service', 'admission-test'
+        )
+      `;
+      return id;
+    };
+    const insertExperiment = async (label: string) => {
+      const uniqueExperimentId = randomUUID();
+      const uniqueHypothesisId = randomUUID();
+      const base = await sql<Array<{ specification: unknown }>>`
+        SELECT specification FROM experiments
+        WHERE application_id = ${applicationId} AND id = ${experimentId}
+      `;
+      const value = ExperimentSchema.parse({
+        ...ExperimentSchema.parse(base[0]?.specification),
+        id: uniqueExperimentId,
+        hypothesisId: uniqueHypothesisId,
+        title: label,
+      });
+      await sql`
+        INSERT INTO hypotheses (application_id, id, specification)
+        VALUES (
+          ${applicationId}, ${uniqueHypothesisId},
+          ${sql.json({ statement: label })}
+        )
+      `;
+      await sql`
+        INSERT INTO experiments (
+          application_id, id, hypothesis_id, title, specification, status
+        ) VALUES (
+          ${applicationId}, ${uniqueExperimentId}, ${uniqueHypothesisId},
+          ${value.title}, ${sql.json(value)}, 'won'
+        )
+      `;
+      return uniqueExperimentId;
+    };
+    const attempt = (evidenceIds: string[]) =>
+      store.begin(
+        promotion({
+          id: randomUUID(),
+          requestId: randomUUID(),
+          memoryId: randomUUID(),
+          evidenceIds,
+        }),
+      );
+    const publicId = await evidence({ sensitivity: "public" });
+    const internalId = await evidence({ sensitivity: "internal" });
+    const confidentialId = await evidence({ sensitivity: "confidential" });
+    const restrictedId = await evidence({ sensitivity: "restricted" });
+    const expiredId = await evidence({ expiresAt: "2000-01-01T00:00:00Z" });
+    const foreignId = await evidence({ appId: otherApplicationId });
+    const staleSocialId = await evidence({
+      source: SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
+    });
+
+    for (const ids of [
+      [confidentialId],
+      [restrictedId],
+      [publicId, confidentialId],
+      ["50000000-0000-4000-8000-000000000099"],
+      [expiredId],
+      [staleSocialId],
+      [foreignId],
+      [],
+    ]) {
+      await expect(attempt(ids)).rejects.toBeInstanceOf(
+        LearningPromotionEvidenceUnavailableError,
+      );
+    }
+    const refusedRows = await sql<Array<{ count: number }>>`
+      SELECT count(*)::integer AS count FROM learning_promotions
+      WHERE application_id = ${applicationId}
+        AND status = 'pending'
+        AND request_id <> '70000000-0000-4000-8000-000000000001'
+    `;
+    expect(refusedRows[0]?.count).toBe(0);
+
+    const eligibleExperimentId = await insertExperiment(
+      "Eligible admission fixture",
+    );
+    const eligible = promotion({
+      id: randomUUID(),
+      requestId: randomUUID(),
+      memoryId: randomUUID(),
+      experimentId: eligibleExperimentId,
+      evidenceIds: [publicId, internalId],
+    });
+    await expect(store.begin(eligible)).resolves.toMatchObject({
+      promotion: eligible,
+      replayed: false,
+    });
+    await sql`
+      DELETE FROM learning_promotions
+      WHERE application_id = ${applicationId} AND id = ${eligible.id}
+    `;
+
+    const ineligibleExperimentId = await insertExperiment(
+      "Ineligible bookkeeping fixture",
+    );
+    const ineligible = promotion({
+      id: randomUUID(),
+      requestId: randomUUID(),
+      experimentId: ineligibleExperimentId,
+      memoryId: null,
+      evidenceIds: [],
+      reasonCodes: ["evidence_missing"],
+    });
+    await expect(store.begin(ineligible)).resolves.toMatchObject({
+      promotion: ineligible,
+      replayed: false,
+    });
+    await expect(
+      store.complete(
+        LearningPromotionSchema.parse({
+          ...ineligible,
+          status: "rejected",
+          decidedAt: new Date().toISOString(),
+        }),
+      ),
+    ).resolves.toMatchObject({ status: "rejected" });
+
+    const unavailableCompletionExperiment = await insertExperiment(
+      "Unavailable completion fixture",
+    );
+    const unavailableCompletion = promotion({
+      id: randomUUID(),
+      requestId: randomUUID(),
+      experimentId: unavailableCompletionExperiment,
+      evidenceIds: [confidentialId],
+    });
+    await sql`
+      INSERT INTO learning_promotions (
+        application_id, id, experiment_id, request_id, request_sha256,
+        status, memory_id, specification, created_at, updated_at
+      ) VALUES (
+        ${applicationId}, ${unavailableCompletion.id},
+        ${unavailableCompletion.experimentId}, ${unavailableCompletion.requestId},
+        ${unavailableCompletion.requestSha256}, 'pending',
+        ${unavailableCompletion.memoryId}, ${sql.json(unavailableCompletion)},
+        ${unavailableCompletion.createdAt}, ${unavailableCompletion.createdAt}
+      )
+    `;
+    await expect(
+      store.complete(
+        LearningPromotionSchema.parse({
+          ...unavailableCompletion,
+          status: "promoted",
+          decidedAt: new Date().toISOString(),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(LearningPromotionEvidenceUnavailableError);
+    await expect(store.list(applicationId)).resolves.toContainEqual(
+      unavailableCompletion,
+    );
+    await sql`
+      DELETE FROM learning_promotions
+      WHERE application_id = ${applicationId}
+        AND id = ${unavailableCompletion.id}
+    `;
+
+    const ineligibleCompletionExperiment = await insertExperiment(
+      "Ineligible completion fixture",
+    );
+    const ineligibleCompletion = promotion({
+      id: randomUUID(),
+      requestId: randomUUID(),
+      experimentId: ineligibleCompletionExperiment,
+      evidenceIds: [],
+      reasonCodes: ["evidence_missing"],
+    });
+    await sql`
+      INSERT INTO learning_promotions (
+        application_id, id, experiment_id, request_id, request_sha256,
+        status, memory_id, specification, created_at, updated_at
+      ) VALUES (
+        ${applicationId}, ${ineligibleCompletion.id},
+        ${ineligibleCompletion.experimentId}, ${ineligibleCompletion.requestId},
+        ${ineligibleCompletion.requestSha256}, 'pending',
+        ${ineligibleCompletion.memoryId}, ${sql.json(ineligibleCompletion)},
+        ${ineligibleCompletion.createdAt}, ${ineligibleCompletion.createdAt}
+      )
+    `;
+    await expect(
+      store.complete(
+        LearningPromotionSchema.parse({
+          ...ineligibleCompletion,
+          status: "promoted",
+          decidedAt: new Date().toISOString(),
+        }),
+      ),
+    ).rejects.toMatchObject({
+      name: "LearningPromotionRequestConflictError",
+      message: "An ineligible learning promotion cannot be promoted",
+    });
+    await expect(store.list(applicationId)).resolves.toContainEqual(
+      ineligibleCompletion,
+    );
+    await sql`
+      DELETE FROM learning_promotions
+      WHERE application_id = ${applicationId}
+        AND id = ${ineligibleCompletion.id}
+    `;
+
+    const unavailablePromoted = promotion({
+      id: randomUUID(),
+      requestId: randomUUID(),
+      status: "promoted",
+      evidenceIds: [confidentialId],
+    });
+    await expect(store.begin(unavailablePromoted)).rejects.toMatchObject({
+      name: "LearningPromotionRequestConflictError",
+      message: "A new learning promotion must begin in pending status",
+    });
+  });
+
+  it("checks evidence expiry after waiting for the request advisory lock", async () => {
+    const requestId = randomUUID();
+    const evidenceIdForWait = randomUUID();
+    const appName = `learning-promotion-wait-${randomUUID()}`;
+    const connectionOptions = {
+      max: 1,
+      prepare: false,
+      connection: {
+        application_name: appName,
+        search_path: `${schema},public`,
+      },
+    } as const;
+    const blocker = postgres(databaseUrl, connectionOptions);
+    const waiter = postgres(databaseUrl, connectionOptions);
+    const observer = postgres(databaseUrl, connectionOptions);
+    let releaseLock!: () => void;
+    let confirmLock!: () => void;
+    const lockHeld = new Promise<void>((resolve) => (confirmLock = resolve));
+    const holdLock = new Promise<void>((resolve) => (releaseLock = resolve));
+    const lockKey = `${applicationId}:learning-promotion:${requestId}`;
+    const blockerTask = blocker.begin(async (transaction) => {
+      await transaction`
+        SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+      `;
+      confirmLock();
+      await holdLock;
+    });
+    let waitingBegin: Promise<unknown> | undefined;
+    try {
+      await lockHeld;
+      await observer`
+        INSERT INTO evidence_records (
+          application_id, id, company_id, source, observed_at, content,
+          content_sha256, confidence, sensitivity, expires_at, trace_id,
+          created_by_kind, created_by_id
+        ) VALUES (
+          ${applicationId}, ${evidenceIdForWait}, ${companyId}, 'metric',
+          clock_timestamp(), ${observer.json({ evidenceIdForWait })},
+          ${"e".repeat(64)}, 0.9, 'internal', NULL, ${evidenceIdForWait},
+          'service', 'lock-wait-test'
+        )
+      `;
+      const value = promotion({
+        id: randomUUID(),
+        requestId,
+        memoryId: randomUUID(),
+        evidenceIds: [evidenceIdForWait],
+      });
+      waitingBegin = new PostgresLearningPromotionStore(waiter).begin(value);
+      let waitingTransaction: { xact_start: Date } | undefined;
+      for (
+        let attempt = 0;
+        attempt < 200 && !waitingTransaction;
+        attempt += 1
+      ) {
+        const rows = await observer<Array<{ xact_start: Date }>>`
+          SELECT xact_start FROM pg_stat_activity
+          WHERE application_name = ${appName}
+            AND wait_event_type = 'Lock'
+            AND query LIKE '%pg_advisory_xact_lock%'
+          ORDER BY xact_start DESC LIMIT 1
+        `;
+        waitingTransaction = rows[0];
+        if (!waitingTransaction)
+          await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waitingTransaction).toBeDefined();
+      const boundary = await observer<Array<{ interval_is_valid: boolean }>>`
+        UPDATE evidence_records
+        SET expires_at = activity.xact_start + interval '1 microsecond'
+        FROM pg_stat_activity activity
+        WHERE evidence_records.application_id = ${applicationId}
+          AND evidence_records.id = ${evidenceIdForWait}
+          AND activity.application_name = ${appName}
+          AND activity.wait_event_type = 'Lock'
+          AND activity.query LIKE '%pg_advisory_xact_lock%'
+        RETURNING activity.xact_start < evidence_records.expires_at
+                    AND evidence_records.expires_at < clock_timestamp()
+                    AS interval_is_valid
+      `;
+      expect(boundary).toHaveLength(1);
+      expect(boundary[0]?.interval_is_valid).toBe(true);
+      releaseLock();
+      await blockerTask;
+      await expect(waitingBegin).rejects.toMatchObject({
+        name: "LearningPromotionEvidenceUnavailableError",
+        message: "One or more learning-promotion citations are unavailable",
+      });
+      const rows = await observer<Array<{ count: number }>>`
+        SELECT count(*)::integer AS count FROM learning_promotions
+        WHERE application_id = ${applicationId} AND request_id = ${requestId}
+      `;
+      expect(rows[0]?.count).toBe(0);
+    } finally {
+      releaseLock();
+      await blockerTask.catch(() => undefined);
+      await waitingBegin?.catch(() => undefined);
+      await Promise.all([blocker.end(), waiter.end(), observer.end()]);
+    }
   });
 
   it("selects unavailable evidence, persists replayable invalidation, and releases the active constraint", async () => {
     const store = new PostgresLearningPromotionStore(sql);
-    const current = (await store.list(applicationId))[0]!;
+    const initialPromotionId = promotion().id;
+    const current = (await store.list(applicationId)).find(
+      (value) => value.id === initialPromotionId,
+    )!;
     await sql`
       INSERT INTO memory_records (
         id, company_id, application_id, memory_class, scope, scope_id,
@@ -251,12 +613,26 @@ if (!databaseUrl) {
       invalidationReasonCodes: ["supporting_evidence_unavailable"],
       invalidatedAt: "2026-09-20T00:04:00.000Z",
     });
+    const retryEvidenceId = randomUUID();
+    await sql`
+      INSERT INTO evidence_records (
+        application_id, id, company_id, source, observed_at, content,
+        content_sha256, confidence, sensitivity, trace_id,
+        created_by_kind, created_by_id
+      ) VALUES (
+        ${applicationId}, ${retryEvidenceId}, ${companyId}, 'metric',
+        '2026-10-19T00:00:00.000Z', ${sql.json({ metric: "retry" })},
+        ${"d".repeat(64)}, 0.9, 'public', ${retryEvidenceId},
+        'service', 'measurement'
+      )
+    `;
     await expect(
       store.begin(
         promotion({
           id: randomUUID(),
           requestId: randomUUID(),
           memoryId: randomUUID(),
+          evidenceIds: [retryEvidenceId],
         }),
       ),
     ).resolves.toMatchObject({ replayed: false });
@@ -391,14 +767,25 @@ if (!databaseUrl) {
       ],
       createdAt: observedAt,
     });
-    const begun = await store.begin(pending);
     const promoted = LearningPromotionSchema.parse({
-      ...begun.promotion,
+      ...pending,
       status: "promoted",
       reasonCodes: [],
       decidedAt: observedAt,
     });
-    await store.complete(promoted);
+    // Seed a legacy record directly: current admission correctly refuses this
+    // mixed stale/foreign citation set, while reevaluation still audits it.
+    await sql`
+      INSERT INTO learning_promotions (
+        application_id, id, experiment_id, request_id, request_sha256,
+        status, memory_id, specification, created_at, updated_at
+      ) VALUES (
+        ${applicationId}, ${promoted.id}, ${promoted.experimentId},
+        ${promoted.requestId}, ${promoted.requestSha256}, 'promoted',
+        ${promoted.memoryId}, ${sql.json(promoted)}, ${promoted.createdAt},
+        ${promoted.decidedAt}
+      )
+    `;
     await sql`
       INSERT INTO memory_records (
         id, company_id, application_id, memory_class, scope, scope_id,
