@@ -27,6 +27,12 @@ import {
   isMain,
   errorMessage,
 } from "./review-lib.mjs";
+import {
+  allowancePath,
+  dispatchWithAllowance,
+  validatedAllowancePath,
+  validatedCoverageCount,
+} from "./review-allowance.mjs";
 
 const Item = z.object({
   item_id: z.string().min(1),
@@ -301,6 +307,29 @@ export async function reviewGroupStep(
     );
   if (suppliedContext && suppliedContext.sha256 !== reviewContext.sha256)
     throw new Error("Supplied brief differs from seed review context");
+  const savedAllowance = previous?.allowancePath
+    ? validatedAllowancePath(root, previous.allowancePath)
+    : seed.allowancePath
+      ? validatedAllowancePath(root, seed.allowancePath)
+      : undefined;
+  const explicitAllowance = options.allowance
+    ? validatedAllowancePath(root, options.allowance)
+    : undefined;
+  if (
+    previous?.allowancePath &&
+    seed.allowancePath &&
+    validatedAllowancePath(root, previous.allowancePath) !==
+      validatedAllowancePath(root, seed.allowancePath)
+  )
+    throw new Error("Grouped report and seed name different review allowances");
+  if (
+    savedAllowance &&
+    explicitAllowance &&
+    resolve(savedAllowance) !== explicitAllowance
+  )
+    throw new Error("Cannot resume grouped review with a different allowance");
+  const selectedAllowance =
+    savedAllowance ?? explicitAllowance ?? allowancePath(root);
   const range = seed.range,
     hash = fingerprint(root);
   if (
@@ -349,6 +378,7 @@ export async function reviewGroupStep(
     groups: [],
     attempts: [],
     groupSize,
+    allowancePath: selectedAllowance,
     result: { status: "incomplete" },
   };
   if (options.resume) {
@@ -520,34 +550,70 @@ export async function reviewGroupStep(
         groupReport: target,
       };
     } else {
-      const groupPhase = await runner(
-        "review",
-        "ocr",
-        [
-          ...common,
-          ...exclusions,
-          "--audience",
-          "agent",
-          "--format",
-          "json",
-          "--effort",
-          "medium",
-          "--concurrency",
-          "3",
-          "--timeout",
-          "4",
-          "--max-tokens-budget",
-          String(DEFAULT_REVIEW_BUDGET),
-          "--output",
-          output,
-          ...(sameGroup && previousAttempt?.result?.sessionId
-            ? ["--resume", previousAttempt.result.sessionId]
-            : []),
-          "--background",
-          background,
-        ],
-        { root, directory: groupDirectory },
+      const dispatchArgs = [
+        ...common,
+        ...exclusions,
+        "--audience",
+        "agent",
+        "--format",
+        "json",
+        "--effort",
+        "medium",
+        "--concurrency",
+        "3",
+        "--timeout",
+        "4",
+        "--max-tokens-budget",
+        String(options.budget ?? DEFAULT_REVIEW_BUDGET),
+        "--output",
+        output,
+        ...(sameGroup && previousAttempt?.result?.sessionId
+          ? ["--resume", previousAttempt.result.sessionId]
+          : []),
+        "--background",
+        background,
+      ];
+      const priorCoverage = validatedCoverageCount(
+        previousRaw,
+        undefined,
+        range,
       );
+      const taskBudget = options.taskBudget ?? options["task-budget"];
+      const taskMinutes = options.taskMinutes ?? options["task-minutes"];
+      const taskLimits =
+        taskBudget !== undefined || taskMinutes !== undefined
+          ? {
+              ...(taskBudget !== undefined ? { tokens: taskBudget } : {}),
+              ...(taskMinutes !== undefined
+                ? { activeMs: taskMinutes * 60_000 }
+                : {}),
+            }
+          : undefined;
+      const allowanceDispatch = await dispatchWithAllowance({
+        root,
+        requestedPath: selectedAllowance,
+        limits: taskLimits,
+        report,
+        identity: next.map((item) => [
+          item.item_id,
+          item.path,
+          item.fingerprint,
+        ]),
+        previousCoverage: priorCoverage,
+        selectedCount: next.length,
+        budget: options.budget ?? DEFAULT_REVIEW_BUDGET,
+        args: dispatchArgs,
+        runner,
+        directory: groupDirectory,
+      });
+      const groupPhase = allowanceDispatch.phase;
+      group.allowancePath = allowanceDispatch.allowancePath;
+      report.allowancePath = allowanceDispatch.allowancePath;
+      report.allowance = {
+        effectiveBudget: allowanceDispatch.effectiveBudget,
+        remainingTokens: allowanceDispatch.remainingTokens,
+        remainingMs: allowanceDispatch.remainingMs,
+      };
       let raw = null;
       let result;
       try {
@@ -612,6 +678,10 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
           "--repo",
           "--group-size",
           "--background-file",
+          "--allowance",
+          "--budget",
+          "--task-budget",
+          "--task-minutes",
         ].includes(args[i]) ||
         !args[i + 1] ||
         args[i + 1].startsWith("--")
@@ -619,11 +689,41 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
         throw new Error(
           "Use --seed REPORT [--resume GROUP_REPORT] [--repo CHECKOUT] [--group-size 1|2] [--background-file FILE]",
         );
-      const key = args[i] === "--group-size" ? "groupSize" : args[i].slice(2);
+      const key =
+        args[i] === "--group-size"
+          ? "groupSize"
+          : args[i] === "--task-budget"
+            ? "taskBudget"
+            : args[i] === "--task-minutes"
+              ? "taskMinutes"
+              : args[i].slice(2);
       if (options[key]) throw new Error("Duplicate option");
-      options[key] = args[i + 1];
+      options[key] = ["--budget", "--task-budget", "--task-minutes"].includes(
+        args[i],
+      )
+        ? Number(args[i + 1])
+        : args[i + 1];
     }
     if (!options.seed) throw new Error("--seed is required");
+    if (
+      options.budget !== undefined &&
+      (!Number.isSafeInteger(options.budget) || options.budget <= 0)
+    )
+      throw new Error("--budget must be a positive integer");
+    if (
+      options.taskBudget !== undefined &&
+      (!Number.isSafeInteger(options.taskBudget) || options.taskBudget <= 0)
+    )
+      throw new Error("--task-budget must be a positive integer");
+    if (
+      options.taskMinutes !== undefined &&
+      (!Number.isSafeInteger(options.taskMinutes) ||
+        options.taskMinutes <= 0 ||
+        options.taskMinutes > 1440)
+    )
+      throw new Error(
+        "--task-minutes must be a positive integer no greater than 1440",
+      );
     const report = await reviewGroupStep(options, dependencies);
     process.stdout.write(`${JSON.stringify(report)}\n`);
     process.exitCode = { clean: 0, incomplete: 2 }[report.result.status] ?? 1;

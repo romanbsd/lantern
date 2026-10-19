@@ -10,6 +10,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { join, resolve, relative } from "node:path";
+import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_REVIEW_BUDGET = 5_000_000;
@@ -105,27 +106,123 @@ export async function runPhase(
   name,
   command,
   args,
-  { root, directory, env = process.env } = {},
+  { root, directory, env = process.env, timeoutMs } = {},
 ) {
   if (!root || !directory)
     throw new Error("Phase root and artifact directory are required");
   const started = performance.now();
   const log = join(directory, `${name}.log`);
   const descriptor = openSync(log, "wx", 0o600);
+  let timedOut = false;
+  let cancelledBy;
   try {
     const exitCode = await new Promise((accept, reject) => {
+      const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
       const child = spawn(command, args, {
         cwd: root,
         env,
         stdio: ["ignore", descriptor, descriptor],
+        detached: bounded && process.platform !== "win32",
       });
-      child.once("error", reject);
-      child.once("exit", (code) => accept(code ?? 1));
+      let settled = false;
+      let childExited = false;
+      let forcedCleanupComplete = false;
+      let childExitCode = 1;
+      let killTimer, deadline;
+      const settleExit = () => {
+        if (
+          settled ||
+          !childExited ||
+          ((timedOut || cancelledBy) && !forcedCleanupComplete)
+        )
+          return;
+        settled = true;
+        clearTimeout(deadline);
+        clearTimeout(killTimer);
+        process.removeListener("SIGINT", onInterrupt);
+        process.removeListener("SIGTERM", onTerminate);
+        accept(
+          timedOut
+            ? 124
+            : cancelledBy === "SIGINT"
+              ? 130
+              : cancelledBy === "SIGTERM"
+                ? 143
+                : (childExitCode ?? 1),
+        );
+      };
+      const stopTree = (signal) => {
+        try {
+          if (process.platform !== "win32" && child.pid)
+            process.kill(-child.pid, signal);
+          else child.kill(signal);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      };
+      const scheduleKill = () => {
+        killTimer = setTimeout(() => {
+          stopTree("SIGKILL");
+          forcedCleanupComplete = true;
+          settleExit();
+        }, 250);
+      };
+      const onInterrupt = () => {
+        if (cancelledBy) return;
+        cancelledBy = "SIGINT";
+        clearTimeout(deadline);
+        stopTree("SIGINT");
+        scheduleKill();
+      };
+      const onTerminate = () => {
+        if (cancelledBy) return;
+        cancelledBy = "SIGTERM";
+        clearTimeout(deadline);
+        stopTree("SIGTERM");
+        scheduleKill();
+      };
+      if (bounded) {
+        process.on("SIGINT", onInterrupt);
+        process.on("SIGTERM", onTerminate);
+      }
+      deadline = bounded
+        ? setTimeout(() => {
+            timedOut = true;
+            stopTree("SIGTERM");
+            scheduleKill();
+          }, timeoutMs)
+        : undefined;
+      const done = (code) => {
+        if (settled) return;
+        childExited = true;
+        childExitCode = code ?? 1;
+        clearTimeout(deadline);
+        settleExit();
+      };
+      child.once("error", (error) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(deadline);
+          clearTimeout(killTimer);
+          process.removeListener("SIGINT", onInterrupt);
+          process.removeListener("SIGTERM", onTerminate);
+          reject(error);
+        }
+      });
+      child.once("exit", (code) => done(code));
     });
     return {
       name,
       elapsedMs: Math.round(performance.now() - started),
-      exitCode,
+      exitCode: timedOut
+        ? 124
+        : cancelledBy === "SIGINT"
+          ? 130
+          : cancelledBy === "SIGTERM"
+            ? 143
+            : exitCode,
+      timedOut,
+      cancelled: Boolean(cancelledBy),
       log,
     };
   } finally {

@@ -144,6 +144,11 @@ not required unless requested.
   fixed committed range, bounded token budget, exact fail-closed coverage. Resume
   its unchanged report before editing; never combine preview/resume or restart a
   whole review merely to recover timed-out items. Inspect excluded files locally.
+- Batch related findings from one review round into one tested, committed fix
+  range. Do not create a review/card per comment. Keep the same review allowance
+  across full review, resumes, groups and fixes; exhaustion or unchanged
+  no-progress requires a reported replan, never an automatic fresh allowance.
+  See [review allowances](docs/slice-review-allowance.md).
 - Start with shared contracts and the authoritative service/store seam, then
   wire transports and UI. Batch portfolio reads; avoid per-application query
   fan-out.
