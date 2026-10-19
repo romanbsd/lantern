@@ -498,6 +498,32 @@ if (!databaseUrl) {
     return false;
   }
 
+  async function advisoryWaiters(lockKey: string) {
+    const rows = await sql<{ pid: number; blockers: number[] }[]>`
+      SELECT waiting.pid, pg_blocking_pids(waiting.pid) AS blockers
+        FROM pg_locks waiting
+       WHERE waiting.locktype = 'advisory'
+         AND waiting.mode = 'ExclusiveLock'
+         AND NOT waiting.granted
+         AND waiting.classid =
+             ((hashtextextended(${lockKey}, 0) >> 32) & 4294967295)::oid
+         AND waiting.objid =
+             (hashtextextended(${lockKey}, 0) & 4294967295)::oid
+         AND waiting.objsubid = 1
+       ORDER BY waiting.waitstart, waiting.pid
+    `;
+    return rows;
+  }
+
+  async function waitForAdvisoryWaiters(lockKey: string, minimum: number) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const waiters = await advisoryWaiters(lockKey);
+      if (waiters.length >= minimum) return waiters;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return advisoryWaiters(lockKey);
+  }
+
   async function refuseAfterConcurrentWriter(
     input: ReturnType<typeof proposalInput>,
     lock: (transaction: TransactionSql) => Promise<unknown>,
@@ -688,6 +714,14 @@ if (!databaseUrl) {
           WHERE application_id = ${applicationId} AND id = ${action.id}`;
       try {
         await expectRefusalWithoutPersistence(proposalInput(), true);
+        await expect(sql`
+          DELETE FROM github_issue_intents
+           WHERE application_id = ${applicationId}
+             AND binding_id = ${bindingId}
+             AND roadmap_item_id = ${roadmapItemId}
+        `).rejects.toThrow(
+          /only a rejected GitHub issue action can be deleted/,
+        );
       } finally {
         await sql`UPDATE external_actions SET status = 'pending_approval',
           approved_request_sha256 = NULL, execution_lease_id = NULL,
@@ -855,6 +889,42 @@ if (!databaseUrl) {
     await expectRefusalWithoutPersistence(proposalInput(), true);
   });
 
+  it("allows deleting an unfenced intent only after its action is rejected", async () => {
+    const itemId = randomUUID();
+    await createCurrentRoadmapItem(itemId);
+    const action = await store.propose(
+      applicationId,
+      { ...proposalInput(), roadmapItemId: itemId },
+      buildAction,
+    );
+    await expect(sql`
+      DELETE FROM github_issue_intents
+       WHERE application_id = ${applicationId}
+         AND binding_id = ${bindingId}
+         AND roadmap_item_id = ${itemId}
+    `).rejects.toThrow(/only a rejected GitHub issue action can be deleted/);
+    await actions.resolve(
+      applicationId,
+      action.id,
+      "rejected",
+      "fixture-operator",
+      "rejected intent deletion setup",
+    );
+    await sql`
+      DELETE FROM github_issue_intents
+       WHERE application_id = ${applicationId}
+         AND binding_id = ${bindingId}
+         AND roadmap_item_id = ${itemId}
+    `;
+    const remaining = await sql<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM github_issue_intents
+       WHERE application_id = ${applicationId}
+         AND binding_id = ${bindingId}
+         AND roadmap_item_id = ${itemId}
+    `;
+    expect(remaining[0]?.count).toBe(0);
+  });
+
   it("approves only through the current intent and policy guard", async () => {
     await sql`UPDATE application_controls SET external_actions_enabled = true,
       publishing_enabled = true WHERE application_id = ${applicationId}`;
@@ -967,7 +1037,7 @@ if (!databaseUrl) {
         undefined,
         guardApprovalInTransaction,
       ),
-    ).rejects.toBeInstanceOf(GitHubIssueIntentAdmissionError);
+    ).rejects.toBeInstanceOf(ExternalActionApprovalStateError);
     const state = await sql<
       {
         action_status: string;
@@ -1347,7 +1417,7 @@ if (!databaseUrl) {
         undefined,
         guardApprovalInTransaction,
       ),
-    ).rejects.toBeInstanceOf(GitHubIssueIntentAdmissionError);
+    ).rejects.toBeInstanceOf(ExternalActionApprovalStateError);
     const afterCorrection = await sql<
       {
         action_status: string;
@@ -1559,39 +1629,26 @@ if (!databaseUrl) {
         WHERE application_id = ${applicationId}`;
     });
     await revokerPidCaptured;
-    const waitForRevokerQueue = async () => {
-      for (let attempt = 0; attempt < 200; attempt += 1) {
-        const [waiting] = await sql<{ waiting: boolean }[]>`
-          SELECT EXISTS (
-            SELECT 1 FROM pg_locks
-             WHERE pid = ${revokerPid} AND locktype = 'advisory' AND NOT granted
-          ) AS waiting
-        `;
-        if (waiting?.waiting) return true;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      return false;
-    };
-    const revokerQueued = await waitForRevokerQueue();
+    const proposalLockKey = `external-action:${applicationId}:${githubIssueCreateCapability}:${`github-issue:${canonicalSha256({ requestId: input.requestId })}`}`;
+    const revokerWaiters = await waitForAdvisoryWaiters(proposalLockKey, 1);
+    const revokerQueued = revokerWaiters.some(
+      (waiter) => waiter.pid === revokerPid,
+    );
 
     const replayBuilder = vi.fn(buildAction);
     const replayPromise = store.propose(applicationId, input, replayBuilder);
-    let queuedAdvisoryWaiters = 0;
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const [waiting] = await sql<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_locks
-         WHERE locktype = 'advisory' AND NOT granted
-      `;
-      queuedAdvisoryWaiters = waiting?.count ?? 0;
-      if (queuedAdvisoryWaiters >= 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const replayWaiters = await waitForAdvisoryWaiters(proposalLockKey, 2);
+    const replayWaiter = replayWaiters.find(
+      (waiter) =>
+        waiter.pid !== revokerPid && waiter.blockers.includes(revokerPid),
+    );
     await blocker`SELECT pg_advisory_unlock(171171171)`;
     const winner = await winnerPromise;
     await revokerPromise;
     const replay = await replayPromise;
     expect(revokerQueued).toBe(true);
-    expect(queuedAdvisoryWaiters).toBeGreaterThanOrEqual(2);
+    expect(replayWaiter).toBeDefined();
+    expect(replayWaiter?.pid).not.toBe(revokerPid);
     expect(replay).toEqual(winner);
     expect(replayBuilder).not.toHaveBeenCalled();
     const control = await sql<{ external_actions_enabled: boolean }[]>`
@@ -1615,16 +1672,20 @@ if (!databaseUrl) {
     const release = new Promise<void>((resolve) => {
       releaseWriter = resolve;
     });
-    let markReady!: () => void;
-    const ready = new Promise<void>((resolve) => {
+    let markReady!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => {
       markReady = resolve;
     });
     const writer = blocker.begin(async (transaction) => {
+      const [backend] = await transaction<{ pid: number }[]>`
+        SELECT pg_backend_pid() AS pid
+      `;
+      if (!backend) throw new Error("Policy writer PostgreSQL PID unavailable");
       await lockKill(transaction, applicationId, githubIssueCreateCapability);
-      markReady();
+      markReady(backend.pid);
       await release;
     });
-    await ready;
+    const writerPid = await ready;
     const kill = autonomy.setKill({
       applicationId,
       capability: githubIssueCreateCapability,
@@ -1635,27 +1696,11 @@ if (!databaseUrl) {
       reason: "queued fixture kill",
       now: new Date().toISOString(),
     });
-    let queuedWaiters = 0;
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const [waiting] = await sql<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_locks
-         WHERE locktype = 'advisory' AND NOT granted
-      `;
-      queuedWaiters = waiting?.count ?? 0;
-      if (queuedWaiters >= 1) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const killLockKey = `${applicationId}:capability-autonomy-kill:${githubIssueCreateCapability}`;
+    const queuedKill = await waitForAdvisoryWaiters(killLockKey, 1);
     const builder = vi.fn(buildAction);
     const proposal = store.propose(applicationId, input, builder);
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const [waiting] = await sql<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_locks
-         WHERE locktype = 'advisory' AND NOT granted
-      `;
-      queuedWaiters = waiting?.count ?? 0;
-      if (queuedWaiters >= 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const queuedProposal = await waitForAdvisoryWaiters(killLockKey, 2);
     releaseWriter();
     await writer;
     await kill;
@@ -1676,7 +1721,11 @@ if (!databaseUrl) {
         now: new Date().toISOString(),
       });
     }
-    expect(queuedWaiters).toBeGreaterThanOrEqual(2);
+    expect(queuedKill).toHaveLength(1);
+    expect(queuedProposal).toHaveLength(2);
+    expect(queuedProposal[1]?.pid).not.toBe(queuedProposal[0]?.pid);
+    expect(queuedProposal[0]?.blockers).toContain(writerPid);
+    expect(queuedProposal[1]?.blockers).toContain(queuedProposal[0]?.pid);
     expect(builder).not.toHaveBeenCalled();
   });
 
@@ -1689,18 +1738,23 @@ if (!databaseUrl) {
     const release = new Promise<void>((resolve) => {
       releaseWriter = resolve;
     });
-    let markReady!: () => void;
-    const ready = new Promise<void>((resolve) => {
+    let markReady!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => {
       markReady = resolve;
     });
     const writer = blocker.begin(async (transaction) => {
+      const [backend] = await transaction<{ pid: number }[]>`
+        SELECT pg_backend_pid() AS pid
+      `;
+      if (!backend)
+        throw new Error("Decision writer PostgreSQL PID unavailable");
       await transaction`
         SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
       `;
-      markReady();
+      markReady(backend.pid);
       await release;
     });
-    await ready;
+    const writerPid = await ready;
     const rejectDecision = roadmap.createDecision({
       id: randomUUID(),
       applicationId,
@@ -1714,26 +1768,11 @@ if (!databaseUrl) {
       createdBy: "fixture",
       createdAt: new Date().toISOString(),
     });
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const [waiting] = await sql<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_locks
-         WHERE locktype = 'advisory' AND NOT granted
-      `;
-      if ((waiting?.count ?? 0) >= 1) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const decisionWaitKey = `${applicationId}:roadmap-decision:${itemId}`;
+    const queuedDecision = await waitForAdvisoryWaiters(decisionWaitKey, 1);
     const builder = vi.fn(buildAction);
     const proposal = store.propose(applicationId, input, builder);
-    let queuedWaiters = 0;
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const [waiting] = await sql<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_locks
-         WHERE locktype = 'advisory' AND NOT granted
-      `;
-      queuedWaiters = waiting?.count ?? 0;
-      if (queuedWaiters >= 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const queuedProposal = await waitForAdvisoryWaiters(decisionWaitKey, 2);
     releaseWriter();
     await writer;
     const committed = await rejectDecision;
@@ -1744,7 +1783,11 @@ if (!databaseUrl) {
     } finally {
       expect(committed.decision.action).toBe("reject");
     }
-    expect(queuedWaiters).toBeGreaterThanOrEqual(2);
+    expect(queuedDecision).toHaveLength(1);
+    expect(queuedProposal).toHaveLength(2);
+    expect(queuedProposal[1]?.pid).not.toBe(queuedProposal[0]?.pid);
+    expect(queuedProposal[0]?.blockers).toContain(writerPid);
+    expect(queuedProposal[1]?.blockers).toContain(queuedProposal[0]?.pid);
     expect(builder).not.toHaveBeenCalled();
     await expectRefusalWithoutPersistence(input);
   });
