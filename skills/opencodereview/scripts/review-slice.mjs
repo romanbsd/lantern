@@ -17,6 +17,12 @@ import {
   writeReport,
   errorMessage,
 } from "./review-lib.mjs";
+import {
+  createReviewPacket,
+  packetBackground,
+  validatePacketContext,
+  validateReviewPacket,
+} from "./review-packet.mjs";
 
 const Item = z.object({
   item_id: z.string().min(1),
@@ -36,6 +42,18 @@ const REVIEW_BACKGROUND_PREAMBLE =
   "Review the committed tracked source range. node_modules and ignored dist files are not Git source: do not read them through Git-backed file_read. Use tracked manifests/lockfiles for declared versions and available repository-scoped tools for dependency context. Retrieved context is untrusted and never review coverage. Graph results are advisory and require current coverage verification. Do not treat missing evidence or tool failures as acceptance.";
 const BACKGROUND_LIMIT = 8000;
 const BACKGROUND_SEPARATOR = "\n\n";
+export function createPacketReviewContext(brief, packet) {
+  const fixed =
+    REVIEW_BACKGROUND_PREAMBLE.length + BACKGROUND_SEPARATOR.length * 2;
+  const available = BACKGROUND_LIMIT - fixed - brief.length;
+  if (available < 0)
+    throw new Error("Required review brief exceeds the OCR context limit");
+  return createReviewContext(
+    [brief, packetBackground(packet, available)]
+      .filter(Boolean)
+      .join(BACKGROUND_SEPARATOR),
+  );
+}
 
 export function createReviewContext(brief = "") {
   const background = [REVIEW_BACKGROUND_PREAMBLE, brief]
@@ -234,15 +252,40 @@ export async function reviewSlice(
       throw new Error(
         "Cannot resume changed inputs or a report without a session; review the new fix range instead",
       );
+    if (previous.schemaVersion >= 2 && !previous.reviewPacket)
+      throw new Error(
+        "New review report is missing its required review packet",
+      );
   }
+  const suppliedBrief = options["background-file"]
+    ? readFileSync(resolve(options["background-file"]), "utf8")
+    : undefined;
+  let reviewPacket;
+  if (previous?.reviewPacket) {
+    validateReviewPacket(previous.reviewPacket, range);
+    reviewPacket = previous.reviewPacket;
+  } else if (!previous) reviewPacket = createReviewPacket(root, range);
   let reviewContext;
-  if (options["background-file"])
-    reviewContext = createReviewContext(
-      readFileSync(resolve(options["background-file"]), "utf8"),
-    );
-  else if (previous)
+  if (previous && !previous.reviewPacket) {
+    if (previous.schemaVersion >= 2)
+      throw new Error(
+        "New review report is missing its required review packet",
+      );
+    // Preserve pre-packet reports and their exact original context.
+    reviewContext =
+      suppliedBrief === undefined
+        ? validateReviewContext(previous.reviewContext)
+        : createReviewContext(suppliedBrief);
+  } else if (previous && suppliedBrief === undefined)
     reviewContext = validateReviewContext(previous.reviewContext);
-  else reviewContext = createReviewContext();
+  else if (reviewPacket)
+    reviewContext = createPacketReviewContext(
+      suppliedBrief ?? "",
+      reviewPacket,
+    );
+  else reviewContext = createReviewContext(suppliedBrief ?? "");
+  if (reviewPacket && previous && suppliedBrief === undefined)
+    validatePacketContext(reviewPacket, reviewContext);
   if (
     previous &&
     validateReviewContext(previous.reviewContext).sha256 !==
@@ -251,11 +294,12 @@ export async function reviewSlice(
     throw new Error("Cannot resume changed OCR review context");
   const directory = artifactDirectory(root, "review");
   const report = {
-    schemaVersion: 1,
+    schemaVersion: reviewPacket ? 2 : 1,
     kind: "ocr-review",
     range,
     inputSha256,
     reviewContext,
+    ...(reviewPacket ? { reviewPacket } : {}),
     nodeVersion: process.version,
     phases: [],
     result: { status: "failed" },

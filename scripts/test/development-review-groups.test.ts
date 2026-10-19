@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
 import { createReviewContext } from "../review-slice.mjs";
 import {
@@ -93,6 +94,58 @@ function entry(items = [a]) {
   };
 }
 describe("exact grouped review evidence", () => {
+  it("rejects a mutated packet in a completed child group at acceptance", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    const seed = JSON.parse(readFileSync(f.seed, "utf8"));
+    const payload = {
+      version: 1,
+      range: f.range,
+      paths: [],
+      hunks: [],
+      changedSymbols: [],
+      testCandidates: [],
+      lexicalReferences: [],
+      omissions: {},
+    };
+    const sha256 = createHash("sha256")
+      .update(JSON.stringify(payload))
+      .digest("hex");
+    seed.schemaVersion = 2;
+    seed.reviewPacket = { payload, sha256 };
+    seed.reviewContext = createReviewContext(`packet ${sha256}`);
+    writeFileSync(f.seed, JSON.stringify(seed));
+    const grouped = await reviewGroupStep(
+      { repo: f.root, seed: f.seed },
+      { runner: fakeRunner(f, calls) },
+    );
+    expect(grouped.result.status).toBe("clean");
+    expect(
+      groupReviewEvidence(f.root, grouped, f.range, f.hash, {
+        preview: () => ({
+          files: f.items.map((item) => ({
+            path: item.path,
+            will_review: true,
+          })),
+        }),
+      }).status,
+    ).toBe("clean");
+    const childPath = grouped.groups[0]!;
+    const child = readGroupArtifact(f.root, childPath);
+    child.reviewPacket.sha256 = "0".repeat(64);
+    writeFileSync(childPath, JSON.stringify(child));
+    expect(() =>
+      groupReviewEvidence(f.root, grouped, f.range, f.hash, {
+        preview: () => ({
+          files: f.items.map((item) => ({
+            path: item.path,
+            will_review: true,
+          })),
+        }),
+      }),
+    ).toThrow(/packet/);
+  });
+
   it("covers every identity exactly once across separate complete reviews", () => {
     expect(
       combineReviewGroups([a, b], [entry([a]), entry([b])], range, hash),

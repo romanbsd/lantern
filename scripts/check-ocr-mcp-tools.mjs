@@ -3,6 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { readFileSync, existsSync } from "node:fs";
 import { configuredReviewTools } from "./install-ocr-mcp-tools.mjs";
 import {
+  callReviewToolBounded,
   canonicalReviewRoot,
   parseReviewConfiguration,
 } from "./review-mcp-server.mjs";
@@ -84,11 +85,9 @@ export async function checkOcrTools({
         names.some((entry) => !server.tools.includes(entry))
       )
         throw new Error(`OCR ${name} tool surface is unavailable or unscoped`);
-      const result = await client.callTool(
-        { name: tool, arguments: args },
-        undefined,
-        { timeout: 90000 },
-      );
+      const result = await callReviewToolBounded(client, tool, args, {
+        timeout: 90000,
+      });
       const text = result.content
         ?.filter((entry) => entry.type === "text")
         .map((entry) => entry.text)
@@ -106,15 +105,13 @@ export async function checkOcrTools({
         )?.[1];
         if (!libraryId)
           throw new Error("Context7 did not resolve a documentation library");
-        const docs = await client.callTool(
+        const docs = await callReviewToolBounded(
+          client,
+          "query-docs",
           {
-            name: "query-docs",
-            arguments: {
-              libraryId,
-              query: "TypeScript Client StdioClientTransport connect close",
-            },
+            libraryId,
+            query: "TypeScript Client StdioClientTransport connect close",
           },
-          undefined,
           { timeout: 90000 },
         );
         if (
