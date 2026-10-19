@@ -40,8 +40,9 @@ export interface ExternalActionCommandStore {
     /**
      * Trusted internal callback; never derived from HTTP input. Runs after an
      * unlocked preload and before the resolver-owned action-row lock, so
-     * ordered policy and intent locks must be acquired here. It is a read-only
-     * guard, not an action writer; throwing rolls back resolution. Required
+     * ordered policy and intent locks must be acquired here. Its mapped action
+     * graph is deeply frozen at runtime and typed read-only; it is a guard, not
+     * an action writer. Throwing rolls back resolution. Required
      * for GitHub issue approvals and invoked for rejections too; callers must
      * not impose current approval-authority policy on rejection, which must
      * remain available when the stored request digest is stale. The
@@ -50,7 +51,7 @@ export interface ExternalActionCommandStore {
      */
     beforeResolve?: (
       transaction: TransactionSql,
-      action: ExternalAction,
+      action: Readonly<ExternalAction>,
       status: "approved" | "rejected",
     ) => Promise<void>,
   ): Promise<ExternalAction>;
