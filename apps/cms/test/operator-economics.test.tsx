@@ -118,9 +118,11 @@ describe("operator economics workspace", () => {
   });
   it("renders unknown source counts, empty states and explicitly bounded artifact previews", () => {
     const data = result();
-    expect(renderToStaticMarkup(<OperatorEconomics report={data} />)).toContain(
-      "No daily comparisons are available",
+    const emptyMarkup = renderToStaticMarkup(
+      <OperatorEconomics report={data} />,
     );
+    expect(emptyMarkup).toContain("No daily comparisons are available");
+    expect(emptyMarkup).toContain("0 unresolved reservations · 0 released");
     data.revenue.sourceAudit = {
       status: "partial",
       issues: [],
@@ -243,6 +245,71 @@ describe("operator economics workspace", () => {
       "Missing priced advertising days (not zero): 2026-10-01",
     );
     expect(markup).toContain("Unavailable");
+  });
+  it("labels cost provenance, dual-attribution conflicts, prefix bounds and excluded expenses", () => {
+    const complete = result();
+    complete.costs.unresolvedCount = 1;
+    complete.costs.provenance.eve_model = {
+      reservationCount: 2,
+      settledMicros: "1000000",
+      reservedMicros: "2000000",
+      unresolvedCount: 1,
+      releasedCount: 0,
+    };
+    const completeMarkup = renderToStaticMarkup(
+      <OperatorEconomics report={complete} />,
+    );
+    expect(completeMarkup).toContain(
+      "actual settled USD 1.000000 · held estimate USD 2.000000",
+    );
+    expect(completeMarkup).toContain("1 unresolved reservation · 0 released");
+    expect(completeMarkup).toContain("Eve model: 2 reservations");
+    expect(completeMarkup).toContain("Billed tool: 0 reservations");
+    expect(completeMarkup).toContain("Unattributed: 0 reservations");
+
+    const data = result();
+    data.costs.truncated = true;
+    data.costs.unresolvedCount = 7;
+    data.costs.releasedCount = 4;
+    data.costs.provenance.eve_model = {
+      reservationCount: 2,
+      settledMicros: null,
+      reservedMicros: null,
+      unresolvedCount: 1,
+      releasedCount: 0,
+    };
+    data.costs.provenance.billed_tool = {
+      reservationCount: 1,
+      settledMicros: null,
+      reservedMicros: null,
+      unresolvedCount: 0,
+      releasedCount: 1,
+    };
+    data.costs.provenance.unattributed = {
+      reservationCount: 3,
+      settledMicros: null,
+      reservedMicros: null,
+      unresolvedCount: 1,
+      releasedCount: 0,
+    };
+    data.costs.provenance.attributionConflictCount = 1;
+    const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
+    expect(markup).toContain(
+      "Retained prefix only — not period totals: 7 unresolved reservations · 4 released",
+    );
+    expect(markup).toContain(
+      "All reservation and provenance counts cover the retained prefix only, not the whole period.",
+    );
+    expect(markup).toContain("Eve model: 2 reservations");
+    expect(markup).toContain("Billed tool: 1 reservation");
+    expect(markup).toContain("Unattributed: 3 reservations");
+    expect(markup).toContain("Attribution conflicts: 1");
+    expect(markup).toContain(
+      "actual settled Unavailable · held estimate Unavailable",
+    );
+    expect(markup).toContain(
+      "Expenses outside these classified automation reservations",
+    );
   });
   beforeEach(() => {
     vi.clearAllMocks();

@@ -171,13 +171,26 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
             status: "settled" | "reserved" | "released";
             estimated_micros: string;
             actual_micros: string | null;
+            source: "eve_model" | "billed_tool" | "unattributed";
+            attribution_conflict: boolean;
           }[]
         >`
-        SELECT id, status, estimated_cost_micros::text AS estimated_micros,
-          actual_cost_micros::text AS actual_micros
-        FROM budget_reservations
-        WHERE application_id = ${id} AND occurred_at >= ${from}::timestamptz AND occurred_at < ${to}::timestamptz
-        ORDER BY occurred_at, id LIMIT ${economicsSourceRowLimit + 1}`;
+        SELECT r.id, r.status, r.estimated_cost_micros::text AS estimated_micros,
+          r.actual_cost_micros::text AS actual_micros,
+          CASE
+            WHEN m.reservation_id IS NOT NULL AND c.reservation_id IS NOT NULL THEN 'unattributed'
+            WHEN m.reservation_id IS NOT NULL THEN 'eve_model'
+            WHEN c.reservation_id IS NOT NULL THEN 'billed_tool'
+            ELSE 'unattributed'
+          END AS source,
+          (m.reservation_id IS NOT NULL AND c.reservation_id IS NOT NULL) AS attribution_conflict
+        FROM budget_reservations r
+        LEFT JOIN budget_model_attributions m
+          ON m.application_id = r.application_id AND m.reservation_id = r.id
+        LEFT JOIN budget_call_attributions c
+          ON c.application_id = r.application_id AND c.reservation_id = r.id
+        WHERE r.application_id = ${id} AND r.occurred_at >= ${from}::timestamptz AND r.occurred_at < ${to}::timestamptz
+        ORDER BY r.occurred_at, r.id LIMIT ${economicsSourceRowLimit + 1}`;
         return buildApplicationEconomicsReport({
           applicationId: id,
           applicationName: application.name,
@@ -239,6 +252,8 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
             status: row.status,
             estimatedMicros: row.estimated_micros,
             actualMicros: row.actual_micros,
+            source: row.source,
+            attributionConflict: row.attribution_conflict,
           })),
         });
       },
