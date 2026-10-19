@@ -121,6 +121,14 @@ describe("exact grouped review evidence", () => {
       { runner: fakeRunner(f, calls) },
     );
     expect(grouped.result.status).toBe("clean");
+    expect(() =>
+      groupReviewEvidence(
+        f.root,
+        { ...grouped, reviewPacket: undefined, reviewContext: undefined },
+        f.range,
+        f.hash,
+      ),
+    ).toThrow("New grouped report is missing its required review packet");
     expect(
       groupReviewEvidence(f.root, grouped, f.range, f.hash, {
         preview: () => ({
@@ -339,7 +347,318 @@ function fakeRunner(
     };
   };
 }
+function packetFor(f: ReturnType<typeof checkout>, paths: string[] = []) {
+  const payload = {
+    version: 1,
+    range: f.range,
+    paths,
+    hunks: [],
+    changedSymbols: [],
+    testCandidates: [],
+    lexicalReferences: [],
+    omissions: {},
+  };
+  return {
+    payload,
+    sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+  };
+}
+function packetizeSeed(f: ReturnType<typeof checkout>) {
+  const seed = readGroupArtifact(f.root, f.seed);
+  const packet = packetFor(f);
+  seed.schemaVersion = 2;
+  seed.reviewPacket = packet;
+  seed.reviewContext = createPacketReviewContext(
+    "Requirements stay intact.",
+    packet,
+  );
+  writeFileSync(f.seed, JSON.stringify(seed));
+  return { packet, context: seed.reviewContext };
+}
+function assignPacket(
+  artifact: {
+    schemaVersion?: number;
+    reviewPacket?: ReturnType<typeof packetFor>;
+    reviewContext?: unknown;
+  },
+  packet: ReturnType<typeof packetFor>,
+  context?: unknown,
+) {
+  artifact.schemaVersion = 2;
+  artifact.reviewPacket = packet;
+  artifact.reviewContext =
+    context ?? createPacketReviewContext("Requirements stay intact.", packet);
+}
 describe("bounded group execution", () => {
+  it("refuses a packet-bearing new seed with missing context despite a supplied brief", async () => {
+    const f = checkout(),
+      calls: string[][] = [];
+    packetizeSeed(f);
+    const seed = readGroupArtifact(f.root, f.seed);
+    delete seed.reviewContext;
+    writeFileSync(f.seed, JSON.stringify(seed));
+    const briefPath = join(f.root, ".lantern-dev", "replacement.md");
+    writeFileSync(briefPath, "Replacement requirements.");
+
+    await expect(
+      reviewGroupStep(
+        {
+          repo: f.root,
+          seed: f.seed,
+          "background-file": briefPath,
+        },
+        { runner: fakeRunner(f, calls) },
+      ),
+    ).rejects.toThrow(
+      "New grouped seed is missing its required review context",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    {
+      kind: "legacy_previous_acquires_packet",
+      expected: "Legacy seed cannot acquire a review packet",
+    },
+    {
+      kind: "new_previous_missing_packet",
+      expected: "New grouped report is missing its required review packet",
+    },
+    {
+      kind: "legacy_previous_on_packet_seed",
+      expected: "Legacy grouped report cannot satisfy a packet-bearing seed",
+    },
+    {
+      kind: "changed_previous_packet",
+      expected: "grouped report review packet differs from seed packet",
+    },
+  ])(
+    "refuses incompatible previous grouped report: $kind",
+    async ({ kind, expected }) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      let packet: ReturnType<typeof packetFor>;
+      let context: { background: string; sha256: string };
+      if (kind === "legacy_previous_acquires_packet") {
+        packet = packetFor(f);
+        context = createPacketReviewContext(
+          "Requirements stay intact.",
+          packet,
+        );
+        const seed = readGroupArtifact(f.root, f.seed);
+        seed.reviewContext = context;
+        writeFileSync(f.seed, JSON.stringify(seed));
+      } else {
+        ({ packet, context } = packetizeSeed(f));
+      }
+      const first = await reviewGroupStep(
+        { repo: f.root, seed: f.seed, groupSize: 1 },
+        { runner: fakeRunner(f, calls) },
+      );
+      const previous = readGroupArtifact(
+        f.root,
+        first.reportPath,
+      ) as Parameters<typeof assignPacket>[0];
+      if (kind === "legacy_previous_acquires_packet") {
+        assignPacket(previous, packet!, context);
+      } else if (kind === "new_previous_missing_packet") {
+        previous.schemaVersion = 2;
+        delete previous.reviewPacket;
+      } else if (kind === "legacy_previous_on_packet_seed") {
+        previous.schemaVersion = 1;
+        delete previous.reviewPacket;
+      } else {
+        const changedPacket = packetFor(f, ["different-path"]);
+        assignPacket(
+          previous as Parameters<typeof assignPacket>[0],
+          changedPacket,
+          createPacketReviewContext("Requirements stay intact.", changedPacket),
+        );
+      }
+      writeFileSync(first.reportPath, JSON.stringify(previous));
+      calls.length = 0;
+
+      await expect(
+        reviewGroupStep(
+          { repo: f.root, seed: f.seed, resume: first.reportPath },
+          { runner: fakeRunner(f, calls) },
+        ),
+      ).rejects.toThrow(expected);
+      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+    },
+  );
+
+  it.each([
+    {
+      kind: "packet_seed_legacy_child",
+      expected: "Legacy completed group cannot satisfy a packet-bearing seed",
+    },
+    {
+      kind: "legacy_seed_packet_child",
+      expected: "Legacy seed cannot acquire a review packet",
+    },
+  ])(
+    "refuses incompatible completed group reports: $kind",
+    async ({ kind, expected }) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      let packet: ReturnType<typeof packetFor>;
+      let context: { background: string; sha256: string };
+      if (kind === "packet_seed_legacy_child") {
+        ({ packet, context } = packetizeSeed(f));
+      } else {
+        packet = packetFor(f);
+        context = createPacketReviewContext(
+          "Requirements stay intact.",
+          packet,
+        );
+        const seed = readGroupArtifact(f.root, f.seed);
+        seed.reviewContext = context;
+        writeFileSync(f.seed, JSON.stringify(seed));
+      }
+      const first = await reviewGroupStep(
+        { repo: f.root, seed: f.seed, groupSize: 1 },
+        { runner: fakeRunner(f, calls) },
+      );
+      const child = readGroupArtifact(f.root, first.groups[0]!) as Parameters<
+        typeof assignPacket
+      >[0];
+      if (kind === "packet_seed_legacy_child") {
+        child.schemaVersion = 1;
+        delete child.reviewPacket;
+      } else assignPacket(child, packet!, context);
+      writeFileSync(first.groups[0]!, JSON.stringify(child));
+      calls.length = 0;
+
+      await expect(
+        reviewGroupStep(
+          { repo: f.root, seed: f.seed, resume: first.reportPath },
+          { runner: fakeRunner(f, calls) },
+        ),
+      ).rejects.toThrow(expected);
+      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+    },
+  );
+
+  it.each([
+    {
+      kind: "packet_seed_legacy_pending",
+      expected:
+        "Legacy previous group attempt cannot satisfy a packet-bearing seed",
+    },
+    {
+      kind: "legacy_seed_packet_pending",
+      expected: "Legacy seed cannot acquire a review packet",
+    },
+  ])(
+    "refuses incompatible pending group attempts: $kind",
+    async ({ kind, expected }) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      let packet: ReturnType<typeof packetFor>;
+      let context: { background: string; sha256: string };
+      if (kind === "packet_seed_legacy_pending") {
+        ({ packet, context } = packetizeSeed(f));
+      } else {
+        packet = packetFor(f);
+        context = createPacketReviewContext(
+          "Requirements stay intact.",
+          packet,
+        );
+        const seed = readGroupArtifact(f.root, f.seed);
+        seed.reviewContext = context;
+        writeFileSync(f.seed, JSON.stringify(seed));
+      }
+      const failed = await reviewGroupStep(
+        { repo: f.root, seed: f.seed, groupSize: 1 },
+        { runner: fakeRunner(f, calls, true) },
+      );
+      const attempt = readGroupArtifact(
+        f.root,
+        failed.attempts[0]!,
+      ) as Parameters<typeof assignPacket>[0];
+      if (kind === "packet_seed_legacy_pending") {
+        attempt.schemaVersion = 1;
+        delete attempt.reviewPacket;
+      } else assignPacket(attempt, packet!, context);
+      writeFileSync(failed.attempts[0]!, JSON.stringify(attempt));
+      calls.length = 0;
+
+      await expect(
+        reviewGroupStep(
+          { repo: f.root, seed: f.seed, resume: failed.reportPath },
+          { runner: fakeRunner(f, calls) },
+        ),
+      ).rejects.toThrow(expected);
+      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+    },
+  );
+
+  it.each([
+    {
+      kind: "packet_seed_legacy_native",
+      expected:
+        "Legacy native group attempt cannot satisfy a packet-bearing seed",
+    },
+    {
+      kind: "legacy_seed_packet_native",
+      expected: "Legacy seed cannot acquire a review packet",
+    },
+  ])(
+    "rechecks packet compatibility for a native attempt after group preview: $kind",
+    async ({ kind, expected }) => {
+      const f = checkout(),
+        calls: string[][] = [];
+      let packet: ReturnType<typeof packetFor>;
+      let context: { background: string; sha256: string };
+      if (kind === "packet_seed_legacy_native") {
+        ({ packet, context } = packetizeSeed(f));
+      } else {
+        packet = packetFor(f);
+        context = createPacketReviewContext(
+          "Requirements stay intact.",
+          packet,
+        );
+        const seed = readGroupArtifact(f.root, f.seed);
+        seed.reviewContext = context;
+        writeFileSync(f.seed, JSON.stringify(seed));
+      }
+      const first = await reviewGroupStep(
+        { repo: f.root, seed: f.seed, groupSize: 1 },
+        { runner: fakeRunner(f, calls) },
+      );
+      calls.length = 0;
+      const baseRunner = fakeRunner(f, calls);
+      await expect(
+        reviewGroupStep(
+          { repo: f.root, seed: f.seed, resume: first.reportPath },
+          {
+            runner: async (
+              name: string,
+              command: string,
+              args: string[],
+              options: { directory: string },
+            ) => {
+              const result = await baseRunner(name, command, args, options);
+              if (name === "preview-group") {
+                const native = readGroupArtifact(
+                  f.root,
+                  first.attempts[0]!,
+                ) as Parameters<typeof assignPacket>[0];
+                if (kind === "packet_seed_legacy_native") {
+                  native.schemaVersion = 1;
+                  delete native.reviewPacket;
+                } else assignPacket(native, packet!, context);
+                writeFileSync(first.attempts[0]!, JSON.stringify(native));
+              }
+              return result;
+            },
+          },
+        ),
+      ).rejects.toThrow(expected);
+      expect(calls.every((args) => args.includes("--preview"))).toBe(true);
+    },
+  );
   it.each(
     ["preview-group", "graph"].flatMap((stage) =>
       ["dirty", "head"].map((mutation) => ({ stage, mutation })),
