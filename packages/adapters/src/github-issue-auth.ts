@@ -126,6 +126,16 @@ function readFiniteClock(now: () => number): number {
   return nowMs;
 }
 
+function assertTokenRemaining(
+  expiresAtMs: number,
+  nowMs: number,
+  statusCode: number,
+): void {
+  if (expiresAtMs <= nowMs + MIN_INSTALLATION_TOKEN_REMAINING_MS) {
+    throw new GitHubIssueAuthError("invalid_provider_response", statusCode);
+  }
+}
+
 async function readBoundedJson(
   response: Response,
   signal: AbortSignal,
@@ -414,8 +424,6 @@ export class GitHubIssueInstallationAuthClient {
       Buffer.byteLength(token.token, "utf8") > MAX_INSTALLATION_TOKEN_BYTES ||
       !Number.isFinite(expiresAtMs) ||
       !parsedExpiresAt.success ||
-      expiresAtMs <=
-        tokenValidationNowMs + MIN_INSTALLATION_TOKEN_REMAINING_MS ||
       token.repository_selection !== "selected" ||
       !isRecord(tokenPermissions) ||
       tokenPermissions.issues !== "write" ||
@@ -433,6 +441,11 @@ export class GitHubIssueInstallationAuthClient {
         tokenResponse.status,
       );
     }
+    assertTokenRemaining(
+      expiresAtMs,
+      tokenValidationNowMs,
+      tokenResponse.status,
+    );
 
     const repositoryResponse = await request(
       `${API_ROOT}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`,
@@ -460,15 +473,12 @@ export class GitHubIssueInstallationAuthClient {
       );
     }
     const returnValidationNowMs = readFiniteClock(now);
-    if (
-      expiresAtMs <=
-      returnValidationNowMs + MIN_INSTALLATION_TOKEN_REMAINING_MS
-    ) {
-      throw new GitHubIssueAuthError(
-        "invalid_provider_response",
-        repositoryResponse.status,
-      );
-    }
+    // The final repository readback consumed time from the token's lifetime.
+    assertTokenRemaining(
+      expiresAtMs,
+      returnValidationNowMs,
+      repositoryResponse.status,
+    );
 
     return {
       applicationId: input.applicationId,
