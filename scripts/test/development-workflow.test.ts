@@ -61,6 +61,16 @@ const reviewSlice = (
         args,
         phaseOptions,
       );
+      if (name === "preview")
+        writeFileSync(
+          args[args.indexOf("--output") + 1]!,
+          JSON.stringify({
+            files: [{ path: "packages/db/src/store.ts", will_review: true }],
+            total_files: 1,
+            reviewable_count: 1,
+            excluded_count: 0,
+          }),
+        );
       const log = join(dependencies.root!, ".lantern-dev", `${name}.log`);
       writeFileSync(log, "");
       return { ...phase, log };
