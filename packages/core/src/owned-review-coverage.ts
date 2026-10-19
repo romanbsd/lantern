@@ -116,6 +116,10 @@ export function summarizeOwnedReviewCoverage(input: {
   let eligibleReviewCount = 0;
   let excludedReviewCount = 0;
   const matchedEvidenceIds: string[] = [];
+  const localeGroups = new Map<
+    string,
+    { eligibleEvidenceIds: string[]; matchedEvidenceIds: string[] }
+  >();
   // A missing package or no usable source cannot turn supplied data into facts.
   const usable =
     input.externalAppId !== null &&
@@ -144,9 +148,26 @@ export function summarizeOwnedReviewCoverage(input: {
         continue;
       }
       eligibleReviewCount++;
-      if (containsCrashTerm(review.text))
+      let group = localeGroups.get(review.locale);
+      if (!group) {
+        group = { eligibleEvidenceIds: [], matchedEvidenceIds: [] };
+        localeGroups.set(review.locale, group);
+      }
+      group.eligibleEvidenceIds.push(review.evidenceId);
+      if (containsCrashTerm(review.text)) {
         matchedEvidenceIds.push(review.evidenceId);
+        group.matchedEvidenceIds.push(review.evidenceId);
+      }
     }
+  const localeBreakdown = [...localeGroups]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([locale, group]) => ({
+      locale,
+      eligibleReviewCount: group.eligibleEvidenceIds.length,
+      matchedReviewCount: group.matchedEvidenceIds.length,
+      eligibleEvidenceIds: group.eligibleEvidenceIds,
+      matchedEvidenceIds: group.matchedEvidenceIds,
+    }));
   const sampleLimitReached =
     usable && input.reviews.length > ownedReviewSampleLimit;
   let state: OwnedReviewCoverage["state"] = "unavailable";
@@ -185,6 +206,7 @@ export function summarizeOwnedReviewCoverage(input: {
       excludedReviewCount,
       matchedReviewCount: matchedEvidenceIds.length,
       matchedEvidenceIds,
+      localeBreakdown,
     },
   });
 }
