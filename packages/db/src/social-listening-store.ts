@@ -4,6 +4,7 @@ import {
   MastodonMentionEvidenceContentSchema,
   SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
   SocialListeningOperatorMentionSchema,
+  mastodonProvider,
   type SocialListeningOperatorMention,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
@@ -252,7 +253,6 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
     const rows = await this.sql<
       Array<{
         application_id: string;
-        company_id: string;
         external_key_sha256: string;
         lifecycle: "active" | "deleted";
         source_updated_at: Date;
@@ -263,8 +263,8 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
         content_sha256: string;
       }>
     >`
-      SELECT item.application_id::text, item.company_id::text,
-             item.external_key_sha256, item.lifecycle, item.source_updated_at,
+      SELECT item.application_id::text, item.external_key_sha256,
+             item.lifecycle, item.source_updated_at,
              item.first_seen_at, item.last_seen_at,
              evidence.id::text AS evidence_id, evidence.content,
              evidence.content_sha256
@@ -277,13 +277,13 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
          AND evidence.company_id = item.company_id
          AND evidence.id = item.current_evidence_id
        WHERE item.application_id = ${applicationId}
-         AND item.provider = 'mastodon'
+         AND item.provider = ${mastodonProvider}
          AND item.lifecycle = 'active'
          AND evidence.source = ${SOCIAL_LISTENING_MASTODON_MENTION_SOURCE}
          AND evidence.sensitivity IN ('public', 'internal')
          AND (evidence.expires_at IS NULL OR evidence.expires_at > statement_timestamp())
          AND evidence.content ->> 'lifecycle' = 'active'
-         AND evidence.content ->> 'provider' = 'mastodon'
+         AND evidence.content ->> 'provider' = ${mastodonProvider}
          AND evidence.content ->> 'visibility' = 'public'
        ORDER BY item.source_updated_at DESC, item.external_key_sha256 ASC
        LIMIT ${limit}

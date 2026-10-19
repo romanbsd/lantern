@@ -8,13 +8,13 @@ import { ApplicationWorkspaceNav } from "../src/components/ApplicationWorkspaceH
 import SocialListeningPage from "../src/app/(operator)/applications/[applicationId]/social-listening/page.js";
 
 const {
-  applicationOverview,
+  applicationExists,
   listOperatorMentions,
   requireOperatorUser,
   notFound,
   pathname,
 } = vi.hoisted(() => ({
-  applicationOverview: vi.fn(),
+  applicationExists: vi.fn(),
   listOperatorMentions: vi.fn(),
   requireOperatorUser: vi.fn(),
   notFound: vi.fn(() => {
@@ -47,7 +47,7 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
-  getLanternDashboardStore: () => ({ applicationOverview }),
+  getLanternDashboardStore: () => ({ applicationExists }),
   getLanternSocialListeningStore: () => ({ listOperatorMentions }),
 }));
 
@@ -89,7 +89,7 @@ const nullableMention = SocialListeningOperatorMentionSchema.parse({
 describe("operator social listening inbox", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    applicationOverview.mockResolvedValue({ id: applicationId });
+    applicationExists.mockResolvedValue(true);
     listOperatorMentions.mockResolvedValue([mention, nullableMention]);
     requireOperatorUser.mockResolvedValue({ id: "operator-1" });
   });
@@ -103,12 +103,19 @@ describe("operator social listening inbox", () => {
     expect(requireOperatorUser).toHaveBeenCalledWith(
       `/applications/${applicationId}/social-listening`,
     );
-    expect(applicationOverview).toHaveBeenCalledWith(applicationId);
+    expect(applicationExists).toHaveBeenCalledWith(applicationId);
     expect(listOperatorMentions).toHaveBeenCalledWith(applicationId);
+    expect(
+      requireOperatorUser.mock.invocationCallOrder[0] as number,
+    ).toBeLessThan(applicationExists.mock.invocationCallOrder[0] as number);
+    expect(
+      applicationExists.mock.invocationCallOrder[0] as number,
+    ).toBeLessThan(listOperatorMentions.mock.invocationCallOrder[0] as number);
     expect(markup).toContain(
       "Current public mentions collected for this application",
     );
     expect(markup).toContain("Crisis, Security");
+    expect(markup).not.toMatch(/<p[^>]*aria-label="Recorded escalation flags"/);
     expect(markup).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(markup).toContain("javascript:alert(&#x27;source&#x27;)");
     expect(markup).not.toContain('href="javascript:');
@@ -132,7 +139,7 @@ describe("operator social listening inbox", () => {
       }),
     ).rejects.toThrow("unauthorized");
 
-    expect(applicationOverview).not.toHaveBeenCalled();
+    expect(applicationExists).not.toHaveBeenCalled();
     expect(listOperatorMentions).not.toHaveBeenCalled();
   });
 
@@ -142,16 +149,16 @@ describe("operator social listening inbox", () => {
         params: Promise.resolve({ applicationId: "invalid" }),
       }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
-    expect(applicationOverview).not.toHaveBeenCalled();
+    expect(applicationExists).not.toHaveBeenCalled();
     expect(listOperatorMentions).not.toHaveBeenCalled();
 
-    applicationOverview.mockResolvedValueOnce(null);
+    applicationExists.mockResolvedValueOnce(false);
     await expect(
       SocialListeningPage({
         params: Promise.resolve({ applicationId }),
       }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
-    expect(applicationOverview).toHaveBeenCalledWith(applicationId);
+    expect(applicationExists).toHaveBeenCalledWith(applicationId);
     expect(listOperatorMentions).not.toHaveBeenCalled();
   });
 

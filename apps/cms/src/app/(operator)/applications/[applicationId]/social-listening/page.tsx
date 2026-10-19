@@ -18,10 +18,10 @@ export default async function SocialListeningPage({
   if (!applicationId.success) notFound();
 
   const normalizedApplicationId = applicationId.data.toLowerCase();
-  const overview = await getLanternDashboardStore().applicationOverview(
+  const exists = await getLanternDashboardStore().applicationExists(
     normalizedApplicationId,
   );
-  if (!overview) notFound();
+  if (!exists) notFound();
 
   const mentions = await getLanternSocialListeningStore().listOperatorMentions(
     normalizedApplicationId,

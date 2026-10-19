@@ -115,21 +115,25 @@ export type SocialListeningEscalation = z.infer<
   typeof SocialListeningEscalationSchema
 >;
 
+const MastodonMentionContentFields = {
+  kind: z.literal("social_listening_mention"),
+  schemaVersion: z.literal("1.0.0"),
+  provider: z.literal(mastodonProvider),
+  lifecycle: z.enum(["active", "deleted"]),
+  visibility: MastodonMentionVisibilitySchema.nullable(),
+  sourceUrl: z.string().min(1).max(2_048).nullable(),
+  remoteId: z.string().min(1).max(200).nullable(),
+  threadId: z.string().min(1).max(200).nullable(),
+  authorHandle: z.string().min(1).max(400).nullable(),
+  text: z.string().max(4_000).nullable(),
+  escalation: SocialListeningEscalationSchema,
+  untrusted: z.literal(true),
+};
+
 export const MastodonMentionEvidenceContentSchema = z
   .object({
-    kind: z.literal("social_listening_mention"),
-    schemaVersion: z.literal("1.0.0"),
-    provider: z.literal(mastodonProvider),
+    ...MastodonMentionContentFields,
     externalKeySha256: z.string().regex(/^[a-f0-9]{64}$/),
-    lifecycle: z.enum(["active", "deleted"]),
-    visibility: MastodonMentionVisibilitySchema.nullable(),
-    sourceUrl: z.string().min(1).max(2_048).nullable(),
-    remoteId: z.string().min(1).max(200).nullable(),
-    threadId: z.string().min(1).max(200).nullable(),
-    authorHandle: z.string().min(1).max(400).nullable(),
-    text: z.string().max(4_000).nullable(),
-    escalation: SocialListeningEscalationSchema,
-    untrusted: z.literal(true),
   })
   .strict()
   .superRefine((value, context) => {
@@ -154,18 +158,9 @@ export type MastodonMentionEvidenceContent = z.infer<
 
 export const SocialListeningOperatorMentionContentSchema = z
   .object({
-    kind: z.literal("social_listening_mention"),
-    schemaVersion: z.literal("1.0.0"),
-    provider: z.literal(mastodonProvider),
+    ...MastodonMentionContentFields,
     lifecycle: z.literal("active"),
     visibility: z.literal("public"),
-    sourceUrl: z.string().min(1).max(2_048).nullable(),
-    remoteId: z.string().min(1).max(200).nullable(),
-    threadId: z.string().min(1).max(200).nullable(),
-    authorHandle: z.string().min(1).max(400).nullable(),
-    text: z.string().max(4_000).nullable(),
-    escalation: SocialListeningEscalationSchema,
-    untrusted: z.literal(true),
   })
   .strict();
 export type SocialListeningOperatorMentionContent = z.infer<

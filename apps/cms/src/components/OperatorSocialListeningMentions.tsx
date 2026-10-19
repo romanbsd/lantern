@@ -69,7 +69,7 @@ export function OperatorSocialListeningMentions({
                     {mention.firstSeenAt} · Last seen {mention.lastSeenAt}
                   </p>
 
-                  <p className="text-xs" aria-label="Recorded escalation flags">
+                  <p className="text-xs">
                     Recorded escalation flags:{" "}
                     {flags.length
                       ? flags.map(([, label]) => label).join(", ")
