@@ -2,9 +2,15 @@ import {
   OwnedReviewCoverageSchema,
   ownedReviewSampleLimit,
   ownedReviewWindowMilliseconds,
+  ownedReviewCrashMentionsRuleId,
+  ownedReviewCrashMentionsRuleVersion,
   type OwnedReviewCoverage,
   type OwnedReviewSource,
 } from "@lantern/contracts";
+
+const ENGLISH_LOCALE_PATTERN = /^en(?:-[a-z0-9]{2,8})*$/i;
+const CRASH_TERM_PATTERN =
+  /(?:^|[^A-Za-z0-9_])(?:crash|crashes|crashed|crashing)(?![A-Za-z0-9_])/;
 
 export type OwnedReviewSourceInput = {
   connectionId: string;
@@ -16,7 +22,34 @@ export type OwnedReviewSourceInput = {
   lastSuccessAt: string | null;
   freshUntil: string | null;
 };
-export type OwnedReviewSample = { evidenceId: string; rating: unknown };
+export type OwnedReviewSample = {
+  evidenceId: string;
+  rating: unknown;
+  locale?: unknown;
+  text?: unknown;
+};
+
+function hasEligibleCrashMentionText(
+  review: OwnedReviewSample,
+): review is OwnedReviewSample & { locale: string; text: string } {
+  return (
+    typeof review.locale === "string" &&
+    review.locale.length <= 35 &&
+    ENGLISH_LOCALE_PATTERN.test(review.locale) &&
+    typeof review.text === "string" &&
+    review.text.length <= 4_000 &&
+    review.text.trim().length > 0
+  );
+}
+
+/**
+ * Rule v1 folds NFKC and case before matching whole ASCII terms. Underscores
+ * count as word characters, so `crash_test` does not match; negation is not
+ * interpreted, so `does not crash` still counts as a lexical mention.
+ */
+function containsCrashTerm(text: string): boolean {
+  return CRASH_TERM_PATTERN.test(text.normalize("NFKC").toLowerCase());
+}
 
 /** Describes retained observations only; never a store census or action authority. */
 export function summarizeOwnedReviewCoverage(input: {
@@ -74,6 +107,9 @@ export function summarizeOwnedReviewCoverage(input: {
     invalidReviewCount = 0,
     sum = 0;
   const evidenceIds: string[] = [];
+  let eligibleReviewCount = 0;
+  let excludedReviewCount = 0;
+  const matchedEvidenceIds: string[] = [];
   // A missing package or no usable source cannot turn supplied data into facts.
   const usable =
     input.externalAppId !== null &&
@@ -97,6 +133,13 @@ export function summarizeOwnedReviewCoverage(input: {
         continue;
       }
       evidenceIds.push(review.evidenceId);
+      if (!hasEligibleCrashMentionText(review)) {
+        excludedReviewCount++;
+        continue;
+      }
+      eligibleReviewCount++;
+      if (containsCrashTerm(review.text))
+        matchedEvidenceIds.push(review.evidenceId);
     }
   const sampleLimitReached =
     usable && input.reviews.length > ownedReviewSampleLimit;
@@ -129,5 +172,13 @@ export function summarizeOwnedReviewCoverage(input: {
     averageRating: ratedReviewCount === 0 ? null : sum / ratedReviewCount,
     ratingCounts,
     evidenceIds,
+    crashTermMentions: {
+      ruleId: ownedReviewCrashMentionsRuleId,
+      ruleVersion: ownedReviewCrashMentionsRuleVersion,
+      eligibleReviewCount,
+      excludedReviewCount,
+      matchedReviewCount: matchedEvidenceIds.length,
+      matchedEvidenceIds,
+    },
   });
 }
