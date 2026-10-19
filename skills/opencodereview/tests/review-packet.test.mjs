@@ -446,56 +446,59 @@ test("lexical candidates favor exported symbols and changed source callers over 
   }
 });
 
-test("packet generation bounds each Git process and the aggregate Git budget", () => {
-  const fixture = mkdtempSync(join(tmpdir(), "ocr-packet-timeout-"));
-  const root = join(fixture, "repo");
-  const bin = join(fixture, "bin");
-  mkdirSync(root);
-  mkdirSync(bin);
-  const git = (...args) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  const originalPath = process.env.PATH;
-  try {
-    git("init", "-q");
-    git("config", "user.email", "fixture@example.invalid");
-    git("config", "user.name", "Fixture");
-    writeFileSync(join(root, "code.js"), "export const value = 1;\n");
-    git("add", "code.js");
-    git("commit", "-qm", "base");
-    const base = git("rev-parse", "HEAD");
-    writeFileSync(join(root, "code.js"), "export const value = 2;\n");
-    git("add", "code.js");
-    git("commit", "-qm", "head");
-    const head = git("rev-parse", "HEAD");
-    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-    writeFileSync(
-      join(bin, "git"),
-      `#!/bin/sh\nsleep 8\nexec ${realGit} "$@"\n`,
-      { mode: 0o700 },
-    );
-    process.env.PATH = `${bin}:${originalPath}`;
-    const start = Date.now();
-    assert.throws(
-      () => createReviewPacket(root, { base, head }),
-      /bounded read-only time budget/,
-    );
-    assert.ok(Date.now() - start < 8_000, "hung Git process must be killed");
+test(
+  "packet generation bounds each Git process and the aggregate Git budget",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = mkdtempSync(join(tmpdir(), "ocr-packet-timeout-"));
+    const root = join(fixture, "repo");
+    const bin = join(fixture, "bin");
+    mkdirSync(root);
+    mkdirSync(bin);
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const originalPath = process.env.PATH;
+    try {
+      git("init", "-q");
+      git("config", "user.email", "fixture@example.invalid");
+      git("config", "user.name", "Fixture");
+      writeFileSync(join(root, "code.js"), "export const value = 1;\n");
+      git("add", "code.js");
+      git("commit", "-qm", "base");
+      const base = git("rev-parse", "HEAD");
+      writeFileSync(join(root, "code.js"), "export const value = 2;\n");
+      git("add", "code.js");
+      git("commit", "-qm", "head");
+      const head = git("rev-parse", "HEAD");
+      writeFileSync(
+        join(bin, "git"),
+        "#!/bin/sh\nexec /bin/sleep 20 >/dev/null 2>&1\n",
+        { mode: 0o700 },
+      );
+      process.env.PATH = `${bin}:${originalPath}`;
+      const start = Date.now();
+      assert.throws(
+        () => createReviewPacket(root, { base, head }),
+        /bounded read-only time budget/,
+      );
+      assert.ok(Date.now() - start < 10_000, "hung Git process must be killed");
 
-    process.env.PATH = originalPath;
-    let clock = 0;
-    assert.throws(
-      () =>
-        createReviewPacket(
-          root,
-          { base, head },
-          {
-            now: () => (clock += 16_000),
-          },
-        ),
-      /exceeded its 30000 ms read-only Git budget/,
-    );
-  } finally {
-    process.env.PATH = originalPath;
-    rmSync(fixture, { recursive: true, force: true });
-  }
-});
+      process.env.PATH = originalPath;
+      let clock = 0;
+      assert.throws(
+        () =>
+          createReviewPacket(
+            root,
+            { base, head },
+            {
+              now: () => (clock += 16_000),
+            },
+          ),
+        /exceeded its 30000 ms read-only Git budget/,
+      );
+    } finally {
+      process.env.PATH = originalPath;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  },
+);
