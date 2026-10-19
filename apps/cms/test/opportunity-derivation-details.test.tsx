@@ -72,12 +72,9 @@ describe("OpportunityDerivationDetails", () => {
 
     expect(view.container.textContent).toContain("aso.keyword_visibility_gap");
     expect(view.container.textContent).toContain("1.0.0");
-    expect(view.container.querySelector("time")?.getAttribute("datetime")).toBe(
-      "2026-10-16T02:45:00.000Z",
-    );
-    expect(view.container.querySelector("time")?.textContent).toBe(
-      "2026-10-16T02:45:00.000Z UTC",
-    );
+    const time = view.container.querySelector("time");
+    expect(time?.getAttribute("datetime")).toBe("2026-10-16T02:45:00.000Z");
+    expect(time?.textContent).toBe(`${time?.getAttribute("datetime")} UTC`);
     expect(view.container.textContent).toContain(
       "same rule key reuse the existing candidate",
     );
