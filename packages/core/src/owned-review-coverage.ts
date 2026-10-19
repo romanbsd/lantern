@@ -29,7 +29,9 @@ export type OwnedReviewSample = {
   text?: unknown;
 };
 
-function hasEligibleCrashMentionText(review: OwnedReviewSample): boolean {
+function hasEligibleCrashMentionText(
+  review: OwnedReviewSample,
+): review is OwnedReviewSample & { locale: string; text: string } {
   return (
     typeof review.locale === "string" &&
     review.locale.length <= 35 &&
@@ -40,6 +42,11 @@ function hasEligibleCrashMentionText(review: OwnedReviewSample): boolean {
   );
 }
 
+/**
+ * Rule v1 folds NFKC and case before matching whole ASCII terms. Underscores
+ * count as word characters, so `crash_test` does not match; negation is not
+ * interpreted, so `does not crash` still counts as a lexical mention.
+ */
 function containsCrashTerm(text: string): boolean {
   return CRASH_TERM_PATTERN.test(text.normalize("NFKC").toLowerCase());
 }
@@ -131,7 +138,7 @@ export function summarizeOwnedReviewCoverage(input: {
         continue;
       }
       eligibleReviewCount++;
-      if (containsCrashTerm(review.text as string))
+      if (containsCrashTerm(review.text))
         matchedEvidenceIds.push(review.evidenceId);
     }
   const sampleLimitReached =
