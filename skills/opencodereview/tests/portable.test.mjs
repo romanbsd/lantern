@@ -140,7 +140,7 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     const fingerprintTraversals = readFileSync(
       zeroSourceGitTrace,
       "utf8",
-    ).match(/git ls-files/g);
+    ).match(/git ls-files(?! --stage)/g);
     assert.equal(
       fingerprintTraversals?.length,
       2,
