@@ -604,6 +604,7 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(readFileSync(legacyPath, "utf8"), legacyBytes);
 
     const paidBeforeConflict = providerCalls();
+    const allowanceBeforeConflict = readFileSync(recoveryAllowance, "utf8");
     const duplicateLimits = run(
       [
         "--seed",
@@ -619,6 +620,10 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(duplicateLimits.status, 1);
     assert.match(duplicateLimits.stderr, /Duplicate option/);
     assert.equal(providerCalls(), paidBeforeConflict);
+    assert.equal(
+      readFileSync(recoveryAllowance, "utf8"),
+      allowanceBeforeConflict,
+    );
     const grouped = run(
       [
         "--seed",
@@ -638,6 +643,10 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(grouped.status, 1);
     assert.match(grouped.stderr, /limits conflict/i);
     assert.equal(providerCalls(), paidBeforeConflict);
+    assert.equal(
+      readFileSync(recoveryAllowance, "utf8"),
+      allowanceBeforeConflict,
+    );
     const acceptedGrouped = run(
       [
         "--seed",
@@ -823,6 +832,11 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
             ? /exceeded the task active-time allowance.*exit 124/
             : /changed before OCR review dispatch/;
       assert.match(report.result.reason, expectedReason);
+      if (stage === "resume-corrupt")
+        assert.equal(
+          existsSync(join(root, ".ocr-review", "review-allowance.json")),
+          false,
+        );
       assert.equal(report.range.head, head);
       assert.equal(
         report.phases.length,
