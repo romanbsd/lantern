@@ -9,6 +9,7 @@ import type {
   LearningPromotionCandidate,
   LearningPromotionStore,
 } from "@lantern/db";
+import { LearningPromotionEvidenceUnavailableError } from "@lantern/db";
 import type { CompanyMemory } from "@lantern/memory";
 import type { AuditRecorder } from "@lantern/observability";
 import { LearningPromotionService } from "../src/learning-promotion-service.js";
@@ -79,6 +80,37 @@ describe("LearningPromotionService", () => {
       memoryId: null,
     });
     expect(memory.retained).toEqual([]);
+  });
+
+  it("does not retain or supersede memory when authoritative admission refuses", async () => {
+    const store = new MemoryPromotionStore(candidate());
+    const refusal = new LearningPromotionEvidenceUnavailableError();
+    const begin = vi.spyOn(store, "begin").mockRejectedValue(refusal);
+    const memory = new MemoryCompanyMemory();
+    const retain = vi.spyOn(memory, "retain");
+    const supersede = vi.spyOn(memory, "supersede");
+    const service = new LearningPromotionService(
+      { companyId: vi.fn(async () => companyId) },
+      store,
+      memory,
+      vi.fn(async () => undefined),
+      () => new Date("2026-09-20T00:00:00.000Z"),
+    );
+
+    await expect(
+      service.promote(
+        applicationId,
+        {
+          ...request(),
+          supersedesMemoryId: "88888888-8888-4888-8888-888888888888",
+        },
+        "operator-1",
+      ),
+    ).rejects.toBe(refusal);
+
+    expect(begin).toHaveBeenCalledOnce();
+    expect(retain).not.toHaveBeenCalled();
+    expect(supersede).not.toHaveBeenCalled();
   });
 
   it("resumes from the durable pending decision after a memory failure", async () => {

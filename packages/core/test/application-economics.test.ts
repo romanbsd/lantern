@@ -327,12 +327,75 @@ describe("exact application economics", () => {
     expect(refusal).not.toContain(hostileId);
     expect(() =>
       report({ costs: [cost({ status: "pending" } as never)] }),
-    ).toThrow("Unknown economics cost status");
+    ).toThrow(`Unknown economics cost status for reservation ${id}`);
+    expect(() =>
+      report({
+        costs: [cost({ attributionConflict: "flag-secret" } as never)],
+      }),
+    ).toThrow(
+      `Invalid economics attribution conflict flag for reservation ${id}`,
+    );
     expect(() =>
       report({
         costs: [cost({ source: "eve_model", attributionConflict: true })],
       }),
-    ).toThrow("Conflicting economics attribution must be unattributed");
+    ).toThrow(
+      `Conflicting economics attribution must be unattributed for reservation ${id}`,
+    );
+
+    const hostileStatus = "settled; status=secret";
+    const hostileFlag = "flag=secret";
+    const hostileConflictId = "id=secret; attribution=private";
+    let statusRefusal = "";
+    let flagRefusal = "";
+    let conflictRefusal = "";
+    try {
+      report({
+        costs: [
+          cost({
+            id: hostileId,
+            status: hostileStatus,
+          } as never),
+        ],
+      });
+    } catch (error) {
+      statusRefusal = error instanceof Error ? error.message : String(error);
+    }
+    try {
+      report({
+        costs: [
+          cost({
+            id: hostileId,
+            attributionConflict: hostileFlag,
+          } as never),
+        ],
+      });
+    } catch (error) {
+      flagRefusal = error instanceof Error ? error.message : String(error);
+    }
+    try {
+      report({
+        costs: [
+          cost({
+            id: hostileConflictId,
+            source: "eve_model",
+            attributionConflict: true,
+          }),
+        ],
+      });
+    } catch (error) {
+      conflictRefusal = error instanceof Error ? error.message : String(error);
+    }
+    expect(statusRefusal).toBe("Unknown economics cost status");
+    expect(statusRefusal).not.toContain(hostileId);
+    expect(statusRefusal).not.toContain(hostileStatus);
+    expect(flagRefusal).toBe("Invalid economics attribution conflict flag");
+    expect(flagRefusal).not.toContain(hostileId);
+    expect(flagRefusal).not.toContain(hostileFlag);
+    expect(conflictRefusal).toBe(
+      "Conflicting economics attribution must be unattributed",
+    );
+    expect(conflictRefusal).not.toContain(hostileConflictId);
   });
   it("does not invent spend when the ledger is empty", () =>
     expect(report({ costs: [] }).costs.settledMicros).toBe("0"));

@@ -177,6 +177,8 @@ export class PostgresApplicationEconomicsStore implements ApplicationEconomicsRe
         >`
         SELECT r.id, r.status, r.estimated_cost_micros::text AS estimated_micros,
           r.actual_cost_micros::text AS actual_micros,
+          -- Migrations 0069/0070 prevent dual attribution; retain these
+          -- defensive CASE/flag results for malformed or legacy rows.
           CASE
             WHEN m.reservation_id IS NOT NULL AND c.reservation_id IS NOT NULL THEN 'unattributed'
             WHEN m.reservation_id IS NOT NULL THEN 'eve_model'

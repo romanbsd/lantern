@@ -1,4 +1,8 @@
 import type { Sql } from "postgres";
+import {
+  customerVoiceEvidenceSourcePrefix,
+  socialListeningEvidenceSourcePrefix,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   MODEL_EVIDENCE_BATCH_LIMIT,
@@ -64,6 +68,8 @@ describe("canonical evidence hydration bound", () => {
     expect(executions[0]?.values).toEqual([
       applicationId,
       ids.slice(0, 200),
+      customerVoiceEvidenceSourcePrefix,
+      socialListeningEvidenceSourcePrefix,
       ids.slice(0, 200),
     ]);
   });

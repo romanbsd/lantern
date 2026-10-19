@@ -111,6 +111,7 @@ import {
   AttributionConfidenceRequestConflictError,
   AttributionConfidenceSupersessionError,
   LearningPromotionActiveConflictError,
+  LearningPromotionEvidenceUnavailableError,
   LearningPromotionNotFoundError,
   LearningPromotionRequestConflictError,
   RoadmapDecisionInvariantError,
@@ -491,6 +492,7 @@ export function classifyHttpError(
     error instanceof AttributionConfidenceSupersessionError ||
     error instanceof AttributionEvidenceInvalidError ||
     error instanceof LearningPromotionActiveConflictError ||
+    error instanceof LearningPromotionEvidenceUnavailableError ||
     error instanceof LearningPromotionRequestConflictError ||
     error instanceof LearningPromotionSupersessionError ||
     error instanceof RoadmapItemRequestConflictError ||
