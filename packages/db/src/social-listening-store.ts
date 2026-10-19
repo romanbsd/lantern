@@ -1,6 +1,17 @@
 import type { CollectionCursor, Evidence } from "@lantern/company-model";
+import {
+  ApplicationIdSchema,
+  MastodonMentionEvidenceContentSchema,
+  SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
+  SocialListeningOperatorMentionSchema,
+  type SocialListeningOperatorMention,
+} from "@lantern/contracts";
 import type { Sql } from "postgres";
-import { recordEvidenceInTransaction } from "./evidence-store.js";
+import {
+  EvidenceDigestMismatchError,
+  recordEvidenceInTransaction,
+} from "./evidence-store.js";
+import { canonicalSha256 } from "./canonical-json.js";
 import { PostgresMeasurementStore } from "./measurement-store.js";
 
 export type SocialListeningMentionState = {
@@ -17,6 +28,10 @@ export type SocialListeningMentionState = {
 
 export class SocialListeningConflictError extends Error {
   override readonly name = "SocialListeningConflictError";
+}
+
+export class SocialListeningProjectionError extends Error {
+  override readonly name = "SocialListeningProjectionError";
 }
 
 /**
@@ -219,5 +234,102 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
       evidenceId: row.evidence_id,
       content: row.content,
     }));
+  }
+
+  async listOperatorMentions(
+    rawApplicationId: string,
+    options: { limit?: number } = {},
+  ): Promise<readonly SocialListeningOperatorMention[]> {
+    const applicationId = ApplicationIdSchema.parse(
+      rawApplicationId.trim(),
+    ).toLowerCase();
+    const limit = options.limit ?? 50;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+      throw new RangeError(
+        "Operator mention limit must be an integer from 1 to 200",
+      );
+
+    const rows = await this.sql<
+      Array<{
+        application_id: string;
+        company_id: string;
+        external_key_sha256: string;
+        lifecycle: "active" | "deleted";
+        source_updated_at: Date;
+        first_seen_at: Date;
+        last_seen_at: Date;
+        evidence_id: string;
+        content: unknown;
+        content_sha256: string;
+      }>
+    >`
+      SELECT item.application_id::text, item.company_id::text,
+             item.external_key_sha256, item.lifecycle, item.source_updated_at,
+             item.first_seen_at, item.last_seen_at,
+             evidence.id::text AS evidence_id, evidence.content,
+             evidence.content_sha256
+        FROM social_listening_mentions item
+        JOIN applications app
+          ON app.id = item.application_id
+         AND app.company_id = item.company_id
+        JOIN evidence_records evidence
+          ON evidence.application_id = item.application_id
+         AND evidence.company_id = item.company_id
+         AND evidence.id = item.current_evidence_id
+       WHERE item.application_id = ${applicationId}
+         AND item.provider = 'mastodon'
+         AND item.lifecycle = 'active'
+         AND evidence.source = ${SOCIAL_LISTENING_MASTODON_MENTION_SOURCE}
+         AND evidence.sensitivity IN ('public', 'internal')
+         AND (evidence.expires_at IS NULL OR evidence.expires_at > statement_timestamp())
+         AND evidence.content ->> 'lifecycle' = 'active'
+         AND evidence.content ->> 'provider' = 'mastodon'
+         AND evidence.content ->> 'visibility' = 'public'
+       ORDER BY item.source_updated_at DESC, item.external_key_sha256 ASC
+       LIMIT ${limit}
+    `;
+
+    return rows.map((row) => {
+      const parsedContent = MastodonMentionEvidenceContentSchema.parse(
+        row.content,
+      );
+      if (
+        row.application_id !== applicationId ||
+        row.lifecycle !== parsedContent.lifecycle ||
+        parsedContent.visibility !== "public" ||
+        parsedContent.externalKeySha256 !== row.external_key_sha256
+      ) {
+        throw new SocialListeningProjectionError(
+          "Persisted Mastodon mention projection is inconsistent",
+        );
+      }
+      if (canonicalSha256(parsedContent) !== row.content_sha256)
+        throw new EvidenceDigestMismatchError(
+          "Canonical social listening evidence digest mismatch",
+        );
+
+      return SocialListeningOperatorMentionSchema.parse({
+        applicationId,
+        evidenceId: row.evidence_id,
+        sourceUpdatedAt: row.source_updated_at.toISOString(),
+        firstSeenAt: row.first_seen_at.toISOString(),
+        lastSeenAt: row.last_seen_at.toISOString(),
+        lifecycle: "active",
+        content: {
+          kind: parsedContent.kind,
+          schemaVersion: parsedContent.schemaVersion,
+          provider: parsedContent.provider,
+          lifecycle: parsedContent.lifecycle,
+          visibility: parsedContent.visibility,
+          sourceUrl: parsedContent.sourceUrl,
+          remoteId: parsedContent.remoteId,
+          threadId: parsedContent.threadId,
+          authorHandle: parsedContent.authorHandle,
+          text: parsedContent.text,
+          escalation: parsedContent.escalation,
+          untrusted: parsedContent.untrusted,
+        },
+      });
+    });
   }
 }
