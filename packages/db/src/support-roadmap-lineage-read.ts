@@ -194,6 +194,8 @@ export async function readSupportRoadmapLineage(
     );
 
   const sourceEvidenceIds = sourceRows.map((row) => row.evidence_id);
+  // The receipt is derived feedback with its own privacy lifecycle; metadata-only
+  // hydration retains availability flags without projecting source content.
   const hydratedIds = [...new Set([...sourceEvidenceIds, receipt.evidence_id])];
   const hydrated = await hydrateSupportSources(sql, hydratedIds, {
     metadataOnly: true,

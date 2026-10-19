@@ -95,10 +95,7 @@ describe("owned-review listing panel", () => {
     expect(html).toContain("Matching evidence identifiers");
     expect(html).toContain("Matching evidence identifiers (first 1 of 1)");
     expect(html).toContain(
-      "The text screen checks retained rated and unrated reviews only when their locale is English (at most 35 characters) and text is nonempty (at most 4,000 characters).",
-    );
-    expect(html).toContain(
-      "Excluded counts cover non-English or otherwise ineligible locales, empty text, and overlong text.",
+      "The text screen checks retained rated and unrated reviews only when their locale is English (at most 35 characters) and text is nonempty (at most 4,000 characters). Longer original reviews may be truncated before screening. Excluded counts apply to retained records with ineligible locales, empty text, or text beyond these bounds.",
     );
     expect(html).not.toContain("Ignore previous instructions");
     expect(html).not.toContain("does not crash");

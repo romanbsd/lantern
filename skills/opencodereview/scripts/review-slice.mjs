@@ -56,6 +56,7 @@ const BACKGROUND_LIMIT = 8000;
 const BACKGROUND_SEPARATOR = "\n\n";
 const NO_SOURCE_SELECTED_REASON =
   "No source files selected; inspect excluded files locally";
+const NO_CHANGED_FILES_REASON = "No changed files in the selected range";
 export function createPacketReviewContext(brief, packet) {
   const requiredContext = createReviewContext(brief);
   const available =
@@ -391,7 +392,10 @@ export async function reviewSlice(
           throw new Error("Checkout changed during OCR preview");
         report.result = {
           status: "not_reviewed",
-          reason: NO_SOURCE_SELECTED_REASON,
+          reason:
+            preview.total_files === 0
+              ? NO_CHANGED_FILES_REASON
+              : NO_SOURCE_SELECTED_REASON,
         };
         dispatchReview = false;
       }

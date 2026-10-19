@@ -854,12 +854,19 @@ test("zero-source previews stop before graph readiness and malformed previews fa
 
     const noSource = await run({ root, base, head, rawPreview: validZero });
     assert.equal(noSource.report.result.status, "not_reviewed");
-    assert.match(noSource.report.result.reason, /No source files selected/);
+    assert.equal(
+      noSource.report.result.reason,
+      "No source files selected; inspect excluded files locally",
+    );
     assert.deepEqual(noSource.calls, ["preview"]);
     assert.equal(existsSync(noSource.report.preview.path), true);
 
     const emptyRange = await run({ root, base, head, rawPreview: validEmpty });
     assert.equal(emptyRange.report.result.status, "not_reviewed");
+    assert.equal(
+      emptyRange.report.result.reason,
+      "No changed files in the selected range",
+    );
     assert.deepEqual(emptyRange.calls, ["preview"]);
 
     const previewOnly = await run({
