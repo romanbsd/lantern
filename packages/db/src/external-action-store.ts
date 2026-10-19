@@ -5,12 +5,11 @@ import type { Sql, TransactionSql } from "postgres";
 import { insertCompanyEvent } from "./company-event-store.js";
 import {
   ExternalActionAutonomyCandidateSchema,
+  githubIssueCreateCapability,
   type ExternalActionAutonomyCandidate,
 } from "@lantern/contracts";
 import { gitHubIssueCreateRequestSha256 } from "@lantern/core";
 import { canonicalSha256 } from "./canonical-json.js";
-
-const GITHUB_ISSUE_CREATE_CAPABILITY = "repository.issue.create.github";
 
 export type ExternalActionApproval = {
   id: string;
@@ -508,23 +507,12 @@ export class PostgresExternalActionStore {
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction;
-      const preloaded = await readExternalAction(
-        transaction,
-        applicationId,
-        actionId,
-      );
-      if (!preloaded)
-        throw new ExternalActionNotFoundError("External action not found");
-
-      const isGitHubIssueCreate =
-        preloaded.capability === GITHUB_ISSUE_CREATE_CAPABILITY;
-      if (status === "approved" && isGitHubIssueCreate && !beforeResolve) {
-        throw new ExternalActionApprovalStateError(
-          "GitHub issue approval requires a pre-resolution guard",
-        );
-      }
-
+      const preloaded = beforeResolve
+        ? await readExternalAction(transaction, applicationId, actionId)
+        : undefined;
       if (beforeResolve) {
+        if (!preloaded)
+          throw new ExternalActionNotFoundError("External action not found");
         assertResolutionRequestDigest(preloaded);
         await beforeResolve(transaction, preloaded, status);
       }
@@ -542,7 +530,17 @@ export class PostgresExternalActionStore {
       if (!locked)
         throw new ExternalActionNotFoundError("External action not found");
       const action = mapAction(locked);
-      if (beforeResolve) assertUnchangedResolutionRequest(preloaded, action);
+      if (beforeResolve && preloaded)
+        assertUnchangedResolutionRequest(preloaded, action);
+      if (
+        status === "approved" &&
+        action.capability === githubIssueCreateCapability &&
+        !beforeResolve
+      ) {
+        throw new ExternalActionApprovalStateError(
+          "GitHub issue approval requires a pre-resolution guard",
+        );
+      }
       if (!action.approvalId || action.status !== "pending_approval") {
         throw new ExternalActionApprovalStateError(
           `External action cannot be resolved from ${action.status}`,
@@ -666,12 +664,12 @@ export async function readExternalAction(
 function assertResolutionRequestDigest(action: ExternalAction): void {
   try {
     const digest =
-      action.capability === GITHUB_ISSUE_CREATE_CAPABILITY
+      action.capability === githubIssueCreateCapability
         ? gitHubIssueCreateRequestSha256(action.request)
         : canonicalSha256(action.request);
     if (
       digest !== action.requestSha256 ||
-      (action.capability === GITHUB_ISSUE_CREATE_CAPABILITY &&
+      (action.capability === githubIssueCreateCapability &&
         (action.request as { applicationId?: unknown }).applicationId !==
           action.applicationId)
     ) {

@@ -8,7 +8,10 @@ import {
   gitHubIssueCreateRequestSha256,
 } from "@lantern/core";
 import type { ExternalAction } from "@lantern/company-model";
-import type { GitHubIssueCreateActionRequest } from "@lantern/contracts";
+import {
+  githubIssueCreateCapability,
+  type GitHubIssueCreateActionRequest,
+} from "@lantern/contracts";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -31,15 +34,18 @@ if (!databaseUrl) {
   const otherCompanyId = randomUUID();
   let sql: ReturnType<typeof postgres>;
   let writer: ReturnType<typeof postgres>;
+  let observer: ReturnType<typeof postgres>;
   let store: PostgresExternalActionStore;
   let secondStore: PostgresExternalActionStore;
 
   beforeAll(async () => {
     sql = postgres(databaseUrl, { max: 1, prepare: false });
     writer = postgres(databaseUrl, { max: 1, prepare: false });
+    observer = postgres(databaseUrl, { max: 1, prepare: false });
     await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
     await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
     await writer.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await observer.unsafe(`SET search_path TO ${quote(schema)}, public`);
     secondStore = new PostgresExternalActionStore(writer);
     await sql.unsafe("SELECT pg_advisory_lock(724651987)");
     try {
@@ -64,7 +70,11 @@ if (!databaseUrl) {
 
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
-    await Promise.all([sql.end({ timeout: 5 }), writer.end({ timeout: 5 })]);
+    await Promise.all([
+      sql.end({ timeout: 5 }),
+      writer.end({ timeout: 5 }),
+      observer.end({ timeout: 5 }),
+    ]);
   });
 
   function githubRequest(forApplicationId = applicationId) {
@@ -257,6 +267,82 @@ if (!databaseUrl) {
     ).resolves.toMatchObject({ status: "approved" });
     expect(guard).toHaveBeenCalledOnce();
     expect(posthook).toHaveBeenCalledOnce();
+  });
+
+  it("refuses approval when a generic action becomes GitHub while resolution waits on its row lock", async () => {
+    const request = githubRequest();
+    const action = await propose("social.publish", request);
+    const githubDigest = gitHubIssueCreateRequestSha256(request);
+    let signalRowLocked!: () => void;
+    let allowWriterCommit!: () => void;
+    const rowLocked = new Promise<void>((resolve) => {
+      signalRowLocked = resolve;
+    });
+    const writerMayCommit = new Promise<void>((resolve) => {
+      allowWriterCommit = resolve;
+    });
+    const rewrite = writer.begin(async (tx) => {
+      await tx`UPDATE external_action_approvals
+        SET request_sha256 = ${githubDigest}
+        WHERE application_id = ${applicationId} AND external_action_id = ${action.id}`;
+      await tx`UPDATE external_actions
+        SET action_type = ${githubIssueCreateCapability}, request_sha256 = ${githubDigest}
+        WHERE application_id = ${applicationId} AND id = ${action.id}`;
+      signalRowLocked();
+      await writerMayCommit;
+    });
+    await rowLocked;
+
+    const resolution = store.resolve(
+      applicationId,
+      action.id,
+      "approved",
+      "operator-1",
+      null,
+    );
+    let observedBlockedReader = false;
+    try {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiters = await observer<Array<{ pid: number }>>`
+          SELECT pid FROM pg_stat_activity
+           WHERE datname = current_database()
+             AND pid <> pg_backend_pid()
+             AND wait_event_type = 'Lock'
+             AND query ILIKE '%FROM external_actions%'
+             AND query ILIKE '%FOR UPDATE%'
+        `;
+        if (waiters.length > 0) {
+          observedBlockedReader = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    } finally {
+      allowWriterCommit();
+    }
+    await rewrite;
+    if (!observedBlockedReader) {
+      await resolution.catch(() => undefined);
+      throw new Error("Resolution did not wait on the locked external action");
+    }
+    await expect(resolution).rejects.toBeInstanceOf(
+      ExternalActionApprovalStateError,
+    );
+    await expect(state(action)).resolves.toMatchObject({
+      action: {
+        status: "pending_approval",
+        request,
+        request_sha256: githubDigest,
+      },
+      approval: { status: "pending", request_sha256: githubDigest },
+      events: ["external_action.proposed"],
+    });
+    const capability = await sql<Array<{ action_type: string }>>`
+      SELECT action_type FROM external_actions
+       WHERE application_id = ${applicationId} AND id = ${action.id}
+    `;
+    expect(capability[0]?.action_type).toBe(githubIssueCreateCapability);
   });
 
   it("rolls back the action, approval, event and posthook when the pre-resolution callback throws", async () => {
