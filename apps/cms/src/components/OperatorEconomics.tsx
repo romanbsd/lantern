@@ -373,8 +373,11 @@ export function OperatorEconomics({
                 ] as const
               ).map(([label, bucket]) => (
                 <li key={label}>
-                  {label}: {bucket.reservationCount} reservations · actual
-                  settled{" "}
+                  {label}: {bucket.reservationCount}{" "}
+                  {bucket.reservationCount === 1
+                    ? "reservation"
+                    : "reservations"}{" "}
+                  · actual settled{" "}
                   {formatEconomicsMicros(
                     bucket.settledMicros,
                     report.costs.currency,
