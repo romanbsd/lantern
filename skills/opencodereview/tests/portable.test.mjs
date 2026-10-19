@@ -12,7 +12,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -121,6 +121,25 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n", {
       flag: "a",
     });
+    for (const [flag, first, second] of [
+      [
+        "--allowance",
+        join(root, ".ocr-review", "one.json"),
+        join(root, ".ocr-review", "two.json"),
+      ],
+      ["--task-budget", "1000", "2000"],
+      ["--task-minutes", "5", "10"],
+    ]) {
+      const callsBeforeDuplicate = existsSync(calls) ? readCalls().length : 0;
+      const duplicate = run(["--from", base, flag, first, flag, second]);
+      assert.equal(duplicate.status, 1);
+      assert.match(duplicate.stderr, new RegExp(`Duplicate option: ${flag}`));
+      assert.equal(
+        existsSync(calls) ? readCalls().length : 0,
+        callsBeforeDuplicate,
+        `${flag} duplicates must fail before preview or provider dispatch`,
+      );
+    }
     const zeroSourceGitTrace = join(fixture, "zero-source.git-trace");
     const noSourceCli = run(
       ["--from", base],
@@ -396,17 +415,42 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       assert.ok(count > 0 && trimmedSummary.omissions[field] >= count);
 
     for (const mode of ["missing-tools", "duplicate"]) {
-      const result = run(["--from", base], mode);
+      const result = run(
+        [
+          "--from",
+          base,
+          "--allowance",
+          join(root, ".ocr-review", `${mode}-task.json`),
+        ],
+        mode,
+      );
       assert.equal(result.status, 1);
       assert.notEqual(JSON.parse(result.stdout).result.status, "clean");
     }
+    const recoveryAllowance = join(root, ".ocr-review", "recovery-task.json");
+    const recoveryBudgetStart = readCalls().length;
     const incomplete = run(
-      ["--from", base, "--background-file", brief],
+      [
+        "--from",
+        base,
+        "--background-file",
+        brief,
+        "--allowance",
+        recoveryAllowance,
+        "--task-budget",
+        "100000",
+        "--task-minutes",
+        "5",
+      ],
       "incomplete",
     );
     assert.equal(incomplete.status, 1);
     const original = JSON.parse(incomplete.stdout),
       originalBytes = readFileSync(original.reportPath, "utf8");
+    assert.equal(
+      original.allowancePath,
+      join(realpathSync(root), ".ocr-review", "recovery-task.json"),
+    );
     const before = readCalls().length;
     const resumed = run([
       "--from",
@@ -415,6 +459,8 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       original.reportPath,
       "--background-file",
       brief,
+      "--allowance",
+      recoveryAllowance,
     ]);
     assert.equal(resumed.status, 0, resumed.stderr);
     const after = readCalls();
@@ -630,6 +676,27 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     );
     assert.equal(readFileSync(legacyPath, "utf8"), legacyBytes);
 
+    const paidBeforeConflict = providerCalls();
+    const allowanceBeforeConflict = readFileSync(recoveryAllowance, "utf8");
+    const duplicateLimits = run(
+      [
+        "--seed",
+        original.reportPath,
+        "--task-budget",
+        "0",
+        "--task-budget",
+        "1000",
+      ],
+      "clean",
+      groupScript,
+    );
+    assert.equal(duplicateLimits.status, 1);
+    assert.match(duplicateLimits.stderr, /Duplicate option/);
+    assert.equal(providerCalls(), paidBeforeConflict);
+    assert.equal(
+      readFileSync(recoveryAllowance, "utf8"),
+      allowanceBeforeConflict,
+    );
     const grouped = run(
       [
         "--seed",
@@ -638,12 +705,39 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
         "1",
         "--background-file",
         brief,
+        "--task-budget",
+        "100001",
+        "--task-minutes",
+        "5",
       ],
       "clean",
       groupScript,
     );
-    assert.equal(grouped.status, 0, grouped.stderr);
-    const groupedReport = JSON.parse(grouped.stdout);
+    assert.equal(grouped.status, 1);
+    assert.match(grouped.stderr, /limits conflict/i);
+    assert.equal(providerCalls(), paidBeforeConflict);
+    assert.equal(
+      readFileSync(recoveryAllowance, "utf8"),
+      allowanceBeforeConflict,
+    );
+    const acceptedGrouped = run(
+      [
+        "--seed",
+        original.reportPath,
+        "--group-size",
+        "1",
+        "--background-file",
+        brief,
+        "--task-budget",
+        "100000",
+        "--task-minutes",
+        "5",
+      ],
+      "clean",
+      groupScript,
+    );
+    assert.equal(acceptedGrouped.status, 0, acceptedGrouped.stderr);
+    const groupedReport = JSON.parse(acceptedGrouped.stdout);
     assert.equal(groupedReport.result.status, "clean");
     assert.equal(groupedReport.groups.length, 1);
     assert.equal(
@@ -674,11 +768,42 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       JSON.parse(groupResume.stdout).groups,
       groupedReport.groups,
     );
-    for (const args of readCalls()) {
-      if (!args.includes("--preview"))
-        assert.equal(args[args.indexOf("--max-tokens-budget") + 1], "5000000");
-    }
-    const overridden = run(["--from", base, "--budget", "250000"]);
+    const protectedBudgets = readCalls()
+      .slice(recoveryBudgetStart)
+      .filter((args) => !args.includes("--preview"))
+      .map((args) => {
+        const index = args.indexOf("--max-tokens-budget");
+        assert.ok(index >= 0, "Paid dispatch must include its token budget");
+        return Number(args[index + 1]);
+      });
+    assert.equal(protectedBudgets[0], 100_000);
+    assert.ok(
+      protectedBudgets.every(
+        (value, index) => index === 0 || value < protectedBudgets[index - 1],
+      ),
+    );
+    const allowanceState = JSON.parse(readFileSync(recoveryAllowance, "utf8"));
+    assert.equal(
+      allowanceState.spent.tokens,
+      100 * protectedBudgets.length,
+      "each paid fixture response settles its exact 100-token usage once",
+    );
+    assert.deepEqual(allowanceState.limits, {
+      tokens: 100_000,
+      activeMs: 5 * 60_000,
+    });
+    assert.equal(
+      groupedReport.allowance.remainingTokens,
+      allowanceState.limits.tokens - allowanceState.spent.tokens,
+    );
+    const overridden = run([
+      "--from",
+      base,
+      "--budget",
+      "250000",
+      "--allowance",
+      join(root, ".ocr-review", "separate-budget.json"),
+    ]);
     assert.equal(overridden.status, 0, overridden.stderr);
     const overrideArgs = readCalls().at(-1);
     assert.equal(
@@ -1124,6 +1249,8 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
     ),
     { stage: "graph", mutation: "head", resume: true },
     { stage: "graph", mutation: "dirty", resume: true },
+    { stage: "resume-corrupt", mutation: "none", resume: true },
+    { stage: "output-absent", mutation: "none" },
   ];
   for (const { stage, mutation, resume } of cases) {
     const fixture = realpathSync(
@@ -1175,6 +1302,8 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
         saved.result = { status: "incomplete", sessionId: "resume-session" };
         writeFileSync(earlier.reportPath, JSON.stringify(saved));
         resumePath = earlier.reportPath;
+        if (stage === "resume-corrupt")
+          writeFileSync(join(dirname(resumePath), "ocr.json"), "{");
       }
       const changeCheckout = () => {
         writeFileSync(join(root, "code.js"), "export const value = 3;\n");
@@ -1196,6 +1325,13 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
             calls.push(name);
             if (name === "preview") writeValidPreview(args);
             if (name === stage) changeCheckout();
+            if (stage === "output-absent" && name === "review")
+              return {
+                name,
+                exitCode: 124,
+                timedOut: true,
+                log: "timeout.log",
+              };
             return { name, exitCode: 0, log: `${name}.log` };
           },
           graphProbe: async () => {
@@ -1204,15 +1340,28 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
           },
         },
       );
-      assert.deepEqual(
-        calls,
-        resumePath ? [] : ["preview"],
-        `${stage} ${mutation}`,
-      );
+      let expectedCalls = ["preview"];
+      if (stage === "output-absent") expectedCalls = ["preview", "review"];
+      else if (resumePath) expectedCalls = [];
+      assert.deepEqual(calls, expectedCalls, `${stage} ${mutation}`);
       assert.equal(report.result.status, "failed", `${stage} ${mutation}`);
-      assert.match(report.result.reason, /changed before OCR review dispatch/);
+      let expectedReason = /changed before OCR review dispatch/;
+      if (stage === "resume-corrupt") {
+        expectedReason = /Saved native OCR evidence is unreadable or corrupt/;
+      } else if (stage === "output-absent") {
+        expectedReason = /exceeded the task active-time allowance.*exit 124/;
+      }
+      assert.match(report.result.reason, expectedReason);
+      if (stage === "resume-corrupt")
+        assert.equal(
+          existsSync(join(root, ".ocr-review", "review-allowance.json")),
+          false,
+        );
       assert.equal(report.range.head, head);
-      assert.equal(report.phases.length, resumePath ? 0 : 1);
+      let expectedPhaseCount = 1;
+      if (stage === "output-absent") expectedPhaseCount = 2;
+      else if (resumePath) expectedPhaseCount = 0;
+      assert.equal(report.phases.length, expectedPhaseCount);
       if (!resumePath) assert.equal(report.phases[0].name, "preview");
       assert.equal(existsSync(report.reportPath), true);
       const persisted = JSON.parse(readFileSync(report.reportPath, "utf8"));
