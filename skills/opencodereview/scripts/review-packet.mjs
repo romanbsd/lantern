@@ -8,6 +8,7 @@ const MAX_HUNKS = 80;
 const MAX_REFERENCES = 40;
 const MAX_PATH_CHARS = 512;
 const MAX_FILE_BYTES_FOR_HUNKS = 256 * 1024;
+const MAX_REFERENCES_PER_SYMBOL = 2;
 
 const git = (root, args) =>
   execFileSync("git", args, {
@@ -50,6 +51,40 @@ function isRegularTreeEntry(entry) {
   return !entry || ["100644", "100755"].includes(entry.mode);
 }
 
+function isCodePath(path) {
+  const parts = path.split("/");
+  const name = parts.at(-1) ?? "";
+  return (
+    /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|rb|php|cs|c|cc|cpp|h|hpp|sh)$/i.test(
+      name,
+    ) &&
+    !parts.some((part) => ["config", "configs", ".serena"].includes(part)) &&
+    !/^(?:[^/]*\.config\.[^.]+|\.eslintrc(?:\.[^.]+)?)$/i.test(name)
+  );
+}
+
+function declarationCandidate(text) {
+  const functionOrClass = text.match(
+    /\b(export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)/,
+  );
+  const exportedBinding = text.match(
+    /\bexport\s+(?:default\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/,
+  );
+  if (functionOrClass)
+    return {
+      symbol: functionOrClass[2],
+      label: functionOrClass[1]
+        ? "exported declaration candidate"
+        : "function or class declaration candidate",
+    };
+  if (exportedBinding)
+    return {
+      symbol: exportedBinding[1],
+      label: "exported declaration candidate",
+    };
+  return null;
+}
+
 export function createReviewPacket(root, range) {
   if (
     !/^[0-9a-f]{40,64}$/i.test(range?.base ?? "") ||
@@ -81,6 +116,17 @@ export function createReviewPacket(root, range) {
   let binaryFiles = 0;
   let unknownHunkFiles = 0;
   const symbols = new Map();
+  const addSymbol = (path, candidate) => {
+    if (!candidate) return;
+    const key = `${path}:${candidate.symbol}`;
+    const current = symbols.get(key);
+    if (
+      !current ||
+      (candidate.label === "exported declaration candidate" &&
+        current.label !== candidate.label)
+    )
+      symbols.set(key, { ...candidate, path });
+  };
   for (const path of paths) {
     const blobSizes = modes
       .map((tree) => tree.get(path)?.size)
@@ -141,30 +187,38 @@ export function createReviewPacket(root, range) {
           else omittedHunks++;
         }
         const context = line.slice(line.lastIndexOf("@@") + 2).trim();
-        const declaration = context.match(
-          /\b(?:export\s+)?(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/,
-        );
-        if (declaration)
-          symbols.set(`${path}:${declaration[1]}`, {
-            symbol: declaration[1],
-            path,
-            label: "hunk declaration candidate",
-          });
+        addSymbol(path, declarationCandidate(context));
       } else if (
         (line.startsWith("+") || line.startsWith("-")) &&
         !line.startsWith("+++ ") &&
         !line.startsWith("--- ")
       ) {
-        for (const match of line.matchAll(
-          /\b(?:export\s+)?(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/g,
-        ))
-          symbols.set(`${path}:${match[1]}`, {
-            symbol: match[1],
-            path,
-            label: "changed declaration candidate",
-          });
+        addSymbol(path, declarationCandidate(line));
       }
     }
+  }
+  const allSymbols = [...symbols.values()];
+  const principalSymbols = [];
+  const principalPaths = new Set();
+  for (const candidate of allSymbols) {
+    if (
+      candidate.label === "exported declaration candidate" &&
+      !principalPaths.has(candidate.path)
+    ) {
+      principalSymbols.push(candidate);
+      principalPaths.add(candidate.path);
+    }
+  }
+  const orderedSymbols = [
+    ...principalSymbols,
+    ...allSymbols.filter((candidate) => !principalSymbols.includes(candidate)),
+  ];
+  const selectedSymbols = orderedSymbols.slice(0, 40);
+  const symbolsByName = new Map();
+  for (const candidate of orderedSymbols) {
+    const pathsForSymbol = symbolsByName.get(candidate.symbol) ?? new Set();
+    pathsForSymbol.add(candidate.path);
+    symbolsByName.set(candidate.symbol, pathsForSymbol);
   }
   const references = [];
   const tracked = [...modes[1].entries()]
@@ -179,13 +233,11 @@ export function createReviewPacket(root, range) {
   );
   const candidateTests = matchingTests.slice(0, MAX_REFERENCES);
   let searchedSymbols = 0;
-  let referenceHits = 0;
-  let referenceSearchCapped = false;
-  for (const { symbol } of [...symbols.values()].slice(0, 20)) {
-    if (references.length >= MAX_REFERENCES) {
-      referenceSearchCapped = true;
-      break;
-    }
+  let referenceHitsOmittedPerSymbol = 0;
+  for (const [symbol, definitionPaths] of [...symbolsByName.entries()].slice(
+    0,
+    20,
+  )) {
     searchedSymbols++;
     let hits = "";
     try {
@@ -221,25 +273,27 @@ export function createReviewPacket(root, range) {
         !path ||
         !tracked.includes(path) ||
         !Number.isSafeInteger(line) ||
-        paths.includes(path)
+        !isCodePath(path) ||
+        definitionPaths.has(path)
       )
         continue;
-      referenceHits++;
-      if (references.length < MAX_REFERENCES)
+      const symbolReferenceCount = references.filter(
+        (item) => item.symbol === symbol,
+      ).length;
+      if (
+        symbolReferenceCount < MAX_REFERENCES_PER_SYMBOL &&
+        references.length < MAX_REFERENCES
+      )
         references.push({ symbol, path, line, label: "lexical candidate" });
-      else {
-        referenceSearchCapped = true;
-        break;
-      }
+      else referenceHitsOmittedPerSymbol++;
     }
-    if (referenceSearchCapped) break;
   }
   const payload = {
     version: VERSION,
     range: { base: range.base, head: range.head },
     paths,
     hunks,
-    changedSymbols: [...symbols.values()].slice(0, 40),
+    changedSymbols: selectedSymbols,
     testCandidates: candidateTests,
     lexicalReferences: references,
     omissions: {
@@ -250,18 +304,19 @@ export function createReviewPacket(root, range) {
       binaryFiles,
       unknownHunkFiles,
       tests: matchingTests.length - candidateTests.length,
-      changedSymbols: Math.max(0, symbols.size - 40),
-      lexicalSymbolsNotSearched: Math.max(0, symbols.size - searchedSymbols),
-      lexicalReferenceHitsOmittedByPacketLimit: referenceSearchCapped
-        ? null
-        : Math.max(0, referenceHits - references.length),
+      changedSymbols: Math.max(0, allSymbols.length - selectedSymbols.length),
+      lexicalSymbolsNotSearched: Math.max(
+        0,
+        symbolsByName.size - searchedSymbols,
+      ),
+      lexicalReferenceHitsOmittedPerSymbol: referenceHitsOmittedPerSymbol,
+      lexicalReferenceHitsOmittedByPacketLimit: 0,
     },
   };
   let serialized = JSON.stringify(payload);
   for (const floor of [5, 0]) {
     for (const [field, omission] of [
       ["lexicalReferences", "lexicalReferences"],
-      ["changedSymbols", "changedSymbols"],
       ["testCandidates", "tests"],
       ["hunks", "hunks"],
       ["paths", "paths"],
@@ -271,14 +326,22 @@ export function createReviewPacket(root, range) {
         payload[field].length > floor
       ) {
         payload[field].pop();
-        if (field === "lexicalReferences") {
-          if (
-            payload.omissions.lexicalReferenceHitsOmittedByPacketLimit !== null
-          )
-            payload.omissions.lexicalReferenceHitsOmittedByPacketLimit++;
-        } else payload.omissions[omission]++;
+        if (field === "lexicalReferences")
+          payload.omissions.lexicalReferenceHitsOmittedByPacketLimit++;
+        else payload.omissions[omission]++;
         serialized = JSON.stringify(payload);
       }
+    }
+  }
+  const principalFloor = Math.min(8, principalSymbols.length);
+  for (const floor of [principalFloor, 0]) {
+    while (
+      serialized.length > MAX_PACKET_CHARS &&
+      payload.changedSymbols.length > floor
+    ) {
+      payload.changedSymbols.pop();
+      payload.omissions.changedSymbols++;
+      serialized = JSON.stringify(payload);
     }
   }
   if (serialized.length > MAX_PACKET_CHARS)
