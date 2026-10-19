@@ -28,6 +28,7 @@ export * from "./growthbook-experiment-store.js";
 export * from "./eve-fleet-store.js";
 export * from "./eve-run-binding-store.js";
 export * from "./external-action-store.js";
+export * from "./github-issue-intent-store.js";
 export * from "./g2-production-proof-store.js";
 export * from "./lifecycle-store.js";
 export * from "./lifecycle-delivery-store.js";
