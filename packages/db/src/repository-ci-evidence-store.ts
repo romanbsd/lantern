@@ -1,5 +1,5 @@
 import type { CollectionCursor, Evidence } from "@lantern/company-model";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { recordEvidenceInTransaction } from "./evidence-store.js";
 import { PostgresMeasurementStore } from "./measurement-store.js";
 
@@ -251,6 +251,21 @@ function mapBinding(row: BindingRow): RepositoryBinding {
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+}
+
+/** Reuse the binding mapper while holding the row against policy changes. */
+export async function readRepositoryBindingForShareInTransaction(
+  transaction: TransactionSql,
+  applicationId: string,
+  bindingId: string,
+): Promise<RepositoryBinding | null> {
+  const rows = await transaction<BindingRow[]>`
+    SELECT ${transaction(BINDING_COLUMNS)}
+      FROM repository_bindings
+     WHERE application_id = ${applicationId} AND id = ${bindingId}
+     FOR SHARE
+  `;
+  return rows[0] ? mapBinding(rows[0]) : null;
 }
 
 type MutationOperation = "create" | "update" | "set_enabled";

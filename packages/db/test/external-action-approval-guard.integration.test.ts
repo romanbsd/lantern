@@ -118,7 +118,7 @@ if (!databaseUrl) {
     });
   }
 
-  async function propose(
+  function actionFor(
     capability = "repository.issue.create.github",
     request: ExternalAction["request"] = githubRequest(),
   ) {
@@ -137,7 +137,7 @@ if (!databaseUrl) {
       provenance: [],
       runId: null,
       capability,
-      riskClass: 2,
+      riskClass: capability === githubIssueCreateCapability ? 3 : 2,
       status: "pending_approval",
       request,
       requestSha256:
@@ -148,7 +148,21 @@ if (!databaseUrl) {
       approvalId,
       providerReference: null,
     };
-    await store.propose(action);
+    return action;
+  }
+
+  async function propose(
+    capability = "repository.issue.create.github",
+    request: ExternalAction["request"] = githubRequest(),
+  ) {
+    const action = actionFor(capability, request);
+    await store.propose(
+      action,
+      null,
+      capability === githubIssueCreateCapability
+        ? async () => undefined
+        : undefined,
+    );
     return action;
   }
 
@@ -267,6 +281,45 @@ if (!databaseUrl) {
     ).resolves.toMatchObject({ status: "approved" });
     expect(guard).toHaveBeenCalledOnce();
     expect(posthook).toHaveBeenCalledOnce();
+  });
+
+  it("rejects generic unguarded and autoapproved GitHub proposals", async () => {
+    const unguarded = actionFor();
+    await expect(store.propose(unguarded)).rejects.toBeInstanceOf(
+      ExternalActionApprovalStateError,
+    );
+
+    const autoApproved = {
+      ...actionFor(),
+      status: "approved" as const,
+      approvalId: null,
+    };
+    await expect(
+      store.propose(autoApproved, null, async () => undefined),
+    ).rejects.toBeInstanceOf(ExternalActionApprovalStateError);
+    const rows = await sql<
+      Array<{
+        action_count: number;
+        approval_count: number;
+        event_count: number;
+      }>
+    >`
+      SELECT
+        (SELECT count(*)::int FROM external_actions
+          WHERE application_id = ${applicationId}
+            AND id = ANY(${[unguarded.id, autoApproved.id]}::uuid[])) AS action_count,
+        (SELECT count(*)::int FROM external_action_approvals
+          WHERE application_id = ${applicationId}
+            AND external_action_id = ANY(${[unguarded.id, autoApproved.id]}::uuid[])) AS approval_count,
+        (SELECT count(*)::int FROM company_events
+          WHERE application_id = ${applicationId}
+            AND aggregate_id = ANY(${[unguarded.id, autoApproved.id]}::uuid[])) AS event_count
+    `;
+    expect(rows[0]).toEqual({
+      action_count: 0,
+      approval_count: 0,
+      event_count: 0,
+    });
   });
 
   it("refuses approval when a generic action becomes GitHub while resolution waits on its row lock", async () => {
