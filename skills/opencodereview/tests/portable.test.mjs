@@ -1340,22 +1340,17 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
           },
         },
       );
-      assert.deepEqual(
-        calls,
-        stage === "output-absent"
-          ? ["preview", "review"]
-          : resumePath
-            ? []
-            : ["preview"],
-        `${stage} ${mutation}`,
-      );
+      let expectedCalls = ["preview"];
+      if (stage === "output-absent") expectedCalls = ["preview", "review"];
+      else if (resumePath) expectedCalls = [];
+      assert.deepEqual(calls, expectedCalls, `${stage} ${mutation}`);
       assert.equal(report.result.status, "failed", `${stage} ${mutation}`);
-      const expectedReason =
-        stage === "resume-corrupt"
-          ? /Saved native OCR evidence is unreadable or corrupt/
-          : stage === "output-absent"
-            ? /exceeded the task active-time allowance.*exit 124/
-            : /changed before OCR review dispatch/;
+      let expectedReason = /changed before OCR review dispatch/;
+      if (stage === "resume-corrupt") {
+        expectedReason = /Saved native OCR evidence is unreadable or corrupt/;
+      } else if (stage === "output-absent") {
+        expectedReason = /exceeded the task active-time allowance.*exit 124/;
+      }
       assert.match(report.result.reason, expectedReason);
       if (stage === "resume-corrupt")
         assert.equal(
@@ -1363,10 +1358,10 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
           false,
         );
       assert.equal(report.range.head, head);
-      assert.equal(
-        report.phases.length,
-        stage === "output-absent" ? 2 : resumePath ? 0 : 1,
-      );
+      let expectedPhaseCount = 1;
+      if (stage === "output-absent") expectedPhaseCount = 2;
+      else if (resumePath) expectedPhaseCount = 0;
+      assert.equal(report.phases.length, expectedPhaseCount);
       if (!resumePath) assert.equal(report.phases[0].name, "preview");
       assert.equal(existsSync(report.reportPath), true);
       const persisted = JSON.parse(readFileSync(report.reportPath, "utf8"));

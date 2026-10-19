@@ -14,6 +14,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_REVIEW_BUDGET = 5_000_000;
+const CLEANUP_GRACE_MS = 1_000;
 
 export const repositoryRoot = () =>
   git(process.cwd(), ["rev-parse", "--show-toplevel"]);
@@ -142,34 +143,57 @@ export async function runPhase(
       });
       let settled = false;
       let childExited = false;
-      let forcedCleanupComplete = false;
-      let forcedCleanupAttempted = false;
+      let forcedSignalAttemptSucceeded = false;
+      let cleanupGraceExpired = false;
       let childExitCode = 1;
       let cleanupError;
-      let killTimer, deadline;
+      let killTimer, deadline, cleanupGraceTimer;
+      const startCleanupGrace = () => {
+        if (cleanupGraceTimer) return;
+        cleanupGraceTimer = setTimeout(() => {
+          cleanupGraceExpired = true;
+          settleExit();
+        }, CLEANUP_GRACE_MS);
+      };
       const settleExit = () => {
-        const cleanupFailureCanSettle =
-          cleanupError && forcedCleanupAttempted && !forcedCleanupComplete;
+        if (settled) return;
+        const cleanupStarted = timedOut || Boolean(cancelledBy);
+        if (!childExited && !cleanupGraceExpired) return;
         if (
-          settled ||
-          (!childExited && !cleanupFailureCanSettle) ||
-          ((timedOut || cancelledBy) &&
-            !forcedCleanupComplete &&
-            !cleanupFailureCanSettle)
+          cleanupStarted &&
+          !forcedSignalAttemptSucceeded &&
+          !cleanupGraceExpired
         )
           return;
         settled = true;
         clearTimeout(deadline);
         clearTimeout(killTimer);
+        clearTimeout(cleanupGraceTimer);
         process.removeListener("SIGINT", onInterrupt);
         process.removeListener("SIGTERM", onTerminate);
-        if (cleanupError) {
-          const lifetime = forcedCleanupComplete
-            ? "forced cleanup was signaled and child exit was observed"
-            : `child/process-tree lifetime is unknown (child pid ${child.pid ?? "unknown"})`;
+        if (cleanupError || cleanupGraceExpired) {
+          let lifetime;
+          if (!childExited) {
+            lifetime = `child/process-tree lifetime is unknown (child pid ${child.pid ?? "unknown"})`;
+          } else if (!forcedSignalAttemptSucceeded) {
+            lifetime = `child exited but process-tree termination is unconfirmed (child pid ${child.pid ?? "unknown"})`;
+          } else {
+            lifetime =
+              "forced cleanup signal attempt succeeded and child exit was observed";
+          }
+          let reason;
+          if (cleanupError) {
+            reason = errorMessage(cleanupError);
+          } else if (childExited) {
+            reason =
+              "process-tree cleanup was not confirmed before the cleanup grace expired";
+          } else {
+            reason =
+              "no child exit was observed before the cleanup grace expired";
+          }
           const failure = new Error(
-            `Review process-tree cleanup failed: ${errorMessage(cleanupError)}; ${lifetime}; allowance reservation remains pending`,
-            { cause: cleanupError },
+            `Review process-tree cleanup is uncertain: ${reason}; ${lifetime}; allowance reservation remains pending`,
+            cleanupError ? { cause: cleanupError } : undefined,
           );
           if (!childExited) child.unref();
           reject(failure);
@@ -189,8 +213,7 @@ export async function runPhase(
       };
       const forceCleanup = () => {
         clearTimeout(killTimer);
-        forcedCleanupAttempted = true;
-        forcedCleanupComplete = stopTree("SIGKILL");
+        forcedSignalAttemptSucceeded = stopTree("SIGKILL");
         settleExit();
       };
       const scheduleKill = () => {
@@ -205,6 +228,7 @@ export async function runPhase(
         }
         cancelledBy = "SIGINT";
         clearTimeout(deadline);
+        startCleanupGrace();
         stopTree("SIGINT");
         scheduleKill();
       };
@@ -215,6 +239,7 @@ export async function runPhase(
         }
         cancelledBy = "SIGTERM";
         clearTimeout(deadline);
+        startCleanupGrace();
         stopTree("SIGTERM");
         scheduleKill();
       };
@@ -225,6 +250,7 @@ export async function runPhase(
       deadline = bounded
         ? setTimeout(() => {
             timedOut = true;
+            startCleanupGrace();
             stopTree("SIGTERM");
             scheduleKill();
           }, timeoutMs)
@@ -241,6 +267,7 @@ export async function runPhase(
           settled = true;
           clearTimeout(deadline);
           clearTimeout(killTimer);
+          clearTimeout(cleanupGraceTimer);
           process.removeListener("SIGINT", onInterrupt);
           process.removeListener("SIGTERM", onTerminate);
           reject(error);

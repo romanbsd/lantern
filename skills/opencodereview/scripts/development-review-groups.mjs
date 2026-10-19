@@ -577,15 +577,13 @@ export async function reviewGroupStep(
       );
       const taskBudget = options.taskBudget ?? options["task-budget"];
       const taskMinutes = options.taskMinutes ?? options["task-minutes"];
-      const taskLimits =
-        taskBudget !== undefined || taskMinutes !== undefined
-          ? {
-              ...(taskBudget !== undefined ? { tokens: taskBudget } : {}),
-              ...(taskMinutes !== undefined
-                ? { activeMs: taskMinutes * 60_000 }
-                : {}),
-            }
-          : undefined;
+      let taskLimits;
+      if (taskBudget !== undefined || taskMinutes !== undefined) {
+        taskLimits = {};
+        if (taskBudget !== undefined) taskLimits.tokens = taskBudget;
+        if (taskMinutes !== undefined)
+          taskLimits.activeMs = taskMinutes * 60_000;
+      }
       const allowanceDispatch = await dispatchWithAllowance({
         root,
         requestedPath: selectedAllowance,

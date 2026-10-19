@@ -719,10 +719,66 @@ test(
       const result = JSON.parse(readFileSync(resultFile, "utf8"));
       assert.equal(result.calls, 1, "pending retry must not dispatch again");
       assert.ok(
-        result.rejectionElapsedMs < 1_000,
-        "double signal failure must reject promptly",
+        result.rejectionElapsedMs < 1_500,
+        "double signal failure must reject before the cleanup grace ends",
       );
       assert.match(result.errorText, /child\/process-tree lifetime is unknown/);
+      assert.match(result.errorText, /allowance reservation remains pending/);
+      assert.match(result.retryText, /unsettled pending reservation/);
+      assert.equal(typeof result.pending?.id, "string");
+      assert.equal(result.pending.reservedTokens, 100);
+    } finally {
+      if (existsSync(pidFile)) {
+        const ownedPid = Number(readFileSync(pidFile, "utf8"));
+        try {
+          process.kill(-ownedPid, "SIGKILL");
+        } catch (error) {
+          assert.equal(error.code, "ESRCH");
+        }
+        await assertHeartbeatStopped(heartbeat);
+      }
+      wrapper?.kill("SIGKILL");
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "successful no-op process-tree signals reject at the absolute cleanup grace and preserve allowance",
+  { skip: process.platform === "win32" },
+  async () => {
+    const f = repository();
+    const ready = join(f.base, "noop-ready");
+    const heartbeat = join(f.base, "noop-heartbeat");
+    const pidFile = join(f.base, "noop-pid");
+    const resultFile = join(f.base, "noop-result.json");
+    const allowance = join(f.root, ".lantern-dev", "noop-allowance.json");
+    const libUrl = new URL("../scripts/review-lib.mjs", import.meta.url).href;
+    const allowanceUrl = new URL(
+      "../scripts/review-allowance.mjs",
+      import.meta.url,
+    ).href;
+    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "noop-native.json"))};let calls=0,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('noop',process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{...options,signalProcessTree:(child,_signal)=>{fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid))}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned child failed to become ready');process.emit('SIGTERM');setTimeout(()=>process.emit('SIGTERM'),300);setTimeout(()=>process.emit('SIGINT'),600);const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,errorText,retryText,rejectionElapsedMs,pending:state.pending}));`;
+    let wrapper;
+    try {
+      wrapper = spawn(process.execPath, ["--input-type=module", "-e", source], {
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let stderr = "";
+      wrapper.stderr.setEncoding("utf8");
+      wrapper.stderr.on("data", (chunk) => (stderr += chunk));
+      const exited = new Promise((resolve) => wrapper.once("exit", resolve));
+      const watchdog = setTimeout(() => wrapper.kill("SIGKILL"), 5_000);
+      assert.equal(await exited, 0, stderr);
+      clearTimeout(watchdog);
+      const result = JSON.parse(readFileSync(resultFile, "utf8"));
+      assert.equal(result.calls, 1, "pending retry must not dispatch again");
+      assert.ok(
+        result.rejectionElapsedMs >= 900 && result.rejectionElapsedMs < 1_500,
+        "no-op SIGTERM and SIGKILL must reject at the fixed cleanup grace",
+      );
+      assert.match(result.errorText, /child\/process-tree lifetime is unknown/);
+      assert.match(result.errorText, /no child exit was observed/);
       assert.match(result.errorText, /allowance reservation remains pending/);
       assert.match(result.retryText, /unsettled pending reservation/);
       assert.equal(typeof result.pending?.id, "string");
