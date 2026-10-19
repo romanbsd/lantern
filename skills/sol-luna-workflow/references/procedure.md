@@ -117,6 +117,13 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    with claim release; keep the card open until the integration exit is met. Done
    requires accepted evidence, clean OCR, tests/build and integration. A child
    card's closure never closes a parent outcome or production gate automatically.
+8. Before marking done and releasing the claim, perform
+   [cleanup](parallel.md#cleanup-before-closure) from a retained checkout. Remove
+   eligible worktrees and merged local branches after preserving their evidence.
+   Record removed paths/branches, the accepted integration SHA and evidence
+   locations, or a concrete retention reason and next action for each resource
+   kept. Repeat this step when a previously blocked integration is accepted;
+   cleanup is part of closure, not an optional future maintenance task.
 
 For a blocker or unfinished yield, use `handoff <id> --claim <session> --note ...
 --release`. Record scope, base/current SHA, worktree, actual passes/failures/unrun
