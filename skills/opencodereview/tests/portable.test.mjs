@@ -12,7 +12,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -931,6 +931,140 @@ test("preview validation preserves exact Git path identity", () => {
     paths,
   );
 });
+
+test(
+  "installed OCR CLI preview counts satisfy the strict native producer contract",
+  {
+    skip: process.env.OCR_PREVIEW_SMOKE_BIN
+      ? false
+      : "Set OCR_PREVIEW_SMOKE_BIN to run the installed CLI preview-only contract probe",
+  },
+  () => {
+    const ocrBin = process.env.OCR_PREVIEW_SMOKE_BIN;
+    assert.ok(ocrBin);
+    assert.equal(
+      isAbsolute(ocrBin),
+      true,
+      "OCR_PREVIEW_SMOKE_BIN must be absolute",
+    );
+
+    const fixture = realpathSync(
+      mkdtempSync(join(tmpdir(), "ocr-native-preview-")),
+    );
+    const root = join(fixture, "project");
+    const artifacts = join(fixture, "artifacts");
+    mkdirSync(root);
+    mkdirSync(artifacts);
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const childEnv = { ...process.env, OCR_NO_UPDATE: "1" };
+    const runOcr = (args) => {
+      const result = spawnSync(ocrBin, args, {
+        cwd: root,
+        encoding: "utf8",
+        env: childEnv,
+        timeout: 30_000,
+        maxBuffer: 1024 * 1024,
+      });
+      if (result.error) throw result.error;
+      assert.equal(
+        result.status,
+        0,
+        `${args.join(" ")} failed: ${result.stderr}`,
+      );
+      return result.stdout.trim();
+    };
+    const nativePreview = (from, to, artifactName) => {
+      const artifactPath = join(artifacts, artifactName);
+      runOcr([
+        "review",
+        "--preview",
+        "--format",
+        "json",
+        "--output",
+        artifactPath,
+        "--from",
+        from,
+        "--to",
+        to,
+      ]);
+      assert.equal(
+        existsSync(artifactPath),
+        true,
+        "native preview artifact is missing",
+      );
+      return parseReviewPreview(JSON.parse(readFileSync(artifactPath, "utf8")));
+    };
+
+    try {
+      const version = runOcr(["--version"]);
+      assert.match(version, /\S/, "installed OCR CLI must report a version");
+      git("init", "-q");
+      git("config", "user.email", "fixture@example.invalid");
+      git("config", "user.name", "OCR preview fixture");
+      git("config", "commit.gpgsign", "false");
+      git("config", "core.hooksPath", "/dev/null");
+
+      mkdirSync(join(root, "test"));
+      writeFileSync(join(root, "code.js"), "export const value = 1;\n");
+      writeFileSync(
+        join(root, "test", "code.test.js"),
+        "assert.equal(1, 1);\n",
+      );
+      writeFileSync(join(root, "README.md"), "Fixture docs v1.\n");
+      git("add", "code.js", "test/code.test.js", "README.md");
+      git("commit", "-qm", "fixture base");
+      const base = git("rev-parse", "HEAD");
+
+      writeFileSync(join(root, "code.js"), "export const value = 2;\n");
+      writeFileSync(
+        join(root, "test", "code.test.js"),
+        "assert.equal(2, 2);\n",
+      );
+      writeFileSync(join(root, "README.md"), "Fixture docs v2.\n");
+      git("add", "code.js", "test/code.test.js", "README.md");
+      git("commit", "-qm", "change source, test and docs");
+      const fullHead = git("rev-parse", "HEAD");
+      assert.match(base, /^[a-f0-9]{40}$/);
+      assert.match(fullHead, /^[a-f0-9]{40}$/);
+
+      const mixed = nativePreview(base, fullHead, "mixed-preview.json");
+      assert.equal(mixed.total_files, 3);
+      assert.equal(mixed.reviewable_count, 1);
+      assert.equal(mixed.excluded_count, 2);
+      assert.deepEqual(
+        mixed.files
+          .map(({ path, will_review }) => [path, will_review])
+          .sort(([left], [right]) => left.localeCompare(right)),
+        [
+          ["code.js", true],
+          ["README.md", false],
+          ["test/code.test.js", false],
+        ],
+      );
+      assert.equal(git("status", "--porcelain"), "");
+
+      writeFileSync(join(root, "README.md"), "Fixture docs v3.\n");
+      git("add", "README.md");
+      git("commit", "-qm", "documentation only");
+      const docsOnlyHead = git("rev-parse", "HEAD");
+      const docsOnly = nativePreview(
+        fullHead,
+        docsOnlyHead,
+        "docs-preview.json",
+      );
+      assert.equal(docsOnly.total_files, 1);
+      assert.equal(docsOnly.reviewable_count, 0);
+      assert.equal(docsOnly.excluded_count, 1);
+      assert.deepEqual(docsOnly.files, [
+        { path: "README.md", will_review: false },
+      ]);
+      assert.equal(git("status", "--porcelain"), "");
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  },
+);
 
 test("reviewSlice retains failed evidence and skips paid review after preview or graph mutations", async () => {
   const cases = [
