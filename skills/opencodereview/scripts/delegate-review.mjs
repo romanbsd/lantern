@@ -522,12 +522,16 @@ function nativeIdentity(value, raw, role, range, root) {
     const status = raw?.result?.status ?? raw?.status;
     const sessionId = raw?.result?.sessionId ?? raw?.sessionId;
     const selected = raw?.result?.selected ?? raw?.selected;
+    const findings = raw?.result?.findings ?? raw?.findings;
+    const paths = raw?.result?.paths ?? raw?.paths;
     if (
       (raw?.kind !== "ocr-review" && raw?.kind !== "ocr-review-groups") ||
       value.kind !== raw.kind ||
       value.status !== status ||
       value.sessionId !== sessionId ||
       value.selected !== selected ||
+      value.findings !== findings ||
+      JSON.stringify(value.paths) !== JSON.stringify(paths) ||
       JSON.stringify(value.range) !== JSON.stringify(raw.range)
     )
       fail("Native wrapper evidence is not a native OCR wrapper report");
@@ -627,6 +631,24 @@ function collectNativeEvidence(root, artifactRoot, values, range) {
     fail("Native evidence must preserve both wrapper and raw OCR reports");
   const wrapper = result.find((item) => item.role === "wrapper").identity;
   const raw = result.find((item) => item.role === "raw").identity;
+  if (
+    (wrapper.selected !== undefined &&
+      raw.selected !== undefined &&
+      wrapper.selected !== raw.selected) ||
+    (wrapper.findings !== undefined &&
+      raw.findings !== undefined &&
+      wrapper.findings !== raw.findings)
+  )
+    fail("Native wrapper and raw OCR counts disagree");
+  if (
+    (wrapper.status === "clean" &&
+      (raw.status !== "clean" || raw.commentCount !== 0)) ||
+    (wrapper.status === "findings" &&
+      (raw.status !== "findings" ||
+        !Number.isSafeInteger(wrapper.findings) ||
+        wrapper.findings !== raw.commentCount))
+  )
+    fail("Native wrapper status disagrees with classified raw OCR comments");
   if (
     wrapper.sessionId !== raw.sessionId ||
     wrapper.range.base !== raw.range.base ||
