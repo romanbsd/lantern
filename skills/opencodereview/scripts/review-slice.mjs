@@ -1,4 +1,11 @@
-import { readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -232,13 +239,75 @@ export function parseReviewPreview(raw) {
     throw new Error("Inconsistent OCR preview evidence");
   return preview;
 }
-function readReviewPreview(path) {
-  let contents;
+function normalizeCompletedOutput(
+  path,
+  description,
+  { allowMissing = false } = {},
+) {
+  if (
+    process.platform === "win32" ||
+    !Number.isInteger(fsConstants.O_NOFOLLOW) ||
+    typeof process.getuid !== "function"
+  )
+    throw new Error(
+      `Owner-only ${description} permissions are unavailable on this platform`,
+    );
+  let descriptor;
   try {
-    contents = readFileSync(path, "utf8");
-  } catch {
-    throw new Error(`OCR preview output missing or unreadable: ${path}`);
+    if (!Number.isInteger(fsConstants.O_NONBLOCK))
+      throw new Error(
+        `Nonblocking output validation is unavailable on this platform`,
+      );
+    descriptor = openSync(
+      path,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+    );
+    const before = fstatSync(descriptor);
+    if (
+      !before.isFile() ||
+      before.nlink !== 1 ||
+      before.uid !== process.getuid()
+    )
+      throw new Error(
+        `OCR ${description} output must be an owned regular file with one link: ${path}`,
+      );
+    fchmodSync(descriptor, 0o600);
+    const after = fstatSync(descriptor);
+    if (
+      !after.isFile() ||
+      after.nlink !== 1 ||
+      after.uid !== process.getuid() ||
+      (after.mode & 0o7777) !== 0o600
+    )
+      throw new Error(
+        `OCR ${description} output could not be made owner-only: ${path}`,
+      );
+    return readFileSync(descriptor, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT" && allowMissing) return null;
+    if (error.code === "ENOENT")
+      throw new Error(
+        `OCR ${description} output missing or unreadable (ENOENT): ${path}`,
+        {
+          cause: error,
+        },
+      );
+    if (error.code === "ELOOP")
+      throw new Error(
+        `OCR ${description} output is a symlink or cannot be opened without following symlinks (ELOOP): ${path}`,
+        { cause: error },
+      );
+    if (error.code)
+      throw new Error(
+        `OCR ${description} output validation failed (${error.code}): ${path}`,
+        { cause: error },
+      );
+    throw error;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
   }
+}
+function readReviewPreview(path, contents) {
   let raw;
   try {
     raw = JSON.parse(contents);
@@ -415,6 +484,7 @@ export async function reviewSlice(
     result: { status: "failed" },
   };
   const output = join(directory, "ocr.json");
+  report.rawOutput = output;
   const previewOutput = join(directory, "preview.json");
   let dispatchReview = true;
   let previewCheckoutVerified = false;
@@ -437,9 +507,38 @@ export async function reviewSlice(
         { root, directory },
       );
       report.phases.push(previewPhase);
-      if (previewPhase.exitCode)
-        throw new Error(`OCR preview failed; inspect ${previewPhase.log}`);
-      const preview = readReviewPreview(previewOutput);
+      if (
+        previewPhase.exitCode ||
+        previewPhase.timedOut ||
+        previewPhase.cancelled
+      ) {
+        let artifactFailure;
+        try {
+          normalizeCompletedOutput(previewOutput, "preview", {
+            allowMissing: true,
+          });
+        } catch (error) {
+          artifactFailure = error;
+        }
+        let reason;
+        if (previewPhase.timedOut)
+          reason = `OCR preview exceeded the task active-time allowance (exit ${previewPhase.exitCode})`;
+        else if (previewPhase.cancelled)
+          reason = `OCR preview was cancelled (exit ${previewPhase.exitCode})`;
+        else reason = "OCR preview failed";
+        reason += `; inspect ${previewPhase.log}`;
+        throw new Error(
+          artifactFailure
+            ? `${reason}; artifact validation failed: ${errorMessage(artifactFailure)}`
+            : reason,
+          artifactFailure ? { cause: artifactFailure } : undefined,
+        );
+      }
+      const previewContents = normalizeCompletedOutput(
+        previewOutput,
+        "preview",
+      );
+      const preview = readReviewPreview(previewOutput, previewContents);
       report.preview = {
         ...report.preview,
         totalFiles: preview.total_files,
@@ -510,6 +609,7 @@ export async function reviewSlice(
             );
         }
       }
+      let normalizedRawContents;
       const dispatch = await dispatchWithAllowance({
         root,
         requestedPath: selectedAllowance,
@@ -520,7 +620,24 @@ export async function reviewSlice(
         selectedCount,
         budget: options.budget,
         args: dispatchArgs,
-        runner,
+        runner: async (...runnerArgs) => {
+          const phase = await runner(...runnerArgs);
+          try {
+            normalizedRawContents = normalizeCompletedOutput(output, "review");
+          } catch (error) {
+            report.phases.push(phase);
+            if (phase.timedOut || phase.cancelled) {
+              const reason = phase.timedOut
+                ? "OCR exceeded the task active-time allowance"
+                : "OCR was cancelled";
+              throw new Error(`${reason} (exit ${phase.exitCode})`, {
+                cause: error,
+              });
+            }
+            throw error;
+          }
+          return phase;
+        },
         directory,
       });
       const phase = dispatch.phase;
@@ -533,7 +650,7 @@ export async function reviewSlice(
       report.phases.push(phase);
       let raw;
       try {
-        raw = JSON.parse(readFileSync(output, "utf8"));
+        raw = JSON.parse(normalizedRawContents);
       } catch (error) {
         let reason = "OCR output is missing or malformed";
         if (phase.timedOut) {
