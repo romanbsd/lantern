@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { AttentionItem } from "@lantern/db";
+import { formatUtcDateTime } from "./date-time.js";
 import { StatusPill } from "./status-pill";
 
 export function AttentionRow({ item }: { item: AttentionItem }) {
@@ -24,7 +25,7 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
           dateTime={item.occurredAt}
           className="shrink-0 text-xs text-lantern-ink/45"
         >
-          {formatDateTime(item.occurredAt)}
+          {formatUtcDateTime(item.occurredAt)}
         </time>
       </Link>
     </li>
@@ -33,12 +34,4 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
 
 function humanize(value: string): string {
   return value.replaceAll("_", " ");
-}
-
-function formatDateTime(value: string): string {
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
 }

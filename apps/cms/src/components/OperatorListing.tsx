@@ -9,6 +9,7 @@ import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { FieldDiff } from "../operator-ui/field-diff";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { formatUtcDateTime } from "../operator-ui/date-time.js";
 import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
 import { StoreListingCollectionControls } from "./StoreListingCollectionControls";
 import type { ListingCollectionConnection } from "../listing-collection-options";
@@ -178,11 +179,7 @@ function scanTone(
 
 function formatTime(value: string | null): string {
   if (!value) return "never";
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
+  return formatUtcDateTime(value);
 }
 
 function PlatformListing({

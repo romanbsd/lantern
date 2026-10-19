@@ -1,18 +1,11 @@
 import type { SocialListeningOperatorMention } from "@lantern/contracts";
+import { formatUtcDateTime } from "../operator-ui/date-time.js";
 
 const escalationLabels = [
   ["crisis", "Crisis"],
   ["privacy", "Privacy"],
   ["security", "Security"],
 ] as const;
-
-function formatUtcDateTime(value: string): string {
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
-}
 
 export function OperatorSocialListeningMentions({
   mentions,
