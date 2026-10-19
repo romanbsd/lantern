@@ -262,6 +262,8 @@ describe("operator economics workspace", () => {
 
     const data = result();
     data.costs.truncated = true;
+    data.costs.unresolvedCount = 7;
+    data.costs.releasedCount = 4;
     data.costs.provenance.eve_model = {
       reservationCount: 2,
       settledMicros: null,
@@ -286,7 +288,10 @@ describe("operator economics workspace", () => {
     data.costs.provenance.attributionConflictCount = 1;
     const markup = renderToStaticMarkup(<OperatorEconomics report={data} />);
     expect(markup).toContain(
-      "Provenance counts cover the retained reservation prefix only",
+      "Retained prefix only — not period totals: 7 unresolved reservations · 4 released",
+    );
+    expect(markup).toContain(
+      "All reservation and provenance counts cover the retained prefix only, not the whole period.",
     );
     expect(markup).toContain("Eve model: 2 reservations");
     expect(markup).toContain("Billed tool: 1 reservations");

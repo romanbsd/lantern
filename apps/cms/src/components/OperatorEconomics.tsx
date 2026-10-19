@@ -333,6 +333,9 @@ export function OperatorEconomics({
             )}
           </p>
           <p>
+            {report.costs.truncated
+              ? "Retained prefix only — not period totals: "
+              : ""}
             {report.costs.unresolvedCount} unresolved reservations ·{" "}
             {report.costs.releasedCount} released
           </p>
@@ -345,8 +348,9 @@ export function OperatorEconomics({
           </p>
           {report.costs.truncated && (
             <p role="alert">
-              Cost row limit exceeded; totals withheld. Provenance counts cover
-              the retained reservation prefix only, not the whole period.
+              Cost row limit exceeded; amounts withheld. All reservation and
+              provenance counts cover the retained prefix only, not the whole
+              period.
             </p>
           )}
           <details>
