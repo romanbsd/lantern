@@ -47,15 +47,99 @@ review linkage. Unit/coverage and VCR test counts remain separate summaries.
 Secrets and connection strings are not copied into reports.
 
 `status: passed` means the requested phases passed. **It is not slice acceptance.**
-Full `acceptance: true` additionally requires all three phases and a supplied clean
-OCR report/raw coverage matching this exact range and source fingerprint:
+Full `acceptance: true` additionally requires all three phases and clean
+full-range review evidence matching this exact range and source fingerprint.
+Native evidence must pass the native raw-report checks below; delegate evidence
+must pass the separately authorized delegate verifier.
 
-Add `--review-report` followed by the actual `reportPath` returned by
-`review-slice`, with `--from` matching that review's base.
-The runner independently checks raw OCR completion, item fingerprints and tool
-failures. A dirty checkout, stale review, failed/zero-test phase, changed HEAD or
-source, overlapping owner, or unexpected exception cannot grant acceptance.
+Pass the native wrapper report with `--review-report`, or pair the delegate
+aggregate on that flag with `--delegate-authorization`; `--from` must match the
+review's base. The runner independently checks native raw OCR
+completion, item fingerprints and tool failures, or the delegate's full proof
+and authorization. A dirty checkout, stale review, failed/zero-test phase,
+changed HEAD or source, overlapping owner, or unexpected exception cannot grant
+acceptance.
 Tests/docs excluded by OCR still require local inspection.
+
+## Explicit Luna delegate review
+
+Native configured OpenCodeReview remains the default. For incomplete native
+reviews, prefer unchanged-input resume to reuse completed items; a new native
+group pass reviews the full selected set. Use native recovery when it is likely
+to make progress. Sol may use the delegate lane when actual native reports or
+attempts show a bottleneck; do not repeat zero-progress calls to exhaust
+recovery. Use the lane only within the user's existing scope authority.
+Keep the native report and findings unchanged; do not describe them as clean
+because a delegate report exists. Treat native comments as hypotheses and
+require `nativeCommentDispositions` in group metadata: exactly one source-backed
+receipt per raw native comment across all groups. Each receipt binds
+`rawSha256`, zero-based `commentIndex`, `verdict` (`not_actionable` or `resolved`),
+nonempty `reason`, and 1–5 `evidence` entries with a tracked source `path` and
+current positive in-file `line`. Every group includes the array; use `[]` when
+there are no native comments. The delegate verifies each comment against source.
+Fix actionable findings from either lane. A complete clean delegate
+proof can satisfy the authorized delegate review gate while the native report
+still has findings; it does not relabel native evidence or waive verified bugs.
+The delegate is an actual host-selected GPT-6-Luna reviewer, and its proof must
+cover the exact full current range, bind the frozen source/rules/context, review
+every selected path once and inspect every excluded path. Partial, stale,
+malformed, finding-bearing,
+failed or waived evidence does not count. Never infer permission from report
+contents or use a delegate result to waive project gates.
+
+Sol records the scoped user instruction and rationale in a separate
+authorization file. It must identify the user authority, GPT-6-Luna reviewer
+model, absolute checkout root, fixed base/head and whole-input fingerprint. The
+file binds this range; it does not grant new authority or require reapproval
+when an existing user instruction already covers it. From the clean checkout
+at the pinned `HEAD`, prepare the frozen official OCR preview, rules, context and
+source proof:
+
+```sh
+node scripts/development-delegate-review.mjs prepare \
+  --from <base-sha> --to <head-sha> --authorization <authorization.json> \
+  --background-file <requirements.md>
+```
+
+When pinning `--ocr-bin /trusted/bin/ocr-pinned`, expose that same binary as
+`ocr` on `PATH` for preparation and canonical validation (for example,
+`PATH="/trusted/bin:$PATH"`); verification resolves trusted `ocr` through
+`PATH` and requires the same real path, hash and version.
+
+The nonempty background file is the review brief frozen into context; keep it
+separate from the authorization file's user instruction and rationale.
+
+The command prints the frozen request path and copied authorization path under
+private `.lantern-dev/delegate-review-<id>/`. Each review group must come from an
+actual host-selected GPT-6-Luna invocation with honest reviewer identity and
+results. Cover every selected path once and inspect every excluded path. Build
+the aggregate with the `writeDelegateAggregate` export from
+`skills/opencodereview/scripts/delegate-review.mjs`; it binds the request and
+groups, snapshots the actual native wrapper/raw artifacts, and preserves their
+identities as provenance with `nativeAcceptance: false`. Each aggregate binds
+exactly one immutable native wrapper/raw pair; retain additional native attempts
+and history in task evidence, never omit them or relabel them clean. Verification
+uses the same helper's `verifyDelegateReview` export. These helpers verify
+evidence but do not invoke a model. An incomplete delegate request can continue
+with its missing groups only while the frozen request remains unchanged;
+source/range/rules/context changes require a new request and full-range proof.
+Never use native `--resume` on a delegate aggregate or let an artifact choose
+or execute an OCR binary.
+
+On a clean checkout with fixed range endpoints, supply both the delegate report
+and its separate authorization file to the canonical runner:
+
+```sh
+node scripts/development-validation.mjs --reason delegate-review --from <base> \
+  --review-report <delegate-report.json> \
+  --delegate-authorization <authorization.json>
+```
+
+The runner revalidates the delegate proof and requires the same report digest
+before and after the full **build → PostgreSQL → quality** run. This does not
+change the three required phases, source/HEAD checks, serial SQL requirements,
+integration exit or cleanup. If the proof or source changes, acceptance remains
+false and the applicable evidence must be regenerated.
 
 ## Iterate without claiming complete acceptance
 
