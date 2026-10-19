@@ -3,6 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { readFileSync, openSync, readSync, closeSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
+import { callReviewToolBounded } from "./review-mcp-server.mjs";
 import {
   closeGraphClient,
   graphBridgeUnavailable,
@@ -103,11 +104,7 @@ export async function graphReadiness({
       );
     const call = async (name, args = {}) =>
       textResult(
-        await client.callTool(
-          { name: `lantern_${name}`, arguments: args },
-          undefined,
-          request,
-        ),
+        await callReviewToolBounded(client, `lantern_${name}`, args, request),
         name,
       );
     const status = await call("index_status");

@@ -22,6 +22,14 @@ Capture full base/head SHAs once and reuse the same values for preview and revie
 
 The JSON stdout includes `reportPath`; raw OCR output and logs are siblings. Check the result and actual findings. Clean requires complete status and terminal state, nonempty exact selected identities/path/fingerprints completed or reused exactly once, no failed/waived items, no failed tools, no findings, zero process exit and unchanged source/HEAD. Malformed/missing fields and null comments fail closed. Tests/docs excluded by OCR still need local inspection. Validate suggested findings against current source before changing code.
 
+New reports also retain a bounded Git-derived context packet with the exact range
+and digest. Its hunk locations, declared-name candidates, related test paths and
+lexical references are advisory discovery hints. Inspect the first result from a
+gateway and narrow queries before optionally fetching more pages. Cursor pages are
+not review coverage, and built-in OCR file/search tools are outside the gateway
+response bound. The packet summary shares the existing context limit with the
+full user brief; an overlong required brief refuses before provider dispatch.
+
 ## Resume and bounded recovery
 
 Resume the wrapper report, not raw `ocr.json`, against identical source, range and context:
@@ -31,6 +39,11 @@ node <skill-directory>/scripts/review-slice.mjs --from <base> --to <head> --resu
 ```
 
 Omit `--background-file` to inherit its recorded context. A supplied brief must recreate it exactly. Never combine preview/resume. Finish unfinished review before edits when practical, then batch verified fixes, test them and review the new committed fix range.
+
+Packet-bearing reports reuse their saved packet and context; they do not rebuild
+discovery metadata during resume. New-format reports missing a packet or with a
+packet/context digest mismatch refuse. Older packet-free reports retain their
+recorded context and resume behavior.
 
 For budget-incomplete work, use one bounded group invocation at a time:
 

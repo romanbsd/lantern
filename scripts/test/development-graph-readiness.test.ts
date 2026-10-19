@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createHash } from "node:crypto";
 import {
   graphReadiness,
   graphServerConfiguration,
@@ -105,6 +106,79 @@ describe("review log graph verification", () => {
 });
 
 describe("fresh OCR graph readiness", () => {
+  it("reconstructs a paged readiness result under one shared query request", async () => {
+    const client = probeClient();
+    const original = {
+      content: [
+        {
+          type: "text",
+          text: `project: ${graphProject}\nstatus: ready\nindexed_at: 2026-10-16T00:00:00Z\n${"bounded-page-fixture ".repeat(800)}`,
+        },
+      ],
+    };
+    const serialized = JSON.stringify(original);
+    const sha256 = createHash("sha256").update(serialized).digest("hex");
+    const snapshotId = "12345678-1234-1234-1234-123456789abc";
+    const pageAt = (offset: number) => {
+      const fragment = serialized.slice(offset, offset + 4_000);
+      const next = offset + fragment.length;
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              _reviewPage: 1,
+              sha256,
+              offset,
+              totalLength: serialized.length,
+              fragment,
+              nextCursor:
+                next < serialized.length
+                  ? `${snapshotId}.${String(next)}`
+                  : null,
+            }),
+          },
+        ],
+      };
+    };
+    const originalCall = client.callTool.getMockImplementation()!;
+    client.callTool.mockImplementation(
+      async ({
+        name,
+        arguments: args,
+      }: {
+        name: string;
+        arguments?: Record<string, unknown>;
+      }) => {
+        if (name !== "lantern_index_status") return originalCall({ name });
+        const cursor = args?._reviewCursor;
+        const offset =
+          typeof cursor === "string"
+            ? Number(cursor.slice(snapshotId.length + 1))
+            : 0;
+        return pageAt(offset);
+      },
+    );
+    const result = await graphReadiness({
+      config,
+      client,
+      transportFactory: () => ({}),
+    });
+    expect(result.status).toBe("ready");
+    expect(
+      client.callTool.mock.calls.filter(
+        ([call]) => call.name === "lantern_index_status",
+      ),
+    ).toHaveLength(5);
+    const request = client.listTools.mock.calls[0]?.[1];
+    expect(
+      client.callTool.mock.calls.every(
+        (call) => (call as unknown[])[2] === request,
+      ),
+    ).toBe(true);
+    expect(client.close).toHaveBeenCalledOnce();
+  });
+
   it("uses the configured transport and verifies actual graph operations before closing it", async () => {
     const client = probeClient(),
       transportFactory = vi.fn(() => ({}));

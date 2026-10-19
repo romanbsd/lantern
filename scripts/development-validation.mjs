@@ -13,6 +13,10 @@ import { databaseUrlForTests } from "../test-support/database-url.ts";
 import { classifyReview } from "./review-slice.mjs";
 import { groupReviewEvidence } from "./development-review-groups.mjs";
 import {
+  validatePacketContext,
+  validateReviewPacket,
+} from "../skills/opencodereview/scripts/review-packet.mjs";
+import {
   artifactDirectory,
   fingerprint,
   git,
@@ -204,6 +208,10 @@ export function reviewEvidence(root, path, range, hash) {
     throw new Error(
       "Clean review evidence does not match the current inputs and committed range",
     );
+  if (value.schemaVersion >= 2) {
+    validateReviewPacket(value.reviewPacket, range);
+    validatePacketContext(value.reviewPacket, value.reviewContext);
+  }
   const { value: raw } = artifactJson(root, join(target, "..", "ocr.json"));
   const result = classifyReview(raw, range);
   if (result.status !== "clean")

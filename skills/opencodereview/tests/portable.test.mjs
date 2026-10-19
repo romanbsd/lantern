@@ -27,9 +27,14 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
   const fixture = realpathSync(mkdtempSync(join(tmpdir(), "ocr-portable-")));
   const root = join(fixture, "project"),
     bin = join(fixture, "bin"),
-    calls = join(fixture, "calls.jsonl");
+    calls = join(fixture, "calls.jsonl"),
+    brief = join(fixture, "brief.md");
   mkdirSync(root);
   mkdirSync(bin);
+  writeFileSync(
+    brief,
+    "Preserve this complete review requirement. ".repeat(80),
+  );
   mkdirSync(join(root, "sub"));
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -116,10 +121,24 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(paidAfterStaleTarget, paidBeforeStaleTarget);
     const stableHead = git("rev-parse", "HEAD");
     const callsBeforeStableRun = readCalls().length;
-    const clean = run(["--from", base, "--to", stableHead]);
+    const clean = run([
+      "--from",
+      base,
+      "--to",
+      stableHead,
+      "--background-file",
+      brief,
+    ]);
     assert.equal(clean.status, 0, clean.stderr);
     const cleanReport = JSON.parse(clean.stdout);
     assert.equal(cleanReport.result.status, "clean");
+    assert.equal(cleanReport.schemaVersion, 2);
+    assert.ok(cleanReport.reviewPacket.sha256);
+    assert.ok(
+      cleanReport.reviewContext.background.includes(
+        readFileSync(brief, "utf8"),
+      ),
+    );
     const stableCalls = readCalls().slice(callsBeforeStableRun);
     assert.equal(stableCalls.length, 2);
     const [stablePreviewArgs, stableReviewArgs] = stableCalls;
@@ -146,12 +165,22 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       assert.equal(result.status, 1);
       assert.notEqual(JSON.parse(result.stdout).result.status, "clean");
     }
-    const incomplete = run(["--from", base], "incomplete");
+    const incomplete = run(
+      ["--from", base, "--background-file", brief],
+      "incomplete",
+    );
     assert.equal(incomplete.status, 1);
     const original = JSON.parse(incomplete.stdout),
       originalBytes = readFileSync(original.reportPath, "utf8");
     const before = readCalls().length;
-    const resumed = run(["--from", base, "--resume", original.reportPath]);
+    const resumed = run([
+      "--from",
+      base,
+      "--resume",
+      original.reportPath,
+      "--background-file",
+      brief,
+    ]);
     assert.equal(resumed.status, 0, resumed.stderr);
     const after = readCalls();
     assert.equal(after.length, before + 1);
@@ -167,7 +196,14 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(readFileSync(original.reportPath, "utf8"), originalBytes);
     assert.equal(JSON.parse(resumed.stdout).result.status, "clean");
     const grouped = run(
-      ["--seed", original.reportPath, "--group-size", "1"],
+      [
+        "--seed",
+        original.reportPath,
+        "--group-size",
+        "1",
+        "--background-file",
+        brief,
+      ],
       "clean",
       groupScript,
     );
@@ -179,9 +215,21 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       groupedReport.reviewContext.sha256,
       original.reviewContext.sha256,
     );
+    assert.equal(groupedReport.schemaVersion, 2);
+    assert.equal(
+      groupedReport.reviewPacket.sha256,
+      original.reviewPacket.sha256,
+    );
     const beforeGroupResume = providerCalls();
     const groupResume = run(
-      ["--seed", original.reportPath, "--resume", groupedReport.reportPath],
+      [
+        "--seed",
+        original.reportPath,
+        "--resume",
+        groupedReport.reportPath,
+        "--background-file",
+        brief,
+      ],
       "clean",
       groupScript,
     );

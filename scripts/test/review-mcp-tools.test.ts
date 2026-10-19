@@ -37,6 +37,7 @@ import {
 
 const directories: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const path of directories.splice(0))
     rmSync(path, { recursive: true, force: true });
 });
@@ -392,5 +393,206 @@ describe("allowlisted read operations", () => {
       timeout: 60000,
       signal,
     });
+  });
+
+  it.each(Object.keys(reviewTools))(
+    "pages oversized %s results as bounded, deterministic fragments without redispatch",
+    async (kind) => {
+      const tool = reviewTools[kind as keyof typeof reviewTools][0]!;
+      const original = {
+        content: [{ type: "text", text: `${"雪\\\n".repeat(24_000)}tail` }],
+        structuredContent: { count: 24_000 },
+      };
+      const client = {
+        listTools: vi.fn(async () => ({ tools: [{ name: tool }] })),
+        callTool: vi.fn(async () => original),
+      };
+      const handlers = readOnlyHandlers(client, kind, temporary());
+      const first = await handlers.call({ name: tool, arguments: {} });
+      const readPage = (value: unknown) => {
+        const text = (value as { content: { text: string }[] }).content[0]!
+          .text;
+        return JSON.parse(text) as {
+          _reviewPage: number;
+          sha256: string;
+          offset: number;
+          totalLength: number;
+          fragment: string;
+          nextCursor: string | null;
+        };
+      };
+      const firstPage = readPage(first);
+      expect(JSON.stringify(first).length).toBeLessThanOrEqual(12_000);
+      const cursor = firstPage.nextCursor!;
+      const replay = await handlers.call({
+        name: tool,
+        arguments: { _reviewCursor: cursor },
+      });
+      expect(replay).toEqual(
+        await handlers.call({
+          name: tool,
+          arguments: { _reviewCursor: cursor },
+        }),
+      );
+      const fragments = [firstPage.fragment];
+      let page = firstPage;
+      let calls = 1;
+      while (page.nextCursor) {
+        const result = await handlers.call({
+          name: tool,
+          arguments: { _reviewCursor: page.nextCursor },
+        });
+        expect(JSON.stringify(result).length).toBeLessThanOrEqual(12_000);
+        page = readPage(result);
+        expect(page.offset).toBe(fragments.join("").length);
+        fragments.push(page.fragment);
+        calls++;
+      }
+      const serialized = fragments.join("");
+      expect(serialized).toHaveLength(firstPage.totalLength);
+      expect(createHash("sha256").update(serialized).digest("hex")).toBe(
+        firstPage.sha256,
+      );
+      expect(JSON.parse(serialized)).toEqual(original);
+      expect(calls).toBeGreaterThan(2);
+      expect(client.callTool).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("refuses mixed, malformed, cross-tool, evicted and cancelled cursors without dispatch", async () => {
+    const tools = reviewTools.graph;
+    const client = {
+      listTools: vi.fn(async () => ({
+        tools: tools.map((name) => ({ name })),
+      })),
+      callTool: vi.fn(async () => ({
+        content: [{ type: "text", text: "x".repeat(20_000) }],
+      })),
+    };
+    const handlers = readOnlyHandlers(client, "graph", temporary());
+    const first = await handlers.call({ name: tools[0]!, arguments: {} });
+    const firstPage = JSON.parse(String(first.content[0]!.text)) as {
+      nextCursor: string;
+    };
+    const cursor = firstPage.nextCursor;
+    await expect(
+      handlers.call({
+        name: tools[0]!,
+        arguments: { _reviewCursor: cursor, query: "mixed" },
+      }),
+    ).rejects.toThrow("without backend arguments");
+    await expect(
+      handlers.call({ name: tools[1]!, arguments: { _reviewCursor: cursor } }),
+    ).rejects.toThrow("different tool or handler");
+    await expect(
+      handlers.call({ name: tools[0]!, arguments: { _reviewCursor: "bad" } }),
+    ).rejects.toThrow("unknown, expired or evicted");
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(
+      handlers.call(
+        { name: tools[0]!, arguments: { _reviewCursor: cursor } },
+        cancelled.signal,
+      ),
+    ).rejects.toThrow("cancelled");
+    for (let i = 0; i < 8; i++)
+      await handlers.call({ name: tools[0]!, arguments: { query: String(i) } });
+    await expect(
+      handlers.call({ name: tools[0]!, arguments: { _reviewCursor: cursor } }),
+    ).rejects.toThrow("unknown, expired or evicted");
+    expect(client.callTool).toHaveBeenCalledTimes(9);
+  });
+
+  it("expires snapshots and refuses oversized originals without redispatching continuations", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-19T10:00:00Z"));
+    const tool = reviewTools.memory[0]!;
+    const client = {
+      callTool: vi
+        .fn()
+        .mockResolvedValueOnce({
+          content: [{ type: "text", text: "x".repeat(20_000) }],
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: "text", text: "x".repeat(2 * 1024 * 1024) }],
+        }),
+    };
+    const handlers = readOnlyHandlers(client, "memory", temporary());
+    const first = await handlers.call({ name: tool, arguments: {} });
+    const firstPage = JSON.parse(String(first.content[0]!.text)) as {
+      nextCursor: string;
+    };
+    expect(firstPage.nextCursor).toBeTruthy();
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    await expect(
+      handlers.call({
+        name: tool,
+        arguments: { _reviewCursor: firstPage.nextCursor },
+      }),
+    ).rejects.toThrow("unknown, expired or evicted");
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+
+    await expect(handlers.call({ name: tool, arguments: {} })).rejects.toThrow(
+      "too large; narrow the query",
+    );
+    expect(client.callTool).toHaveBeenCalledTimes(2);
+  });
+
+  it("advertises first-page requirements and cursor-only continuation without widening backend args", async () => {
+    const client = {
+      listTools: vi.fn(async () => ({
+        tools: [
+          {
+            name: "hindsight_search_knowledge_pages",
+            inputSchema: {
+              type: "object",
+              properties: { query: { type: "string" } },
+              required: ["query"],
+              additionalProperties: false,
+              allOf: [{ properties: { query: { minLength: 1 } } }],
+              dependentRequired: { query: ["scope"] },
+              $defs: { scope: { type: "string" } },
+            },
+            outputSchema: {
+              type: "object",
+              properties: { answer: { type: "string" } },
+              required: ["answer"],
+            },
+          },
+        ],
+      })),
+      callTool: vi.fn(),
+    };
+    const listed = await readOnlyHandlers(client, "memory", temporary()).list();
+    const schema = listed.tools[0]!.inputSchema as {
+      type: string;
+      properties: Record<string, unknown>;
+      required?: string[];
+      anyOf: Array<{
+        allOf?: Array<{
+          required?: string[];
+          additionalProperties?: boolean;
+        }>;
+        required?: string[];
+      }>;
+    };
+    expect(schema.type).toBe("object");
+    expect(schema.allOf).toBeUndefined();
+    expect(schema.dependentRequired).toBeUndefined();
+    expect(schema.$defs).toEqual({ scope: { type: "string" } });
+    expect(schema.properties).toHaveProperty("query");
+    expect(schema.properties).toHaveProperty("_reviewCursor");
+    expect(schema.required).toBeUndefined();
+    expect(schema.anyOf).toHaveLength(2);
+    expect(schema.anyOf[0].allOf?.[0]?.required).toEqual(["query"]);
+    expect(schema.anyOf[0].allOf?.[0]?.additionalProperties).toBe(false);
+    expect(schema.anyOf[0].allOf?.[0]?.allOf).toEqual([
+      { properties: { query: { minLength: 1 } } },
+    ]);
+    expect(schema.anyOf[1].required).toEqual(["_reviewCursor"]);
+    expect(schema.anyOf[1].additionalProperties).toBe(false);
+    expect(listed.tools[0]).not.toHaveProperty("outputSchema");
   });
 });
