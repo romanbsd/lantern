@@ -90,6 +90,23 @@ function queuedFetch(...responses: Response[]) {
   return fetchImpl as unknown as typeof fetch;
 }
 
+function expectConstructorError(
+  credentials: unknown,
+  fetchImpl: typeof fetch,
+  code: string,
+  now?: () => number,
+) {
+  let thrown: unknown;
+  try {
+    new GitHubIssueInstallationAuthClient(credentials, { fetchImpl, now });
+  } catch (error) {
+    thrown = error;
+  }
+  expect(thrown).toBeInstanceOf(GitHubIssueAuthError);
+  expect(thrown).toMatchObject({ code });
+  expect(fetchImpl).not.toHaveBeenCalled();
+}
+
 describe("GitHubIssueInstallationAuthClient", () => {
   it("validates the App JWT and mints a one-repository issue-only token before a fresh identity read", async () => {
     const fetchImpl = vi
@@ -150,6 +167,9 @@ describe("GitHubIssueInstallationAuthClient", () => {
       method: "GET",
       redirect: "error",
     });
+    expect(String(readbackRequest?.[0])).toBe(
+      `https://api.github.com/repos/${OWNER}/${NAME}`,
+    );
     expect(readbackRequest?.[1]?.headers).toMatchObject({
       accept: "application/vnd.github+json",
       "x-github-api-version": "2026-03-10",
@@ -204,10 +224,11 @@ describe("GitHubIssueInstallationAuthClient", () => {
     ["oversized PEM", { appId: APP_ID, privateKey: "x".repeat(32_769) }],
   ])("rejects %s before any network request", (_label, credentials) => {
     const fetchImpl = vi.fn();
-    expect(
-      () => new GitHubIssueInstallationAuthClient(credentials, { fetchImpl }),
-    ).toThrow(GitHubIssueAuthError);
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expectConstructorError(
+      credentials,
+      fetchImpl as unknown as typeof fetch,
+      "invalid_credentials",
+    );
   });
 
   it("rejects weak and non-RSA keys before any network request", () => {
@@ -219,14 +240,11 @@ describe("GitHubIssueInstallationAuthClient", () => {
     }).privateKey.export({ format: "pem", type: "pkcs8" });
     for (const privateKey of [weak, ec, "not a key"]) {
       const fetchImpl = vi.fn();
-      expect(
-        () =>
-          new GitHubIssueInstallationAuthClient(
-            { appId: APP_ID, privateKey },
-            { fetchImpl },
-          ),
-      ).toThrow(GitHubIssueAuthError);
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expectConstructorError(
+        { appId: APP_ID, privateKey },
+        fetchImpl as unknown as typeof fetch,
+        "invalid_private_key",
+      );
     }
     let invalidKeyError: unknown;
     try {
@@ -241,6 +259,18 @@ describe("GitHubIssueInstallationAuthClient", () => {
       "private-key-secret",
     );
     expect((invalidKeyError as Error).cause).toBeUndefined();
+  });
+
+  it("rejects a non-finite injected clock before making any network request", () => {
+    for (const invalidNow of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const fetchImpl = vi.fn();
+      expectConstructorError(
+        { appId: APP_ID, privateKey: pkcs8 },
+        fetchImpl as unknown as typeof fetch,
+        "invalid_clock",
+        () => invalidNow,
+      );
+    }
   });
 
   it.each([
@@ -408,6 +438,43 @@ describe("GitHubIssueInstallationAuthClient", () => {
       ),
     ).rejects.toMatchObject({ code: "aborted" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the overall deadline to a pending installation response body", async () => {
+    const deadline = new AbortController();
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation(() => deadline.signal);
+    let cancelled = false;
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 200 },
+    );
+    const fetchImpl = vi.fn(async () => response);
+    try {
+      const pending = client(fetchImpl as unknown as typeof fetch).authorize(
+        scope(),
+      );
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+      expect(timeoutSpy).toHaveBeenCalledTimes(1);
+      expect(timeoutSpy).toHaveBeenCalledWith(15_000);
+      deadline.abort(new DOMException("secret timeout reason", "TimeoutError"));
+      const thrown = await pending.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(thrown).toMatchObject({ code: "timeout" });
+      expect((thrown as Error).message).not.toContain("secret timeout reason");
+      expect((thrown as Error).cause).toBeUndefined();
+      await vi.waitFor(() => expect(cancelled).toBe(true));
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it.each([401, 403, 404, 500, 302])(
