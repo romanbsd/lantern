@@ -15,6 +15,37 @@ export const ownedReviewCrashMentionsRuleVersion = "v1";
 export const ownedReviewCrashMentionsLocaleMaxLength = 35;
 export const ownedReviewCrashMentionsTextMaxLength = 4_000;
 const count = z.number().int().nonnegative();
+export const ownedReviewReportedLocalePattern = /^en(?:-[a-z0-9]{2,8})*$/i;
+const uniqueEvidenceIds = (ids: readonly string[]) =>
+  new Set(ids).size === ids.length;
+export const OwnedReviewCrashLocaleGroupSchema = z
+  .object({
+    locale: z
+      .string()
+      .min(1)
+      .max(ownedReviewCrashMentionsLocaleMaxLength)
+      .regex(ownedReviewReportedLocalePattern),
+    eligibleReviewCount: count.min(1).max(ownedReviewSampleLimit),
+    matchedReviewCount: count.max(ownedReviewSampleLimit),
+    eligibleEvidenceIds: EvidenceIdSchema.array().max(ownedReviewSampleLimit),
+    matchedEvidenceIds: EvidenceIdSchema.array().max(ownedReviewSampleLimit),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.matchedReviewCount <= value.eligibleReviewCount &&
+      value.eligibleEvidenceIds.length === value.eligibleReviewCount &&
+      value.matchedEvidenceIds.length === value.matchedReviewCount &&
+      uniqueEvidenceIds(value.eligibleEvidenceIds) &&
+      uniqueEvidenceIds(value.matchedEvidenceIds) &&
+      value.matchedEvidenceIds.every((id) =>
+        value.eligibleEvidenceIds.includes(id),
+      ),
+    { message: "Locale-group counts and evidence IDs must agree" },
+  );
+export type OwnedReviewCrashLocaleGroup = z.infer<
+  typeof OwnedReviewCrashLocaleGroupSchema
+>;
 export const OwnedReviewCrashMentionsSchema = z
   .object({
     ruleId: z.literal(ownedReviewCrashMentionsRuleId),
@@ -23,14 +54,16 @@ export const OwnedReviewCrashMentionsSchema = z
     excludedReviewCount: count.max(ownedReviewSampleLimit),
     matchedReviewCount: count.max(ownedReviewSampleLimit),
     matchedEvidenceIds: EvidenceIdSchema.array().max(ownedReviewSampleLimit),
+    localeBreakdown: OwnedReviewCrashLocaleGroupSchema.array()
+      .max(ownedReviewSampleLimit)
+      .optional(),
   })
   .strict()
   .refine(
     (value) =>
       value.matchedReviewCount <= value.eligibleReviewCount &&
       value.matchedEvidenceIds.length === value.matchedReviewCount &&
-      new Set(value.matchedEvidenceIds).size ===
-        value.matchedEvidenceIds.length,
+      uniqueEvidenceIds(value.matchedEvidenceIds),
     { message: "Crash-term review counts and evidence IDs must agree" },
   );
 export type OwnedReviewCrashMentions = z.infer<
@@ -82,6 +115,37 @@ export const OwnedReviewCoverageSchema = z
   .refine(
     (value) => {
       const evidenceIdSet = new Set(value.evidenceIds);
+      const crashTermMentions = value.crashTermMentions;
+      const localeBreakdown = crashTermMentions?.localeBreakdown;
+      const localeEligibleIds = new Set<string>();
+      const localeMatchedIds = new Set<string>();
+      const localeBreakdownValid =
+        crashTermMentions === undefined ||
+        localeBreakdown === undefined ||
+        (localeBreakdown.every((group, index) => {
+          const previous = localeBreakdown[index - 1];
+          if (previous && previous.locale >= group.locale) return false;
+          for (const id of group.eligibleEvidenceIds) {
+            if (localeEligibleIds.has(id) || !evidenceIdSet.has(id))
+              return false;
+            localeEligibleIds.add(id);
+          }
+          for (const id of group.matchedEvidenceIds) localeMatchedIds.add(id);
+          return true;
+        }) &&
+          localeBreakdown.reduce(
+            (sum, group) => sum + group.eligibleReviewCount,
+            0,
+          ) === crashTermMentions.eligibleReviewCount &&
+          localeBreakdown.reduce(
+            (sum, group) => sum + group.matchedReviewCount,
+            0,
+          ) === crashTermMentions.matchedReviewCount &&
+          localeMatchedIds.size ===
+            crashTermMentions.matchedEvidenceIds.length &&
+          crashTermMentions.matchedEvidenceIds.every((id) =>
+            localeMatchedIds.has(id),
+          ));
       const rated = Object.values(value.ratingCounts).reduce(
         (sum, bucket) => sum + bucket,
         0,
@@ -97,11 +161,12 @@ export const OwnedReviewCoverageSchema = z
         value.reviewCount === rated + value.unratedReviewCount &&
         value.reviewCount + value.invalidReviewCount <=
           ownedReviewSampleLimit &&
-        (value.crashTermMentions === undefined ||
-          (value.crashTermMentions.eligibleReviewCount +
-            value.crashTermMentions.excludedReviewCount ===
+        (crashTermMentions === undefined ||
+          (crashTermMentions.eligibleReviewCount +
+            crashTermMentions.excludedReviewCount ===
             value.reviewCount &&
-            value.crashTermMentions.matchedEvidenceIds.every((id) =>
+            localeBreakdownValid &&
+            crashTermMentions.matchedEvidenceIds.every((id) =>
               evidenceIdSet.has(id),
             ))) &&
         value.evidenceIds.length === value.reviewCount &&

@@ -296,9 +296,14 @@ if (!databaseUrl) {
         ),
       );
       const evidenceByReviewKey = await sql<
-        { evidence_id: string; external_key_sha256: string }[]
+        {
+          evidence_id: string;
+          external_key_sha256: string;
+          locale: string | null;
+        }[]
       >`
-        SELECT evidence.id::text AS evidence_id, item.external_key_sha256
+        SELECT evidence.id::text AS evidence_id, item.external_key_sha256,
+          evidence.content ->> 'locale' AS locale
         FROM customer_voice_items item
         JOIN evidence_records evidence ON evidence.id = item.current_evidence_id
           AND evidence.application_id = item.application_id AND evidence.company_id = item.company_id
@@ -316,6 +321,26 @@ if (!databaseUrl) {
           .map((item) => item.evidence_id)
           .toSorted(),
       );
+      const groupForLocale = (locale: string) => {
+        const rows = evidenceByReviewKey.filter(
+          (item) => item.locale === locale,
+        );
+        const matched = rows.filter((item) =>
+          matchedReviewKeys.has(item.external_key_sha256),
+        );
+        return {
+          locale,
+          eligibleReviewCount: rows.length,
+          matchedReviewCount: matched.length,
+          eligibleEvidenceIds: rows.map((item) => item.evidence_id),
+          matchedEvidenceIds: matched.map((item) => item.evidence_id),
+        };
+      };
+      expect(view.crashTermMentions?.localeBreakdown).toEqual([
+        groupForLocale("en"),
+        groupForLocale("en-GB"),
+        groupForLocale("en-US"),
+      ]);
       const serialized = JSON.stringify(view);
       for (const secret of [
         "raw-review-one",
@@ -350,6 +375,15 @@ if (!databaseUrl) {
         matchedReviewCount: 500,
       });
       expect(view.crashTermMentions?.matchedEvidenceIds).toHaveLength(500);
+      expect(view.crashTermMentions?.localeBreakdown).toHaveLength(1);
+      expect(view.crashTermMentions?.localeBreakdown?.[0]).toMatchObject({
+        locale: "en",
+        eligibleReviewCount: 500,
+        matchedReviewCount: 500,
+      });
+      expect(
+        view.crashTermMentions?.localeBreakdown?.[0]?.eligibleEvidenceIds,
+      ).toEqual(view.evidenceIds);
       expect(
         view.crashTermMentions?.matchedEvidenceIds.every((id) =>
           view.evidenceIds.includes(id),
@@ -380,6 +414,15 @@ if (!databaseUrl) {
       const beforeCorrection = await f.read();
       const oldEvidenceId = beforeCorrection.evidenceIds[0];
       expect(beforeCorrection.crashTermMentions?.matchedReviewCount).toBe(1);
+      expect(beforeCorrection.crashTermMentions?.localeBreakdown).toEqual([
+        {
+          locale: "en",
+          eligibleReviewCount: 1,
+          matchedReviewCount: 1,
+          eligibleEvidenceIds: [oldEvidenceId],
+          matchedEvidenceIds: [oldEvidenceId],
+        },
+      ]);
       await f.collect([
         {
           id: "one",
@@ -401,6 +444,15 @@ if (!databaseUrl) {
       });
       expect(corrected.evidenceIds).toHaveLength(1);
       expect(corrected.evidenceIds[0]).not.toBe(oldEvidenceId);
+      expect(corrected.crashTermMentions?.localeBreakdown).toEqual([
+        {
+          locale: "en",
+          eligibleReviewCount: 1,
+          matchedReviewCount: 0,
+          eligibleEvidenceIds: corrected.evidenceIds,
+          matchedEvidenceIds: [],
+        },
+      ]);
     });
     it("removes privacy-suppressed reviews and refuses recollection", async () => {
       const f = await fixture();
@@ -434,6 +486,7 @@ if (!databaseUrl) {
           matchedEvidenceIds: [],
         },
       });
+      expect((await f.read()).crashTermMentions?.localeBreakdown).toEqual([]);
     });
     it("does not resurrect old immutable evidence when the current correction expires", async () => {
       const f = await fixture();
@@ -443,7 +496,11 @@ if (!databaseUrl) {
       ]);
       await sql`UPDATE evidence_records SET expires_at = '2026-10-17T20:00:00Z' WHERE application_id = ${f.applicationId}
         AND id IN (SELECT current_evidence_id FROM customer_voice_items WHERE application_id = ${f.applicationId} AND connection_id = ${f.connectionId})`;
-      expect(await f.read()).toMatchObject({ reviewCount: 0, evidenceIds: [] });
+      expect(await f.read()).toMatchObject({
+        reviewCount: 0,
+        evidenceIds: [],
+        crashTermMentions: { localeBreakdown: [] },
+      });
     });
     it("refuses foreign scope, wrong binding and same-ID account rebinding", async () => {
       const f = await fixture();
@@ -456,6 +513,7 @@ if (!databaseUrl) {
         state: "no_data",
         reviewCount: 0,
         source: { state: "never" },
+        crashTermMentions: { localeBreakdown: [] },
       });
     });
     it("shows stale and failed sources without inventing current success", async () => {
