@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
 import { createReviewContext } from "../review-slice.mjs";
+import { createPacketReviewContext } from "../../skills/opencodereview/scripts/review-slice.mjs";
 import {
   combineReviewGroups,
   expectedGroupItems,
@@ -113,7 +114,7 @@ describe("exact grouped review evidence", () => {
       .digest("hex");
     seed.schemaVersion = 2;
     seed.reviewPacket = { payload, sha256 };
-    seed.reviewContext = createReviewContext(`packet ${sha256}`);
+    seed.reviewContext = createPacketReviewContext("", seed.reviewPacket);
     writeFileSync(f.seed, JSON.stringify(seed));
     const grouped = await reviewGroupStep(
       { repo: f.root, seed: f.seed },

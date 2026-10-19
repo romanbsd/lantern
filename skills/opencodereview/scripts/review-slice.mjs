@@ -19,6 +19,7 @@ import {
 } from "./review-lib.mjs";
 import {
   createReviewPacket,
+  minimumPacketBackgroundLength,
   packetBackground,
   validatePacketContext,
   validateReviewPacket,
@@ -48,9 +49,10 @@ export function createPacketReviewContext(brief, packet) {
     BACKGROUND_LIMIT -
     requiredContext.background.length -
     BACKGROUND_SEPARATOR.length;
-  if (available < 1)
+  const minimum = minimumPacketBackgroundLength(packet);
+  if (available < minimum)
     throw new Error(
-      "Automatic review packet cannot fit beside the required brief within the OCR context limit",
+      `Automatic review packet needs at least ${minimum} characters of OCR context headroom; the supplied brief leaves ${Math.max(0, available)} characters. Reduce the brief only if its requirements remain complete.`,
     );
   const background = `${requiredContext.background}${BACKGROUND_SEPARATOR}${packetBackground(packet, available)}`;
   return validateReviewContext({
@@ -287,7 +289,7 @@ export async function reviewSlice(
       suppliedBrief ?? "",
       reviewPacket,
     );
-  else reviewContext = createReviewContext(suppliedBrief ?? "");
+  else throw new Error("New review report has no review packet");
   if (reviewPacket && previous && suppliedBrief === undefined)
     validatePacketContext(reviewPacket, reviewContext);
   if (

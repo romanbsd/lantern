@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
+import { createPacketReviewContext } from "../../skills/opencodereview/scripts/review-slice.mjs";
+import { validatePacketContext } from "../../skills/opencodereview/scripts/review-packet.mjs";
 import {
   parseValidationOptions,
   validateDevelopment,
@@ -133,13 +135,9 @@ describe("serialized development validation", () => {
     const sha256 = createHash("sha256")
       .update(JSON.stringify(payload))
       .digest("hex");
-    const background = `packet ${sha256}`;
     report.schemaVersion = 2;
     report.reviewPacket = { payload, sha256 };
-    report.reviewContext = {
-      background,
-      sha256: createHash("sha256").update(background).digest("hex"),
-    };
+    report.reviewContext = createPacketReviewContext("", report.reviewPacket);
     writeFileSync(reportPath, JSON.stringify(report));
     expect(
       reviewEvidence(
@@ -149,6 +147,37 @@ describe("serialized development validation", () => {
         fingerprint(f.root),
       ).status,
     ).toBe("clean");
+    report.reviewContext.background = String(
+      report.reviewContext.background,
+    ).replace(
+      "Review the committed tracked source range.",
+      "Edited review guidance.",
+    );
+    expect(() => {
+      validatePacketContext(report.reviewPacket, report.reviewContext);
+    }).not.toThrow();
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(() =>
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ),
+    ).toThrow(/context/);
+    report.reviewContext = {
+      background: `packet ${sha256}`,
+      sha256: createHash("sha256").update(`packet ${sha256}`).digest("hex"),
+    };
+    writeFileSync(reportPath, JSON.stringify(report));
+    expect(() =>
+      reviewEvidence(
+        f.root,
+        reportPath,
+        { base: f.base, head: f.head },
+        fingerprint(f.root),
+      ),
+    ).toThrow(/context/);
     delete report.reviewPacket;
     writeFileSync(reportPath, JSON.stringify(report));
     expect(() =>

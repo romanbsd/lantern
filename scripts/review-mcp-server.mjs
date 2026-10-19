@@ -48,6 +48,11 @@ export const reviewTools = Object.freeze({
   dependencies: ["lantern_read_dependency_source"],
 });
 export const context7Version = "4.4.2";
+export const REVIEW_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
+export const REVIEW_PAGE_FRAGMENT_CHARS = 4_000;
+// Cursor envelopes re-escape fragments, so allow a 2x page-count margin.
+export const REVIEW_PAGE_MAX_COUNT =
+  Math.ceil(REVIEW_SNAPSHOT_MAX_BYTES / REVIEW_PAGE_FRAGMENT_CHARS) * 2;
 const lanternReviewKinds = new Set(["graph", "dependencies", "memory"]);
 
 export function parseReviewConfiguration(source) {
@@ -208,7 +213,7 @@ export async function callReviewToolBounded(client, name, args, options = {}) {
   const seenCursors = new Set();
   while (true) {
     if (
-      ++pages > 32 ||
+      ++pages > REVIEW_PAGE_MAX_COUNT ||
       page._reviewPage !== 1 ||
       page.sha256 !== sha256 ||
       !Number.isSafeInteger(totalLength) ||
@@ -216,7 +221,8 @@ export async function callReviewToolBounded(client, name, args, options = {}) {
       page.totalLength !== totalLength ||
       page.offset !== offset ||
       typeof page.fragment !== "string" ||
-      serialized.length + page.fragment.length > 2 * 1024 * 1024
+      page.fragment.length === 0 ||
+      serialized.length + page.fragment.length > REVIEW_SNAPSHOT_MAX_BYTES
     )
       throw new Error(
         "OCR MCP page sequence is invalid or exceeds reader limits",
@@ -224,6 +230,8 @@ export async function callReviewToolBounded(client, name, args, options = {}) {
     serialized += page.fragment;
     offset += page.fragment.length;
     const cursor = page.nextCursor;
+    if (cursor === null && offset !== totalLength)
+      throw new Error("OCR MCP page sequence ended before its declared length");
     if (cursor === null) break;
     if (typeof cursor !== "string" || seenCursors.has(cursor))
       throw new Error("OCR MCP continuation cursor is invalid or repeated");
@@ -330,10 +338,9 @@ export function readOnlyHandlers(client, kind, root) {
   if (!allowed) throw new Error("Unknown read-only review capability");
   const snapshots = new Map();
   const maxSnapshots = 8;
-  const maxSnapshotBytes = 2 * 1024 * 1024;
   const snapshotTtlMs = 5 * 60 * 1000;
   const responseLimit = 12_000;
-  const fragmentLimit = 4_000;
+  const fragmentLimit = REVIEW_PAGE_FRAGMENT_CHARS;
   const prune = () => {
     const now = Date.now();
     for (const [id, snapshot] of snapshots)
@@ -488,7 +495,7 @@ export function readOnlyHandlers(client, kind, root) {
         throw new Error("Read-only review result cannot be paged safely");
       if (serialized.length <= responseLimit) return result;
       const bytes = Buffer.byteLength(serialized, "utf8");
-      if (bytes > maxSnapshotBytes)
+      if (bytes > REVIEW_SNAPSHOT_MAX_BYTES)
         throw new Error(
           "Read-only review result is too large; narrow the query",
         );

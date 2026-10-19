@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 
 const VERSION = 1;
@@ -9,6 +10,9 @@ const MAX_REFERENCES = 40;
 const MAX_PATH_CHARS = 512;
 const MAX_FILE_BYTES_FOR_HUNKS = 256 * 1024;
 const MAX_REFERENCES_PER_SYMBOL = 2;
+const MAX_GREP_SOURCE_PATHS = 8_192;
+const MAX_GREP_PATHS_PER_BATCH = 256;
+const MAX_GREP_PATH_BYTES_PER_BATCH = 32 * 1024;
 
 const git = (root, args) =>
   execFileSync("git", args, {
@@ -58,8 +62,48 @@ function isCodePath(path) {
     /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|rb|php|cs|c|cc|cpp|h|hpp|sh)$/i.test(
       name,
     ) &&
-    !parts.some((part) => ["config", "configs", ".serena"].includes(part)) &&
+    !parts.some((part) =>
+      ["config", "configs", "docs", "documentation", ".serena"].includes(part),
+    ) &&
     !/^(?:[^/]*\.config\.[^.]+|\.eslintrc(?:\.[^.]+)?)$/i.test(name)
+  );
+}
+
+function* pathspecBatches(paths) {
+  let batch = [];
+  let bytes = 0;
+  for (const path of paths) {
+    const pathBytes = Buffer.byteLength(path) + 1;
+    if (
+      batch.length > 0 &&
+      (batch.length >= MAX_GREP_PATHS_PER_BATCH ||
+        bytes + pathBytes > MAX_GREP_PATH_BYTES_PER_BATCH)
+    ) {
+      yield batch;
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(path);
+    bytes += pathBytes;
+  }
+  if (batch.length > 0) yield batch;
+}
+
+function changedTestStem(path) {
+  const basename = path.split("/").at(-1) ?? "";
+  if (!basename || basename.startsWith(".")) return null;
+  const dot = basename.lastIndexOf(".");
+  const stem = (dot > 0 ? basename.slice(0, dot) : basename).toLowerCase();
+  return stem.length >= 3 ? stem : null;
+}
+
+function matchesTestStem(path, stem) {
+  if (!stem) return false;
+  const basename = (path.split("/").at(-1) ?? "").toLowerCase();
+  return (
+    basename === stem ||
+    basename.startsWith(`${stem}.`) ||
+    basename.startsWith(`${stem}-`)
   );
 }
 
@@ -224,68 +268,84 @@ export function createReviewPacket(root, range) {
   const tracked = [...modes[1].entries()]
     .filter(([path, entry]) => safePath(path) && isRegularTreeEntry(entry))
     .map(([path]) => path);
+  const trackedSet = new Set(tracked);
   const matchingTests = tracked.filter(
     (path) =>
       /(^|\/)(test|tests|__tests__)(\/|$)|\.(test|spec)\.[^.]+$/.test(path) &&
       paths.some((changedPath) =>
-        path.includes(changedPath.split("/").at(-1).split(".")[0]),
+        matchesTestStem(path, changedTestStem(changedPath)),
       ),
   );
   const candidateTests = matchingTests.slice(0, MAX_REFERENCES);
+  const allSourcePaths = tracked.filter(isCodePath);
+  const sourcePaths = allSourcePaths.filter(
+    (path) => Buffer.byteLength(path) + 1 <= MAX_GREP_PATH_BYTES_PER_BATCH,
+  );
+  const searchPaths = sourcePaths.slice(0, MAX_GREP_SOURCE_PATHS);
   let searchedSymbols = 0;
   let referenceHitsOmittedPerSymbol = 0;
+  const referenceCounts = new Map();
+  const referencePaths = new Map();
   for (const [symbol, definitionPaths] of [...symbolsByName.entries()].slice(
     0,
     20,
   )) {
     searchedSymbols++;
-    let hits = "";
-    try {
-      hits = git(root, [
-        "--literal-pathspecs",
-        "grep",
-        "-n",
-        "-z",
-        "-I",
-        "-F",
-        "-w",
-        "-e",
-        symbol,
-        range.head,
-        "--",
-        ...tracked,
-      ]);
-    } catch (error) {
-      if (error.status !== 1) throw error;
-    }
-    let cursor = 0;
-    while (cursor < hits.length) {
-      const pathEnd = hits.indexOf("\0", cursor);
-      const lineEnd = pathEnd < 0 ? -1 : hits.indexOf("\0", pathEnd + 1);
-      if (pathEnd < 0 || lineEnd < 0) break;
-      const recordEnd = hits.indexOf("\n", lineEnd + 1);
-      const pathRef = hits.slice(cursor, pathEnd);
-      const separator = pathRef.indexOf(":");
-      const path = separator < 0 ? "" : pathRef.slice(separator + 1);
-      const line = Number(hits.slice(pathEnd + 1, lineEnd));
-      cursor = recordEnd < 0 ? hits.length : recordEnd + 1;
-      if (
-        !path ||
-        !tracked.includes(path) ||
-        !Number.isSafeInteger(line) ||
-        !isCodePath(path) ||
-        definitionPaths.has(path)
-      )
-        continue;
-      const symbolReferenceCount = references.filter(
-        (item) => item.symbol === symbol,
-      ).length;
-      if (
-        symbolReferenceCount < MAX_REFERENCES_PER_SYMBOL &&
-        references.length < MAX_REFERENCES
-      )
-        references.push({ symbol, path, line, label: "lexical candidate" });
-      else referenceHitsOmittedPerSymbol++;
+    for (const pathBatch of pathspecBatches(searchPaths)) {
+      let hits = "";
+      try {
+        hits = git(root, [
+          "--literal-pathspecs",
+          "grep",
+          "-n",
+          "-z",
+          "-I",
+          "-F",
+          "-w",
+          "-e",
+          symbol,
+          range.head,
+          "--",
+          ...pathBatch,
+        ]);
+      } catch (error) {
+        if (error.status !== 1) throw error;
+      }
+      let cursor = 0;
+      while (cursor < hits.length) {
+        const pathEnd = hits.indexOf("\0", cursor);
+        const lineEnd = pathEnd < 0 ? -1 : hits.indexOf("\0", pathEnd + 1);
+        if (pathEnd < 0 || lineEnd < 0) break;
+        const recordEnd = hits.indexOf("\n", lineEnd + 1);
+        const pathRef = hits.slice(cursor, pathEnd);
+        const separator = pathRef.indexOf(":");
+        const path = separator < 0 ? "" : pathRef.slice(separator + 1);
+        const line = Number(hits.slice(pathEnd + 1, lineEnd));
+        cursor = recordEnd < 0 ? hits.length : recordEnd + 1;
+        if (
+          !path ||
+          !trackedSet.has(path) ||
+          !Number.isSafeInteger(line) ||
+          !isCodePath(path) ||
+          definitionPaths.has(path)
+        )
+          continue;
+        const symbolReferenceCount = referenceCounts.get(symbol) ?? 0;
+        const symbolPaths = referencePaths.get(symbol) ?? new Set();
+        if (symbolPaths.has(path)) {
+          referenceHitsOmittedPerSymbol++;
+          continue;
+        }
+        if (
+          symbolReferenceCount < MAX_REFERENCES_PER_SYMBOL &&
+          references.length < MAX_REFERENCES
+        ) {
+          references.push({ symbol, path, line, label: "lexical candidate" });
+          referenceCounts.set(symbol, symbolReferenceCount + 1);
+          symbolPaths.add(path);
+          referencePaths.set(symbol, symbolPaths);
+        } else referenceHitsOmittedPerSymbol++;
+      }
     }
   }
   const payload = {
@@ -308,6 +368,10 @@ export function createReviewPacket(root, range) {
       lexicalSymbolsNotSearched: Math.max(
         0,
         symbolsByName.size - searchedSymbols,
+      ),
+      lexicalSourcePathsOmittedPerSymbol: Math.max(
+        0,
+        allSourcePaths.length - searchPaths.length,
       ),
       lexicalReferenceHitsOmittedPerSymbol: referenceHitsOmittedPerSymbol,
       lexicalReferenceHitsOmittedByPacketLimit: 0,
@@ -362,10 +426,20 @@ export function validateReviewPacket(value, range) {
 }
 
 export function validatePacketContext(packet, context) {
-  if (
-    typeof context?.background !== "string" ||
-    !context.background.includes(packet.sha256)
-  )
+  const marker =
+    "\n\nAutomatic review context (advisory candidates; verify against source and tests): ";
+  const background = context?.background;
+  const markerAt =
+    typeof background === "string" ? background.lastIndexOf(marker) : -1;
+  const summary = markerAt < 0 ? "" : background.slice(markerAt + 2);
+  let canonical;
+  try {
+    canonical =
+      Boolean(summary) && packetBackground(packet, summary.length) === summary;
+  } catch {
+    canonical = false;
+  }
+  if (!canonical)
     throw new Error("Review packet does not match the recorded review context");
   return context;
 }
@@ -406,4 +480,20 @@ export function packetBackground(packet, maxChars = 5_000) {
       "Review packet summary cannot fit beside the required brief",
     );
   return serialized();
+}
+
+export function minimumPacketBackgroundLength(packet) {
+  let low = 0;
+  let high = MAX_PACKET_CHARS;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    try {
+      packetBackground(packet, middle);
+      high = middle;
+    } catch {
+      low = middle + 1;
+    }
+  }
+  packetBackground(packet, low);
+  return low;
 }

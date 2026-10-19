@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import ts from "typescript";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
-import { classifyReview } from "./review-slice.mjs";
+import { classifyReview, validateReviewContext } from "./review-slice.mjs";
 import { groupReviewEvidence } from "./development-review-groups.mjs";
 import {
   validatePacketContext,
@@ -210,6 +210,7 @@ export function reviewEvidence(root, path, range, hash) {
     );
   if (value.schemaVersion >= 2) {
     validateReviewPacket(value.reviewPacket, range);
+    validateReviewContext(value.reviewContext);
     validatePacketContext(value.reviewPacket, value.reviewContext);
   }
   const { value: raw } = artifactJson(root, join(target, "..", "ocr.json"));
