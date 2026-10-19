@@ -2,7 +2,13 @@ import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  chmodSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   prepareDelegateReview,
@@ -26,6 +32,27 @@ function fixture(...args) {
   const value = makeDelegateFixture(...args);
   temporary.push(value);
   return value;
+}
+function aggregateWithNativeEvidence(f, result, nativeEvidence) {
+  const groupPath = join(result.artifactRoot, "group-1.json");
+  writeFileSync(groupPath, JSON.stringify(groupReport(result)), {
+    mode: 0o600,
+  });
+  return writeDelegateAggregate({
+    requestPath: result.requestPath,
+    groups: [groupPath],
+    nativeEvidence,
+  });
+}
+function verifyFixtureProof(f, result, aggregate) {
+  return verifyDelegateReview({
+    root: f.root,
+    reportPath: aggregate.reportPath,
+    authorizationPath: result.authorizationPath,
+    range: { base: f.base, head: f.head },
+    inputSha256: f.inputSha256,
+    ocrBinary: f.ocrBinary,
+  });
 }
 
 describe("provider-free explicit OCR delegate proof", () => {
@@ -165,6 +192,256 @@ describe("provider-free explicit OCR delegate proof", () => {
     });
     assert.equal(proof.status, "clean");
     assert.equal(proof.selected, 2);
+  });
+
+  it("rejects a clean zero-findings wrapper when raw OCR retains findings", () => {
+    for (const findings of [0, undefined]) {
+      const f = fixture();
+      const { result } = prepareDelegateFixture(f);
+      const native = nativeReports(f);
+      const wrapper = JSON.parse(readFileSync(native[0].path, "utf8"));
+      wrapper.result.status = "clean";
+      if (findings === undefined) delete wrapper.result.findings;
+      else wrapper.result.findings = findings;
+      writeFileSync(native[0].path, JSON.stringify(wrapper), { mode: 0o600 });
+      const aggregate = aggregateWithNativeEvidence(f, result, native);
+      assert.throws(
+        () => verifyFixtureProof(f, result, aggregate),
+        findings === 0
+          ? /Native wrapper and raw OCR counts disagree/
+          : /Native wrapper status disagrees with classified raw OCR comments/,
+      );
+    }
+  });
+
+  it("rejects wrapper selected and findings counts that disagree with raw OCR", () => {
+    for (const [key, value] of [
+      ["selected", 2],
+      ["findings", 2],
+    ]) {
+      const f = fixture();
+      const { result } = prepareDelegateFixture(f);
+      const native = nativeReports(f);
+      const wrapper = JSON.parse(readFileSync(native[0].path, "utf8"));
+      wrapper.result[key] = value;
+      writeFileSync(native[0].path, JSON.stringify(wrapper), {
+        mode: 0o600,
+      });
+      const aggregate = aggregateWithNativeEvidence(f, result, native);
+      assert.throws(
+        () => verifyFixtureProof(f, result, aggregate),
+        /Native wrapper and raw OCR counts disagree/,
+      );
+    }
+  });
+
+  it("binds wrapper findings identity to its bytes in the aggregate", () => {
+    const f = fixture();
+    const { result, aggregate } = makeDelegateProof(f);
+    const report = JSON.parse(readFileSync(aggregate.reportPath, "utf8"));
+    const wrapper = report.nativeEvidence.find(
+      (item) => item.role === "wrapper",
+    );
+    wrapper.identity.findings = 0;
+    writeFileSync(aggregate.reportPath, JSON.stringify(report), {
+      mode: 0o600,
+    });
+    assert.throws(
+      () =>
+        verifyDelegateReview({
+          root: f.root,
+          reportPath: aggregate.reportPath,
+          authorizationPath: result.authorizationPath,
+          range: { base: f.base, head: f.head },
+          inputSha256: f.inputSha256,
+          ocrBinary: f.ocrBinary,
+        }),
+      /Native wrapper evidence is not a native OCR wrapper report/,
+    );
+  });
+
+  it("binds wrapper paths identity to its bytes in the aggregate", () => {
+    const f = fixture();
+    const { result, aggregate } = makeDelegateProof(f);
+    const report = JSON.parse(readFileSync(aggregate.reportPath, "utf8"));
+    report.nativeEvidence.find((item) => item.role === "wrapper").identity.paths = [
+      { path: "src/forged.mjs", fingerprint: "forged" },
+    ];
+    writeFileSync(aggregate.reportPath, JSON.stringify(report), {
+      mode: 0o600,
+    });
+    assert.throws(
+      () =>
+        verifyDelegateReview({
+          root: f.root,
+          reportPath: aggregate.reportPath,
+          authorizationPath: result.authorizationPath,
+          range: { base: f.base, head: f.head },
+          inputSha256: f.inputSha256,
+          ocrBinary: f.ocrBinary,
+        }),
+      /Native wrapper evidence is not a native OCR wrapper report/,
+    );
+  });
+
+  it("preserves a historical stale wrapper when its raw counts still match", () => {
+    const f = fixture();
+    const { result } = prepareDelegateFixture(f);
+    const native = nativeReports(f);
+    const wrapper = JSON.parse(readFileSync(native[0].path, "utf8"));
+    wrapper.result.status = "stale";
+    writeFileSync(native[0].path, JSON.stringify(wrapper), { mode: 0o600 });
+    const aggregate = aggregateWithNativeEvidence(f, result, native);
+    const proof = verifyDelegateReview({
+      root: f.root,
+      reportPath: aggregate.reportPath,
+      authorizationPath: result.authorizationPath,
+      range: { base: f.base, head: f.head },
+      inputSha256: f.inputSha256,
+      ocrBinary: f.ocrBinary,
+    });
+    assert.equal(proof.status, "clean");
+  });
+
+  it("rejects unsafe artifact references and malformed aggregate files", () => {
+    for (const testCase of [
+      {
+        name: "traversal reference",
+        mutate: (f, aggregate, report) => {
+          report.request.path = "../outside.json";
+          writeFileSync(aggregate.reportPath, JSON.stringify(report), {
+            mode: 0o600,
+          });
+        },
+        expected: /Delegate request reference is malformed/,
+      },
+      {
+        name: "symlink reference",
+        mutate: (f, aggregate, report) => {
+          symlinkSync(
+            report.groups[0].path,
+            join(aggregate.artifactRoot, "group-link.json"),
+          );
+          report.groups[0].path = "group-link.json";
+          writeFileSync(aggregate.reportPath, JSON.stringify(report), {
+            mode: 0o600,
+          });
+        },
+        expected: /regular non-symlink file/,
+      },
+      {
+        name: "malformed JSON",
+        mutate: (_f, aggregate) =>
+          writeFileSync(aggregate.reportPath, "{", { mode: 0o600 }),
+        expected: /Delegate aggregate is not valid JSON/,
+      },
+      {
+        name: "null JSON",
+        mutate: (_f, aggregate) =>
+          writeFileSync(aggregate.reportPath, "null", { mode: 0o600 }),
+        expected: /Delegate aggregate must be a JSON object/,
+      },
+      {
+        name: "oversized aggregate",
+        mutate: (_f, aggregate) =>
+          writeFileSync(aggregate.reportPath, Buffer.alloc(8 * 1024 * 1024 + 1), {
+            mode: 0o600,
+          }),
+        expected: /Artifact exceeds the bounded size limit/,
+      },
+    ]) {
+      const f = fixture();
+      const { result, aggregate: initialAggregate } = makeDelegateProof(f);
+      const aggregate = initialAggregate;
+      const report = JSON.parse(readFileSync(aggregate.reportPath, "utf8"));
+      testCase.mutate(f, aggregate, report);
+      assert.throws(
+        () =>
+          verifyDelegateReview({
+            root: f.root,
+            reportPath: aggregate.reportPath,
+            authorizationPath: result.authorizationPath,
+            range: { base: f.base, head: f.head },
+            inputSha256: f.inputSha256,
+            ocrBinary: f.ocrBinary,
+          }),
+        testCase.expected,
+        testCase.name,
+      );
+    }
+  });
+
+  it("detects frozen context, source, content-hash, and diff-hash drift", () => {
+    for (const kind of ["context", "source", "contentSha256", "diffSha256"]) {
+      const f = fixture();
+      const { result } = prepareDelegateFixture(f);
+      let aggregate;
+      let expected;
+      if (kind === "context") {
+        aggregate = aggregateWithNativeEvidence(f, result, nativeReports(f));
+        const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+        writeFileSync(
+          join(result.artifactRoot, request.context.path),
+          "changed context",
+          { mode: 0o600 },
+        );
+        expected = /Delegate request dependency artifact hash changed/;
+      } else if (kind === "source") {
+        aggregate = aggregateWithNativeEvidence(f, result, nativeReports(f));
+        writeFileSync(join(f.root, f.changedSources[0]), "changed source\n");
+        expected = /clean committed checkout/;
+      } else {
+        const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+        request.selected[0][kind] = "0".repeat(64);
+        writeFileSync(result.requestPath, JSON.stringify(request), {
+          mode: 0o600,
+        });
+        result.requestSha256 = createHash("sha256")
+          .update(readFileSync(result.requestPath))
+          .digest("hex");
+        const groupPath = join(result.artifactRoot, "group-1.json");
+        writeFileSync(groupPath, JSON.stringify(groupReport(result)), {
+          mode: 0o600,
+        });
+        const rebuilt = writeDelegateAggregate({
+          requestPath: result.requestPath,
+          groups: [groupPath],
+          nativeEvidence: nativeReports(f),
+        });
+        aggregate = rebuilt;
+        expected = /Current Git source changed after delegate preparation/;
+      }
+      assert.throws(
+        () =>
+          verifyDelegateReview({
+            root: f.root,
+            reportPath: aggregate.reportPath,
+            authorizationPath: result.authorizationPath,
+            range: { base: f.base, head: f.head },
+            inputSha256: f.inputSha256,
+            ocrBinary: f.ocrBinary,
+          }),
+        expected,
+        kind,
+      );
+    }
+  });
+
+  it("fails closed when the official preview CLI exits unsuccessfully", () => {
+    const f = fixture();
+    const source = readFileSync(f.ocrBinary, "utf8").replace(
+      'if(args[1]==="preview")',
+      'if(args[1]==="preview")process.exit(17);\nif(args[1]==="preview")',
+    );
+    writeFileSync(f.ocrBinary, source, { mode: 0o700 });
+    chmodSync(f.ocrBinary, 0o700);
+    assert.throws(
+      () => prepareDelegateFixture(f),
+      (error) => {
+        assert.equal(error.status, 17);
+        return true;
+      },
+    );
   });
 
   it("requires the separately supplied authorization and exact authorized scope", () => {
