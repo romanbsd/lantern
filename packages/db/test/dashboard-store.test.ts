@@ -9,6 +9,43 @@ import {
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
 describe("PostgresDashboardStore", () => {
+  it("checks application existence with one normalized primary-key lookup", async () => {
+    const queries: string[] = [];
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      queries.push(strings.join("?"));
+      expect(values).toEqual(["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]);
+      return Promise.resolve([{ id: values[0] }]);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationExists(
+        "  AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA  ",
+      ),
+    ).resolves.toBe(true);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(
+      /SELECT id::text\s+FROM applications\s+WHERE id = \?\s+LIMIT 1/,
+    );
+  });
+
+  it("returns false for a missing application and rejects invalid IDs before SQL", async () => {
+    let calls = 0;
+    const sql = ((strings: TemplateStringsArray) => {
+      calls += 1;
+      expect(strings.join("")).toContain("FROM applications");
+      return Promise.resolve([]);
+    }) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(
+      store.applicationExists("11111111-1111-4111-8111-111111111112"),
+    ).resolves.toBe(false);
+    await expect(
+      store.applicationExists("not-an-application"),
+    ).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+
   it("loads and maps the bounded approvals inbox independently", async () => {
     const queries: string[] = [];
     const sql = ((strings: TemplateStringsArray) => {
