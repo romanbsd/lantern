@@ -83,6 +83,184 @@ export class ExternalActionApprovalStateError extends Error {
   override readonly name = "ExternalActionApprovalStateError";
 }
 
+export async function lockExternalActionProposalKey(
+  transaction: TransactionSql,
+  applicationId: string,
+  capability: string,
+  idempotencyKey: string,
+): Promise<void> {
+  await transaction`
+    SELECT pg_advisory_xact_lock(hashtextextended(${`external-action:${applicationId}:${capability}:${idempotencyKey}`}, 0))
+  `;
+}
+
+export async function findExternalActionByIdempotencyKeyInTransaction(
+  transaction: Sql | TransactionSql,
+  applicationId: string,
+  capability: string,
+  idempotencyKey: string,
+): Promise<ExternalAction | null> {
+  const rows = await transaction<ExternalActionRow[]>`
+    SELECT id, company_id, application_id, run_id, approval_id,
+           action_type, risk_class, request, idempotency_key,
+           request_sha256, status, created_at, trace_id, causation_id,
+           correlation_id, provenance, created_by_kind, created_by_id,
+           provider_reference
+      FROM external_actions
+     WHERE application_id = ${applicationId}
+       AND action_type = ${capability}
+       AND idempotency_key = ${idempotencyKey}
+  `;
+  return rows[0] ? mapAction(rows[0]) : null;
+}
+
+function assertMatchingRequestDigest(
+  existingRequestSha256: string,
+  proposedRequestSha256: string,
+): void {
+  if (existingRequestSha256 !== proposedRequestSha256)
+    throw new ExternalActionConflictError(
+      "External-action idempotency key was reused for a different request",
+    );
+}
+
+export async function proposeExternalActionInTransaction(
+  transaction: TransactionSql,
+  raw: ExternalAction,
+  notBefore: string | null = null,
+  guard?: (transaction: TransactionSql) => Promise<void>,
+): Promise<ExternalAction> {
+  const action = parseCompanyDefinition<ExternalAction>("ExternalAction", raw);
+  const nextAttemptAt =
+    notBefore && Date.parse(notBefore) > Date.parse(action.createdAt)
+      ? notBefore
+      : action.createdAt;
+  await lockExternalActionProposalKey(
+    transaction,
+    action.applicationId,
+    action.capability,
+    action.idempotencyKey,
+  );
+  const recorded = await findExternalActionByIdempotencyKeyInTransaction(
+    transaction,
+    action.applicationId,
+    action.capability,
+    action.idempotencyKey,
+  );
+  if (recorded) {
+    assertMatchingRequestDigest(recorded.requestSha256, action.requestSha256);
+    return recorded;
+  }
+  if (
+    action.capability === githubIssueCreateCapability &&
+    (action.riskClass !== 3 ||
+      action.status !== "pending_approval" ||
+      action.approvalId === null ||
+      guard === undefined)
+  )
+    throw new ExternalActionApprovalStateError(
+      "GitHub issue proposals require risk class 3 and a guarded pending approval",
+    );
+  if (guard) await guard(transaction);
+
+  const rows = await transaction<ExternalActionRow[]>`
+    INSERT INTO external_actions (
+      application_id, id, company_id, run_id, approval_id, action_type,
+      risk_class, request, idempotency_key, request_sha256, status,
+      approved_request_sha256, created_at, trace_id, causation_id, correlation_id, provenance,
+      created_by_kind, created_by_id, provider_reference, next_attempt_at
+    ) VALUES (
+      ${action.applicationId}, ${action.id}, ${action.companyId}, ${action.runId},
+      NULL, ${action.capability}, ${action.riskClass},
+      ${transaction.json(action.request)}, ${action.idempotencyKey},
+      ${action.requestSha256}, ${action.status},
+      ${action.status === "approved" ? action.requestSha256 : null}, ${action.createdAt},
+      ${action.traceId}, ${action.causationId}, ${action.correlationId},
+      ${transaction.json(action.provenance as never)}, ${action.createdBy.kind},
+      ${action.createdBy.id}, ${action.providerReference}, ${nextAttemptAt}
+    )
+    ON CONFLICT (application_id, action_type, idempotency_key) DO NOTHING
+    RETURNING id, company_id, application_id, run_id, approval_id,
+              action_type, risk_class, request, idempotency_key,
+              request_sha256, status, created_at, trace_id, causation_id,
+              correlation_id, provenance, created_by_kind, created_by_id,
+              provider_reference
+  `;
+  let stored = rows[0];
+  if (!stored) {
+    const winner = await findExternalActionByIdempotencyKeyInTransaction(
+      transaction,
+      action.applicationId,
+      action.capability,
+      action.idempotencyKey,
+    );
+    if (!winner)
+      throw new Error(
+        "External action conflicted on its idempotency key without a stored record",
+      );
+    assertMatchingRequestDigest(winner.requestSha256, action.requestSha256);
+    return winner;
+  }
+
+  if (action.approvalId) {
+    await transaction`
+      INSERT INTO external_action_approvals (
+        application_id, id, external_action_id, request_sha256
+      ) VALUES (
+        ${action.applicationId}, ${action.approvalId}, ${action.id},
+        ${action.requestSha256}
+      )
+    `;
+    const updated = await transaction<ExternalActionRow[]>`
+      UPDATE external_actions SET approval_id = ${action.approvalId}
+       WHERE application_id = ${action.applicationId} AND id = ${action.id}
+      RETURNING id, company_id, application_id, run_id, approval_id,
+                action_type, risk_class, request, idempotency_key,
+                request_sha256, status, created_at, trace_id, causation_id,
+                correlation_id, provenance, created_by_kind, created_by_id,
+                provider_reference
+    `;
+    stored = updated[0];
+    if (!stored)
+      throw new Error("External action approval update returned no record");
+  }
+
+  await insertCompanyEvent(transaction, {
+    companyId: action.companyId,
+    applicationId: action.applicationId,
+    runId: action.runId,
+    eventType: "external_action.proposed",
+    aggregateType: "external_action",
+    aggregateId: action.id,
+    idempotencyKey: action.idempotencyKey,
+    payload: {
+      capability: action.capability,
+      riskClass: action.riskClass,
+      requestSha256: action.requestSha256,
+      status: action.status,
+      nextAttemptAt,
+    },
+    occurredAt: action.createdAt,
+  });
+  if (action.status === "approved") {
+    await insertCompanyEvent(transaction, {
+      companyId: action.companyId,
+      applicationId: action.applicationId,
+      runId: action.runId,
+      eventType: "external_action.approved",
+      aggregateType: "external_action",
+      aggregateId: action.id,
+      idempotencyKey: `${action.idempotencyKey}:automatic-approval`,
+      payload: {
+        requestSha256: action.requestSha256,
+        reason: "risk_class_zero",
+      },
+      occurredAt: action.createdAt,
+    });
+  }
+  return mapAction(stored);
+}
+
 export class PostgresExternalActionStore {
   constructor(private readonly sql: Sql) {}
 
@@ -122,121 +300,16 @@ export class PostgresExternalActionStore {
      */
     guard?: (transaction: Sql) => Promise<void>,
   ): Promise<ExternalAction> {
-    const action = parseCompanyDefinition<ExternalAction>(
-      "ExternalAction",
-      raw,
-    );
-    const nextAttemptAt =
-      notBefore && Date.parse(notBefore) > Date.parse(action.createdAt)
-        ? notBefore
-        : action.createdAt;
     try {
       return await this.sql.begin(async (rawTransaction) => {
-        const transaction = rawTransaction as unknown as Sql;
-        // Same-key proposals are serialized, so the lookup below reads what a
-        // racing proposal committed instead of missing an uncommitted row and
-        // then refusing the request the winner already recorded.
-        await transaction`
-          SELECT pg_advisory_xact_lock(hashtextextended(${`external-action:${action.applicationId}:${action.capability}:${action.idempotencyKey}`}, 0))
-        `;
-        const recorded = await this.readProposed(transaction, action);
-        if (recorded) return recorded;
-        if (guard) await guard(transaction);
-        const rows = await transaction<ExternalActionRow[]>`
-        INSERT INTO external_actions (
-          application_id, id, company_id, run_id, approval_id, action_type,
-          risk_class, request, idempotency_key, request_sha256, status,
-          approved_request_sha256, created_at, trace_id, causation_id, correlation_id, provenance,
-          created_by_kind, created_by_id, provider_reference, next_attempt_at
-        ) VALUES (
-          ${action.applicationId}, ${action.id}, ${action.companyId}, ${action.runId},
-          NULL, ${action.capability}, ${action.riskClass},
-          ${transaction.json(action.request)}, ${action.idempotencyKey},
-          ${action.requestSha256}, ${action.status},
-          ${action.status === "approved" ? action.requestSha256 : null}, ${action.createdAt},
-          ${action.traceId}, ${action.causationId}, ${action.correlationId},
-          ${transaction.json(action.provenance as never)}, ${action.createdBy.kind},
-          ${action.createdBy.id}, ${action.providerReference}, ${nextAttemptAt}
-        )
-        ON CONFLICT (application_id, action_type, idempotency_key) DO NOTHING
-        RETURNING id, company_id, application_id, run_id, approval_id,
-                  action_type, risk_class, request, idempotency_key,
-                  request_sha256, status, created_at, trace_id, causation_id,
-                  correlation_id, provenance, created_by_kind, created_by_id,
-                  provider_reference
-      `;
-        let stored = rows[0];
-        if (!stored) {
-          // The key committed between the lookup and this insert: the insert
-          // wrote nothing and the row it collided with is the caller's result.
-          const winner = await this.readProposed(transaction, action);
-          if (!winner) {
-            throw new Error(
-              "External action conflicted on its idempotency key without a stored record",
-            );
-          }
-          return winner;
-        }
-
-        if (action.approvalId) {
-          await transaction`
-          INSERT INTO external_action_approvals (
-            application_id, id, external_action_id, request_sha256
-          ) VALUES (
-            ${action.applicationId}, ${action.approvalId}, ${action.id},
-            ${action.requestSha256}
-          )
-        `;
-          const updated = await transaction<ExternalActionRow[]>`
-          UPDATE external_actions SET approval_id = ${action.approvalId}
-           WHERE application_id = ${action.applicationId} AND id = ${action.id}
-          RETURNING id, company_id, application_id, run_id, approval_id,
-                    action_type, risk_class, request, idempotency_key,
-                    request_sha256, status, created_at, trace_id, causation_id,
-                    correlation_id, provenance, created_by_kind, created_by_id,
-                    provider_reference
-        `;
-          stored = updated[0];
-          if (!stored)
-            throw new Error(
-              "External action approval update returned no record",
-            );
-        }
-
-        await insertCompanyEvent(transaction, {
-          companyId: action.companyId,
-          applicationId: action.applicationId,
-          runId: action.runId,
-          eventType: "external_action.proposed",
-          aggregateType: "external_action",
-          aggregateId: action.id,
-          idempotencyKey: action.idempotencyKey,
-          payload: {
-            capability: action.capability,
-            riskClass: action.riskClass,
-            requestSha256: action.requestSha256,
-            status: action.status,
-            nextAttemptAt,
-          },
-          occurredAt: action.createdAt,
-        });
-        if (action.status === "approved") {
-          await insertCompanyEvent(transaction, {
-            companyId: action.companyId,
-            applicationId: action.applicationId,
-            runId: action.runId,
-            eventType: "external_action.approved",
-            aggregateType: "external_action",
-            aggregateId: action.id,
-            idempotencyKey: `${action.idempotencyKey}:automatic-approval`,
-            payload: {
-              requestSha256: action.requestSha256,
-              reason: "risk_class_zero",
-            },
-            occurredAt: action.createdAt,
-          });
-        }
-        return mapAction(stored);
+        return proposeExternalActionInTransaction(
+          rawTransaction,
+          raw,
+          notBefore,
+          guard
+            ? (transaction) => guard(transaction as unknown as Sql)
+            : undefined,
+        );
       });
     } catch (error) {
       if (
@@ -251,53 +324,17 @@ export class PostgresExternalActionStore {
     }
   }
 
-  /**
-   * The row this proposal's key already committed, if any. A key reused for a
-   * different request is a conflict rather than a replay.
-   */
-  private async readProposed(
-    transaction: Sql,
-    action: ExternalAction,
-  ): Promise<ExternalAction | null> {
-    const rows = await transaction<ExternalActionRow[]>`
-      SELECT id, company_id, application_id, run_id, approval_id,
-             action_type, risk_class, request, idempotency_key,
-             request_sha256, status, created_at, trace_id, causation_id,
-             correlation_id, provenance, created_by_kind, created_by_id,
-             provider_reference
-        FROM external_actions
-       WHERE application_id = ${action.applicationId}
-         AND action_type = ${action.capability}
-         AND idempotency_key = ${action.idempotencyKey}
-    `;
-    const stored = rows[0];
-    if (!stored) return null;
-    if (stored.request_sha256 !== action.requestSha256) {
-      throw new ExternalActionConflictError(
-        "External-action idempotency key was reused for a different request",
-      );
-    }
-    return mapAction(stored);
-  }
-
   async findByIdempotencyKey(
     applicationId: string,
     actionType: string,
     idempotencyKey: string,
   ): Promise<ExternalAction | null> {
-    const rows = await this.sql<ExternalActionRow[]>`
-      SELECT id, company_id, application_id, run_id, approval_id,
-             action_type, risk_class, request, idempotency_key,
-             request_sha256, status, created_at, trace_id, causation_id,
-             correlation_id, provenance, created_by_kind, created_by_id,
-             provider_reference
-        FROM external_actions
-       WHERE application_id = ${applicationId}
-         AND action_type = ${actionType}
-         AND idempotency_key = ${idempotencyKey}
-    `;
-    const row = rows[0];
-    return row ? mapAction(row) : null;
+    return findExternalActionByIdempotencyKeyInTransaction(
+      this.sql,
+      applicationId,
+      actionType,
+      idempotencyKey,
+    );
   }
 
   async list(applicationId: string): Promise<readonly ExternalAction[]> {

@@ -1,4 +1,3 @@
-import type { IntegrationConnection } from "@lantern/company-model";
 import {
   ApplicationIdSchema,
   RepositoryBindingCreateRequestSchema,
@@ -6,7 +5,6 @@ import {
   RepositoryBindingIdSchema,
   RepositoryBindingUpdateRequestSchema,
   githubProvider,
-  githubRepositoryReadScope,
   parseGitHubRepositoryIdentity,
   repositoryCiEvidenceCollectionCapability,
   type RepositoryBindingCreateRequest,
@@ -23,39 +21,10 @@ import {
   type RepositoryBindingMutationResult,
   type RepositoryCiEvidenceStore,
 } from "@lantern/db";
+import { repositoryBindingConnectionRejection } from "@lantern/core";
+export { repositoryBindingConnectionRejection } from "@lantern/core";
 import type { AuditRecorder } from "@lantern/observability";
 import type { Sql } from "postgres";
-
-/**
- * The single connection policy for repository bindings, shared by binding
- * mutations and collection enqueue. Returns a rejection reason or null.
- * Repository identity must match exactly: owner/name are never authority.
- */
-export function repositoryBindingConnectionRejection(
-  connection: IntegrationConnection,
-  applicationId: string,
-  repositoryIdentity: string,
-): string | null {
-  if (
-    connection.scope !== "application" ||
-    connection.applicationId !== applicationId
-  )
-    return "GitHub connection must belong to the selected application";
-  if (connection.provider !== githubProvider)
-    return "Repository bindings require a GitHub connection";
-  if (!connection.enabled) return "GitHub connection is disabled";
-  if (connection.accountIdentity !== repositoryIdentity)
-    return "GitHub connection identity does not match the repository identity";
-  if (
-    !connection.capabilities.includes(repositoryCiEvidenceCollectionCapability)
-  )
-    return "GitHub connection does not grant repository CI evidence collection";
-  if (!connection.grantedScopes.includes(githubRepositoryReadScope))
-    return "GitHub connection lacks its repository read scope";
-  if (!connection.secretRef)
-    return "GitHub connection lacks its installation-token secret reference";
-  return null;
-}
 
 type BindingStore = Pick<
   RepositoryCiEvidenceStore,
