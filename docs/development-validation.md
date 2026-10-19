@@ -111,12 +111,15 @@ results. Cover every selected path once and inspect every excluded path. Build
 the aggregate with the `writeDelegateAggregate` export from
 `skills/opencodereview/scripts/delegate-review.mjs`; it binds the request and
 groups, snapshots the actual native wrapper/raw artifacts, and preserves their
-identities as provenance with `nativeAcceptance: false`. Verification uses the
-same helper's `verifyDelegateReview` export. These helpers verify evidence but do not invoke a
-model. An incomplete delegate request can continue with its missing groups only
-while the frozen request remains unchanged; source/range/rules/context changes
-require a new request and full-range proof. Never use native `--resume` on a
-delegate aggregate or let an artifact choose or execute an OCR binary.
+identities as provenance with `nativeAcceptance: false`. Each aggregate binds
+exactly one immutable native wrapper/raw pair; retain additional native attempts
+and history in task evidence, never omit them or relabel them clean. Verification
+uses the same helper's `verifyDelegateReview` export. These helpers verify
+evidence but do not invoke a model. An incomplete delegate request can continue
+with its missing groups only while the frozen request remains unchanged;
+source/range/rules/context changes require a new request and full-range proof.
+Never use native `--resume` on a delegate aggregate or let an artifact choose
+or execute an OCR binary.
 
 On a clean checkout with fixed range endpoints, supply both the delegate report
 and its separate authorization file to the canonical runner:
