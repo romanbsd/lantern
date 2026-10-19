@@ -272,32 +272,29 @@ export async function reviewSlice(
     reviewPacket = previous.reviewPacket;
   } else if (!previous) reviewPacket = createReviewPacket(root, range);
   let reviewContext;
-  if (previous && !previous.reviewPacket) {
-    if (previous.schemaVersion >= 2)
-      throw new Error(
-        "New review report is missing its required review packet",
-      );
-    // Preserve pre-packet reports and their exact original context.
-    reviewContext =
-      suppliedBrief === undefined
-        ? validateReviewContext(previous.reviewContext)
-        : createReviewContext(suppliedBrief);
-  } else if (previous && suppliedBrief === undefined)
+  if (previous) {
+    // Resume always starts with the saved context and packet. A repeated brief
+    // is only an assertion that those original requirements are still supplied.
     reviewContext = validateReviewContext(previous.reviewContext);
-  else if (reviewPacket)
+    if (reviewPacket) validatePacketContext(reviewPacket, reviewContext);
+    if (suppliedBrief !== undefined) {
+      let repeatedContext;
+      try {
+        repeatedContext = reviewPacket
+          ? createPacketReviewContext(suppliedBrief, reviewPacket)
+          : createReviewContext(suppliedBrief);
+      } catch {
+        throw new Error("Cannot resume changed OCR review context");
+      }
+      if (repeatedContext.sha256 !== reviewContext.sha256)
+        throw new Error("Cannot resume changed OCR review context");
+    }
+  } else if (reviewPacket)
     reviewContext = createPacketReviewContext(
       suppliedBrief ?? "",
       reviewPacket,
     );
   else throw new Error("New review report has no review packet");
-  if (reviewPacket && previous && suppliedBrief === undefined)
-    validatePacketContext(reviewPacket, reviewContext);
-  if (
-    previous &&
-    validateReviewContext(previous.reviewContext).sha256 !==
-      reviewContext.sha256
-  )
-    throw new Error("Cannot resume changed OCR review context");
   const directory = artifactDirectory(root, "review");
   const report = {
     schemaVersion: reviewPacket ? 2 : 1,
@@ -330,6 +327,8 @@ export async function reviewSlice(
       if (preview.exitCode)
         throw new Error(`OCR preview failed; inspect ${preview.log}`);
     }
+    // Preview persists the exact packet/context and catches headroom failures
+    // before any paid review is dispatched.
     if (options.preview) report.result = { status: "preview_only" };
     else {
       // A saved MCP configuration or another agent's live connection is not

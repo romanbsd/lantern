@@ -14,8 +14,18 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { reviewSlice } from "../scripts/review-slice.mjs";
+import {
+  createPacketReviewContext,
+  createReviewContext,
+  reviewSlice,
+} from "../scripts/review-slice.mjs";
+import {
+  minimumPacketBackgroundLength,
+  packetBackground,
+  validatePacketContext,
+} from "../scripts/review-packet.mjs";
 const groupScript = fileURLToPath(
   new URL("../scripts/development-review-groups.mjs", import.meta.url),
 );
@@ -133,10 +143,40 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     const cleanReport = JSON.parse(clean.stdout);
     assert.equal(cleanReport.result.status, "clean");
     assert.equal(cleanReport.schemaVersion, 2);
-    assert.ok(cleanReport.reviewPacket.sha256);
+    assert.match(cleanReport.reviewPacket.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(
+      cleanReport.reviewPacket.sha256,
+      createHash("sha256")
+        .update(JSON.stringify(cleanReport.reviewPacket.payload))
+        .digest("hex"),
+    );
+    assert.deepEqual(cleanReport.reviewPacket.payload.range, {
+      base,
+      head: stableHead,
+    });
+    assert.deepEqual(cleanReport.range, { base, head: stableHead });
     assert.ok(
       cleanReport.reviewContext.background.includes(
         readFileSync(brief, "utf8"),
+      ),
+    );
+    const briefContext = createReviewContext(
+      readFileSync(brief, "utf8"),
+    ).background;
+    assert.ok(
+      cleanReport.reviewContext.background.startsWith(briefContext + "\n\n"),
+    );
+    const packetSummary = cleanReport.reviewContext.background.slice(
+      briefContext.length + 2,
+    );
+    assert.equal(
+      packetSummary,
+      packetBackground(cleanReport.reviewPacket, packetSummary.length),
+    );
+    assert.doesNotThrow(() =>
+      validatePacketContext(
+        cleanReport.reviewPacket,
+        cleanReport.reviewContext,
       ),
     );
     const stableCalls = readCalls().slice(callsBeforeStableRun);
@@ -194,7 +234,145 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       original.reviewContext.background,
     );
     assert.equal(readFileSync(original.reportPath, "utf8"), originalBytes);
-    assert.equal(JSON.parse(resumed.stdout).result.status, "clean");
+    const resumedReport = JSON.parse(resumed.stdout);
+    assert.equal(resumedReport.result.status, "clean");
+    assert.equal(resumedReport.schemaVersion, original.schemaVersion);
+    assert.equal(
+      resumedReport.reviewContext.sha256,
+      original.reviewContext.sha256,
+    );
+    assert.equal(
+      resumedReport.reviewPacket.sha256,
+      original.reviewPacket.sha256,
+    );
+
+    const divergentBriefPath = join(fixture, "divergent-brief.md");
+    writeFileSync(
+      divergentBriefPath,
+      readFileSync(brief, "utf8") + "Additional changed requirement.",
+    );
+    const paidBeforeDivergentBrief = providerCalls();
+    const divergentResume = run([
+      "--from",
+      base,
+      "--resume",
+      original.reportPath,
+      "--background-file",
+      divergentBriefPath,
+    ]);
+    assert.equal(divergentResume.status, 1);
+    assert.match(
+      divergentResume.stderr,
+      /Cannot resume changed OCR review context/,
+    );
+    assert.equal(providerCalls(), paidBeforeDivergentBrief);
+
+    const oldPayload = JSON.parse(
+      JSON.stringify(original.reviewPacket.payload),
+    );
+    oldPayload.omissions.unsafeOrSymlinkPaths =
+      oldPayload.omissions.unsafeComponents +
+      oldPayload.omissions.oversizedPaths +
+      oldPayload.omissions.nonRegularTreeEntries;
+    delete oldPayload.omissions.unsafeComponents;
+    delete oldPayload.omissions.oversizedPaths;
+    delete oldPayload.omissions.nonRegularTreeEntries;
+    const oldPacket = {
+      payload: oldPayload,
+      sha256: createHash("sha256")
+        .update(JSON.stringify(oldPayload))
+        .digest("hex"),
+    };
+    const oldPacketContext = createPacketReviewContext(
+      readFileSync(brief, "utf8"),
+      oldPacket,
+    );
+    const oldPacketReport = {
+      ...original,
+      reviewPacket: oldPacket,
+      reviewContext: oldPacketContext,
+    };
+    const oldPacketPath = join(root, ".ocr-review", "old-packet.json");
+    writeFileSync(oldPacketPath, JSON.stringify(oldPacketReport));
+    const callsBeforeOldPacketResume = readCalls().length;
+    const oldPacketResume = run([
+      "--from",
+      base,
+      "--resume",
+      oldPacketPath,
+      "--background-file",
+      brief,
+    ]);
+    assert.equal(oldPacketResume.status, 0, oldPacketResume.stderr);
+    const oldPacketResumeReport = JSON.parse(oldPacketResume.stdout);
+    assert.equal(oldPacketResumeReport.reviewPacket.sha256, oldPacket.sha256);
+    assert.deepEqual(oldPacketResumeReport.reviewPacket.payload, oldPayload);
+    assert.equal(
+      oldPacketResumeReport.reviewContext.sha256,
+      oldPacketContext.sha256,
+    );
+    assert.equal(readCalls().length, callsBeforeOldPacketResume + 1);
+
+    const packetHeadroom = minimumPacketBackgroundLength(original.reviewPacket);
+    const preambleLength = createReviewContext("").background.length;
+    const insufficientHeadroomBrief = "x".repeat(
+      7_996 - preambleLength - packetHeadroom + 1,
+    );
+    const insufficientHeadroomPath = join(fixture, "insufficient-headroom.md");
+    writeFileSync(insufficientHeadroomPath, insufficientHeadroomBrief);
+    const paidBeforeLongBrief = providerCalls();
+    const newLongBrief = run([
+      "--from",
+      base,
+      "--background-file",
+      insufficientHeadroomPath,
+    ]);
+    assert.equal(newLongBrief.status, 1);
+    assert.match(
+      newLongBrief.stderr,
+      /review packet needs at least .* context headroom/i,
+    );
+    assert.equal(providerCalls(), paidBeforeLongBrief);
+    const resumedLongBrief = run([
+      "--from",
+      base,
+      "--resume",
+      original.reportPath,
+      "--background-file",
+      insufficientHeadroomPath,
+    ]);
+    assert.equal(resumedLongBrief.status, 1);
+    assert.match(
+      resumedLongBrief.stderr,
+      /Cannot resume changed OCR review context/,
+    );
+    assert.equal(providerCalls(), paidBeforeLongBrief);
+
+    const legacy = {
+      ...original,
+      schemaVersion: 1,
+      reviewContext: createReviewContext(readFileSync(brief, "utf8")),
+    };
+    delete legacy.reviewPacket;
+    const legacyPath = join(root, ".ocr-review", "legacy.json");
+    writeFileSync(legacyPath, JSON.stringify(legacy));
+    const legacyBytes = readFileSync(legacyPath, "utf8");
+    const legacyResume = run([
+      "--from",
+      base,
+      "--resume",
+      legacyPath,
+      "--background-file",
+      brief,
+    ]);
+    assert.equal(legacyResume.status, 0, legacyResume.stderr);
+    assert.equal(JSON.parse(legacyResume.stdout).schemaVersion, 1);
+    assert.equal(
+      JSON.parse(legacyResume.stdout).reviewContext.sha256,
+      legacy.reviewContext.sha256,
+    );
+    assert.equal(readFileSync(legacyPath, "utf8"), legacyBytes);
+
     const grouped = run(
       [
         "--seed",

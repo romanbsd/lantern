@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import {
   mkdtempSync,
   mkdirSync,
@@ -58,6 +59,15 @@ test("packet uses exact Git range metadata, hunk locations, test and lexical can
       "export function quotedThing() {\n  return 1;\n}\n",
     );
     writeFileSync(join(root, ".env.private"), "secret=never-in-packet\n");
+    const longPath = join(
+      root,
+      "a".repeat(200),
+      "b".repeat(200),
+      "c".repeat(200),
+      "long.js",
+    );
+    mkdirSync(join(longPath, ".."), { recursive: true });
+    writeFileSync(longPath, "export const longPathValue = 1;\n");
     writeFileSync(join(root, "target.txt"), "symlink target contents\n");
     symlinkSync("target.txt", join(root, "linked.js"));
     git("add", ".");
@@ -75,6 +85,7 @@ test("packet uses exact Git range metadata, hunk locations, test and lexical can
       "export function quotedThing() {\n  return 2;\n}\n",
     );
     writeFileSync(join(root, ".env.private"), "secret=changed\n");
+    writeFileSync(longPath, "export const longPathValue = 2;\n");
     rmSync(join(root, "linked.js"));
     symlinkSync("missing-target", join(root, "linked.js"));
     git("add", "-A");
@@ -129,7 +140,9 @@ test("packet uses exact Git range metadata, hunk locations, test and lexical can
       ),
     );
     assert.ok(!JSON.stringify(packet).includes("sentinel:123:raw"));
-    assert.ok(packet.payload.omissions.unsafeOrSymlinkPaths >= 2);
+    assert.equal(packet.payload.omissions.unsafeComponents, 1);
+    assert.equal(packet.payload.omissions.oversizedPaths, 1);
+    assert.equal(packet.payload.omissions.nonRegularTreeEntries, 1);
     assert.ok(!JSON.stringify(packet).includes("secret=never-in-packet"));
     assert.ok(!JSON.stringify(packet).includes("symlink target contents"));
     assert.doesNotThrow(() => validateReviewPacket(packet, { base, head }));
@@ -216,6 +229,54 @@ test("packet summary preserves required briefs within the existing context budge
   );
 });
 
+test("saved packet payloads retain their digest and exact context prefix bytes", () => {
+  const range = { base: "b".repeat(40), head: "c".repeat(40) };
+  const payload = {
+    version: 1,
+    range,
+    paths: ["src/service.js"],
+    hunks: [{ path: "src/service.js", line: 2 }],
+    changedSymbols: [],
+    testCandidates: [],
+    lexicalReferences: [],
+    omissions: {
+      unsafeOrSymlinkPaths: 2,
+      paths: 0,
+      hunks: 0,
+      oversizedFiles: 0,
+      binaryFiles: 0,
+      unknownHunkFiles: 0,
+      tests: 0,
+      changedSymbols: 0,
+      lexicalSymbolsNotSearched: 0,
+      lexicalSourcePathsOmittedPerSymbol: 0,
+      lexicalReferenceHitsOmittedPerSymbol: 0,
+      lexicalReferenceHitsOmittedByPacketLimit: 0,
+    },
+  };
+  const packet = {
+    payload,
+    sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+  };
+  assert.equal(validateReviewPacket(packet, range), packet);
+  assert.equal(
+    packetBackground(packet),
+    `Automatic review context (advisory candidates; verify against source and tests): ${JSON.stringify(
+      {
+        version: payload.version,
+        range: payload.range,
+        packetSha256: packet.sha256,
+        paths: payload.paths,
+        hunks: payload.hunks,
+        changedSymbols: payload.changedSymbols,
+        testCandidates: payload.testCandidates,
+        lexicalReferences: payload.lexicalReferences,
+        omissions: payload.omissions,
+      },
+    )}`,
+  );
+});
+
 test("large and binary regular blobs keep paths but report unknown hunk omissions", () => {
   const fixture = mkdtempSync(join(tmpdir(), "ocr-packet-bounds-"));
   const root = join(fixture, "repo");
@@ -290,6 +351,10 @@ test("lexical candidates favor exported symbols and changed source callers over 
       join(root, "src/noise.mjs"),
       "export function noise() { return 1; }\n",
     );
+    writeFileSync(
+      join(root, "src/declarations.mjs"),
+      "export const original = true;\n",
+    );
     writeFileSync(join(root, "README.md"), "keyHelper result documentation\n");
     writeFileSync(join(root, ".serena/project.yml"), "keyHelper: result\n");
     for (let index = 0; index < 270; index++)
@@ -321,6 +386,14 @@ test("lexical candidates favor exported symbols and changed source callers over 
       join(root, "src/noise.mjs"),
       "export function noise() { const result = 2; return result; }\n",
     );
+    writeFileSync(
+      join(root, "src/declarations.mjs"),
+      [
+        "export async function actualAsync() { return true; }",
+        "  export const actualBinding = true;",
+        'const prose = "function symbol\'or"; // class commentOnly',
+      ].join("\n") + "\n",
+    );
     git("add", ".");
     git("commit", "-qm", "change");
     const head = git("rev-parse", "HEAD");
@@ -333,6 +406,17 @@ test("lexical candidates favor exported symbols and changed source callers over 
           item.path === "src/api.mjs" &&
           item.label === "exported declaration candidate",
       ),
+    );
+    for (const symbol of ["actualAsync", "actualBinding"])
+      assert.ok(
+        packet.payload.changedSymbols.some((item) => item.symbol === symbol),
+        `expected declaration candidate ${symbol}`,
+      );
+    assert.ok(
+      !packet.payload.changedSymbols.some((item) =>
+        ["or", "symbol", "commentOnly"].includes(item.symbol),
+      ),
+      JSON.stringify(packet.payload.changedSymbols),
     );
     assert.ok(
       packet.payload.lexicalReferences.some(
@@ -358,6 +442,60 @@ test("lexical candidates favor exported symbols and changed source callers over 
       ),
     );
   } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("packet generation bounds each Git process and the aggregate Git budget", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "ocr-packet-timeout-"));
+  const root = join(fixture, "repo");
+  const bin = join(fixture, "bin");
+  mkdirSync(root);
+  mkdirSync(bin);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const originalPath = process.env.PATH;
+  try {
+    git("init", "-q");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "user.name", "Fixture");
+    writeFileSync(join(root, "code.js"), "export const value = 1;\n");
+    git("add", "code.js");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(join(root, "code.js"), "export const value = 2;\n");
+    git("add", "code.js");
+    git("commit", "-qm", "head");
+    const head = git("rev-parse", "HEAD");
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nsleep 8\nexec ${realGit} "$@"\n`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = `${bin}:${originalPath}`;
+    const start = Date.now();
+    assert.throws(
+      () => createReviewPacket(root, { base, head }),
+      /bounded read-only time budget/,
+    );
+    assert.ok(Date.now() - start < 8_000, "hung Git process must be killed");
+
+    process.env.PATH = originalPath;
+    let clock = 0;
+    assert.throws(
+      () =>
+        createReviewPacket(
+          root,
+          { base, head },
+          {
+            now: () => (clock += 16_000),
+          },
+        ),
+      /exceeded its 30000 ms read-only Git budget/,
+    );
+  } finally {
+    process.env.PATH = originalPath;
     rmSync(fixture, { recursive: true, force: true });
   }
 });
