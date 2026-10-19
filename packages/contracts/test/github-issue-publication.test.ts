@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  GitHubIssueConfirmedEffectSchema,
   GitHubIssueCreateActionRequestSchema,
   GitHubIssueCreateProposalInputSchema,
   githubIssueCreateActionKind,
   githubIssueCreateAdapterRevision,
   githubIssueWriteConnectionManifestRevision,
   githubIssueWriteConnectionProvider,
+  GitHubCanonicalPositiveIdSchema,
 } from "../src/github-issue-publication.js";
 
 const ids = {
@@ -80,6 +82,56 @@ const actionRequest = {
 };
 
 describe("GitHub issue publication contracts", () => {
+  it("shares one canonical positive safe GitHub provider ID rule", () => {
+    expect(GitHubCanonicalPositiveIdSchema.parse("9007199254740991")).toBe(
+      "9007199254740991",
+    );
+    for (const value of ["0", "01", "-1", "9007199254740992"]) {
+      expect(GitHubCanonicalPositiveIdSchema.safeParse(value).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("accepts only a scope-bound normalized confirmed effect with safe IDs", () => {
+    const effect = {
+      schemaVersion: "1.0.0",
+      applicationId: ids.application,
+      bindingId: ids.binding,
+      roadmapItemId: ids.roadmapItem,
+      repositoryIdentity: "github://installations/12/repositories/34",
+      requestSha256: "a".repeat(64),
+      contentSha256: "b".repeat(64),
+      issueId: "9007199254740991",
+      issueNumber: Number.MAX_SAFE_INTEGER,
+    };
+    expect(GitHubIssueConfirmedEffectSchema.parse(effect)).toEqual(effect);
+    for (const override of [
+      { issueId: "0" },
+      { issueId: "01" },
+      { issueId: "-1" },
+      { issueId: "9007199254740992" },
+      { issueNumber: 0 },
+      { issueNumber: Number.MAX_SAFE_INTEGER + 1 },
+      { extra: "raw provider payload" },
+      { applicationId: ids.application.toUpperCase() },
+      { bindingId: ids.binding.toUpperCase() },
+      { roadmapItemId: ids.roadmapItem.toUpperCase() },
+      { repositoryIdentity: "github://installations/0/repositories/34" },
+      { repositoryIdentity: "github://installations/012/repositories/34" },
+      {
+        repositoryIdentity:
+          "github://installations/12/repositories/9007199254740992",
+      },
+      { repositoryIdentity: "github://invalid" },
+    ]) {
+      expect(
+        GitHubIssueConfirmedEffectSchema.safeParse({ ...effect, ...override })
+          .success,
+      ).toBe(false);
+    }
+  });
+
   it("preserves proposal text exactly and reuses complete issue text validation", () => {
     expect(GitHubIssueCreateProposalInputSchema.parse(proposal)).toEqual(
       proposal,

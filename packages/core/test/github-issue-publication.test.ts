@@ -74,6 +74,24 @@ function independentCanonicalJson(value: unknown): string {
 }
 
 describe("GitHub issue publication request", () => {
+  it.each([
+    "github://installations/0/repositories/34",
+    "github://installations/012/repositories/34",
+    "github://installations/9007199254740992/repositories/34",
+    "github://installations/12/repositories/9007199254740992",
+  ])("rejects noncanonical repository identity %s", (identity) => {
+    expect(() =>
+      buildGitHubIssueCreateActionRequest({
+        ...input,
+        repository: { ...input.repository, repositoryIdentity: identity },
+        writeConnection: {
+          ...input.writeConnection,
+          accountIdentity: identity,
+        },
+      }),
+    ).toThrow("GitHub repository identity contains an unsafe numeric ID");
+  });
+
   it("builds the exact eight-entry preview without changing approved text", () => {
     const request = buildGitHubIssueCreateActionRequest(input);
     expect(request.previewDiff).toEqual([
