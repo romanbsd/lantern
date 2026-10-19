@@ -324,8 +324,14 @@ export async function dispatchWithAllowance({
   )
     throw new Error("Review native budget must be a positive integer");
   const outputIndex = flagIndex("--output");
-  const output = resolve(root, args[outputIndex]);
+  const output = validateLocation(root, resolve(root, args[outputIndex]));
   const file = validateLocation(root, allowancePath(root, requestedPath));
+  if (
+    output === file ||
+    output === `${file}.lock` ||
+    output.startsWith(`${file}.lock${sep}`)
+  )
+    throw new Error("Native OCR output cannot overwrite allowance bookkeeping");
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const release = lock(file);
   try {
@@ -369,13 +375,11 @@ export async function dispatchWithAllowance({
     const phase = await runner(
       name,
       "ocr",
-      args.map((arg, i) =>
-        i === budgetIndex
-          ? String(reservedTokens)
-          : i === outputIndex
-            ? output
-            : arg,
-      ),
+      args.map((arg, i) => {
+        if (i === budgetIndex) return String(reservedTokens);
+        if (i === outputIndex) return output;
+        return arg;
+      }),
       {
         root,
         directory,

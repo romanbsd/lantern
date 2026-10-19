@@ -312,7 +312,7 @@ test("allowance rejects corrupt state, symlinks, and another repository", async 
         report: report(),
         identity: "foreign",
         budget: 10,
-        args: nativeArgs(f.root),
+        args: nativeArgs(foreign.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(foreign.root, ".lantern-dev"),
       }),
@@ -410,7 +410,7 @@ test("unknown usage charges the reservation and an interrupted call stays pendin
         report: report(),
         identity: "crash",
         budget: 10,
-        args: nativeArgs(f.root),
+        args: nativeArgs(g.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(g.root, ".lantern-dev"),
       }),
@@ -431,7 +431,7 @@ test("direct allowance calls reject invalid ceilings before provider dispatch", 
     report: report(),
     identity: "invalid-limits",
     budget: 10,
-    args: ["review", "--max-tokens-budget", "10", "--output", "unused"],
+    args: nativeArgs(f.root),
     runner: async () => {
       calls += 1;
       return { exitCode: 0 };
@@ -655,7 +655,10 @@ test("relative native output is resolved against the runner root", async () => {
         ".lantern-dev/relative.json",
       ],
       runner: async (_name, _command, args) => {
-        assert.equal(args.at(-1), output);
+        assert.equal(
+          args.at(-1),
+          join(realpathSync(dirname(output)), "relative.json"),
+        );
         assert.equal(args[2], "10");
         writeFileSync(output, JSON.stringify(raw({ tokens: 3 })));
         return { exitCode: 0 };
@@ -665,6 +668,48 @@ test("relative native output is resolved against the runner root", async () => {
       JSON.parse(readFileSync(result.allowancePath, "utf8")).spent.tokens,
       3,
     );
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("native output cannot overwrite bookkeeping or escape ignored artifacts", async () => {
+  const f = repository();
+  const file = join(f.root, ".lantern-dev", "collision.json");
+  const source = join(f.root, "source.js");
+  const original = readFileSync(source, "utf8");
+  const link = join(f.root, ".lantern-dev", "output-link.json");
+  const { symlinkSync } = await import("node:fs");
+  symlinkSync(source, link);
+  let calls = 0;
+  try {
+    for (const output of [
+      file,
+      `${file}.lock`,
+      join(`${file}.lock`, "native.json"),
+      source,
+      link,
+    ]) {
+      await assert.rejects(
+        dispatchWithAllowance({
+          root: f.root,
+          requestedPath: file,
+          report: report(),
+          identity: "collision",
+          budget: 10,
+          args: ["review", "--max-tokens-budget", "10", "--output", output],
+          runner: async () => {
+            calls++;
+            return { exitCode: 0 };
+          },
+        }),
+        /bookkeeping|Git-ignored|symlink/,
+      );
+      assert.equal(calls, 0);
+      assert.equal(existsSync(file), false);
+      assert.equal(existsSync(`${file}.lock`), false);
+      assert.equal(readFileSync(source, "utf8"), original);
+    }
   } finally {
     rmSync(f.base, { recursive: true, force: true });
   }
