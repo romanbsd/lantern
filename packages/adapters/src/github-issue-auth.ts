@@ -10,8 +10,10 @@ import {
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-const API_ROOT = "https://api.github.com";
-const API_VERSION = "2026-03-10";
+export const GITHUB_ISSUE_API_ROOT = "https://api.github.com";
+export const GITHUB_ISSUE_API_VERSION = "2026-03-10";
+const API_ROOT = GITHUB_ISSUE_API_ROOT;
+const API_VERSION = GITHUB_ISSUE_API_VERSION;
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 65_536;
 const MAX_PRIVATE_KEY_BYTES = 32_768;
