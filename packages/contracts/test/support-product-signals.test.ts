@@ -133,6 +133,46 @@ describe("support product signal contracts", () => {
     },
   );
 
+  it("allows the highest safe lineage successor and reports overflow on its field", () => {
+    const maximum = Number.MAX_SAFE_INTEGER;
+    const lineage = {
+      status: "available" as const,
+      materializationId: requestId,
+      feedbackId: evidenceId,
+      clusterId: "33333333-3333-4333-8333-333333333333",
+      recordedClusterVersion: maximum - 1,
+      currentClusterVersion: maximum,
+      signalIds: ["44444444-4444-4444-8444-444444444444"],
+      sourceEvidenceIds: [evidenceId],
+    };
+
+    expect(SupportRoadmapLineageSchema.parse(lineage)).toEqual(lineage);
+
+    const recordedOverflow = SupportRoadmapLineageSchema.safeParse({
+      ...lineage,
+      recordedClusterVersion: maximum,
+    });
+    expect(recordedOverflow.success).toBe(false);
+    if (!recordedOverflow.success)
+      expect(
+        recordedOverflow.error.issues.some(
+          (issue) => issue.path.join(".") === "recordedClusterVersion",
+        ),
+      ).toBe(true);
+
+    const currentOverflow = SupportRoadmapLineageSchema.safeParse({
+      ...lineage,
+      currentClusterVersion: maximum + 1,
+    });
+    expect(currentOverflow.success).toBe(false);
+    if (!currentOverflow.success)
+      expect(
+        currentOverflow.error.issues.some(
+          (issue) => issue.path.join(".") === "currentClusterVersion",
+        ),
+      ).toBe(true);
+  });
+
   it.each([
     "ambiguous_receipt",
     "feedback_mismatch",
