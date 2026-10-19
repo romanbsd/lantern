@@ -703,6 +703,7 @@ export class PostgresDashboardStore {
         action.action_type AS subject, action.risk_class::text AS risk,
         approval.requested_at, approval.request_sha256,
         action.request -> 'previewDiff' AS preview_diff,
+        -- Match the mapper's GitHub integrity check; other full requests are private and may be large.
         CASE
           WHEN action.action_type = ${githubIssueCreateCapability}
           THEN action.request
