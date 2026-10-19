@@ -103,11 +103,46 @@ integration assertions even if both workers passed independently. Failed/partial
 OCR or unrun gates keeps the parent open. Closing children never automatically
 closes the parent outcome. Release only owned claims using the board protocol.
 
-Remove a worktree only after its branch is reachable from the accepted integration
-head, the worktree is clean, and handoff/accounting/review records are retained.
-Inspect `git status` and `git merge-base --is-ancestor <worker-head>
-<integration-head>` before ordinary `git worktree remove <path>`. Do not use
-`--force` or delete branches automatically; uncertain/divergent work is preserved.
+## Cleanup before closure
+
+Sol owns cleanup after accepted integration, for single-worker and parallel work.
+Complete it before marking the relevant card done and releasing its claim. Under
+the user's authorized local development scope, remove eligible worktrees and
+merged local branches without asking again solely because integration finished.
+Inventory the resources belonging to this task; do not sweep unrelated work.
+
+1. From a retained checkout, verify the accepted integration SHA and current
+   branch/worktree HEADs. Recheck board ownership, active sessions, pending review
+   or validation, and dependent work before deletion. Preserve resources still
+   needed by another task or agent, even if their commits are already integrated.
+2. Retain handoff, accounting, OCR, validation and provisioning records outside
+   disposable worktrees. Inspect ignored files as well as tracked/untracked
+   changes: clean Git status does not protect ignored evidence, local runtime
+   data or configuration. Preserve non-reproducible files in a project-local
+   private archive, verify it is readable, and record its location before removal.
+   Reproducible dependencies/build caches may be discarded. Keep durable worker
+   manifests so list/inspect can report removed checkouts.
+3. Require clean tracked/untracked state, including initialized submodules, and
+   verify `git merge-base --is-ancestor <worker-head> <integration-head>` succeeds.
+   Recheck immediately before mutation. Task status, matching commit subjects,
+   or a partial patch match is insufficient. Cherry-picked, squashed, divergent
+   or ambiguous history requires explicit integration verification; otherwise
+   retain it with the exact gap recorded.
+4. Run ordinary `git worktree remove <path>`, then `git branch -d <branch>` from
+   the accepted target checkout when the branch is no longer checked out or
+   needed elsewhere. Never delete the target/current checkout or remote branches.
+   Do not use blanket `--force`, `git branch -D`, or recursive filesystem deletion
+   to bypass refusals. Submodule or filesystem refusals require diagnosis and
+   preservation of local data/metadata before a safe retry; if unresolved,
+   retain the resource and record the blocker. After an ambiguous failure inspect
+   both the directory and Git registration before retrying. Prune metadata only
+   for confirmed absent, no-longer-needed worktrees.
+5. Verify removed paths/refs are absent and retained checkout HEADs and unrelated
+   changes are preserved. Record removed paths/branches, accepted integration SHA,
+   and retained evidence locations on the card. For every resource kept, record
+   its concrete reason, owner and next action. If cleanup fails, hand off that
+   blocker rather than claiming cleanup completed. Never silently accumulate
+   completed worktrees or delete dirty/divergent work merely to finish closure.
 
 ## Parallel accounting
 

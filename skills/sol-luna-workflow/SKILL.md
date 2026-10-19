@@ -65,3 +65,10 @@ Never waive failures or substitute Jev/Sol approval for a complete clean OCR.
 Inspect excluded tests/docs locally. Final required checks and integration must
 also pass before marking done. The board tracks implementation, review,
 validation, blockers and handoffs; it does not grant live-action authority.
+
+After accepted integration, Sol must complete [worktree and branch cleanup](references/parallel.md#cleanup-before-closure)
+before closure: retain evidence outside disposable checkouts, remove eligible
+worktrees and merged local branches, and record the result. Retain active, dirty,
+divergent or otherwise unsafe resources with a concrete reason and next action;
+do not silently leave cleanup for a later session. This applies to single-worker
+and parallel work alike.
