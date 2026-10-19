@@ -6,6 +6,7 @@ import { isReleaseObjectEvidenceSource } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
+import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
 import { requireTransactionHandle } from "./transaction-handle.js";
 import {
   lockReleaseObjectEvidence,
@@ -139,24 +140,7 @@ export class PostgresEvidenceStore {
       FROM evidence_records evidence
       WHERE evidence.application_id = ${applicationId}
         AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
-         AND (
-           evidence.source NOT LIKE 'customer_voice:%'
-           OR EXISTS (
-             SELECT 1 FROM customer_voice_items item
-              WHERE item.application_id = evidence.application_id
-                AND item.current_evidence_id = evidence.id
-                AND item.lifecycle = 'active'
-           )
-         )
-         AND (
-           evidence.source NOT LIKE 'social_listening:%'
-           OR EXISTS (
-             SELECT 1 FROM social_listening_mentions item
-              WHERE item.application_id = evidence.application_id
-                AND item.current_evidence_id = evidence.id
-                AND item.lifecycle = 'active'
-           )
-         )
+        AND ${currentModelEvidenceSource(this.sql)}
        ORDER BY evidence.observed_at DESC, evidence.id
        LIMIT ${Math.min(Math.max(limit, 1), 500)}
     `;
@@ -185,24 +169,7 @@ export class PostgresEvidenceStore {
         AND evidence.id = ANY(${uniqueIds}::uuid[])
         AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
          AND evidence.sensitivity IN ('public', 'internal')
-         AND (
-           evidence.source NOT LIKE 'customer_voice:%'
-           OR EXISTS (
-             SELECT 1 FROM customer_voice_items item
-              WHERE item.application_id = evidence.application_id
-                AND item.current_evidence_id = evidence.id
-                AND item.lifecycle = 'active'
-           )
-         )
-         AND (
-           evidence.source NOT LIKE 'social_listening:%'
-           OR EXISTS (
-             SELECT 1 FROM social_listening_mentions item
-              WHERE item.application_id = evidence.application_id
-                AND item.current_evidence_id = evidence.id
-                AND item.lifecycle = 'active'
-           )
-         )
+        AND ${currentModelEvidenceSource(this.sql)}
        ORDER BY array_position(${uniqueIds}::uuid[], evidence.id)
     `;
     return rows.map(mapEvidence);
