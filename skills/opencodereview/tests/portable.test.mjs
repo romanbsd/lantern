@@ -48,12 +48,13 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
   mkdirSync(join(root, "sub"));
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  const run = (args, mode = "clean", entrypoint = script) =>
+  const run = (args, mode = "clean", entrypoint = script, gitTrace) =>
     spawnSync(process.execPath, [entrypoint, ...args], {
       cwd: join(root, "sub"),
       encoding: "utf8",
       env: {
         ...process.env,
+        ...(gitTrace ? { GIT_TRACE: gitTrace } : {}),
         PATH: `${bin}:${process.env.PATH}`,
         OCR_TEST_MODE: mode,
         OCR_TEST_CALLS: calls,
@@ -120,7 +121,13 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n", {
       flag: "a",
     });
-    const noSourceCli = run(["--from", base], "zero-source");
+    const zeroSourceGitTrace = join(fixture, "zero-source.git-trace");
+    const noSourceCli = run(
+      ["--from", base],
+      "zero-source",
+      script,
+      zeroSourceGitTrace,
+    );
     assert.equal(noSourceCli.status, 1, noSourceCli.stderr);
     const noSourceCliReport = JSON.parse(noSourceCli.stdout);
     assert.equal(noSourceCliReport.result.status, "not_reviewed");
@@ -130,6 +137,15 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       [true],
     );
     assert.equal(providerCalls(), 0);
+    const fingerprintTraversals = readFileSync(
+      zeroSourceGitTrace,
+      "utf8",
+    ).match(/git ls-files/g);
+    assert.equal(
+      fingerprintTraversals?.length,
+      2,
+      "the initial and post-preview fingerprints traverse tracked sources once each",
+    );
     const launcher = join(bin, "review.mjs");
     symlinkSync(script, launcher);
     const linked = run(["--from", base, "--preview"], "clean", launcher);

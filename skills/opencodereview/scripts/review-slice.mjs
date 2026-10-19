@@ -359,6 +359,7 @@ export async function reviewSlice(
   const output = join(directory, "ocr.json");
   const previewOutput = join(directory, "preview.json");
   let dispatchReview = true;
+  let previewCheckoutVerified = false;
   try {
     const common = [
       "review",
@@ -390,6 +391,7 @@ export async function reviewSlice(
       if (!options.preview && preview.reviewable_count === 0) {
         if (checkoutChanged(root, inputSha256, range.head))
           throw new Error("Checkout changed during OCR preview");
+        previewCheckoutVerified = true;
         report.result = {
           status: "not_reviewed",
           reason:
@@ -448,7 +450,10 @@ export async function reviewSlice(
           reason: `OCR process failed (exit ${phase.exitCode}); ${report.result.reason ?? report.result.status}`,
         };
     }
-    if (checkoutChanged(root, inputSha256, range.head))
+    if (
+      !previewCheckoutVerified &&
+      checkoutChanged(root, inputSha256, range.head)
+    )
       report.result = {
         ...report.result,
         status:
