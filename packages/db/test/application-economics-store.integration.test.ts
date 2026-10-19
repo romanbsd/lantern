@@ -111,11 +111,58 @@ if (!databaseUrl) {
     actual: string | null,
     occurred = "2026-10-01T12:00:00Z",
     app = applicationId,
+    reservationId = randomUUID(),
   ) {
-    const id = randomUUID();
+    const id = reservationId;
     await sql`INSERT INTO budget_reservations (application_id, id, idempotency_key, request_sha256, agent_run_id, agent_id, tool_id, billing_month, estimated_cost_micros, actual_cost_micros, status, occurred_at)
       VALUES (${app}, ${id}, ${id}, ${"a".repeat(64)}, ${randomUUID()}, 'fixture', 'fixture.tool', '2026-10', 2000000, ${actual}, ${status}, ${occurred})`;
     return id;
+  }
+
+  async function attributedModelReservation(
+    app = applicationId,
+    id = randomUUID(),
+  ) {
+    const runId = randomUUID();
+    const model = "gpt-5-mini";
+    await sql.begin(async (tx) => {
+      await tx`INSERT INTO agent_runs
+        (id, company_id, application_id, role, capability, input, idempotency_key, trace_id, requested_by_kind, requested_by_id)
+        VALUES (${runId}, ${companyId}, ${app}, 'researcher', 'model.call', '{}', ${randomUUID()}, ${randomUUID()}, 'human', 'fixture')`;
+      await tx`INSERT INTO budget_reservations
+        (application_id, id, idempotency_key, request_sha256, agent_run_id, agent_id, tool_id, billing_month, estimated_cost_micros, actual_cost_micros, status, occurred_at)
+        VALUES (${app}, ${id}, ${randomUUID()}, ${"b".repeat(64)}, ${runId}, 'eve-agent-host', ${`eve:${model}`}, '2026-10', 2000000, null, 'reserved', '2026-10-01T12:00:00Z')`;
+      await tx`INSERT INTO budget_model_attributions (application_id, reservation_id, executor, model)
+        VALUES (${app}, ${id}, 'eve', ${model})`;
+    });
+    return id;
+  }
+
+  async function attributedBilledToolReservation() {
+    const id = randomUUID();
+    const runId = randomUUID();
+    const callId = randomUUID();
+    const connectionId = randomUUID();
+    const toolId = "fixture.tool";
+    const estimate = 2000000;
+    await sql.begin(async (tx) => {
+      await tx`INSERT INTO agent_runs
+        (id, company_id, application_id, role, capability, input, idempotency_key, trace_id, requested_by_kind, requested_by_id)
+        VALUES (${runId}, ${companyId}, ${applicationId}, 'researcher', 'fixture.read', '{}', ${randomUUID()}, ${randomUUID()}, 'human', 'fixture')`;
+      await tx`INSERT INTO integration_connections
+        (id, company_id, application_id, scope, provider, display_name, capabilities, secret_ref, granted_scopes, account_identity, manifest_revision, created_by)
+        VALUES (${connectionId}, ${companyId}, ${applicationId}, 'application', 'unifapi', 'Fixture', ${tx.json(["fixture.read"])}, 'FIXTURE_SECRET', '["fixture.read"]', 'fixture', 'v1', 'test')`;
+      await tx`INSERT INTO budget_reservations
+        (application_id, id, idempotency_key, request_sha256, agent_run_id, agent_id, tool_id, billing_month, estimated_cost_micros, actual_cost_micros, status, occurred_at)
+        VALUES (${applicationId}, ${id}, ${randomUUID()}, ${"c".repeat(64)}, ${runId}, 'fixture-agent', ${toolId}, '2026-10', ${estimate}, null, 'reserved', '2026-10-01T12:00:00Z')`;
+      await tx`INSERT INTO billed_tool_calls
+        (application_id, id, run_id, session_id, call_id, tool_id, connection_id, request_sha256, estimated_cost_micros, state)
+        VALUES (${applicationId}, ${callId}, ${runId}, ${randomUUID()}, ${randomUUID()}, ${toolId}, ${connectionId}, ${"d".repeat(64)}, ${estimate}, 'preparing')`;
+      await tx`INSERT INTO budget_call_attributions
+        (application_id, reservation_id, billed_tool_call_id, capability, action_type)
+        VALUES (${applicationId}, ${id}, ${callId}, 'fixture.read', 'billed_tool_call')`;
+    });
+    return { id, callId };
   }
 
   async function earningsHarness() {
@@ -825,6 +872,62 @@ if (!databaseUrl) {
     expect(
       (await store.report(foreignApplicationId, query))?.revenue.observedMicros,
     ).toBe("99999000000");
+  });
+  it("classifies only exact same-application model and billed-tool reservation links", async () => {
+    const eve = await attributedModelReservation();
+    await sql`UPDATE budget_reservations SET status = 'settled', actual_cost_micros = 3000000
+      WHERE application_id = ${applicationId} AND id = ${eve}`;
+    const billed = await attributedBilledToolReservation();
+    await reservation("settled", "7000000");
+    await reservation("settled", null);
+    const sharedId = randomUUID();
+    await reservation(
+      "settled",
+      "11000000",
+      "2026-10-01T12:00:00Z",
+      applicationId,
+      sharedId,
+    );
+    await attributedModelReservation(foreignApplicationId, sharedId);
+
+    const result = await store.report(applicationId, query);
+    expect(result?.costs).toMatchObject({
+      settledMicros: "21000000",
+      reservedMicros: "2000000",
+      unresolvedCount: 2,
+      provenance: {
+        eve_model: {
+          reservationCount: 1,
+          settledMicros: "3000000",
+          reservedMicros: "0",
+          unresolvedCount: 0,
+          releasedCount: 0,
+        },
+        billed_tool: {
+          reservationCount: 1,
+          settledMicros: "0",
+          reservedMicros: "2000000",
+          unresolvedCount: 1,
+          releasedCount: 0,
+        },
+        unattributed: {
+          reservationCount: 3,
+          settledMicros: "18000000",
+          reservedMicros: "0",
+          unresolvedCount: 1,
+          releasedCount: 0,
+        },
+        attributionConflictCount: 0,
+      },
+    });
+    expect(result?.costs.reservationIds).toEqual(
+      expect.arrayContaining([eve, billed.id, sharedId]),
+    );
+
+    await expect(
+      sql`UPDATE billed_tool_calls SET budget_reservation_id = ${eve}
+        WHERE application_id = ${applicationId} AND id = ${billed.callId}`,
+    ).rejects.toMatchObject({ code: "23514" });
   });
   it("isolates explicit Google currencies, keeps held cost uncertainty visible", async () => {
     await proceeds({ day: "2026-10-01", value: "4", currency: "EUR" });

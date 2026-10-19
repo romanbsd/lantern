@@ -38,7 +38,42 @@ export type EconomicsCost = {
   status: "settled" | "reserved" | "released";
   estimatedMicros: string;
   actualMicros: string | null;
+  source?: "eve_model" | "billed_tool" | "unattributed";
+  attributionConflict?: boolean;
 };
+
+type EconomicsCostBucket = {
+  reservationCount: number;
+  settled: bigint;
+  reserved: bigint;
+  unresolvedCount: number;
+  releasedCount: number;
+};
+type EconomicsCostSource = "eve_model" | "billed_tool" | "unattributed";
+type EconomicsCostStatus = "settled" | "reserved" | "released";
+
+function isEconomicsCostSource(value: unknown): value is EconomicsCostSource {
+  return (
+    value === "eve_model" || value === "billed_tool" || value === "unattributed"
+  );
+}
+
+function isEconomicsCostStatus(value: unknown): value is EconomicsCostStatus {
+  return value === "settled" || value === "reserved" || value === "released";
+}
+
+function economicsCostProvenanceBucket(
+  bucket: EconomicsCostBucket,
+  truncated: boolean,
+) {
+  return {
+    reservationCount: bucket.reservationCount,
+    settledMicros: truncated ? null : bucket.settled.toString(),
+    reservedMicros: truncated ? null : bucket.reserved.toString(),
+    unresolvedCount: bucket.unresolvedCount,
+    releasedCount: bucket.releasedCount,
+  };
+}
 
 /** Money is exact; sub-micro fractions may only be trailing zeroes. */
 export function decimalToSignedMicros(value: string): bigint {
@@ -225,17 +260,70 @@ export function buildApplicationEconomicsReport(input: {
     const day = new Date(time).toISOString().slice(0, 10);
     if (!observedDays.has(day)) missingDays.push(day);
   }
+  const costBuckets = {
+    eve_model: {
+      reservationCount: 0,
+      settled: 0n,
+      reserved: 0n,
+      unresolvedCount: 0,
+      releasedCount: 0,
+    },
+    billed_tool: {
+      reservationCount: 0,
+      settled: 0n,
+      reserved: 0n,
+      unresolvedCount: 0,
+      releasedCount: 0,
+    },
+    unattributed: {
+      reservationCount: 0,
+      settled: 0n,
+      reserved: 0n,
+      unresolvedCount: 0,
+      releasedCount: 0,
+    },
+  };
+  let attributionConflictCount = 0;
   let settled = 0n;
   let reserved = 0n;
   let unresolvedCount = 0;
   let releasedCount = 0;
   for (const cost of input.costs) {
-    if (cost.status === "released") releasedCount++;
-    else if (cost.status === "reserved") {
-      reserved += BigInt(cost.estimatedMicros);
+    const sourceValue: unknown = cost.source ?? "unattributed";
+    if (!isEconomicsCostSource(sourceValue))
+      throw new Error("Unknown economics cost source");
+    const source = sourceValue;
+    const statusValue: unknown = cost.status;
+    if (!isEconomicsCostStatus(statusValue))
+      throw new Error("Unknown economics cost status");
+    const costStatus = statusValue;
+    if (
+      cost.attributionConflict !== undefined &&
+      typeof cost.attributionConflict !== "boolean"
+    )
+      throw new Error("Invalid economics attribution conflict flag");
+    if (cost.attributionConflict && source !== "unattributed")
+      throw new Error("Conflicting economics attribution must be unattributed");
+    const bucket = costBuckets[source];
+    bucket.reservationCount++;
+    if (cost.attributionConflict === true) attributionConflictCount++;
+    if (costStatus === "released") {
+      releasedCount++;
+      bucket.releasedCount++;
+    } else if (costStatus === "reserved") {
+      const estimate = BigInt(cost.estimatedMicros);
+      reserved += estimate;
+      bucket.reserved += estimate;
       unresolvedCount++;
-    } else if (cost.actualMicros === null) unresolvedCount++;
-    else settled += BigInt(cost.actualMicros);
+      bucket.unresolvedCount++;
+    } else if (cost.actualMicros === null) {
+      unresolvedCount++;
+      bucket.unresolvedCount++;
+    } else {
+      const actual = BigInt(cost.actualMicros);
+      settled += actual;
+      bucket.settled += actual;
+    }
   }
   const sourceAudit = reconcileEconomicsSource({
     query,
@@ -322,6 +410,21 @@ export function buildApplicationEconomicsReport(input: {
       releasedCount,
       reservationIds: input.costs.map((cost) => cost.id),
       truncated: input.costsTruncated,
+      provenance: {
+        eve_model: economicsCostProvenanceBucket(
+          costBuckets.eve_model,
+          input.costsTruncated,
+        ),
+        billed_tool: economicsCostProvenanceBucket(
+          costBuckets.billed_tool,
+          input.costsTruncated,
+        ),
+        unattributed: economicsCostProvenanceBucket(
+          costBuckets.unattributed,
+          input.costsTruncated,
+        ),
+        attributionConflictCount,
+      },
     },
     observedContributionMicros: observedContributionMicros?.toString() ?? null,
     advertising,
