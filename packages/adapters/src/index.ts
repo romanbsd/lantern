@@ -36,5 +36,6 @@ export * from "./mastodon.js";
 export * from "./mastodon-status-text.js";
 export * from "./github.js";
 export * from "./github-issue-auth.js";
+export * from "./github-issue-write.js";
 export * from "./adport.js";
 export * from "./google-play-screenshots.js";

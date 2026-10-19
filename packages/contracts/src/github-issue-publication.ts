@@ -26,6 +26,28 @@ export const githubIssueWriteConnectionProvider = "github_issue_write";
 export const githubIssueWriteConnectionManifestRevision =
   "github-issue-write.v1";
 
+/** A normalized receipt fact for a provider-confirmed issue create/read. */
+export const GitHubIssueConfirmedEffectSchema = z
+  .object({
+    schemaVersion: z.literal("1.0.0"),
+    applicationId: ApplicationIdSchema,
+    bindingId: RepositoryBindingIdSchema,
+    roadmapItemId: RoadmapItemIdSchema,
+    repositoryIdentity: GitHubRepositoryIdentitySchema,
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    issueId: z
+      .string()
+      .max(16)
+      .regex(/^[1-9][0-9]*$/)
+      .refine((value) => Number.isSafeInteger(Number(value))),
+    issueNumber: z.number().int().positive(),
+  })
+  .strict();
+export type GitHubIssueConfirmedEffect = z.infer<
+  typeof GitHubIssueConfirmedEffectSchema
+>;
+
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const SnapshotVersionSchema = z.number().int().positive();
 const NonblankText = (max: number) =>

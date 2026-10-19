@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  GitHubIssueConfirmedEffectSchema,
   GitHubIssueCreateActionRequestSchema,
   GitHubIssueCreateProposalInputSchema,
   githubIssueCreateActionKind,
@@ -80,6 +81,35 @@ const actionRequest = {
 };
 
 describe("GitHub issue publication contracts", () => {
+  it("accepts only a scope-bound normalized confirmed effect with safe IDs", () => {
+    const effect = {
+      schemaVersion: "1.0.0",
+      applicationId: ids.application,
+      bindingId: ids.binding,
+      roadmapItemId: ids.roadmapItem,
+      repositoryIdentity: "github://installations/12/repositories/34",
+      requestSha256: "a".repeat(64),
+      contentSha256: "b".repeat(64),
+      issueId: "9007199254740991",
+      issueNumber: Number.MAX_SAFE_INTEGER,
+    };
+    expect(GitHubIssueConfirmedEffectSchema.parse(effect)).toEqual(effect);
+    for (const override of [
+      { issueId: "0" },
+      { issueId: "01" },
+      { issueId: "-1" },
+      { issueId: "9007199254740992" },
+      { issueNumber: 0 },
+      { issueNumber: Number.MAX_SAFE_INTEGER + 1 },
+      { extra: "raw provider payload" },
+    ]) {
+      expect(
+        GitHubIssueConfirmedEffectSchema.safeParse({ ...effect, ...override })
+          .success,
+      ).toBe(false);
+    }
+  });
+
   it("preserves proposal text exactly and reuses complete issue text validation", () => {
     expect(GitHubIssueCreateProposalInputSchema.parse(proposal)).toEqual(
       proposal,
