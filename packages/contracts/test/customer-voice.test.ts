@@ -6,9 +6,18 @@ import {
   CustomerVoiceSensorItemSchema,
   CustomerVoicePrivacyRequestSchema,
   CustomerVoiceEvidenceContentSchema,
+  customerVoiceEvidenceSourcePrefix,
+  customerVoiceEvidenceSource,
 } from "../src/customer-voice.js";
 
 describe("customer voice contracts", () => {
+  it("preserves the persisted customer voice evidence source namespace", () => {
+    expect(customerVoiceEvidenceSourcePrefix).toBe("customer_voice:");
+    expect(
+      customerVoiceEvidenceSource("google-play-console", "app_review"),
+    ).toBe("customer_voice:google-play-console:app_review");
+  });
+
   it("applies bounded collection defaults", () => {
     expect(
       CustomerVoiceCollectionInputSchema.parse({

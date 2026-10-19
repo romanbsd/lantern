@@ -872,6 +872,34 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     assert.equal(previewOnly.report.result.status, "preview_only");
     assert.deepEqual(previewOnly.calls, ["preview"]);
 
+    for (const saved of [
+      noSource.report,
+      emptyRange.report,
+      previewOnly.report,
+    ]) {
+      const savedReport = JSON.parse(readFileSync(saved.reportPath, "utf8"));
+      assert.equal(Object.hasOwn(savedReport.result, "sessionId"), false);
+      const resumeCalls = [];
+      await assert.rejects(
+        reviewSlice(
+          { from: base, to: head, budget: 1000, resume: saved.reportPath },
+          {
+            root,
+            runner: async (name) => {
+              resumeCalls.push(name);
+              return { name, exitCode: 0, log: `${name}.log` };
+            },
+            graphProbe: async () => {
+              resumeCalls.push("graph");
+              return { status: "ready" };
+            },
+          },
+        ),
+        /Cannot resume changed inputs or a report without a session/,
+      );
+      assert.deepEqual(resumeCalls, []);
+    }
+
     for (const {
       label,
       rawPreview,

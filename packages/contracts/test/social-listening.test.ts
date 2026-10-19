@@ -4,6 +4,8 @@ import { mastodonProvider } from "../src/social-publisher.js";
 import {
   MastodonMentionEvidenceContentSchema,
   MastodonMentionSensorItemSchema,
+  SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
+  socialListeningEvidenceSourcePrefix,
 } from "../src/social-listening.js";
 
 function sensorItem(
@@ -26,6 +28,13 @@ function sensorItem(
 }
 
 describe("Mastodon mention sensor item invariants", () => {
+  it("preserves the persisted social listening evidence source namespace", () => {
+    expect(socialListeningEvidenceSourcePrefix).toBe("social_listening:");
+    expect(SOCIAL_LISTENING_MASTODON_MENTION_SOURCE).toBe(
+      "social_listening:mastodon_mention",
+    );
+  });
+
   it("accepts an active item with status content and a content-free deletion tombstone", () => {
     expect(() =>
       MastodonMentionSensorItemSchema.parse(sensorItem()),

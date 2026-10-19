@@ -11,6 +11,7 @@ export const customerVoiceFeedProvider = "customer-voice-feed";
 export const customerVoiceFeedReadScope = "customer_voice.feed.read";
 export const chatwootProvider = "chatwoot";
 export const chatwootConversationsReadScope = "chatwoot.conversations.read";
+export const customerVoiceEvidenceSourcePrefix = "customer_voice:";
 
 export const CustomerVoiceProviderSchema = z.enum([
   googlePlayConsoleProvider,
@@ -36,7 +37,7 @@ export function customerVoiceEvidenceSource(
   provider: CustomerVoiceProvider,
   kind: CustomerVoiceSourceKind,
 ): string {
-  return `customer_voice:${provider}:${kind}`;
+  return `${customerVoiceEvidenceSourcePrefix}${provider}:${kind}`;
 }
 
 export const CustomerVoiceFeedUrlSchema = z
