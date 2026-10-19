@@ -198,7 +198,9 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       original.reviewContext.background,
     );
     assert.equal(readFileSync(original.reportPath, "utf8"), originalBytes);
-    assert.equal(JSON.parse(resumed.stdout).result.status, "clean");
+    const resumedReport = JSON.parse(resumed.stdout);
+    assert.equal(resumedReport.result.status, "clean");
+    assert.equal(Object.hasOwn(resumedReport, "preview"), false);
     const grouped = run(
       ["--seed", original.reportPath, "--group-size", "1"],
       "clean",
@@ -268,8 +270,8 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     excluded_count: 0,
   };
   const invalidCases = [
-    ["missing output", null],
-    ["malformed JSON", "{"],
+    ["missing output", null, /missing or unreadable/],
+    ["malformed JSON", "{", /not valid JSON/],
     ["missing counts", { files: validSource.files }],
     [
       "wrong flag type",
@@ -311,6 +313,7 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     rawPreview,
     previewOnly = false,
     mutatePreview = false,
+    unreadablePreview = false,
   }) => {
     const calls = [];
     const report = await reviewSlice(
@@ -321,7 +324,8 @@ test("zero-source previews stop before graph readiness and malformed previews fa
           calls.push(name);
           if (name === "preview") {
             const output = args[args.indexOf("--output") + 1];
-            if (rawPreview !== null)
+            if (unreadablePreview) mkdirSync(output);
+            else if (rawPreview !== null)
               writeFileSync(
                 output,
                 typeof rawPreview === "string"
@@ -382,11 +386,46 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     assert.equal(previewOnly.report.result.status, "preview_only");
     assert.deepEqual(previewOnly.calls, ["preview"]);
 
-    for (const [label, rawPreview] of invalidCases) {
+    for (const [label, rawPreview, expectedReason] of invalidCases) {
       const invalid = await run({ root, base, head, rawPreview });
       assert.equal(invalid.report.result.status, "failed", label);
+      assert.match(invalid.report.preview.path, /preview\.json$/, label);
+      if (expectedReason) {
+        assert.match(invalid.report.result.reason, expectedReason, label);
+        assert.ok(
+          invalid.report.result.reason.includes(invalid.report.preview.path),
+          label,
+        );
+      }
+      if (label === "missing counts")
+        assert.match(
+          invalid.report.result.reason,
+          /Missing or malformed OCR preview evidence/,
+          label,
+        );
+      if (label === "count mismatch")
+        assert.match(
+          invalid.report.result.reason,
+          /Inconsistent OCR preview evidence/,
+          label,
+        );
       assert.deepEqual(invalid.calls, ["preview"], label);
     }
+
+    const unreadable = await run({
+      root,
+      base,
+      head,
+      rawPreview: null,
+      unreadablePreview: true,
+    });
+    assert.equal(unreadable.report.result.status, "failed");
+    assert.match(unreadable.report.preview.path, /preview\.json$/);
+    assert.match(unreadable.report.result.reason, /missing or unreadable/);
+    assert.ok(
+      unreadable.report.result.reason.includes(unreadable.report.preview.path),
+    );
+    assert.deepEqual(unreadable.calls, ["preview"]);
 
     const drifted = await run({
       root,

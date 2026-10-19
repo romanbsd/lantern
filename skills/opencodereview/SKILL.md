@@ -24,6 +24,8 @@ The JSON stdout includes `reportPath`; raw OCR output and logs are siblings. Che
 
 Each fresh review also saves OCR's structured `--format json --preview` output as `preview.json` and validates its unique nonempty paths, `will_review` flags and file counts. Malformed or inconsistent preview evidence fails closed. A full invocation with zero reviewable files returns `not_reviewed` and exits 1 before graph readiness or provider dispatch; inspect excluded files locally. Preview-only still exits 2 and never counts as acceptance.
 
+After upgrading the installed OCR CLI, smoke-test the structured preview contract on a committed range with `ocr review --from <base> --to <head> --repo <root> --preview --format json --output <preview.json>` and verify the output shape and counts. The portable helper tests use a fake OCR executable and do not verify compatibility with a globally installed CLI; this preview-only smoke does not dispatch a provider review.
+
 ## Resume and bounded recovery
 
 Resume the wrapper report, not raw `ocr.json`, against identical source, range and context:
