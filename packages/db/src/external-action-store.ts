@@ -95,7 +95,7 @@ export async function lockExternalActionProposalKey(
 }
 
 export async function findExternalActionByIdempotencyKeyInTransaction(
-  transaction: TransactionSql,
+  transaction: Sql | TransactionSql,
   applicationId: string,
   capability: string,
   idempotencyKey: string,
@@ -112,6 +112,16 @@ export async function findExternalActionByIdempotencyKeyInTransaction(
        AND idempotency_key = ${idempotencyKey}
   `;
   return rows[0] ? mapAction(rows[0]) : null;
+}
+
+function assertMatchingRequestDigest(
+  existingRequestSha256: string,
+  proposedRequestSha256: string,
+): void {
+  if (existingRequestSha256 !== proposedRequestSha256)
+    throw new ExternalActionConflictError(
+      "External-action idempotency key was reused for a different request",
+    );
 }
 
 export async function proposeExternalActionInTransaction(
@@ -138,10 +148,7 @@ export async function proposeExternalActionInTransaction(
     action.idempotencyKey,
   );
   if (recorded) {
-    if (recorded.requestSha256 !== action.requestSha256)
-      throw new ExternalActionConflictError(
-        "External-action idempotency key was reused for a different request",
-      );
+    assertMatchingRequestDigest(recorded.requestSha256, action.requestSha256);
     return recorded;
   }
   if (
@@ -191,10 +198,7 @@ export async function proposeExternalActionInTransaction(
       throw new Error(
         "External action conflicted on its idempotency key without a stored record",
       );
-    if (winner.requestSha256 !== action.requestSha256)
-      throw new ExternalActionConflictError(
-        "External-action idempotency key was reused for a different request",
-      );
+    assertMatchingRequestDigest(winner.requestSha256, action.requestSha256);
     return winner;
   }
 
@@ -326,7 +330,7 @@ export class PostgresExternalActionStore {
     idempotencyKey: string,
   ): Promise<ExternalAction | null> {
     return findExternalActionByIdempotencyKeyInTransaction(
-      this.sql as unknown as TransactionSql,
+      this.sql,
       applicationId,
       actionType,
       idempotencyKey,

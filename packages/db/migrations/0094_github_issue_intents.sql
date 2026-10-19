@@ -46,6 +46,14 @@ CREATE TABLE github_issue_intents (
   )
 );
 
+CREATE INDEX github_issue_intents_active_action_idx
+  ON github_issue_intents (application_id, active_action_id);
+CREATE INDEX github_issue_intents_roadmap_item_idx
+  ON github_issue_intents (application_id, roadmap_item_id);
+CREATE INDEX github_issue_intents_dispatch_action_idx
+  ON github_issue_intents (application_id, dispatch_action_id)
+  WHERE dispatch_action_id IS NOT NULL;
+
 CREATE FUNCTION protect_github_issue_intent() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -54,6 +62,13 @@ BEGIN
   IF TG_OP = 'DELETE' THEN
     IF OLD.dispatch_started_at IS NOT NULL THEN
       RAISE EXCEPTION 'a fenced GitHub issue intent cannot be deleted'
+        USING ERRCODE = '23514';
+    END IF;
+    SELECT status INTO prior_action_status
+      FROM external_actions
+     WHERE application_id = OLD.application_id AND id = OLD.active_action_id;
+    IF prior_action_status IS DISTINCT FROM 'rejected' THEN
+      RAISE EXCEPTION 'only a rejected GitHub issue action can be deleted'
         USING ERRCODE = '23514';
     END IF;
     RETURN OLD;

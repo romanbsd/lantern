@@ -9,6 +9,7 @@ import {
   IntegrationSecretRefSchema,
   githubIssueCreateCapability,
   githubIssueCreateActionKind,
+  githubIssueCreateAdapterRevision,
   githubIssueWriteConnectionManifestRevision,
   githubIssueWriteConnectionProvider,
   githubIssueWriteScope,
@@ -246,12 +247,26 @@ export async function guardApprovalInTransaction(
     );
   }
 
-  const current = await readCurrentAdmission(transaction, {
-    applicationId: action.applicationId,
-    content: request.content,
-    writeConnectionId: request.writeConnection.id,
-    baseBranch: request.repository.baseBranch,
-  });
+  let current: CurrentAdmission;
+  try {
+    current = await readCurrentAdmission(transaction, {
+      applicationId: action.applicationId,
+      content: request.content,
+      writeConnectionId: request.writeConnection.id,
+      baseBranch: request.repository.baseBranch,
+    });
+  } catch (error) {
+    if (
+      error instanceof GitHubIssueIntentAdmissionError ||
+      error instanceof RoadmapItemNotFoundError ||
+      error instanceof RepositoryBindingNotFoundError
+    )
+      throw new ExternalActionApprovalStateError(
+        "GitHub issue approval no longer matches current intent and policy",
+        { cause: error },
+      );
+    throw error;
+  }
   if (
     canonicalJson(current.request) !== canonicalJson(request) ||
     current.requestSha256 !== action.requestSha256 ||
@@ -535,7 +550,7 @@ async function readCurrentAdmission(
     schemaVersion: "1.0.0",
     kind: githubIssueCreateActionKind,
     provider: githubProvider,
-    adapterRevision: "github-issue-create.v1",
+    adapterRevision: githubIssueCreateAdapterRevision,
     applicationId: input.applicationId,
     content: input.content,
     repository: {

@@ -3,6 +3,21 @@ import {
   githubRepositoryReadScope,
   repositoryCiEvidenceCollectionCapability,
 } from "@lantern/contracts";
+import type { IntegrationConnectionInput } from "@lantern/contracts";
+
+export type RepositoryBindingConnection = Pick<
+  IntegrationConnectionInput,
+  "scope" | "provider" | "accountIdentity" | "secretRef"
+> & {
+  applicationId: string | null;
+  enabled: boolean;
+  capabilities: ReadonlyArray<
+    IntegrationConnectionInput["capabilities"][number]
+  >;
+  grantedScopes: ReadonlyArray<
+    IntegrationConnectionInput["grantedScopes"][number]
+  >;
+};
 
 /**
  * Canonical read-connection policy shared by binding mutations, collectors and
@@ -10,26 +25,7 @@ import {
  * and name are display data only.
  */
 export function repositoryBindingConnectionRejection(
-  connection: Pick<
-    {
-      scope: "application" | "portfolio";
-      applicationId: string | null;
-      provider: string;
-      enabled: boolean;
-      accountIdentity: string;
-      capabilities: readonly string[];
-      grantedScopes: readonly string[];
-      secretRef: string | null;
-    },
-    | "scope"
-    | "applicationId"
-    | "provider"
-    | "enabled"
-    | "accountIdentity"
-    | "capabilities"
-    | "grantedScopes"
-    | "secretRef"
-  >,
+  connection: RepositoryBindingConnection,
   applicationId: string,
   repositoryIdentity: string,
 ): string | null {
