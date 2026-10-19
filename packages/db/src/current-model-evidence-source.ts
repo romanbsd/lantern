@@ -1,8 +1,9 @@
 import type { Sql, TransactionSql } from "postgres";
 
-// Requires queries to alias evidence_records as evidence. This fragment owns
-// current-source pointers only; callers retain application, expiry, and
-// sensitivity checks.
+// Returns one fully parenthesized boolean condition, safe to negate as a unit.
+// Queries must alias evidence_records as evidence. This fragment owns only
+// current-source pointers; callers retain application, expiry, sensitivity,
+// and time checks.
 export function currentModelEvidenceSource(sql: Sql | TransactionSql) {
   return sql`((
     evidence.source NOT LIKE 'customer_voice:%'
