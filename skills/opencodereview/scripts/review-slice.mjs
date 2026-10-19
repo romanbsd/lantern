@@ -1,4 +1,11 @@
-import { readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -232,13 +239,56 @@ export function parseReviewPreview(raw) {
     throw new Error("Inconsistent OCR preview evidence");
   return preview;
 }
-function readReviewPreview(path) {
-  let contents;
+function normalizeCompletedOutput(path, description) {
+  if (
+    process.platform === "win32" ||
+    !Number.isInteger(fsConstants.O_NOFOLLOW) ||
+    typeof process.getuid !== "function"
+  )
+    throw new Error(
+      `Owner-only ${description} permissions are unavailable on this platform`,
+    );
+  let descriptor;
   try {
-    contents = readFileSync(path, "utf8");
-  } catch {
-    throw new Error(`OCR preview output missing or unreadable: ${path}`);
+    descriptor = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    const before = fstatSync(descriptor);
+    if (
+      !before.isFile() ||
+      before.nlink !== 1 ||
+      before.uid !== process.getuid()
+    )
+      throw new Error(
+        `OCR ${description} output must be an owned regular file with one link: ${path}`,
+      );
+    fchmodSync(descriptor, 0o600);
+    const after = fstatSync(descriptor);
+    if (
+      !after.isFile() ||
+      after.nlink !== 1 ||
+      after.uid !== process.getuid() ||
+      (after.mode & 0o7777) !== 0o600
+    )
+      throw new Error(
+        `OCR ${description} output could not be made owner-only: ${path}`,
+      );
+    return readFileSync(descriptor, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT")
+      throw new Error(
+        `OCR ${description} output missing or unreadable: ${path}`,
+        {
+          cause: error,
+        },
+      );
+    throw error;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
   }
+}
+function readReviewPreview(
+  path,
+  contents = normalizeCompletedOutput(path, "preview"),
+) {
   let raw;
   try {
     raw = JSON.parse(contents);
@@ -415,6 +465,7 @@ export async function reviewSlice(
     result: { status: "failed" },
   };
   const output = join(directory, "ocr.json");
+  report.rawOutput = output;
   const previewOutput = join(directory, "preview.json");
   let dispatchReview = true;
   let previewCheckoutVerified = false;
@@ -437,9 +488,13 @@ export async function reviewSlice(
         { root, directory },
       );
       report.phases.push(previewPhase);
+      const previewContents = normalizeCompletedOutput(
+        previewOutput,
+        "preview",
+      );
       if (previewPhase.exitCode)
         throw new Error(`OCR preview failed; inspect ${previewPhase.log}`);
-      const preview = readReviewPreview(previewOutput);
+      const preview = readReviewPreview(previewOutput, previewContents);
       report.preview = {
         ...report.preview,
         totalFiles: preview.total_files,
@@ -533,7 +588,7 @@ export async function reviewSlice(
       report.phases.push(phase);
       let raw;
       try {
-        raw = JSON.parse(readFileSync(output, "utf8"));
+        raw = JSON.parse(normalizeCompletedOutput(output, "review"));
       } catch (error) {
         let reason = "OCR output is missing or malformed";
         if (phase.timedOut) {

@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
+  chmodSync,
   readFileSync,
   rmSync,
   statSync,
@@ -12,7 +13,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -38,6 +39,7 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
   const root = join(fixture, "project"),
     bin = join(fixture, "bin"),
     calls = join(fixture, "calls.jsonl"),
+    outputs = join(fixture, "outputs.jsonl"),
     brief = join(fixture, "brief.md");
   mkdirSync(root);
   mkdirSync(bin);
@@ -48,7 +50,13 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
   mkdirSync(join(root, "sub"));
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  const run = (args, mode = "clean", entrypoint = script, gitTrace) =>
+  const run = (
+    args,
+    mode = "clean",
+    entrypoint = script,
+    gitTrace,
+    extraEnv = {},
+  ) =>
     spawnSync(process.execPath, [entrypoint, ...args], {
       cwd: join(root, "sub"),
       encoding: "utf8",
@@ -58,10 +66,18 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
         PATH: `${bin}:${process.env.PATH}`,
         OCR_TEST_MODE: mode,
         OCR_TEST_CALLS: calls,
+        OCR_TEST_OUTPUTS: outputs,
+        ...extraEnv,
       },
     });
   const readCalls = () =>
     readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map(JSON.parse);
+  const readOutputs = () =>
+    readFileSync(outputs, "utf8")
       .trim()
       .split("\n")
       .filter(Boolean)
@@ -84,17 +100,27 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
       join(bin, "ocr"),
       `#!/usr/bin/env node
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
+const recordOutput = path => fs.appendFileSync(process.env.OCR_TEST_OUTPUTS,
+  JSON.stringify({path, sha256: crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex'), mode: fs.statSync(path).mode & 0o777}) + '\\n');
 fs.appendFileSync(process.env.OCR_TEST_CALLS, JSON.stringify(args) + '\\n');
 if (args.includes('--preview')) {
   if (args.includes('--output')) {
+    const output = value('--output');
+    if (process.env.OCR_TEST_MODE === 'preview-symlink') {
+      fs.symlinkSync(process.env.OCR_TEST_TARGET, output);
+      process.exit(0);
+    }
     const zero = process.env.OCR_TEST_MODE === 'zero-source';
     const files = zero
       ? [{path:'README.md',status:'modified',insertions:1,deletions:0,will_review:false}]
       : [{path:'code.js',status:'modified',insertions:1,deletions:0,will_review:true}];
-    fs.writeFileSync(value('--output'), JSON.stringify({
+    fs.writeFileSync(output, JSON.stringify({
       files, total_files: 1, reviewable_count: zero ? 0 : 1, excluded_count: zero ? 1 : 0
     }));
+    fs.chmodSync(output, 0o644);
+    recordOutput(output);
   }
   process.exit(0);
 }
@@ -108,7 +134,20 @@ const report = {
 if (process.env.OCR_TEST_MODE === 'incomplete') { report.status = 'partial'; report.manifest.terminal_state = 'budget'; report.manifest.coverage.completed = []; }
 if (process.env.OCR_TEST_MODE === 'missing-tools') delete report.tool_calls.failure;
 if (process.env.OCR_TEST_MODE === 'duplicate') report.manifest.coverage.completed.push(item);
-fs.writeFileSync(value('--output'), JSON.stringify(report));
+const output = value('--output');
+if (process.env.OCR_TEST_MODE === 'raw-missing') process.exit(0);
+if (process.env.OCR_TEST_MODE === 'raw-symlink') {
+  fs.symlinkSync(process.env.OCR_TEST_TARGET, output);
+  process.exit(0);
+}
+if (process.env.OCR_TEST_MODE === 'raw-directory') {
+  fs.mkdirSync(output);
+  process.exit(0);
+}
+fs.writeFileSync(output, JSON.stringify(report));
+fs.chmodSync(output, 0o644);
+recordOutput(output);
+if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
 `,
       { mode: 0o700 },
     );
@@ -174,6 +213,17 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(preview.status, 2, preview.stderr);
     const previewReport = JSON.parse(preview.stdout);
     assert.equal(previewReport.result.status, "preview_only");
+    assert.equal(statSync(previewReport.preview.path).mode & 0o777, 0o600);
+    const previewSource = readOutputs().find(
+      ({ path }) => path === previewReport.preview.path,
+    );
+    assert.equal(previewSource.mode, 0o644);
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(previewReport.preview.path))
+        .digest("hex"),
+      previewSource.sha256,
+    );
     assert.ok(previewReport.reportPath.startsWith(join(root, ".ocr-review")));
     const previewHead = git("rev-parse", "HEAD");
     writeFileSync(join(root, "later.js"), "export const later = true;\n");
@@ -267,6 +317,17 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       stableHead,
     );
     assert.equal(statSync(cleanReport.reportPath).mode & 0o777, 0o600);
+    const rawSource = readOutputs().find(
+      ({ path }) => path === cleanReport.rawOutput,
+    );
+    assert.equal(rawSource.mode, 0o644);
+    assert.equal(statSync(cleanReport.rawOutput).mode & 0o777, 0o600);
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(cleanReport.rawOutput))
+        .digest("hex"),
+      rawSource.sha256,
+    );
     assert.equal(git("status", "--porcelain"), "");
 
     mkdirSync(join(root, "src"), { recursive: true });
@@ -447,6 +508,11 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(incomplete.status, 1);
     const original = JSON.parse(incomplete.stdout),
       originalBytes = readFileSync(original.reportPath, "utf8");
+    const originalRawBytes = readFileSync(original.rawOutput);
+    const originalRawSha = createHash("sha256")
+      .update(originalRawBytes)
+      .digest("hex");
+    chmodSync(original.rawOutput, 0o644);
     assert.equal(
       original.allowancePath,
       join(realpathSync(root), ".ocr-review", "recovery-task.json"),
@@ -475,6 +541,13 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       original.reviewContext.background,
     );
     assert.equal(readFileSync(original.reportPath, "utf8"), originalBytes);
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(original.rawOutput))
+        .digest("hex"),
+      originalRawSha,
+    );
+    assert.equal(statSync(original.rawOutput).mode & 0o777, 0o644);
     const resumedReport = JSON.parse(resumed.stdout);
     assert.equal(resumedReport.result.status, "clean");
     assert.equal(Object.hasOwn(resumedReport, "preview"), false);
@@ -608,6 +681,85 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       oldPacketContext.sha256,
     );
     assert.equal(readCalls().length, callsBeforeOldPacketResume + 1);
+
+    const permissionCasesStart = readCalls().length;
+    const foreignArtifact = join(fixture, "foreign-output.json");
+    const foreignBytes = "leave this target untouched\n";
+    writeFileSync(foreignArtifact, foreignBytes);
+    chmodSync(foreignArtifact, 0o644);
+    const foreignSha = createHash("sha256").update(foreignBytes).digest("hex");
+    const paidBeforePreviewLink = providerCalls();
+    const previewLink = run(
+      ["--from", base],
+      "preview-symlink",
+      script,
+      undefined,
+      {
+        OCR_TEST_TARGET: foreignArtifact,
+      },
+    );
+    assert.equal(previewLink.status, 1);
+    assert.equal(JSON.parse(previewLink.stdout).result.status, "failed");
+    assert.equal(providerCalls(), paidBeforePreviewLink);
+    for (const mode of ["raw-symlink", "raw-directory", "raw-missing"]) {
+      const before = providerCalls();
+      const result = spawnSync(
+        process.execPath,
+        [
+          script,
+          "--from",
+          base,
+          "--allowance",
+          join(root, ".ocr-review", `${mode}-task.json`),
+          "--task-budget",
+          "500000",
+          "--task-minutes",
+          "120",
+        ],
+        {
+          cwd: join(root, "sub"),
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            OCR_TEST_MODE: mode,
+            OCR_TEST_CALLS: calls,
+            OCR_TEST_OUTPUTS: outputs,
+            OCR_TEST_TARGET: foreignArtifact,
+          },
+        },
+      );
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(JSON.parse(result.stdout).result.status, "failed");
+      assert.equal(
+        providerCalls(),
+        before + 1,
+        `${mode}: ${JSON.parse(result.stdout).result.reason}; ${readCalls()
+          .map((args) => (args.includes("--preview") ? "preview" : "review"))
+          .join(",")}`,
+      );
+      assert.equal(
+        createHash("sha256")
+          .update(readFileSync(foreignArtifact))
+          .digest("hex"),
+        foreignSha,
+      );
+      assert.equal(statSync(foreignArtifact).mode & 0o777, 0o644);
+      const artifactPath = JSON.parse(result.stdout).rawOutput;
+      if (mode === "raw-missing") assert.equal(existsSync(artifactPath), false);
+      if (mode === "raw-directory")
+        assert.equal(statSync(artifactPath).isDirectory(), true);
+    }
+    const nonzero = run(["--from", base], "raw-nonzero");
+    assert.equal(nonzero.status, 1);
+    const nonzeroReport = JSON.parse(nonzero.stdout);
+    assert.equal(nonzeroReport.result.status, "failed");
+    assert.equal(existsSync(nonzeroReport.rawOutput), true);
+    assert.equal(statSync(nonzeroReport.rawOutput).mode & 0o777, 0o600);
+    assert.ok(
+      JSON.parse(readFileSync(nonzeroReport.rawOutput, "utf8")).comments,
+    );
+    const permissionCasesEnd = readCalls().length;
 
     const packetHeadroom = minimumPacketBackgroundLength(original.reviewPacket);
     const preambleLength = createReviewContext("").background.length;
@@ -768,8 +920,12 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       JSON.parse(groupResume.stdout).groups,
       groupedReport.groups,
     );
-    const protectedBudgets = readCalls()
-      .slice(recoveryBudgetStart)
+    const allCalls = readCalls();
+    const recoveryCalls = [
+      ...allCalls.slice(recoveryBudgetStart, permissionCasesStart),
+      ...allCalls.slice(permissionCasesEnd),
+    ];
+    const protectedBudgets = recoveryCalls
       .filter((args) => !args.includes("--preview"))
       .map((args) => {
         const index = args.indexOf("--max-tokens-budget");
@@ -1073,7 +1229,7 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     });
     assert.equal(unreadable.report.result.status, "failed");
     assert.match(unreadable.report.preview.path, /preview\.json$/);
-    assert.match(unreadable.report.result.reason, /missing or unreadable/);
+    assert.match(unreadable.report.result.reason, /owned regular file/);
     assert.ok(
       unreadable.report.result.reason.includes(unreadable.report.preview.path),
     );
@@ -1302,8 +1458,7 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
         saved.result = { status: "incomplete", sessionId: "resume-session" };
         writeFileSync(earlier.reportPath, JSON.stringify(saved));
         resumePath = earlier.reportPath;
-        if (stage === "resume-corrupt")
-          writeFileSync(join(dirname(resumePath), "ocr.json"), "{");
+        if (stage === "resume-corrupt") writeFileSync(saved.rawOutput, "{");
       }
       const changeCheckout = () => {
         writeFileSync(join(root, "code.js"), "export const value = 3;\n");
