@@ -37,6 +37,11 @@ export interface ExternalActionCommandStore {
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
+    beforeResolve?: (
+      transaction: TransactionSql,
+      action: ExternalAction,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction>;
 }
 
