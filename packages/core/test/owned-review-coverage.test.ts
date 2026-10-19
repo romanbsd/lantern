@@ -213,6 +213,25 @@ describe("retained official owned-review projection", () => {
     });
     expect(result.reviewCount).toBe(10);
   });
+  it("keeps the v1 English-prefix metadata heuristic distinct from BCP 47 validation", () => {
+    const result = summary(
+      source,
+      [5, 4, 3, 2],
+      [
+        { locale: "en-12", text: "The app crashes." },
+        { locale: "en-a1b2", text: "The app crashes." },
+        { locale: "en-x", text: "The app crashes." },
+        { locale: "en-123456789", text: "The app crashes." },
+      ],
+    );
+
+    expect(result.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 2,
+      excludedReviewCount: 2,
+      matchedReviewCount: 2,
+      matchedEvidenceIds: [id(200), id(201)],
+    });
+  });
   it("reports the bounded review sample", () => {
     const result = summary(
       source,

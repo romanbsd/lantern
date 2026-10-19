@@ -61,6 +61,104 @@ describe("support product signal contracts", () => {
     ).toBe(false);
   });
 
+  it("normalizes available lineage IDs and requires lowercase UUID order without duplicates", () => {
+    const signalId = "a1111111-1111-4111-8111-111111111111";
+    const laterSignalId = "b2222222-2222-4222-8222-222222222222";
+    const sourceEvidenceId = "c3333333-3333-4333-8333-333333333333";
+    const laterSourceEvidenceId = "d4444444-4444-4444-8444-444444444444";
+    const available = {
+      status: "available" as const,
+      materializationId: requestId,
+      feedbackId: sourceEvidenceId,
+      clusterId: "33333333-3333-4333-8333-333333333333",
+      recordedClusterVersion: 3,
+      currentClusterVersion: 4,
+      signalIds: [signalId.toUpperCase(), laterSignalId.toUpperCase()],
+      sourceEvidenceIds: [
+        sourceEvidenceId.toUpperCase(),
+        laterSourceEvidenceId.toUpperCase(),
+      ],
+    };
+
+    expect(SupportRoadmapLineageSchema.parse(available)).toMatchObject({
+      signalIds: [signalId, laterSignalId],
+      sourceEvidenceIds: [sourceEvidenceId, laterSourceEvidenceId],
+    });
+
+    for (const [field, invalidIds] of [
+      ["signalIds", [signalId, signalId]],
+      ["signalIds", [laterSignalId, signalId]],
+      ["signalIds", [signalId.toUpperCase(), signalId]],
+      ["sourceEvidenceIds", [sourceEvidenceId, sourceEvidenceId]],
+      ["sourceEvidenceIds", [laterSourceEvidenceId, sourceEvidenceId]],
+      ["sourceEvidenceIds", [sourceEvidenceId.toUpperCase(), sourceEvidenceId]],
+    ] as const) {
+      const result = SupportRoadmapLineageSchema.safeParse({
+        ...available,
+        [field]: invalidIds,
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some(
+            (issue) => issue.path[0] === field && issue.path.length === 2,
+          ),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it.each([3, 2, 5])(
+    "rejects available lineage current version %s when it is not the exact successor",
+    (currentClusterVersion) => {
+      const result = SupportRoadmapLineageSchema.safeParse({
+        status: "available",
+        materializationId: requestId,
+        feedbackId: evidenceId,
+        clusterId: "33333333-3333-4333-8333-333333333333",
+        recordedClusterVersion: 3,
+        currentClusterVersion,
+        signalIds: ["44444444-4444-4444-8444-444444444444"],
+        sourceEvidenceIds: [evidenceId],
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some(
+            (issue) => issue.path.join(".") === "currentClusterVersion",
+          ),
+        ).toBe(true);
+      }
+    },
+  );
+
+  it.each([
+    "ambiguous_receipt",
+    "feedback_mismatch",
+    "cluster_changed",
+    "member_invalid",
+    "source_unavailable",
+    "source_limit_exceeded",
+  ] as const)(
+    "retains unavailable lineage without IDs or versions for %s",
+    (reason) => {
+      expect(
+        SupportRoadmapLineageSchema.parse({
+          status: "unavailable",
+          materializationId: null,
+          feedbackId: null,
+          clusterId: null,
+          recordedClusterVersion: null,
+          currentClusterVersion: null,
+          reason,
+          signalIds: [],
+          sourceEvidenceIds: [],
+        }),
+      ).toMatchObject({ status: "unavailable", reason });
+    },
+  );
+
   it("rejects unknown fields and empty or duplicate evidence ids", () => {
     expect(
       SupportProductSignalProposeInputSchema.safeParse({
