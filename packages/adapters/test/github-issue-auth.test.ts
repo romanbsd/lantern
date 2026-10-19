@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { inspect } from "node:util";
 import { jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -73,10 +74,10 @@ function jsonResponse(value: unknown, status = 200) {
   });
 }
 
-function client(fetchImpl: typeof fetch) {
+function client(fetchImpl: typeof fetch, now: () => number = () => NOW) {
   return new GitHubIssueInstallationAuthClient(
     { appId: APP_ID, privateKey: pkcs8 },
-    { fetchImpl, now: () => NOW },
+    { fetchImpl, now },
   );
 }
 
@@ -114,9 +115,8 @@ describe("GitHubIssueInstallationAuthClient", () => {
       .mockResolvedValueOnce(jsonResponse(installation()))
       .mockResolvedValueOnce(jsonResponse(tokenResponse(), 201))
       .mockResolvedValueOnce(jsonResponse(repository()));
-    const result = await client(fetchImpl as unknown as typeof fetch).authorize(
-      scope(),
-    );
+    const auth = client(fetchImpl as unknown as typeof fetch);
+    const result = await auth.authorize(scope());
 
     expect(result).toEqual({
       applicationId: APPLICATION_ID,
@@ -198,6 +198,16 @@ describe("GitHubIssueInstallationAuthClient", () => {
     });
     expect(verified.payload.iat).toBe(Math.floor(NOW / 1_000) - 60);
     expect(verified.payload.exp).toBe(Math.floor(NOW / 1_000) + 9 * 60);
+    expect(JSON.stringify(auth)).not.toContain(pkcs8);
+    expect(inspect(auth)).not.toContain(pkcs8);
+    const ownKeys = Reflect.ownKeys(auth);
+    expect(ownKeys).not.toContain("credentials");
+    expect(ownKeys).not.toContain("privateKey");
+    for (const key of ownKeys) {
+      expect(
+        JSON.stringify(Object.getOwnPropertyDescriptor(auth, key)),
+      ).not.toContain(pkcs8);
+    }
   });
 
   it("accepts a PKCS1 RSA key as well as PKCS8", async () => {
@@ -272,6 +282,31 @@ describe("GitHubIssueInstallationAuthClient", () => {
       );
     }
   });
+
+  it.each([
+    ["after the mint response", [NOW, NOW, Number.NaN], 2],
+    [
+      "after final repository readback",
+      [NOW, NOW, NOW, Number.POSITIVE_INFINITY],
+      3,
+    ],
+  ])(
+    "rejects a non-finite clock %s without retrying",
+    async (_label, times, calls) => {
+      let index = 0;
+      const now = vi.fn(() => times[index++] ?? NOW);
+      const fetchImpl = queuedFetch(
+        jsonResponse(installation()),
+        jsonResponse(tokenResponse(), 201),
+        jsonResponse(repository()),
+      );
+
+      await expect(
+        client(fetchImpl, now).authorize(scope()),
+      ).rejects.toMatchObject({ code: "invalid_clock" });
+      expect(fetchImpl).toHaveBeenCalledTimes(calls);
+    },
+  );
 
   it.each([
     [
@@ -377,6 +412,132 @@ describe("GitHubIssueInstallationAuthClient", () => {
       code: "invalid_provider_response",
     });
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([NOW + 30_000, NOW + 30_001])(
+    "rejects a token with 60 seconds or less remaining at mint validation (%s)",
+    async (validationNow) => {
+      const now = vi
+        .fn()
+        .mockReturnValueOnce(NOW)
+        .mockReturnValueOnce(NOW)
+        .mockReturnValueOnce(validationNow);
+      const fetchImpl = queuedFetch(
+        jsonResponse(installation()),
+        jsonResponse(
+          tokenResponse({ expires_at: new Date(NOW + 90_000).toISOString() }),
+          201,
+        ),
+      );
+
+      await expect(
+        client(fetchImpl, now).authorize(scope()),
+      ).rejects.toMatchObject({ code: "invalid_provider_response" });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("accepts a token just over 60 seconds remaining at mint validation", async () => {
+    const now = vi
+      .fn()
+      .mockReturnValueOnce(NOW)
+      .mockReturnValueOnce(NOW)
+      .mockReturnValueOnce(NOW + 29_999)
+      .mockReturnValueOnce(NOW + 29_999);
+    const fetchImpl = queuedFetch(
+      jsonResponse(installation()),
+      jsonResponse(
+        tokenResponse({ expires_at: new Date(NOW + 90_000).toISOString() }),
+        201,
+      ),
+      jsonResponse(repository()),
+    );
+
+    await expect(
+      client(fetchImpl, now).authorize(scope()),
+    ).resolves.toMatchObject({
+      accessToken: TOKEN,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([NOW + 30_000, NOW + 30_001])(
+    "rejects a token with 60 seconds or less remaining after final readback (%s)",
+    async (readbackNow) => {
+      let currentNow = NOW;
+      const now = vi.fn(() => currentNow);
+      const repositoryBody = JSON.stringify(repository());
+      const split = Math.ceil(repositoryBody.length / 2);
+      const delayedRepository = new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(repositoryBody.slice(0, split)),
+            );
+          },
+          pull(controller) {
+            currentNow = readbackNow;
+            controller.enqueue(
+              new TextEncoder().encode(repositoryBody.slice(split)),
+            );
+            controller.close();
+          },
+        }),
+        { status: 200 },
+      );
+      const fetchImpl = queuedFetch(
+        jsonResponse(installation()),
+        jsonResponse(
+          tokenResponse({ expires_at: new Date(NOW + 90_000).toISOString() }),
+          201,
+        ),
+        delayedRepository,
+      );
+
+      await expect(
+        client(fetchImpl, now).authorize(scope()),
+      ).rejects.toMatchObject({ code: "invalid_provider_response" });
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("accepts a token just over 60 seconds remaining after final readback", async () => {
+    let currentNow = NOW;
+    const now = vi.fn(() => currentNow);
+    const repositoryBody = JSON.stringify(repository());
+    const split = Math.ceil(repositoryBody.length / 2);
+    const delayedRepository = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(repositoryBody.slice(0, split)),
+          );
+        },
+        pull(controller) {
+          currentNow = NOW + 29_999;
+          controller.enqueue(
+            new TextEncoder().encode(repositoryBody.slice(split)),
+          );
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    );
+    const fetchImpl = queuedFetch(
+      jsonResponse(installation()),
+      jsonResponse(
+        tokenResponse({ expires_at: new Date(NOW + 90_000).toISOString() }),
+        201,
+      ),
+      delayedRepository,
+    );
+
+    await expect(
+      client(fetchImpl, now).authorize(scope()),
+    ).resolves.toMatchObject({
+      accessToken: TOKEN,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   it.each([

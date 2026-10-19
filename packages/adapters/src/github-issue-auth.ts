@@ -16,6 +16,10 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 65_536;
 const MAX_PRIVATE_KEY_BYTES = 32_768;
 const MAX_INSTALLATION_TOKEN_BYTES = 16_384;
+const MIN_RSA_MODULUS_BITS = 2_048;
+const APP_JWT_BACKDATE_SECONDS = 60;
+const APP_JWT_LIFETIME_SECONDS = 9 * 60;
+const MIN_INSTALLATION_TOKEN_REMAINING_MS = 60_000;
 
 const CanonicalPositiveIdSchema = z
   .string()
@@ -116,6 +120,12 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw abortError(signal);
 }
 
+function readFiniteClock(now: () => number): number {
+  const nowMs = now();
+  if (!Number.isFinite(nowMs)) throw new GitHubIssueAuthError("invalid_clock");
+  return nowMs;
+}
+
 async function readBoundedJson(
   response: Response,
   signal: AbortSignal,
@@ -202,7 +212,7 @@ function parsePrivateKey(pem: string): KeyObject {
   }
   if (
     key.asymmetricKeyType !== "rsa" ||
-    (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048
+    (key.asymmetricKeyDetails?.modulusLength ?? 0) < MIN_RSA_MODULUS_BITS
   ) {
     throw new GitHubIssueAuthError("invalid_private_key");
   }
@@ -226,12 +236,6 @@ function parseInput(value: unknown): {
   const repositoryId = CanonicalPositiveIdSchema.safeParse(
     identity.repositoryId,
   );
-  const namePolicy = RepositoryBindingInputSchema.shape.name.safeParse(
-    parsed.data.name,
-  );
-  const ownerPolicy = RepositoryBindingInputSchema.shape.owner.safeParse(
-    parsed.data.owner,
-  );
   const branchPolicy =
     RepositoryBindingInputSchema.shape.allowedBaseBranches.safeParse([
       parsed.data.expectedDefaultBranch,
@@ -239,8 +243,6 @@ function parseInput(value: unknown): {
   if (
     !installationId.success ||
     !repositoryId.success ||
-    !namePolicy.success ||
-    !ownerPolicy.success ||
     !branchPolicy.success ||
     parsed.data.name === "." ||
     parsed.data.name === ".."
@@ -295,17 +297,17 @@ function requireObject(value: unknown, status: number): JsonRecord {
 }
 
 export class GitHubIssueInstallationAuthClient {
-  private readonly credentials: GitHubIssueAppCredentials;
-  private readonly privateKey: KeyObject;
+  readonly #appId: string;
+  readonly #privateKey: KeyObject;
 
   constructor(
     credentials: unknown,
     private readonly options: GitHubIssueInstallationAuthOptions = {},
   ) {
-    this.credentials = parseCredentials(credentials);
-    this.privateKey = parsePrivateKey(this.credentials.privateKey);
-    const now = (this.options.now ?? Date.now)();
-    if (!Number.isFinite(now)) throw new GitHubIssueAuthError("invalid_clock");
+    const parsedCredentials = parseCredentials(credentials);
+    this.#appId = parsedCredentials.appId;
+    this.#privateKey = parsePrivateKey(parsedCredentials.privateKey);
+    readFiniteClock(this.options.now ?? Date.now);
   }
 
   async authorize(
@@ -313,9 +315,8 @@ export class GitHubIssueInstallationAuthClient {
     signal?: AbortSignal,
   ): Promise<GitHubIssueAuthorization> {
     const { input, installationId, repositoryIdNumber } = parseInput(value);
-    const nowMs = (this.options.now ?? Date.now)();
-    if (!Number.isFinite(nowMs))
-      throw new GitHubIssueAuthError("invalid_clock");
+    const now = this.options.now ?? Date.now;
+    const nowMs = readFiniteClock(now);
     if (signal?.aborted) throw abortError(signal);
 
     const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
@@ -369,7 +370,7 @@ export class GitHubIssueInstallationAuthClient {
     const permissions = installation.permissions;
     if (
       installation.id !== Number(installationId) ||
-      installation.app_id !== Number(this.credentials.appId) ||
+      installation.app_id !== Number(this.#appId) ||
       installation.suspended_at !== null ||
       !isRecord(account) ||
       typeof account.login !== "string" ||
@@ -406,13 +407,15 @@ export class GitHubIssueInstallationAuthClient {
     const parsedExpiresAt = IsoDateTimeSchema.safeParse(expiresAt);
     const tokenPermissions = token.permissions;
     const repositories = token.repositories;
+    const tokenValidationNowMs = readFiniteClock(now);
     if (
       typeof token.token !== "string" ||
       token.token.trim().length === 0 ||
       Buffer.byteLength(token.token, "utf8") > MAX_INSTALLATION_TOKEN_BYTES ||
       !Number.isFinite(expiresAtMs) ||
       !parsedExpiresAt.success ||
-      expiresAtMs <= nowMs + 60_000 ||
+      expiresAtMs <=
+        tokenValidationNowMs + MIN_INSTALLATION_TOKEN_REMAINING_MS ||
       token.repository_selection !== "selected" ||
       !isRecord(tokenPermissions) ||
       tokenPermissions.issues !== "write" ||
@@ -456,6 +459,16 @@ export class GitHubIssueInstallationAuthClient {
         repositoryResponse.status,
       );
     }
+    const returnValidationNowMs = readFiniteClock(now);
+    if (
+      expiresAtMs <=
+      returnValidationNowMs + MIN_INSTALLATION_TOKEN_REMAINING_MS
+    ) {
+      throw new GitHubIssueAuthError(
+        "invalid_provider_response",
+        repositoryResponse.status,
+      );
+    }
 
     return {
       applicationId: input.applicationId,
@@ -477,10 +490,10 @@ export class GitHubIssueInstallationAuthClient {
     try {
       return await new SignJWT({})
         .setProtectedHeader({ alg: "RS256", typ: "JWT" })
-        .setIssuer(this.credentials.appId)
-        .setIssuedAt(now - 60)
-        .setExpirationTime(now + 9 * 60)
-        .sign(this.privateKey);
+        .setIssuer(this.#appId)
+        .setIssuedAt(now - APP_JWT_BACKDATE_SECONDS)
+        .setExpirationTime(now + APP_JWT_LIFETIME_SECONDS)
+        .sign(this.#privateKey);
     } catch {
       throw new GitHubIssueAuthError("invalid_private_key");
     }
