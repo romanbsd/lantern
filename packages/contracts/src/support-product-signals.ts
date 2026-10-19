@@ -137,11 +137,7 @@ function availableLineageIdListSchema(max: number, label: string) {
     });
 }
 
-const AvailableClusterVersionSchema = z
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER);
+const AvailableClusterVersionSchema = z.number().int().positive();
 
 const OccurredRangeSchema = z
   .object({
@@ -411,6 +407,7 @@ export const SupportRoadmapLineageUnavailableReasonSchema = z.enum([
   "feedback_mismatch",
   "cluster_changed",
   "member_invalid",
+  "member_limit_exceeded",
   "source_unavailable",
   "source_limit_exceeded",
 ]);
@@ -426,9 +423,12 @@ export const SupportRoadmapLineageSchema = z.discriminatedUnion("status", [
       feedbackId: z.uuid(),
       clusterId: z.uuid(),
       recordedClusterVersion: AvailableClusterVersionSchema.max(
+        // The recorded revision needs a representable safe integer successor.
         Number.MAX_SAFE_INTEGER - 1,
       ),
-      currentClusterVersion: AvailableClusterVersionSchema,
+      currentClusterVersion: AvailableClusterVersionSchema.max(
+        Number.MAX_SAFE_INTEGER,
+      ),
       signalIds: availableLineageIdListSchema(
         supportProductClusterMemberLimit,
         "Signal ids",
@@ -461,6 +461,24 @@ export const SupportRoadmapLineageSchema = z.discriminatedUnion("status", [
       signalIds: z.array(z.uuid()).length(0),
       sourceEvidenceIds: z.array(z.uuid()).length(0),
     })
-    .strict(),
+    .strict()
+    .superRefine((value, context) => {
+      if (value.reason !== "ambiguous_receipt") return;
+      for (const field of [
+        "materializationId",
+        "clusterId",
+        "recordedClusterVersion",
+        "currentClusterVersion",
+      ] as const) {
+        if (value[field] !== null) {
+          context.addIssue({
+            code: "custom",
+            path: [field],
+            message:
+              "Ambiguous receipt lineage cannot identify a materialization",
+          });
+        }
+      }
+    }),
 ]);
 export type SupportRoadmapLineage = z.infer<typeof SupportRoadmapLineageSchema>;

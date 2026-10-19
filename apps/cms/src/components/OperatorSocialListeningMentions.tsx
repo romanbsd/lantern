@@ -6,6 +6,14 @@ const escalationLabels = [
   ["security", "Security"],
 ] as const;
 
+function formatUtcDateTime(value: string): string {
+  return new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }).format(new Date(value));
+}
+
 export function OperatorSocialListeningMentions({
   mentions,
 }: {
@@ -50,7 +58,9 @@ export function OperatorSocialListeningMentions({
                       </span>
                     </div>
                     <time dateTime={mention.sourceUpdatedAt}>
-                      Source updated {mention.sourceUpdatedAt}
+                      Source updated{" "}
+                      {formatUtcDateTime(mention.sourceUpdatedAt)}
+                      {" UTC"}
                     </time>
                   </header>
 
@@ -66,7 +76,13 @@ export function OperatorSocialListeningMentions({
 
                   <p className="text-xs text-lantern-ink/60">
                     Evidence {mention.evidenceId} · First seen{" "}
-                    {mention.firstSeenAt} · Last seen {mention.lastSeenAt}
+                    <time dateTime={mention.firstSeenAt}>
+                      {formatUtcDateTime(mention.firstSeenAt)} UTC
+                    </time>
+                    {" · Last seen "}
+                    <time dateTime={mention.lastSeenAt}>
+                      {formatUtcDateTime(mention.lastSeenAt)} UTC
+                    </time>
                   </p>
 
                   <p className="text-xs">

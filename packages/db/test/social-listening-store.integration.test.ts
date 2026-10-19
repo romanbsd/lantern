@@ -139,6 +139,22 @@ if (!databaseUrl) {
       lifecycle: "active",
       content: { text: "Edited mention", visibility: "public" },
     });
+    expect(Object.keys(currentOperatorMentions[0]!.content).sort()).toEqual(
+      [
+        "authorHandle",
+        "escalation",
+        "kind",
+        "lifecycle",
+        "provider",
+        "remoteId",
+        "schemaVersion",
+        "sourceUrl",
+        "text",
+        "threadId",
+        "untrusted",
+        "visibility",
+      ].sort(),
+    );
     expect(JSON.stringify(currentOperatorMentions)).not.toContain(hash);
     expect(currentOperatorMentions[0]).not.toHaveProperty("externalKeySha256");
     expect(currentOperatorMentions[0]?.content).not.toHaveProperty(

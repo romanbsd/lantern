@@ -871,6 +871,66 @@ if (!databaseUrl) {
     await sql`UPDATE support_product_signals SET status = 'validated'
       WHERE application_id = ${applicationId} AND id = ${membership[0]!.signal_id}`;
 
+    const baselineMembers = await sql<Array<{ signal_id: string }>>`
+      SELECT signal_id::text FROM support_product_signal_cluster_members
+       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+    `;
+    expect(baselineMembers).toHaveLength(1);
+    const extraSignalIds = Array.from({ length: 25 }, () => randomUUID());
+    const extraRequestIds = Array.from({ length: 25 }, () => randomUUID());
+    await sql`
+      INSERT INTO support_product_signals (
+        application_id, id, request_id, request_sha256, signal_kind, statement,
+        confidence, extractor_kind, extractor_id, extractor_revision, locale,
+        app_version, occurred_start, occurred_end, release_id, status,
+        canonical_sha256, created_by
+      )
+      SELECT ${applicationId}, signal_ids.id, request_ids.id, ${"a".repeat(64)},
+             'bug', 'Validated test member for lineage bounds', 0.5, 'human',
+             'operator-1', '1', NULL, NULL, now(), now(), NULL, 'validated',
+             ${"b".repeat(64)}, 'operator-1'
+        FROM unnest(${extraSignalIds}::uuid[]) WITH ORDINALITY AS signal_ids(id, position)
+        JOIN unnest(${extraRequestIds}::uuid[]) WITH ORDINALITY AS request_ids(id, position)
+          USING (position)
+    `;
+    await sql`
+      INSERT INTO support_product_signal_cluster_members (
+        application_id, cluster_id, signal_id, membership_state
+      )
+      SELECT ${applicationId}, ${materialized.clusterId}, ids.id, 'validated'
+        FROM unnest(${extraSignalIds.slice(0, 24)}::uuid[]) AS ids(id)
+    `;
+    const memberLimit = await dashboard.applicationRoadmapItem(
+      applicationId,
+      item.id,
+    );
+    expect(memberLimit?.supportLineage).toMatchObject({ status: "available" });
+    expect(
+      memberLimit?.supportLineage?.status === "available" &&
+        memberLimit.supportLineage.signalIds,
+    ).toHaveLength(25);
+    await sql`
+      INSERT INTO support_product_signal_cluster_members (
+        application_id, cluster_id, signal_id, membership_state
+      ) VALUES (
+        ${applicationId}, ${materialized.clusterId}, ${extraSignalIds[24]}, 'validated'
+      )
+    `;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "member_limit_exceeded",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`DELETE FROM support_product_signal_cluster_members
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND signal_id = ANY(${extraSignalIds}::uuid[])`;
+    await sql`DELETE FROM support_product_signals
+      WHERE application_id = ${applicationId} AND id = ANY(${extraSignalIds}::uuid[])`;
+
     await sql`DELETE FROM support_product_signal_cluster_evidence
       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
         AND evidence_id = ${sourceId}`;

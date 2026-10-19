@@ -166,18 +166,15 @@ export async function readSupportRoadmapLineage(
   `;
   if (
     members.length === 0 ||
-    members.length > maxSignals ||
     members.some(
       (member) =>
         member.membership_state !== "validated" ||
         member.signal_status !== "validated",
     )
   )
-    return unavailable(
-      receipt,
-      members.length > maxSignals ? "source_limit_exceeded" : "member_invalid",
-      currentVersion,
-    );
+    return unavailable(receipt, "member_invalid", currentVersion);
+  if (members.length > maxSignals)
+    return unavailable(receipt, "member_limit_exceeded", currentVersion);
 
   const sourceRows = await sql<Array<{ evidence_id: string }>>`
     SELECT evidence_id::text

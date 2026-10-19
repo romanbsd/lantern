@@ -173,11 +173,62 @@ describe("support product signal contracts", () => {
       ).toBe(true);
   });
 
+  it("limits ambiguous receipt lineage to its optional feedback id", () => {
+    const ambiguous = {
+      status: "unavailable" as const,
+      materializationId: null,
+      feedbackId: null,
+      clusterId: null,
+      recordedClusterVersion: null,
+      currentClusterVersion: null,
+      reason: "ambiguous_receipt" as const,
+      signalIds: [],
+      sourceEvidenceIds: [],
+    };
+    expect(SupportRoadmapLineageSchema.parse(ambiguous)).toEqual(ambiguous);
+    expect(
+      SupportRoadmapLineageSchema.parse({
+        ...ambiguous,
+        feedbackId: evidenceId,
+      }),
+    ).toMatchObject({ feedbackId: evidenceId, reason: "ambiguous_receipt" });
+
+    for (const field of [
+      "materializationId",
+      "clusterId",
+      "recordedClusterVersion",
+      "currentClusterVersion",
+    ] as const) {
+      const result = SupportRoadmapLineageSchema.safeParse({
+        ...ambiguous,
+        [field]: field.endsWith("Version") ? 3 : requestId,
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some((issue) => issue.path.join(".") === field),
+        ).toBe(true);
+      }
+    }
+
+    expect(
+      SupportRoadmapLineageSchema.parse({
+        ...ambiguous,
+        materializationId: requestId,
+        clusterId: "33333333-3333-4333-8333-333333333333",
+        recordedClusterVersion: 3,
+        currentClusterVersion: 5,
+        reason: "cluster_changed",
+      }),
+    ).toMatchObject({ reason: "cluster_changed" });
+  });
+
   it.each([
     "ambiguous_receipt",
     "feedback_mismatch",
     "cluster_changed",
     "member_invalid",
+    "member_limit_exceeded",
     "source_unavailable",
     "source_limit_exceeded",
   ] as const)(
