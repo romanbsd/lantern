@@ -1,7 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createHash } from "node:crypto";
@@ -17,7 +23,18 @@ import {
   graphBackendStartupTimeoutMs,
 } from "../development-graph-mcp.mjs";
 import { graphProject, graphReadTools } from "../development-lib.mjs";
-import { parseReviewOptions, reviewSlice } from "../review-slice.mjs";
+import {
+  parseReviewOptions,
+  reviewSlice as guardedReviewSlice,
+} from "../review-slice.mjs";
+
+const repairedOcrVersion = async () =>
+  "open-code-review v1.13.1+lantern.1 (8eb8334+reasoning-replay) darwin/arm64";
+const reviewSlice: typeof guardedReviewSlice = (options, dependencies) =>
+  guardedReviewSlice(options, {
+    versionProbe: repairedOcrVersion,
+    ...dependencies,
+  });
 
 const names = graphReadTools.map((name) => `lantern_${name}`);
 const config = {
@@ -543,6 +560,194 @@ function repository() {
 }
 
 describe("no provider spend without graph", () => {
+  it("runs the default local OCR version probe before graph readiness", async () => {
+    const f = repository();
+    const bin = mkdtempSync(join(tmpdir(), "lantern-fake-ocr-"));
+    const originalPath = process.env.PATH;
+    try {
+      const executable = join(bin, "ocr");
+      writeFileSync(
+        executable,
+        "#!/bin/sh\nprintf '%s\\n' 'open-code-review v1.13.1 (stock) darwin/arm64'\n",
+      );
+      chmodSync(executable, 0o755);
+      vi.stubEnv("PATH", `${bin}${delimiter}${originalPath ?? ""}`);
+
+      const graphProbe = vi.fn(async () => ({ status: "ready" as const }));
+      const runner = vi.fn(
+        async (name: string, _command: string, args: string[]) => {
+          if (name === "preview")
+            writeFileSync(
+              args[args.indexOf("--output") + 1]!,
+              JSON.stringify({
+                files: [{ path: "source.js", will_review: true }],
+                total_files: 1,
+                reviewable_count: 1,
+                excluded_count: 0,
+              }),
+            );
+          return { name, exitCode: 0, elapsedMs: 0, log: "fixture.log" };
+        },
+      );
+
+      const report = await guardedReviewSlice(
+        { from: f.base, budget: 1000000 },
+        { root: f.root, runner, graphProbe },
+      );
+
+      expect(report.result).toMatchObject({
+        status: "failed",
+        reason:
+          "Stock OCR v1.13.0 and v1.13.1 lack the required reasoning replay repair; follow docs/ocr-local-repair.md before review dispatch",
+      });
+      expect(runner.mock.calls.map(([name]) => name)).toEqual(["preview"]);
+      expect(graphProbe).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      rmSync(f.root, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["v1.13.0", "v1.13.1"])(
+    "refuses stock OCR %s before graph readiness or review dispatch",
+    async (version) => {
+      const f = repository();
+      try {
+        const calls: string[] = [];
+        const versionProbe = vi.fn(
+          async () => `open-code-review ${version} (stock) darwin/arm64`,
+        );
+        const graphProbe = vi.fn(async () => ({ status: "ready" as const }));
+        const runner = vi.fn(
+          async (name: string, _command: string, args: string[]) => {
+            calls.push(name);
+            if (name === "preview")
+              writeFileSync(
+                args[args.indexOf("--output") + 1]!,
+                JSON.stringify({
+                  files: [{ path: "source.js", will_review: true }],
+                  total_files: 1,
+                  reviewable_count: 1,
+                  excluded_count: 0,
+                }),
+              );
+            return { name, exitCode: 0, elapsedMs: 0, log: "fixture.log" };
+          },
+        );
+
+        const report = await reviewSlice(
+          { from: f.base, budget: 1000000 },
+          { root: f.root, runner, graphProbe, versionProbe },
+        );
+
+        expect(report.result).toMatchObject({
+          status: "failed",
+          reason:
+            "Stock OCR v1.13.0 and v1.13.1 lack the required reasoning replay repair; follow docs/ocr-local-repair.md before review dispatch",
+        });
+        expect(calls).toEqual(["preview"]);
+        expect(versionProbe).toHaveBeenCalledOnce();
+        expect(graphProbe).not.toHaveBeenCalled();
+        expect(runner.mock.calls.map(([name]) => name)).toEqual(["preview"]);
+      } finally {
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    ["malformed version output", async () => "version unknown"],
+    [
+      "failed version command",
+      async () => {
+        throw new Error("secret path");
+      },
+    ],
+  ])(
+    "fails safely on %s before graph readiness",
+    async (_label, versionProbe) => {
+      const f = repository();
+      try {
+        const graphProbe = vi.fn(async () => ({ status: "ready" as const }));
+        const runner = vi.fn(
+          async (name: string, _command: string, args: string[]) => {
+            if (name === "preview")
+              writeFileSync(
+                args[args.indexOf("--output") + 1]!,
+                JSON.stringify({
+                  files: [{ path: "source.js", will_review: true }],
+                  total_files: 1,
+                  reviewable_count: 1,
+                  excluded_count: 0,
+                }),
+              );
+            return { name, exitCode: 0, elapsedMs: 0, log: "fixture.log" };
+          },
+        );
+        const report = await reviewSlice(
+          { from: f.base, budget: 1000000 },
+          { root: f.root, runner, graphProbe, versionProbe },
+        );
+
+        expect(report.result).toMatchObject({
+          status: "failed",
+          reason:
+            "Cannot verify the local OCR runtime; run `ocr --version` and follow docs/ocr-local-repair.md before review dispatch",
+        });
+        expect(report.result.reason).not.toContain("secret path");
+        expect(runner.mock.calls.map(([name]) => name)).toEqual(["preview"]);
+        expect(graphProbe).not.toHaveBeenCalled();
+      } finally {
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("keeps empty ranges ahead of version, graph and provider probes", async () => {
+    const f = repository();
+    try {
+      const versionProbe = vi.fn(repairedOcrVersion);
+      const graphProbe = vi.fn(async () => ({ status: "ready" as const }));
+      const runner = vi.fn(
+        async (name: string, _command: string, args: string[]) => {
+          if (name === "preview")
+            writeFileSync(
+              args[args.indexOf("--output") + 1]!,
+              JSON.stringify({
+                files: [],
+                total_files: 0,
+                reviewable_count: 0,
+                excluded_count: 0,
+              }),
+            );
+          return { name, exitCode: 0, elapsedMs: 0, log: "fixture.log" };
+        },
+      );
+      const report = await reviewSlice(
+        { from: f.base, budget: 1000000 },
+        { root: f.root, runner, graphProbe, versionProbe },
+      );
+
+      expect(report.result).toEqual({
+        status: "not_reviewed",
+        reason: "No changed files in the selected range",
+      });
+      expect(report.preview).toMatchObject({
+        totalFiles: 0,
+        reviewable: 0,
+        excluded: 0,
+      });
+      expect(runner.mock.calls.map(([name]) => name)).toEqual(["preview"]);
+      expect(versionProbe).not.toHaveBeenCalled();
+      expect(graphProbe).not.toHaveBeenCalled();
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
   it("allows a non-billed preview but refuses dispatch when the fresh graph probe fails", async () => {
     const f = repository();
     try {
@@ -652,17 +857,23 @@ describe("no provider spend without graph", () => {
         order.push("graph");
         return { status: "ready" as const };
       });
+      const versionProbe = vi.fn(async () => {
+        order.push("version");
+        return "open-code-review v1.13.1+pr1747-eval (8eb8334) darwin/arm64";
+      });
       const report = await reviewSlice(parseReviewOptions(["--from", f.base]), {
         root: f.root,
         runner,
         graphProbe,
+        versionProbe,
       });
       expect(report.result).toMatchObject({
         status: "clean",
         sessionId: "source-session",
         selected: 1,
       });
-      expect(order).toEqual(["preview", "graph", "review"]);
+      expect(order).toEqual(["preview", "version", "graph", "review"]);
+      expect(versionProbe).toHaveBeenCalledOnce();
       expect(graphProbe).toHaveBeenCalledOnce();
       expect(calls[0]!.args).toContain("--format");
       expect(calls[0]!.args[calls[0]!.args.indexOf("--format") + 1]).toBe(

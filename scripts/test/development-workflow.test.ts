@@ -20,6 +20,7 @@ import {
   createReviewContext,
   validateReviewContext,
 } from "../review-slice.mjs";
+import { reviewGroupStep as guardedReviewGroupStep } from "../development-review-groups.mjs";
 import { affectedPackages, sliceContext } from "../slice-context.mjs";
 import {
   fingerprint,
@@ -47,6 +48,8 @@ const reviewSlice = (
   dependencies: NonNullable<Parameters<typeof reviewSliceWithGraph>[1]>,
 ) =>
   reviewSliceWithGraph(options, {
+    versionProbe: async () =>
+      "open-code-review v1.13.1+lantern.1 (8eb8334+reasoning-replay) darwin/arm64",
     ...dependencies,
     graphProbe: async () => ({ status: "ready" }),
     runner: async (
@@ -232,6 +235,87 @@ function evidence(range = { base: "base", head: "head" }) {
   };
 }
 describe("fail-closed OCR evidence", () => {
+  it("applies the runtime refusal to grouped dispatch after valid previews", async () => {
+    const f = fixture();
+    const seedDirectory = join(f.root, ".lantern-dev", "seed");
+    mkdirSync(seedDirectory, { recursive: true });
+    const seedPath = join(seedDirectory, "report.json");
+    const selected = {
+      item_id: "source",
+      path: "source.txt",
+      fingerprint: "source-change",
+    };
+    const currentHash = fingerprint(f.root);
+    const context = createReviewContext();
+    writeFileSync(
+      seedPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "ocr-review",
+        range: f.range,
+        inputSha256: currentHash,
+        reviewContext: context,
+      }),
+    );
+    writeFileSync(
+      join(seedDirectory, "ocr.json"),
+      JSON.stringify({
+        manifest: {
+          input: {
+            resolved_base: f.range.base,
+            resolved_head: f.range.head,
+          },
+          coverage: { selected: [selected] },
+        },
+      }),
+    );
+    const calls: string[] = [];
+    let versionProbeCalls = 0;
+    let graphProbeCalls = 0;
+
+    await expect(
+      guardedReviewGroupStep(
+        { repo: f.root, seed: seedPath, groupSize: 1 },
+        {
+          versionProbe: async () => {
+            versionProbeCalls++;
+            return "open-code-review v1.13.1 (stock) darwin/arm64";
+          },
+          graphProbe: async () => {
+            graphProbeCalls++;
+            return { status: "ready" };
+          },
+          runner: async (name: string, _command: string, args: string[]) => {
+            calls.push(name);
+            if (name.startsWith("preview")) {
+              const outputPath = args[args.indexOf("--output") + 1];
+              if (outputPath === undefined)
+                throw new Error("missing preview output path");
+              writeFileSync(
+                outputPath,
+                JSON.stringify({
+                  files: [{ path: "source.txt", will_review: true }],
+                }),
+              );
+            }
+            return {
+              name,
+              exitCode: 0,
+              elapsedMs: 1,
+              log: "fixture.log",
+            };
+          },
+        },
+      ),
+    ).rejects.toThrow(
+      "Stock OCR v1.13.0 and v1.13.1 lack the required reasoning replay repair; follow docs/ocr-local-repair.md before review dispatch",
+    );
+
+    expect(calls).toEqual(["preview", "preview-group"]);
+    expect(versionProbeCalls).toBe(1);
+    expect(graphProbeCalls).toBe(0);
+  });
+
   it("validates bounded review context without trusting its digest", () => {
     const context = createReviewContext("one scoped settlement");
     expect(validateReviewContext(context)).toEqual(context);

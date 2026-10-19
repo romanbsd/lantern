@@ -46,7 +46,8 @@ The verified local native executable is:
 /opt/homebrew/lib/node_modules/@alibaba-group/open-code-review/node_modules/@alibaba-group/ocr-darwin-arm64/bin/opencodereview
 ```
 
-`ocr --version` should now report `v1.13.1+lantern.1`. Its SHA-256 is
+The cached repaired binary should report
+`v1.13.1+lantern.1 (8eb8334+reasoning-replay)`. Its SHA-256 is
 `196ae2b7e62d9a7eaedd987f256aa1f5ea70d1a1f36148f9432bfce559caf4cd`.
 The previous 1.13.0 original executable is retained locally at
 `.lantern-dev/d12-local-ocr/original-ocr-v1.13.0`, SHA-256
@@ -74,6 +75,45 @@ rename that sibling over the target. Do not replace the JavaScript wrapper or
 modify credentials. A `-lantern.1` prerelease label was automatically replaced by
 the npm updater during an earlier probe; build metadata (`+lantern.2`) avoids that
 same-version replacement without disabling future upstream updates.
+
+### Verify before dispatch
+
+A prior local check observed stock v1.13.1 after the updater replaced the cached
+repair. Lantern now runs a bounded local `ocr --version` check after a valid
+nonempty preview and before graph readiness or review dispatch. It refuses stock
+v1.13.0 and v1.13.1 unless the version carries a recognized `+lantern.<n>` or
+`+pr1747-eval` repair label. Empty ranges and previews with no selected source
+still stop before this check. This runtime guard is diagnostic only: newer and
+other parseable versions are not certified by it, and every review still needs
+the normal coverage and acceptance checks. The repository-private trial binary
+is not an upstream release.
+
+Before using the cached binary, verify both its hash and its reported version:
+
+```sh
+cached_ocr="/path/to/lantern/.lantern-dev/d12-local-ocr/patched-ocr-v1.13.1-lantern.1"
+test "$(shasum -a 256 "$cached_ocr" | awk '{print $1}')" = \
+  "196ae2b7e62d9a7eaedd987f256aa1f5ea70d1a1f36148f9432bfce559caf4cd"
+"$cached_ocr" --version
+```
+
+To use it for one review command without changing the global install or config,
+create a temporary command-scoped PATH entry. The absolute `cached_ocr` path
+below points to the primary checkout, so it also works when the command runs
+from a worktree. Set `BASE_SHA` and `HEAD_SHA` to the intended frozen endpoints
+first; `OCR_NO_UPDATE=1` keeps this selected runtime fixed for the command. The
+same PATH approach works for grouped review commands.
+
+```sh
+(
+  cached_ocr="/path/to/lantern/.lantern-dev/d12-local-ocr/patched-ocr-v1.13.1-lantern.1"
+  ocr_override="$(mktemp -d)"
+  trap 'rm -f "$ocr_override/ocr"; rmdir "$ocr_override"' EXIT
+  ln -s "$cached_ocr" "$ocr_override/ocr"
+  OCR_NO_UPDATE=1 PATH="$ocr_override:$PATH" node scripts/review-slice.mjs \
+    --from "$BASE_SHA" --to "$HEAD_SHA"
+)
+```
 
 ## Interpret the measurements
 
