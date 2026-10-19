@@ -4,6 +4,7 @@ import { ApplicationIdSchema } from "./identifiers.js";
 export const supportProductSignalStatementLimit = 500;
 export const supportProductSignalEvidenceLimit = 20;
 export const supportProductClusterMemberLimit = 25;
+export const supportRoadmapLineageSourceLimit = 500;
 export const supportProductClusterTitleLimit = 120;
 export const supportProductClusterSummaryLimit = 1_000;
 
@@ -396,7 +397,10 @@ export const SupportRoadmapLineageSchema = z.discriminatedUnion("status", [
       recordedClusterVersion: z.number().int().positive(),
       currentClusterVersion: z.number().int().positive(),
       signalIds: z.array(z.uuid()).min(1).max(supportProductClusterMemberLimit),
-      sourceEvidenceIds: z.array(z.uuid()).min(1).max(500),
+      sourceEvidenceIds: z
+        .array(z.uuid())
+        .min(1)
+        .max(supportRoadmapLineageSourceLimit),
     })
     .strict(),
   z
