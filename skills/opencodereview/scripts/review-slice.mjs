@@ -43,16 +43,20 @@ const REVIEW_BACKGROUND_PREAMBLE =
 const BACKGROUND_LIMIT = 8000;
 const BACKGROUND_SEPARATOR = "\n\n";
 export function createPacketReviewContext(brief, packet) {
-  const fixed =
-    REVIEW_BACKGROUND_PREAMBLE.length + BACKGROUND_SEPARATOR.length * 2;
-  const available = BACKGROUND_LIMIT - fixed - brief.length;
-  if (available < 0)
-    throw new Error("Required review brief exceeds the OCR context limit");
-  return createReviewContext(
-    [brief, packetBackground(packet, available)]
-      .filter(Boolean)
-      .join(BACKGROUND_SEPARATOR),
-  );
+  const requiredContext = createReviewContext(brief);
+  const available =
+    BACKGROUND_LIMIT -
+    requiredContext.background.length -
+    BACKGROUND_SEPARATOR.length;
+  if (available < 1)
+    throw new Error(
+      "Automatic review packet cannot fit beside the required brief within the OCR context limit",
+    );
+  const background = `${requiredContext.background}${BACKGROUND_SEPARATOR}${packetBackground(packet, available)}`;
+  return validateReviewContext({
+    background,
+    sha256: createHash("sha256").update(background).digest("hex"),
+  });
 }
 
 export function createReviewContext(brief = "") {

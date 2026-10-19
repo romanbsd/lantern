@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import {
   mkdtempSync,
   mkdirSync,
@@ -169,7 +170,7 @@ test("packet summary preserves required briefs within the existing context budge
   assert.match(packetBackground(packet, 1_000), /packetSha256/);
   assert.throws(
     () => createPacketReviewContext("x".repeat(8_000), packet),
-    /context limit/,
+    /combined background exceeds 8000 characters including built-in guidance; supplied brief may contain at most/,
   );
 });
 
@@ -218,6 +219,82 @@ test("large and binary regular blobs keep paths but report unknown hunk omission
     assert.equal(packet.payload.omissions.unknownHunkFiles, 2);
     assert.ok(!JSON.stringify(packet).includes("PRIVATE_LARGE_SENTINEL"));
     assert.ok(!JSON.stringify(packet).includes("PRIVATE_BINARY_SENTINEL"));
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("lexical candidates favor exported symbols and changed source callers over prose noise", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "ocr-packet-symbols-"));
+  const root = join(fixture, "repo");
+  mkdirSync(root);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "user.name", "Fixture");
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, ".serena"));
+    writeFileSync(
+      join(root, "src/api.mjs"),
+      "export function keyHelper() { return 1; }\n",
+    );
+    writeFileSync(
+      join(root, "src/caller.mjs"),
+      'import { keyHelper } from "./api.mjs";\nexport function invoke() { return null; }\n',
+    );
+    writeFileSync(
+      join(root, "src/noise.mjs"),
+      "export function noise() { return 1; }\n",
+    );
+    writeFileSync(join(root, "README.md"), "keyHelper result documentation\n");
+    writeFileSync(join(root, ".serena/project.yml"), "keyHelper: result\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+
+    writeFileSync(
+      join(root, "src/api.mjs"),
+      "export function keyHelper() { return 2; }\n",
+    );
+    writeFileSync(
+      join(root, "src/caller.mjs"),
+      'import { keyHelper } from "./api.mjs";\nexport function invoke() { return keyHelper(); }\n',
+    );
+    writeFileSync(
+      join(root, "src/noise.mjs"),
+      "export function noise() { const result = 2; return result; }\n",
+    );
+    git("add", ".");
+    git("commit", "-qm", "change");
+    const head = git("rev-parse", "HEAD");
+    const packet = createReviewPacket(root, { base, head });
+
+    assert.ok(
+      packet.payload.changedSymbols.some(
+        (item) =>
+          item.symbol === "keyHelper" &&
+          item.path === "src/api.mjs" &&
+          item.label === "exported declaration candidate",
+      ),
+    );
+    assert.ok(
+      packet.payload.lexicalReferences.some(
+        (item) => item.symbol === "keyHelper" && item.path === "src/caller.mjs",
+      ),
+    );
+    assert.ok(
+      packet.payload.lexicalReferences.every(
+        (item) =>
+          item.path !== "README.md" && item.path !== ".serena/project.yml",
+      ),
+    );
+    assert.ok(
+      packet.payload.lexicalReferences.every(
+        (item) => item.symbol !== "result",
+      ),
+    );
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
