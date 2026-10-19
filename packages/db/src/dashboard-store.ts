@@ -1,4 +1,5 @@
 import {
+  ApplicationIdSchema,
   ApplicationConfigurationSchema,
   type AppTweakCreditSummary,
   HostnamePattern,
@@ -656,6 +657,19 @@ type OperationalAlertRow = {
 
 export class PostgresDashboardStore {
   constructor(private readonly sql: Sql) {}
+
+  async applicationExists(rawApplicationId: string): Promise<boolean> {
+    const applicationId = ApplicationIdSchema.parse(
+      rawApplicationId.trim(),
+    ).toLowerCase();
+    const rows = await this.sql<Array<{ id: string }>>`
+      SELECT id::text
+        FROM applications
+       WHERE id = ${applicationId}
+       LIMIT 1
+    `;
+    return rows.length > 0;
+  }
 
   async pendingApprovals(): Promise<readonly DashboardPendingApproval[]> {
     const rows = await this.sql<PendingApprovalRow[]>`
