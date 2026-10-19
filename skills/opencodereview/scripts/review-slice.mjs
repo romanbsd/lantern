@@ -206,6 +206,7 @@ export function classifyReview(raw, range) {
   };
 }
 export function parseReviewPreview(raw) {
+  // The native CLI contract requires counts; deliberately reject files-only output.
   const parsed = ReviewPreview.safeParse(raw);
   if (!parsed.success)
     throw new Error("Missing or malformed OCR preview evidence");

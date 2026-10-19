@@ -61,3 +61,5 @@ Group size defaults to 2; 1 is explicit recovery. The seed supplies the selected
 Report reviewed range, coverage, findings addressed, failed tools and limitations. A local helper test proves mechanics, not an actual provider review. A clean review does not replace the project's test/build/acceptance gates.
 
 For helper changes, run `npm test --prefix <skill-directory>`. The portable CLI fixture checks preview, clean completion, malformed/duplicate coverage and unchanged-input resume without contacting a provider. Run project adapter tests too when changing repository hooks.
+
+To verify compatibility with the installed preview producer, run `OCR_PREVIEW_SMOKE_BIN=/absolute/path/to/ocr node --test <skill-directory>/tests/portable.test.mjs`. The test invokes only `--version` and preview commands, with CLI updates disabled; it never dispatches an LLM review. If the variable is unset, this one producer-compatibility test is explicitly skipped. Run it with the variable set when validating the native preview contract.
