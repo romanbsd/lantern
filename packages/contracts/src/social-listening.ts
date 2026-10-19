@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { IntegrationConnectionIdSchema } from "./identifiers.js";
+import {
+  ApplicationIdSchema,
+  IntegrationConnectionIdSchema,
+} from "./identifiers.js";
 import {
   MastodonAccountIdentitySchema,
   mastodonProvider,
@@ -147,6 +150,41 @@ export const MastodonMentionEvidenceContentSchema = z
   });
 export type MastodonMentionEvidenceContent = z.infer<
   typeof MastodonMentionEvidenceContentSchema
+>;
+
+export const SocialListeningOperatorMentionContentSchema = z
+  .object({
+    kind: z.literal("social_listening_mention"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(mastodonProvider),
+    lifecycle: z.literal("active"),
+    visibility: z.literal("public"),
+    sourceUrl: z.string().min(1).max(2_048).nullable(),
+    remoteId: z.string().min(1).max(200).nullable(),
+    threadId: z.string().min(1).max(200).nullable(),
+    authorHandle: z.string().min(1).max(400).nullable(),
+    text: z.string().max(4_000).nullable(),
+    escalation: SocialListeningEscalationSchema,
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type SocialListeningOperatorMentionContent = z.infer<
+  typeof SocialListeningOperatorMentionContentSchema
+>;
+
+export const SocialListeningOperatorMentionSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    evidenceId: z.uuid(),
+    sourceUpdatedAt: z.iso.datetime(),
+    firstSeenAt: z.iso.datetime(),
+    lastSeenAt: z.iso.datetime(),
+    lifecycle: z.literal("active"),
+    content: SocialListeningOperatorMentionContentSchema,
+  })
+  .strict();
+export type SocialListeningOperatorMention = z.infer<
+  typeof SocialListeningOperatorMentionSchema
 >;
 
 export const SOCIAL_LISTENING_MASTODON_MENTION_SOURCE =
