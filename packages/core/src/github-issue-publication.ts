@@ -1,32 +1,16 @@
 import {
   GitHubIssueCreateActionRequestInputSchema,
   GitHubIssueCreateActionRequestSchema,
-  parseGitHubRepositoryIdentity,
+  CanonicalGitHubRepositoryIdentitySchema,
   type GitHubIssueCreateActionRequest,
   type GitHubIssueCreateActionRequestInput,
 } from "@lantern/contracts";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { parseGitHubIssueContentIntent } from "./github-issue-actions.js";
 
-const MAX_SAFE_PROVIDER_ID = BigInt(Number.MAX_SAFE_INTEGER);
-
 function validateSafeRepositoryIdentity(identity: string): void {
-  const { installationId, repositoryId } =
-    parseGitHubRepositoryIdentity(identity);
-  for (const id of [installationId, repositoryId]) {
-    if (id.length > 16)
-      throw new Error(
-        "GitHub repository identity contains an unsafe numeric ID",
-      );
-    const numeric = BigInt(id);
-    if (
-      numeric <= 0n ||
-      numeric > MAX_SAFE_PROVIDER_ID ||
-      String(numeric) !== id
-    )
-      throw new Error(
-        "GitHub repository identity contains an unsafe numeric ID",
-      );
+  if (!CanonicalGitHubRepositoryIdentitySchema.safeParse(identity).success) {
+    throw new Error("GitHub repository identity contains an unsafe numeric ID");
   }
 }
 
