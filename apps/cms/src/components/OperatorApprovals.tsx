@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { DashboardPendingApproval } from "@lantern/db";
 import {
+  githubIssueCreateCapability,
   IdempotencyKeySchema,
   type ApplicationId,
   type PayloadOperatorCommand,
@@ -69,9 +70,22 @@ function ApprovalDecisionCard({
   );
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState<DecisionStatus>({ kind: "idle" });
+  const isGitHubIssue =
+    approval.kind === "external_action" &&
+    approval.subject === githubIssueCreateCapability;
+  const hasValidGitHubPreview =
+    approval.githubIssuePreviewState === "valid" &&
+    Array.isArray(approval.previewDiff) &&
+    approval.previewDiff.length > 0;
+  const canApprove = !isGitHubIssue || hasValidGitHubPreview;
 
   async function resolve(nextStatus: "approved" | "rejected") {
-    if (status.kind === "loading" || !identifier) return;
+    if (
+      status.kind === "loading" ||
+      !identifier ||
+      (nextStatus === "approved" && !canApprove)
+    )
+      return;
     setStatus({ kind: "loading" });
 
     const command: PayloadOperatorCommand =
@@ -144,7 +158,12 @@ function ApprovalDecisionCard({
           </p>
         ) : null}
 
-        {approval.previewDiff && approval.previewDiff.length > 0 ? (
+        {isGitHubIssue && !hasValidGitHubPreview ? (
+          <p className="rounded-xl bg-lantern-ink/[0.04] px-4 py-3 text-sm text-lantern-ink/60">
+            Exact GitHub issue preview is unavailable. Refresh or reject this
+            request.
+          </p>
+        ) : approval.previewDiff && approval.previewDiff.length > 0 ? (
           <details open>
             <summary className="mb-3 cursor-pointer text-sm font-semibold">
               Exact proposed change
@@ -185,7 +204,7 @@ function ApprovalDecisionCard({
               data-action="approve"
               data-approval={identifier}
               onClick={() => void resolve("approved")}
-              disabled={status.kind === "loading"}
+              disabled={status.kind === "loading" || !canApprove}
               className="rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60"
             >
               Approve

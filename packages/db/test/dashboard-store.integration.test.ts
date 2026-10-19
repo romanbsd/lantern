@@ -11,6 +11,12 @@ import {
   LearningPromotionSchema,
   type LearningPromotion,
 } from "@lantern/contracts";
+import { githubIssueCreateCapability } from "@lantern/contracts";
+import {
+  buildGitHubIssueContent,
+  buildGitHubIssueCreateActionRequest,
+  gitHubIssueCreateRequestSha256,
+} from "@lantern/core";
 import { PostgresApplicationStore } from "../src/application-store.js";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 import { PostgresOperationalAlertStore } from "../src/operational-alert-store.js";
@@ -124,6 +130,68 @@ if (!databaseUrl) {
       application_id, id, external_action_id, request_sha256
     ) VALUES (${applicationId}, '88888888-8888-4888-8888-888888888888',
       '66666666-6666-4666-8666-666666666666', ${"c".repeat(64)})`;
+    const githubRequest = buildGitHubIssueCreateActionRequest({
+      schemaVersion: "1.0.0",
+      kind: "github_issue_create",
+      provider: "github",
+      adapterRevision: "github-issue-create.v1",
+      applicationId,
+      content: buildGitHubIssueContent({
+        applicationId,
+        bindingId: "33333333-3333-4333-8333-333333333333",
+        title: "Dashboard issue preview",
+        body: "A scoped issue",
+        roadmapItemId: "44444444-4444-4444-8444-444444444444",
+      }),
+      repository: {
+        bindingId: "33333333-3333-4333-8333-333333333333",
+        version: 3,
+        readConnectionId: "55555555-5555-4555-8555-555555555555",
+        repositoryIdentity: "github://installations/12/repositories/34",
+        owner: "Lantern",
+        name: "Product",
+        baseBranch: "main",
+      },
+      decision: {
+        id: "66666666-6666-4666-8666-666666666666",
+        requestSha256: "b".repeat(64),
+        citedEvidenceId: "77777777-7777-4777-8777-777777777777",
+        policyVersion: "github-issue-policy-v2",
+      },
+      writeConnection: {
+        id: "88888888-8888-4888-8888-888888888888",
+        version: 8,
+        manifestRevision: "github-issue-write.v1",
+        accountIdentity: "github://installations/12/repositories/34",
+      },
+    });
+    const githubDigest = gitHubIssueCreateRequestSha256(githubRequest);
+    const corruptGithubRequest = {
+      ...githubRequest,
+      previewDiff: [{ type: "CREATE", path: ["title"], value: "forged" }],
+    };
+    await sql`INSERT INTO external_actions (
+      application_id, id, company_id, run_id, action_type, risk_class, request,
+      idempotency_key, request_sha256, status, trace_id
+    ) VALUES
+      (${applicationId}, '28282828-2828-4828-8828-282828282828', ${companyId}, ${runId},
+       ${githubIssueCreateCapability}, 3, ${sql.json(githubRequest)}, 'dashboard-github-valid',
+       ${githubDigest}, 'pending_approval', ${runId}),
+      (${applicationId}, '29292929-2929-4929-8929-292929292929', ${companyId}, ${runId},
+       ${githubIssueCreateCapability}, 3, ${sql.json(corruptGithubRequest)}, 'dashboard-github-corrupt',
+       ${githubDigest}, 'pending_approval', ${runId})`;
+    await sql`INSERT INTO external_action_approvals (
+      application_id, id, external_action_id, request_sha256
+    ) VALUES
+      (${applicationId}, '30303030-3030-4030-8030-303030303030',
+       '28282828-2828-4828-8828-282828282828', ${githubDigest}),
+      (${applicationId}, '31313131-3131-4131-8131-313131313131',
+       '29292929-2929-4929-8929-292929292929', ${githubDigest})`;
+    await sql`UPDATE external_actions SET approval_id = CASE id
+      WHEN '28282828-2828-4828-8828-282828282828' THEN '30303030-3030-4030-8030-303030303030'::uuid
+      WHEN '29292929-2929-4929-8929-292929292929' THEN '31313131-3131-4131-8131-313131313131'::uuid
+      ELSE approval_id END
+      WHERE id IN ('28282828-2828-4828-8828-282828282828', '29292929-2929-4929-8929-292929292929')`;
     await sql`INSERT INTO evidence_records (
       application_id, id, company_id, source, observed_at, content, content_sha256,
       confidence, sensitivity, trace_id, created_by_kind, created_by_id
@@ -260,8 +328,8 @@ if (!databaseUrl) {
     const overview = await store.applicationOverview(applicationId);
 
     expect(home.strip).toEqual({
-      attentionCount: 3,
-      pendingApprovals: 1,
+      attentionCount: 5,
+      pendingApprovals: 3,
       spentMicros: "1500000",
       monthlyLimitMicros: "10000000",
       criticalAlerts: 0,
@@ -284,19 +352,31 @@ if (!databaseUrl) {
     expect(cards).toEqual([
       expect.objectContaining({
         id: applicationId,
-        attentionCount: 3,
+        attentionCount: 5,
         latestLearning: "Activation improved without harming retention.",
       }),
     ]);
-    expect(approvals).toEqual([
-      expect.objectContaining({
-        kind: "external_action",
-        approvalId: "88888888-8888-4888-8888-888888888888",
-        actionId: "66666666-6666-4666-8666-666666666666",
-        applicationId,
-        requestSha256: "c".repeat(64),
-      }),
-    ]);
+    expect(approvals).toHaveLength(3);
+    expect(approvals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "external_action",
+          approvalId: "88888888-8888-4888-8888-888888888888",
+          actionId: "66666666-6666-4666-8666-666666666666",
+          applicationId,
+          requestSha256: "c".repeat(64),
+        }),
+        expect.objectContaining({
+          approvalId: "30303030-3030-4030-8030-303030303030",
+          githubIssuePreviewState: "valid",
+        }),
+        expect.objectContaining({
+          approvalId: "31313131-3131-4131-8131-313131313131",
+          githubIssuePreviewState: "unavailable",
+          previewDiff: null,
+        }),
+      ]),
+    );
     expect(charts).toMatchObject({
       applicationId,
       metrics: [],
@@ -348,6 +428,64 @@ if (!databaseUrl) {
       }),
     });
     expect(learning?.blockingReviews).toBeUndefined();
+  });
+
+  it("reads validated and corrupt GitHub previews from PostgreSQL without changing stored state", async () => {
+    const before = await sql<
+      Array<{
+        id: string;
+        request: unknown;
+        request_sha256: string;
+        approval_id: string;
+        status: string;
+      }>
+    >`
+      SELECT id::text, request, request_sha256, approval_id::text, status
+      FROM external_actions
+      WHERE id IN (
+        '28282828-2828-4828-8828-282828282828',
+        '29292929-2929-4929-8929-292929292929'
+      )
+      ORDER BY id
+    `;
+    const approvals = await new PostgresDashboardStore(sql).pendingApprovals();
+    const valid = approvals.find(
+      (item) => item.approvalId === "30303030-3030-4030-8030-303030303030",
+    );
+    const corrupt = approvals.find(
+      (item) => item.approvalId === "31313131-3131-4131-8131-313131313131",
+    );
+    const after = await sql<
+      Array<{
+        id: string;
+        request: unknown;
+        request_sha256: string;
+        approval_id: string;
+        status: string;
+      }>
+    >`
+      SELECT id::text, request, request_sha256, approval_id::text, status
+      FROM external_actions
+      WHERE id IN (
+        '28282828-2828-4828-8828-282828282828',
+        '29292929-2929-4929-8929-292929292929'
+      )
+      ORDER BY id
+    `;
+
+    expect(valid).toMatchObject({
+      kind: "external_action",
+      actionId: "28282828-2828-4828-8828-282828282828",
+      githubIssuePreviewState: "valid",
+    });
+    expect(valid?.previewDiff).toHaveLength(8);
+    expect(corrupt).toMatchObject({
+      approvalId: "31313131-3131-4131-8131-313131313131",
+      actionId: "29292929-2929-4929-8929-292929292929",
+      githubIssuePreviewState: "unavailable",
+      previewDiff: null,
+    });
+    expect(after).toEqual(before);
   });
 
   it("returns only the requested application's exact canonical recent promotions", async () => {
