@@ -59,6 +59,7 @@ export * from "./google-play-release-submission.js";
 export * from "./google-play-open-testing.js";
 export * from "./google-play-release-lifecycle.js";
 export * from "./github-issue-actions.js";
+export * from "./github-issue-publication.js";
 export * from "./repository-ci-evidence.js";
 export * from "./paid-media-reconciliation.js";
 export * from "./capability-autonomy.js";
