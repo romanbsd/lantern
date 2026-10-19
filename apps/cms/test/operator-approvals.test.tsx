@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardPendingApproval } from "@lantern/db";
+import { githubIssueCreateCapability } from "@lantern/contracts";
 import { FieldDiff } from "../src/operator-ui/field-diff.js";
 import { OperatorApprovals } from "../src/components/OperatorApprovals.js";
 import ApprovalsPage from "../src/app/(operator)/approvals/page.js";
@@ -39,6 +40,7 @@ const approvals: readonly DashboardPendingApproval[] = [
     requestedAt: "2026-09-07T10:00:00.000Z",
     requestSha256: null,
     previewDiff: null,
+    githubIssuePreviewState: null,
   },
   {
     kind: "external_action",
@@ -58,8 +60,28 @@ const approvals: readonly DashboardPendingApproval[] = [
         value: "New title",
       },
     ],
+    githubIssuePreviewState: null,
   },
 ];
+
+const githubApproval: DashboardPendingApproval = {
+  ...approvals[1]!,
+  approvalId: "b3333333-3333-4333-8333-333333333333",
+  actionId: "c3333333-3333-4333-8333-333333333333",
+  subject: githubIssueCreateCapability,
+  requestSha256: "d".repeat(64),
+  githubIssuePreviewState: "valid",
+  previewDiff: [
+    { type: "CREATE", path: ["title"], value: "A <guide>" },
+    { type: "CREATE", path: ["body"], value: "Line one\n<!-- marker -->" },
+    { type: "CREATE", path: ["repository"], value: "Example/Repo" },
+    { type: "CREATE", path: ["baseBranch"], value: "main" },
+    { type: "CREATE", path: ["roadmapItemId"], value: "roadmap-id" },
+    { type: "CREATE", path: ["decisionId"], value: "decision-id" },
+    { type: "CREATE", path: ["citedEvidenceId"], value: "evidence-id" },
+    { type: "CREATE", path: ["writeConnectionId"], value: "connection-id" },
+  ],
+};
 
 describe("OperatorApprovals", () => {
   beforeEach(() => {
@@ -173,6 +195,93 @@ describe("OperatorApprovals", () => {
     );
     root.unmount();
   });
+
+  it("renders the validated GitHub preview as escaped text and allows approval", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ ok: true }),
+    );
+    const html = renderToStaticMarkup(
+      <OperatorApprovals approvals={[githubApproval]} />,
+    );
+    expect(html).toContain("Exact proposed change");
+    expect(html).toContain("A &lt;guide&gt;");
+    expect(html).toContain("&lt;!-- marker --&gt;");
+    expect(html).toContain("repository.issue.create.github");
+    expect(html).toContain("d".repeat(64));
+    for (const field of [
+      "title",
+      "body",
+      "repository",
+      "baseBranch",
+      "roadmapItemId",
+      "decisionId",
+      "citedEvidenceId",
+      "writeConnectionId",
+    ])
+      expect(html).toContain(field);
+    const { container, root } = await renderApprovals([githubApproval]);
+    const approve = container.querySelector<HTMLButtonElement>(
+      'button[data-action="approve"]',
+    )!;
+    expect(approve.disabled).toBe(false);
+    await click(approve);
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "external_action.resolve",
+        input: { status: "approved", reason: null },
+      }),
+      expect.any(String),
+    );
+    root.unmount();
+  });
+
+  it.each(["unavailable", undefined] as const)(
+    "blocks GitHub approval for preview state %s while preserving rejection",
+    async (state) => {
+      vi.mocked(submitLanternCommand).mockResolvedValue(
+        Response.json({ ok: true }),
+      );
+      const approval = {
+        ...githubApproval,
+        githubIssuePreviewState: state,
+        previewDiff: null,
+      } as DashboardPendingApproval;
+      const { container, root } = await renderApprovals([approval]);
+      expect(container.textContent).toContain(
+        "Exact GitHub issue preview is unavailable. Refresh or reject this request.",
+      );
+      const approve = container.querySelector<HTMLButtonElement>(
+        'button[data-action="approve"]',
+      )!;
+      expect(approve.disabled).toBe(true);
+
+      const form = container.querySelector("form")!;
+      flushSync(() =>
+        form.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+      );
+      await nextTick();
+      expect(submitLanternCommand).not.toHaveBeenCalled();
+      expect(approve.disabled).toBe(true);
+
+      await click(
+        container.querySelector<HTMLButtonElement>(
+          'button[data-action="reject"]',
+        )!,
+      );
+      expect(submitLanternCommand).toHaveBeenCalledWith(
+        {
+          type: "external_action.resolve",
+          applicationId: approval.applicationId,
+          actionId: approval.actionId,
+          input: { status: "rejected", reason: null },
+        },
+        expect.any(String),
+      );
+      root.unmount();
+    },
+  );
 
   it("surfaces a provider rejection without refreshing authoritative state", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
