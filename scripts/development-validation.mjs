@@ -16,6 +16,7 @@ import {
   validatePacketContext,
   validateReviewPacket,
 } from "../skills/opencodereview/scripts/review-packet.mjs";
+import { verifyDelegateReview } from "../skills/opencodereview/scripts/delegate-review.mjs";
 import {
   artifactDirectory,
   fingerprint,
@@ -39,6 +40,7 @@ export function parseValidationOptions(args) {
     from: "HEAD~1",
     phases: [],
     reviewReport: undefined,
+    delegateAuthorization: undefined,
     previous: undefined,
   };
   const keys = {
@@ -46,6 +48,7 @@ export function parseValidationOptions(args) {
     "--from": "from",
     "--phase": "phases",
     "--review-report": "reviewReport",
+    "--delegate-authorization": "delegateAuthorization",
     "--previous": "previous",
   };
   const supplied = new Set();
@@ -54,7 +57,7 @@ export function parseValidationOptions(args) {
       value = args[++i];
     if (!key || !value || value.startsWith("--"))
       throw new Error(
-        "Use --reason, --from, --phase, --review-report or --previous with a value",
+        "Use --reason, --from, --phase, --review-report, --delegate-authorization or --previous with a value",
       );
     if (key === "phases") options.phases.push(value);
     else if (supplied.has(key)) throw new Error("Duplicate validation option");
@@ -191,9 +194,34 @@ function artifactJson(root, path) {
     );
   return { value: JSON.parse(readFileSync(target, "utf8")), target };
 }
-export function reviewEvidence(root, path, range, hash) {
-  if (!path) return { status: "not_supplied" };
+export function reviewEvidence(root, path, range, hash, authorizationPath) {
+  if (!path) {
+    if (authorizationPath)
+      throw new Error("--delegate-authorization requires --review-report");
+    return { status: "not_supplied" };
+  }
   const { value, target } = artifactJson(root, path);
+  if (value.kind === "ocr-delegate-review") {
+    if (!authorizationPath)
+      throw new Error(
+        "Delegate review evidence requires a separately supplied --delegate-authorization file",
+      );
+    const result = verifyDelegateReview({
+      root,
+      reportPath: target,
+      authorizationPath,
+      range,
+      inputSha256: hash,
+    });
+    return { ...result, reportPath: target };
+  }
+  if (
+    value.kind === "ocr-delegate-request" ||
+    value.kind === "ocr-delegate-group-review"
+  )
+    throw new Error(
+      "Delegate request/group reports are not aggregate review evidence",
+    );
   if (value.kind === "ocr-review-groups") {
     const result = groupReviewEvidence(root, value, range, hash);
     return { ...result, reportPath: target };
@@ -303,6 +331,7 @@ export async function validateDevelopment(
       options.reviewReport,
       range,
       inputSha256,
+      options.delegateAuthorization,
     );
     const sqlRequired = options.phases.some((p) => p !== "quality");
     const databaseUrl = sqlRequired
@@ -412,8 +441,14 @@ export async function validateDevelopment(
           options.reviewReport,
           range,
           inputSha256,
+          options.delegateAuthorization,
         );
-        if (current.sessionId !== report.review.sessionId)
+        if (
+          current.lane !== report.review.lane ||
+          (current.lane === "ocr-delegate-luna"
+            ? current.evidenceSha256 !== report.review.evidenceSha256
+            : current.sessionId !== report.review.sessionId)
+        )
           throw new Error("Review evidence changed during validation");
       }
     }
@@ -439,7 +474,7 @@ export async function validateDevelopment(
 if (isMain(import.meta.url)) {
   if (process.argv.includes("--help"))
     process.stdout.write(
-      "node scripts/development-validation.mjs --reason initial [--from BASE] [--phase postgres|quality|build] [--review-report REPORT] [--previous REPORT]\nDefault: serialized build, postgres, quality. Supply a disposable test DATABASE_URL. Full acceptance also needs current clean OCR evidence. No live provider calls or cached gates.\n",
+      "node scripts/development-validation.mjs --reason initial [--from BASE] [--phase postgres|quality|build] [--review-report REPORT [--delegate-authorization AUTHORIZATION]] [--previous REPORT]\nDefault: serialized build, postgres, quality. Supply a disposable test DATABASE_URL. Full acceptance also needs current clean OCR evidence. Delegate evidence requires a separate user authorization file. No live provider calls or cached gates.\n",
     );
   else {
     try {

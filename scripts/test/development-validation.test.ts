@@ -5,14 +5,23 @@ import {
   writeFileSync,
   readFileSync,
   rmSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
 import { createPacketReviewContext } from "../../skills/opencodereview/scripts/review-slice.mjs";
 import { validatePacketContext } from "../../skills/opencodereview/scripts/review-packet.mjs";
+import { useArtifactDirectory } from "../../skills/opencodereview/scripts/review-lib.mjs";
+import {
+  cleanupDelegateFixture,
+  makeDelegateFixture,
+  makeDelegateProof,
+  nativeReports,
+} from "../../skills/opencodereview/tests/delegate-fixture.mjs";
 import {
   parseValidationOptions,
   validateDevelopment,
@@ -118,6 +127,159 @@ function cleanReview(f: ReturnType<typeof fixture>) {
   return path;
 }
 describe("serialized development validation", () => {
+  it("prepares the provider-free delegate request through the Lantern CLI", () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    const ocrPath = join(dirname(f.ocrBinary), "ocr");
+    symlinkSync(f.ocrBinary, ocrPath);
+    const cliPath = fileURLToPath(
+      new URL("../development-delegate-review.mjs", import.meta.url),
+    );
+    try {
+      const output = execFileSync(
+        process.execPath,
+        [
+          cliPath,
+          "prepare",
+          "--from",
+          f.base,
+          "--to",
+          f.head,
+          "--authorization",
+          f.authorizationPath,
+          "--background-file",
+          f.contextPath,
+        ],
+        {
+          cwd: f.root,
+          env: {
+            ...process.env,
+            PATH: `${dirname(f.ocrBinary)}:${process.env.PATH ?? ""}`,
+          },
+          encoding: "utf8",
+        },
+      );
+      const result = JSON.parse(output) as {
+        requestPath: string;
+        selected: number;
+        excluded: number;
+      };
+      const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+      expect(request.kind).toBe("ocr-delegate-request");
+      expect(result.selected).toBe(1);
+      expect(result.excluded).toBe(1);
+      expect(result.requestPath).toContain("/.lantern-dev/delegate-review-");
+    } finally {
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  });
+
+  it("routes separately authorized delegate proof through all canonical gates", async () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    useArtifactDirectory(f.root, ".lantern-dev");
+    const { result, aggregate } = makeDelegateProof(f);
+    const ocrPath = join(dirname(f.ocrBinary), "ocr");
+    symlinkSync(f.ocrBinary, ocrPath);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
+    try {
+      const output = await validateDevelopment(
+        parseValidationOptions([
+          "--reason",
+          "delegate-review",
+          "--from",
+          f.base,
+          "--review-report",
+          aggregate.reportPath,
+          "--delegate-authorization",
+          result.authorizationPath,
+        ]),
+        {
+          root: f.root,
+          env,
+          databaseLock,
+          runner: async (name, _command, _args, context) =>
+            phase(String(name), String(context.directory)),
+        },
+      );
+      expect(output.status).toBe("passed");
+      expect(output.acceptance).toBe(true);
+      expect(output.review.lane).toBe("ocr-delegate-luna");
+      expect(output.review.nativeAcceptance).toBe(false);
+      expect(output.review.evidenceSha256).toMatch(/^[a-f0-9]{64}$/);
+      const nativeReport = nativeReports(f)[0];
+      const acceptedNativePath = join(
+        f.root,
+        ".lantern-dev/native/report.json",
+      );
+      mkdirSync(dirname(acceptedNativePath), { recursive: true });
+      writeFileSync(acceptedNativePath, readFileSync(nativeReport.path), {
+        mode: 0o600,
+      });
+      expect(() =>
+        reviewEvidence(
+          f.root,
+          acceptedNativePath,
+          { base: f.base, head: f.head },
+          f.inputSha256,
+          result.authorizationPath,
+        ),
+      ).toThrow(/Clean review evidence/);
+    } finally {
+      process.env.PATH = previousPath;
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  });
+
+  it("rechecks the same delegate proof digest after every canonical gate", async () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    useArtifactDirectory(f.root, ".lantern-dev");
+    const { result, aggregate } = makeDelegateProof(f);
+    const ocrPath = join(dirname(f.ocrBinary), "ocr");
+    symlinkSync(f.ocrBinary, ocrPath);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
+    try {
+      const output = await validateDevelopment(
+        parseValidationOptions([
+          "--reason",
+          "delegate-review",
+          "--from",
+          f.base,
+          "--review-report",
+          aggregate.reportPath,
+          "--delegate-authorization",
+          result.authorizationPath,
+        ]),
+        {
+          root: f.root,
+          env,
+          databaseLock,
+          runner: async (name, _command, _args, context) => {
+            if (name === "build") {
+              const path = join(result.artifactRoot, "group-1.json");
+              const group = JSON.parse(readFileSync(path, "utf8"));
+              group.agentId = "changed-after-validation-start";
+              writeFileSync(path, JSON.stringify(group), { mode: 0o600 });
+            }
+            return phase(String(name), String(context.directory));
+          },
+        },
+      );
+      expect(output.status).toBe("failed");
+      expect(output.acceptance).toBe(false);
+      expect(output.error).toMatch(/Delegate group artifact hash changed/);
+    } finally {
+      process.env.PATH = previousPath;
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  });
+
   it("requires an intact packet bound to context for new review evidence", () => {
     const f = fixture();
     const reportPath = cleanReview(f);
