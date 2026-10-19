@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 
 export const DEFAULT_REVIEW_BUDGET = 5_000_000;
 const CLEANUP_GRACE_MS = 1_000;
+const PROCESS_GROUP_POLL_INTERVAL_MS = 25;
 
 export const repositoryRoot = () =>
   git(process.cwd(), ["rev-parse", "--show-toplevel"]);
@@ -141,59 +142,106 @@ export async function runPhase(
         stdio: ["ignore", descriptor, descriptor],
         detached: bounded && process.platform !== "win32",
       });
+      const ownedProcessGroupId =
+        bounded && process.platform !== "win32" ? child.pid : undefined;
       let settled = false;
       let childExited = false;
       let forcedSignalAttemptSucceeded = false;
       let cleanupGraceExpired = false;
+      let cleanupGraceStarted = false;
+      let processGroupAbsent = false;
       let childExitCode = 1;
       let cleanupError;
-      let killTimer, deadline, cleanupGraceTimer;
+      let processGroupProbeError;
+      let killTimer, deadline, cleanupGraceTimer, processGroupProbeTimer;
+      const probeOwnedProcessGroup = () => {
+        if (ownedProcessGroupId === undefined) {
+          processGroupProbeError ??= new Error(
+            "POSIX owned process-group absence probe is unsupported",
+          );
+          processGroupAbsent = false;
+          return;
+        }
+        try {
+          process.kill(-ownedProcessGroupId, 0);
+          processGroupAbsent = false;
+        } catch (error) {
+          if (error.code === "ESRCH") {
+            processGroupAbsent = true;
+            return;
+          }
+          processGroupAbsent = false;
+          processGroupProbeError ??= error;
+        }
+      };
+      const pollOwnedProcessGroup = () => {
+        if (settled || cleanupGraceExpired) return;
+        probeOwnedProcessGroup();
+        settleExit();
+        if (!settled && !cleanupGraceExpired)
+          processGroupProbeTimer = setTimeout(
+            pollOwnedProcessGroup,
+            PROCESS_GROUP_POLL_INTERVAL_MS,
+          );
+      };
       const startCleanupGrace = () => {
-        if (cleanupGraceTimer) return;
+        if (cleanupGraceStarted) return;
+        cleanupGraceStarted = true;
         cleanupGraceTimer = setTimeout(() => {
           cleanupGraceExpired = true;
+          probeOwnedProcessGroup();
           settleExit();
         }, CLEANUP_GRACE_MS);
+        pollOwnedProcessGroup();
       };
       const settleExit = () => {
         if (settled) return;
         const cleanupStarted = timedOut || Boolean(cancelledBy);
-        if (!childExited && !cleanupGraceExpired) return;
-        if (
+        const cleanupConfirmed =
           cleanupStarted &&
-          !forcedSignalAttemptSucceeded &&
-          !cleanupGraceExpired
-        )
-          return;
+          childExited &&
+          forcedSignalAttemptSucceeded &&
+          processGroupAbsent;
+        if (!cleanupStarted && !childExited) return;
+        if (cleanupStarted && !cleanupConfirmed && !cleanupGraceExpired) return;
         settled = true;
         clearTimeout(deadline);
         clearTimeout(killTimer);
         clearTimeout(cleanupGraceTimer);
+        clearTimeout(processGroupProbeTimer);
         process.removeListener("SIGINT", onInterrupt);
         process.removeListener("SIGTERM", onTerminate);
-        if (cleanupError || cleanupGraceExpired) {
-          let lifetime;
-          if (!childExited) {
-            lifetime = `child/process-tree lifetime is unknown (child pid ${child.pid ?? "unknown"})`;
-          } else if (!forcedSignalAttemptSucceeded) {
-            lifetime = `child exited but process-tree termination is unconfirmed (child pid ${child.pid ?? "unknown"})`;
-          } else {
-            lifetime =
-              "forced cleanup signal attempt succeeded and child exit was observed";
-          }
+        if (
+          cleanupError ||
+          processGroupProbeError ||
+          (cleanupStarted && !cleanupConfirmed)
+        ) {
+          const processTreeState = cleanupConfirmed
+            ? `owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
+            : `child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
           let reason;
           if (cleanupError) {
-            reason = errorMessage(cleanupError);
-          } else if (childExited) {
+            reason = `signal failure: ${errorMessage(cleanupError)}`;
+          } else if (processGroupProbeError) {
+            reason = `process-group probe failed: ${errorMessage(processGroupProbeError)}`;
+          } else if (!childExited) {
             reason =
-              "process-tree cleanup was not confirmed before the cleanup grace expired";
+              "no direct-child exit was observed before the cleanup grace expired";
+          } else if (!forcedSignalAttemptSucceeded) {
+            reason =
+              "forced process-tree signal was not confirmed before the cleanup grace expired";
+          } else if (!processGroupAbsent) {
+            reason =
+              "owned process group remained present through the cleanup grace";
           } else {
             reason =
-              "no child exit was observed before the cleanup grace expired";
+              "process-tree cleanup did not complete within the cleanup grace";
           }
           const failure = new Error(
-            `Review process-tree cleanup is uncertain: ${reason}; ${lifetime}; allowance reservation remains pending`,
-            cleanupError ? { cause: cleanupError } : undefined,
+            `Review process-tree cleanup is uncertain: ${reason}; ${processTreeState}; allowance reservation remains pending`,
+            (cleanupError ?? processGroupProbeError)
+              ? { cause: cleanupError ?? processGroupProbeError }
+              : undefined,
           );
           if (!childExited) child.unref();
           reject(failure);
@@ -268,6 +316,7 @@ export async function runPhase(
           clearTimeout(deadline);
           clearTimeout(killTimer);
           clearTimeout(cleanupGraceTimer);
+          clearTimeout(processGroupProbeTimer);
           process.removeListener("SIGINT", onInterrupt);
           process.removeListener("SIGTERM", onTerminate);
           reject(error);
