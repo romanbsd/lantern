@@ -96,28 +96,59 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
 3. Capture full base/head SHAs once before preview, replacing the profile
    placeholders with those same values for both commands. Use a clean isolated
    coordinator; never recalculate a mutable HEAD between preview and execution.
-   Run OCR preview and inspect selected files. A preview is not acceptance.
-   Lantern uses `node scripts/review-slice.mjs --from <base> --to <head> --preview`,
-   then `node scripts/review-slice.mjs --from <base> --to <head>`. The wrapper
-   rechecks source/HEAD after preview and graph readiness before paid dispatch.
-   Other projects use the installed
-   OpenCodeReview skill wrapper. Keep configured provider/model/credentials.
-4. Failed, partial, stale, malformed, empty-coverage or tool-failure reviews leave
-   the task open. Inspect the wrapper report. Resume its unchanged report with
-   `--resume <reportPath>`; never combine preview and resume. Use the OCR skill's
-   bounded recovery for timeouts/budget exhaustion, preserving completed work.
-5. Verify actionable findings, fix and test them, commit scoped fixes, then OCR
-   the new committed fix range. Record accepted coverage for the original and fix
+   Run native OCR preview and inspect selected files. A preview is not acceptance.
+   Native configured OpenCodeReview remains the default: Lantern uses
+   `node scripts/review-slice.mjs --from <base> --to <head> --preview`, then
+   `node scripts/review-slice.mjs --from <base> --to <head>`. The wrapper rechecks
+   source/HEAD after preview and graph readiness before paid dispatch. Other
+   projects use the installed OpenCodeReview skill wrapper. Keep configured
+   provider/model/credentials.
+4. Prefer native unchanged-input resume or bounded group recovery when it is
+   likely to make progress. Native unchanged-input resume reuses completed native
+   items; a new native group pass reviews the full selected set. Sol may use a
+   separate Luna delegate review when actual native reports/attempts show a
+   bottleneck. Do not repeat zero-progress calls just to exhaust recovery. The
+   user must have explicitly authorized this lane within scope. Retain native
+   reports and findings unchanged. Treat native comments as hypotheses: require
+   `nativeCommentDispositions` with exactly one source-backed receipt per raw
+   native comment across the groups, as specified in Lantern validation docs.
+   Fix actionable findings from either lane. A clean delegate proof can satisfy
+   the authorized delegate review gate while native findings remain unchanged;
+   this does not relabel native evidence or waive bugs. Sol records the applicable
+   user instruction in a separate
+   range-bound authorization file; this does not ask the user to reapprove a
+   range already covered by that instruction. Use the
+   [OpenCodeReview delegate lane](../../opencodereview/SKILL.md#user-authorized-luna-delegate-lane)
+   and Lantern's `docs/development-validation.md` for exact commands and proof
+   requirements. The host must select GPT-6-Luna explicitly and record the actual
+   reviewer identity and results; neither a local router nor an embedded report
+   grants authority. Require fresh full-range proof: every selected path is
+   covered exactly once, every excluded path is inspected, inputs/rules/context
+   match the frozen source, and there are no findings, failed/waived items or
+   tool failures. A historical native subrange remains provenance only. This
+   lane does not label native evidence clean or waive any required gate. An
+   incomplete delegate request may continue with its missing independent groups
+   only while the frozen request remains unchanged. Source/range/rules/context
+   changes require a new request and full-range proof; never use native resume on
+   a delegate aggregate.
+5. Failed, partial, stale, malformed, empty-coverage or tool-failure reviews leave
+   the task open. For native OCR, inspect its wrapper report and resume the
+   unchanged report with `--resume <reportPath>`; never combine preview and
+   resume. Use the OCR skill's bounded native recovery when it can preserve work
+   or make progress. Do not apply native resume to delegate evidence.
+6. Verify actionable findings from either lane, fix and test them, commit scoped
+   fixes, then review the new committed fix range. Record accepted coverage for the original and fix
    ranges. No new source changes may remain uncovered. Any later source change
    invalidates relevant test/build/fingerprint evidence; repeat affected gates.
-6. Run the project's complete acceptance commands from its profile/instructions,
+7. Run the project's complete acceptance commands from its profile/instructions,
    serializing shared resources and PostgreSQL suites as required. No Jev result
    changes their meaning. Evidence must identify the exact integrated SHA.
-7. Integrate only within user authority. If merge is separate, hand off to review
+8. Integrate only within user authority. If merge is separate, hand off to review
    with claim release; keep the card open until the integration exit is met. Done
-   requires accepted evidence, clean OCR, tests/build and integration. A child
+   requires accepted full-range review evidence for the authorized lane, all
+   required tests/build and integration. A child
    card's closure never closes a parent outcome or production gate automatically.
-8. Before marking done and releasing the claim, perform
+9. Before marking done and releasing the claim, perform
    [cleanup](parallel.md#cleanup-before-closure) from a retained checkout. Remove
    eligible worktrees and merged local branches after preserving their evidence.
    Record removed paths/branches, the accepted integration SHA and evidence
