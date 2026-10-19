@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
-import { reviewSlice } from "../scripts/review-slice.mjs";
+import { parseReviewPreview, reviewSlice } from "../scripts/review-slice.mjs";
 const groupScript = fileURLToPath(
   new URL("../scripts/development-review-groups.mjs", import.meta.url),
 );
@@ -70,7 +70,18 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
 const fs = require('node:fs');
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 fs.appendFileSync(process.env.OCR_TEST_CALLS, JSON.stringify(args) + '\\n');
-if (args.includes('--preview')) { if (args.includes('--output')) fs.writeFileSync(value('--output'), JSON.stringify({files:[{path:'code.js',will_review:true}]})); process.exit(0); }
+if (args.includes('--preview')) {
+  if (args.includes('--output')) {
+    const zero = process.env.OCR_TEST_MODE === 'zero-source';
+    const files = zero
+      ? [{path:'README.md',status:'modified',insertions:1,deletions:0,will_review:false}]
+      : [{path:'code.js',status:'modified',insertions:1,deletions:0,will_review:true}];
+    fs.writeFileSync(value('--output'), JSON.stringify({
+      files, total_files: 1, reviewable_count: zero ? 0 : 1, excluded_count: zero ? 1 : 0
+    }));
+  }
+  process.exit(0);
+}
 const item = { item_id: 'code', path: 'code.js', fingerprint: 'fixed-diff' };
 const report = {
  status: 'complete', session_id: 'portable-session', comments: [],
@@ -94,6 +105,16 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n", {
       flag: "a",
     });
+    const noSourceCli = run(["--from", base], "zero-source");
+    assert.equal(noSourceCli.status, 1, noSourceCli.stderr);
+    const noSourceCliReport = JSON.parse(noSourceCli.stdout);
+    assert.equal(noSourceCliReport.result.status, "not_reviewed");
+    assert.match(noSourceCliReport.result.reason, /No source files selected/);
+    assert.deepEqual(
+      readCalls().map((args) => args.includes("--preview")),
+      [true],
+    );
+    assert.equal(providerCalls(), 0);
     const launcher = join(bin, "review.mjs");
     symlinkSync(script, launcher);
     const linked = run(["--from", base, "--preview"], "clean", launcher);
@@ -130,6 +151,18 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     assert.equal(
       stablePreviewArgs[stablePreviewArgs.indexOf("--to") + 1],
       stableHead,
+    );
+    assert.equal(stablePreviewArgs.includes("--format"), true);
+    assert.equal(
+      stablePreviewArgs[stablePreviewArgs.indexOf("--format") + 1],
+      "json",
+    );
+    const previewArtifact =
+      stablePreviewArgs[stablePreviewArgs.indexOf("--output") + 1];
+    assert.equal(existsSync(previewArtifact), true);
+    assert.equal(
+      JSON.parse(readFileSync(previewArtifact, "utf8")).reviewable_count,
+      1,
     );
     assert.equal(
       stableReviewArgs[stableReviewArgs.indexOf("--from") + 1],
@@ -207,6 +240,183 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
   }
 });
 
+test("zero-source previews stop before graph readiness and malformed previews fail closed", async () => {
+  const validZero = {
+    files: [
+      {
+        path: "README.md",
+        status: "added",
+        insertions: 1,
+        deletions: 0,
+        will_review: false,
+      },
+    ],
+    total_files: 1,
+    reviewable_count: 0,
+    excluded_count: 1,
+  };
+  const validSource = {
+    files: [{ path: "code.js", will_review: true }],
+    total_files: 1,
+    reviewable_count: 1,
+    excluded_count: 0,
+  };
+  const validEmpty = {
+    files: [],
+    total_files: 0,
+    reviewable_count: 0,
+    excluded_count: 0,
+  };
+  const invalidCases = [
+    ["missing output", null],
+    ["malformed JSON", "{"],
+    ["missing counts", { files: validSource.files }],
+    [
+      "wrong flag type",
+      { ...validSource, files: [{ path: "code.js", will_review: "true" }] },
+    ],
+    [
+      "empty path",
+      { ...validSource, files: [{ path: "", will_review: true }] },
+    ],
+    [
+      "missing selection flag",
+      { ...validSource, files: [{ path: "code.js" }] },
+    ],
+    ["negative count", { ...validZero, excluded_count: -1 }],
+    ["fractional count", { ...validZero, total_files: 1.5 }],
+    [
+      "unsafe count",
+      { ...validZero, total_files: Number.MAX_SAFE_INTEGER + 1 },
+    ],
+    ["count mismatch", { ...validZero, total_files: 2 }],
+    [
+      "duplicate path",
+      {
+        files: [
+          { path: "README.md", will_review: false },
+          { path: "README.md", will_review: false },
+        ],
+        total_files: 2,
+        reviewable_count: 0,
+        excluded_count: 2,
+      },
+    ],
+    ["contradictory zero", { ...validSource, reviewable_count: 0 }],
+  ];
+  const run = async ({
+    root,
+    base,
+    head,
+    rawPreview,
+    previewOnly = false,
+    mutatePreview = false,
+  }) => {
+    const calls = [];
+    const report = await reviewSlice(
+      { from: base, to: head, budget: 1000, preview: previewOnly },
+      {
+        root,
+        runner: async (name, _command, args) => {
+          calls.push(name);
+          if (name === "preview") {
+            const output = args[args.indexOf("--output") + 1];
+            if (rawPreview !== null)
+              writeFileSync(
+                output,
+                typeof rawPreview === "string"
+                  ? rawPreview
+                  : JSON.stringify(rawPreview),
+              );
+            if (mutatePreview)
+              writeFileSync(join(root, "code.js"), "export const value = 3;\n");
+          }
+          return { name, exitCode: 0, log: `${name}.log` };
+        },
+        graphProbe: async () => {
+          calls.push("graph");
+          return { status: "ready" };
+        },
+      },
+    );
+    return { report, calls };
+  };
+  const fixture = realpathSync(
+    mkdtempSync(join(tmpdir(), "ocr-empty-preview-")),
+  );
+  const root = join(fixture, "project");
+  mkdirSync(root);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "-q");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "user.name", "Fixture");
+    writeFileSync(join(root, "code.js"), "export const value = 1;\n");
+    git("add", "code.js");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(join(root, "code.js"), "export const value = 2;\n");
+    git("add", "code.js");
+    git("commit", "-qm", "review range head");
+    const head = git("rev-parse", "HEAD");
+    writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n");
+
+    const noSource = await run({ root, base, head, rawPreview: validZero });
+    assert.equal(noSource.report.result.status, "not_reviewed");
+    assert.match(noSource.report.result.reason, /No source files selected/);
+    assert.deepEqual(noSource.calls, ["preview"]);
+    assert.equal(existsSync(noSource.report.preview.path), true);
+
+    const emptyRange = await run({ root, base, head, rawPreview: validEmpty });
+    assert.equal(emptyRange.report.result.status, "not_reviewed");
+    assert.deepEqual(emptyRange.calls, ["preview"]);
+
+    const previewOnly = await run({
+      root,
+      base,
+      head,
+      rawPreview: validZero,
+      previewOnly: true,
+    });
+    assert.equal(previewOnly.report.result.status, "preview_only");
+    assert.deepEqual(previewOnly.calls, ["preview"]);
+
+    for (const [label, rawPreview] of invalidCases) {
+      const invalid = await run({ root, base, head, rawPreview });
+      assert.equal(invalid.report.result.status, "failed", label);
+      assert.deepEqual(invalid.calls, ["preview"], label);
+    }
+
+    const drifted = await run({
+      root,
+      base,
+      head,
+      rawPreview: validZero,
+      mutatePreview: true,
+    });
+    assert.equal(drifted.report.result.status, "failed");
+    assert.match(drifted.report.result.reason, /changed during OCR preview/);
+    assert.deepEqual(drifted.calls, ["preview"]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("preview validation preserves exact Git path identity", () => {
+  const paths = [" code.js", "code.js ", "   "];
+  const preview = parseReviewPreview({
+    files: paths.map((path) => ({ path, will_review: true })),
+    total_files: 3,
+    reviewable_count: 3,
+    excluded_count: 0,
+  });
+  assert.deepEqual(
+    preview.files.map(({ path }) => path),
+    paths,
+  );
+});
+
 test("reviewSlice retains failed evidence and skips paid review after preview or graph mutations", async () => {
   const cases = [
     ...["preview", "graph"].flatMap((stage) =>
@@ -238,12 +448,27 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
       writeFileSync(join(root, ".git", "info", "exclude"), ".ocr-review/\n");
       const calls = [];
       let resumePath;
+      const writeValidPreview = (args) => {
+        const output = args[args.indexOf("--output") + 1];
+        writeFileSync(
+          output,
+          JSON.stringify({
+            files: [{ path: "code.js", will_review: true }],
+            total_files: 1,
+            reviewable_count: 1,
+            excluded_count: 0,
+          }),
+        );
+      };
       if (resume) {
         const earlier = await reviewSlice(
           { from: base, to: head, budget: 1000, preview: true },
           {
             root,
-            runner: async (name) => ({ name, exitCode: 0, log: `${name}.log` }),
+            runner: async (name, _command, args) => {
+              if (name === "preview") writeValidPreview(args);
+              return { name, exitCode: 0, log: `${name}.log` };
+            },
           },
         );
         const saved = JSON.parse(readFileSync(earlier.reportPath, "utf8"));
@@ -267,8 +492,9 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
         },
         {
           root,
-          runner: async (name) => {
+          runner: async (name, _command, args) => {
             calls.push(name);
+            if (name === "preview") writeValidPreview(args);
             if (name === stage) changeCheckout();
             return { name, exitCode: 0, log: `${name}.log` };
           },
