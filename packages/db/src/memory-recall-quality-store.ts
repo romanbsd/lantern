@@ -11,6 +11,7 @@ import {
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
+import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
 
 export type MemoryRecallEvent = {
   id: string;
@@ -309,30 +310,13 @@ export class PostgresMemoryRecallQualityStore implements MemoryRecallQualityStor
         evidenceIds.length === 0
           ? []
           : await transaction<Array<{ id: string }>>`
-              SELECT id::text
-              FROM evidence_records
-              WHERE application_id = ${applicationId}
-                AND id = ANY(${evidenceIds}::uuid[])
-                AND (expires_at IS NULL OR expires_at > ${normalizedCreatedAt})
-                AND sensitivity IN ('public', 'internal')
-                AND (
-                  source NOT LIKE 'customer_voice:%'
-                  OR EXISTS (
-                    SELECT 1 FROM customer_voice_items item
-                    WHERE item.application_id = evidence_records.application_id
-                      AND item.current_evidence_id = evidence_records.id
-                      AND item.lifecycle = 'active'
-                  )
-                )
-                AND (
-                  source NOT LIKE 'social_listening:%'
-                  OR EXISTS (
-                    SELECT 1 FROM social_listening_mentions item
-                    WHERE item.application_id = evidence_records.application_id
-                      AND item.current_evidence_id = evidence_records.id
-                      AND item.lifecycle = 'active'
-                  )
-                )
+              SELECT evidence.id::text
+              FROM evidence_records evidence
+              WHERE evidence.application_id = ${applicationId}
+                AND evidence.id = ANY(${evidenceIds}::uuid[])
+                AND (evidence.expires_at IS NULL OR evidence.expires_at > ${normalizedCreatedAt})
+                AND evidence.sensitivity IN ('public', 'internal')
+                AND ${currentModelEvidenceSource(transaction)}
             `;
       const foundEvidence = new Set(evidence.map((row) => row.id));
       if (evidenceIds.some((id) => !foundEvidence.has(id)))

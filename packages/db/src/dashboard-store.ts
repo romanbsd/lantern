@@ -1267,24 +1267,23 @@ export class PostgresDashboardStore {
     ]);
     if (!item) return null;
 
-    const acceptanceTarget = item.feedbackProposal
-      ? await new PostgresProductGoalCommitmentStore(this.sql).getCommitment(
-          applicationId,
-          item.feedbackProposal.goalCommitmentId,
-        )
-      : null;
-    const supportLineage = item.feedbackProposal
-      ? await this.sql.begin(
-          "isolation level repeatable read read only",
-          (tx) =>
+    const proposal = item.feedbackProposal;
+    const [acceptanceTarget, supportLineage] = proposal
+      ? await Promise.all([
+          new PostgresProductGoalCommitmentStore(this.sql).getCommitment(
+            applicationId,
+            proposal.goalCommitmentId,
+          ),
+          this.sql.begin("isolation level repeatable read read only", (tx) =>
             readSupportRoadmapLineage(
               tx as unknown as Sql,
               applicationId,
-              item.feedbackProposal,
+              proposal,
               item.originEvidenceId,
             ),
-        )
-      : null;
+          ),
+        ])
+      : ([null, null] as const);
 
     return {
       applicationId: identity.id,

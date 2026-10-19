@@ -16,14 +16,45 @@ const applicationId = "20000000-0000-4000-8000-000000000001";
 const experimentId = "30000000-0000-4000-8000-000000000001";
 const evidenceId = "50000000-0000-4000-8000-000000000001";
 
+type SqlFragment = PromiseLike<unknown[]> & {
+  text: string;
+  values: unknown[];
+};
+
 function queuedSql(...responses: unknown[]) {
   const statements: string[] = [];
-  const sql = (async (strings: TemplateStringsArray) => {
-    statements.push(strings.join("?").toLowerCase());
-    const response = responses.shift();
-    if (response instanceof Error) throw response;
-    return response ?? [];
-  }) as unknown as Sql;
+  const query = (strings: TemplateStringsArray, ...raw: unknown[]) => {
+    let text = strings[0] ?? "";
+    const values: unknown[] = [];
+    raw.forEach((value, index) => {
+      const nested = value as Partial<SqlFragment> | null;
+      if (
+        nested &&
+        typeof nested.text === "string" &&
+        Array.isArray(nested.values) &&
+        typeof nested.then === "function"
+      ) {
+        text += nested.text;
+        values.push(...nested.values);
+      } else values.push(value);
+      text += strings[index + 1] ?? "";
+    });
+    const fragment: SqlFragment = {
+      text,
+      values,
+      then: (resolve, reject) =>
+        Promise.resolve()
+          .then(() => {
+            statements.push(text.toLowerCase());
+            const response = responses.shift();
+            if (response instanceof Error) throw response;
+            return (response ?? []) as unknown[];
+          })
+          .then(resolve, reject),
+    };
+    return fragment;
+  };
+  const sql = query as unknown as Sql;
   sql.json = ((value: unknown) => value) as typeof sql.json;
   sql.begin = (async (callback: (transaction: Sql) => Promise<unknown>) =>
     callback(sql)) as typeof sql.begin;
