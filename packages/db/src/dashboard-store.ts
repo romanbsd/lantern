@@ -36,6 +36,7 @@ import {
   githubRepositoryIdentityPatternSource,
   GooglePlayReleaseLifecycleEvidenceContentSchema,
   googlePlayReleaseSubmissionCapability,
+  githubIssueCreateCapability,
   type GooglePlayReleaseLifecycleEvidenceContent,
   type LearningPromotion,
 } from "@lantern/contracts";
@@ -44,10 +45,13 @@ import {
   applicationOnboardingState,
   evaluateApplicationReadiness,
   evaluateReleaseCampaignReadiness,
+  gitHubIssueCreateRequestSha256,
+  parseGitHubIssueCreateActionRequest,
   type ApplicationOnboardingState,
   type ApplicationReadiness,
 } from "@lantern/core";
 import type { Sql } from "postgres";
+import { createLogger } from "@lantern/observability";
 import { PostgresAppTweakCreditStore } from "./apptweak-credit-store.js";
 import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
 import { PostgresCampaignStore } from "./campaign-store.js";
@@ -84,6 +88,8 @@ import {
   type MetricChartObservationSource,
   type SpendChartSource,
 } from "./operator-charts.js";
+
+const logger = createLogger({ service: "lantern-db" });
 
 export type DashboardApplication = {
   id: string;
@@ -193,6 +199,7 @@ export type DashboardPendingApproval = {
   requestedAt: string;
   requestSha256: string | null;
   previewDiff: readonly PayloadDraftDiffEntry[] | null;
+  githubIssuePreviewState: "valid" | "unavailable" | null;
 };
 
 export type DashboardOperationalAlert = {
@@ -619,6 +626,10 @@ type PendingApprovalRow = {
   requested_at: Date;
   request_sha256: string | null;
   preview_diff: unknown;
+  action_request: unknown;
+  action_request_sha256: string | null;
+  action_approval_id: string | null;
+  action_status: string | null;
 };
 
 type ChartApplicationRow = { timezone: string };
@@ -677,7 +688,9 @@ export class PostgresDashboardStore {
         NULL::text AS action_id, approval.application_id::text,
         app.name AS application_name, asset.title AS subject,
         asset.risk::text AS risk, approval.requested_at,
-        NULL::text AS request_sha256, NULL::jsonb AS preview_diff
+        NULL::text AS request_sha256, NULL::jsonb AS preview_diff,
+        NULL::jsonb AS action_request, NULL::text AS action_request_sha256,
+        NULL::text AS action_approval_id, NULL::text AS action_status
       FROM approvals approval
       JOIN applications app ON app.id = approval.application_id
       JOIN assets asset ON asset.id = approval.asset_id
@@ -689,7 +702,11 @@ export class PostgresDashboardStore {
         approval.application_id::text, app.name AS application_name,
         action.action_type AS subject, action.risk_class::text AS risk,
         approval.requested_at, approval.request_sha256,
-        action.request -> 'previewDiff' AS preview_diff
+        action.request -> 'previewDiff' AS preview_diff,
+        action.request AS action_request,
+        action.request_sha256 AS action_request_sha256,
+        action.approval_id::text AS action_approval_id,
+        action.status AS action_status
       FROM external_action_approvals approval
       JOIN applications app ON app.id = approval.application_id
       JOIN external_actions action ON action.id = approval.external_action_id
@@ -2089,6 +2106,51 @@ function mapPortfolioApplication(
 }
 
 function mapPendingApproval(row: PendingApprovalRow): DashboardPendingApproval {
+  const isGitHubIssue =
+    row.approval_kind === "external_action" &&
+    row.subject === githubIssueCreateCapability;
+  let previewDiff: readonly PayloadDraftDiffEntry[] | null;
+  let githubIssuePreviewState: DashboardPendingApproval["githubIssuePreviewState"] =
+    null;
+
+  if (isGitHubIssue) {
+    try {
+      const request = parseGitHubIssueCreateActionRequest(row.action_request);
+      const digest = gitHubIssueCreateRequestSha256(request);
+      if (
+        request.applicationId !== row.application_id ||
+        digest !== row.action_request_sha256 ||
+        digest !== row.request_sha256 ||
+        row.action_approval_id !== row.approval_id ||
+        row.action_id === null ||
+        row.action_status !== "pending_approval" ||
+        row.risk !== "3"
+      ) {
+        throw new Error("GitHub issue approval integrity check failed");
+      }
+      previewDiff = request.previewDiff;
+      githubIssuePreviewState = "valid";
+    } catch {
+      logger.warn(
+        {
+          eventType: "github_issue.approval_preview_unavailable",
+          applicationId: row.application_id,
+          actionId: row.action_id,
+          approvalId: row.approval_id,
+          actor: { kind: "system", id: "dashboard-read-model" },
+          errorCode: "stored_request_integrity_check_failed",
+        },
+        "GitHub issue approval preview is unavailable",
+      );
+      previewDiff = null;
+      githubIssuePreviewState = "unavailable";
+    }
+  } else {
+    previewDiff = PayloadDraftDiffEntrySchema.array()
+      .nullable()
+      .parse(row.preview_diff ?? null);
+  }
+
   return {
     kind: row.approval_kind,
     approvalId: row.approval_id,
@@ -2099,9 +2161,8 @@ function mapPendingApproval(row: PendingApprovalRow): DashboardPendingApproval {
     risk: row.risk,
     requestedAt: row.requested_at.toISOString(),
     requestSha256: row.request_sha256,
-    previewDiff: PayloadDraftDiffEntrySchema.array()
-      .nullable()
-      .parse(row.preview_diff ?? null),
+    previewDiff,
+    githubIssuePreviewState,
   };
 }
 

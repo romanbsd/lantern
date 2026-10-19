@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Sql } from "postgres";
 import {
   ApplicationConfigurationSchema,
@@ -6,7 +6,20 @@ import {
   LearningPromotionSchema,
   type LearningPromotion,
 } from "@lantern/contracts";
+import {
+  buildGitHubIssueContent,
+  buildGitHubIssueCreateActionRequest,
+  gitHubIssueCreateRequestSha256,
+} from "@lantern/core";
+import { githubIssueCreateCapability } from "@lantern/contracts";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
+
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("@lantern/observability", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@lantern/observability")>();
+  return { ...actual, createLogger: () => ({ warn }) };
+});
 
 describe("PostgresDashboardStore", () => {
   it("checks application existence with one normalized primary-key lookup", async () => {
@@ -69,6 +82,10 @@ describe("PostgresDashboardStore", () => {
               value: "New",
             },
           ],
+          action_request: { unrelated: "private" },
+          action_request_sha256: null,
+          action_approval_id: null,
+          action_status: null,
         },
       ]);
     }) as unknown as Sql;
@@ -94,11 +111,296 @@ describe("PostgresDashboardStore", () => {
             value: "New",
           },
         ],
+        githubIssuePreviewState: null,
       },
     ]);
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain("LIMIT 100");
+    expect(queries[0]).toContain("action.request AS action_request");
+    expect(queries[0]).toContain(
+      "action.approval_id::text AS action_approval_id",
+    );
   });
+
+  it("validates GitHub issue previews against the complete scoped request", async () => {
+    const applicationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const approvalId = "99999999-9999-4999-8999-999999999999";
+    const actionId = "77777777-7777-4777-8777-777777777777";
+    const request = buildGitHubIssueCreateActionRequest({
+      schemaVersion: "1.0.0",
+      kind: "github_issue_create",
+      provider: "github",
+      adapterRevision: "github-issue-create.v1",
+      applicationId,
+      content: buildGitHubIssueContent({
+        applicationId,
+        bindingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        title: "Create a useful guide",
+        body: "Document the result",
+        roadmapItemId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      }),
+      repository: {
+        bindingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        version: 3,
+        readConnectionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        repositoryIdentity: "github://installations/12/repositories/34",
+        owner: "Example-Org",
+        name: "Lantern_repo",
+        baseBranch: "release/next",
+      },
+      decision: {
+        id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        requestSha256: "b".repeat(64),
+        citedEvidenceId: "11111111-1111-4111-8111-111111111111",
+        policyVersion: "github-issue-policy-v2",
+      },
+      writeConnection: {
+        id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        version: 8,
+        manifestRevision: "github-issue-write.v1",
+        accountIdentity: "github://installations/12/repositories/34",
+      },
+    });
+    const digest = gitHubIssueCreateRequestSha256(request);
+    const baseRow = {
+      approval_kind: "external_action" as const,
+      approval_id: approvalId,
+      action_id: actionId,
+      application_id: applicationId,
+      application_name: "Spore",
+      subject: githubIssueCreateCapability,
+      risk: "3",
+      requested_at: new Date("2026-09-07T11:00:00.000Z"),
+      request_sha256: digest,
+      preview_diff: [{ type: "CREATE", path: ["forged"], value: "ignored" }],
+      action_request: request,
+      action_request_sha256: digest,
+      action_approval_id: approvalId,
+      action_status: "pending_approval",
+    };
+    const sql = ((strings: TemplateStringsArray) => {
+      expect(strings.join(" ")).toContain("action.request AS action_request");
+      return Promise.resolve([baseRow]);
+    }) as unknown as Sql;
+
+    const [approval] = await new PostgresDashboardStore(sql).pendingApprovals();
+    expect(approval?.githubIssuePreviewState).toBe("valid");
+    expect(approval?.previewDiff).toEqual([
+      { type: "CREATE", path: ["title"], value: "Create a useful guide" },
+      {
+        type: "CREATE",
+        path: ["body"],
+        value: request.content.body,
+      },
+      {
+        type: "CREATE",
+        path: ["repository"],
+        value: "Example-Org/Lantern_repo",
+      },
+      { type: "CREATE", path: ["baseBranch"], value: "release/next" },
+      {
+        type: "CREATE",
+        path: ["roadmapItemId"],
+        value: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      },
+      {
+        type: "CREATE",
+        path: ["decisionId"],
+        value: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      },
+      {
+        type: "CREATE",
+        path: ["citedEvidenceId"],
+        value: "11111111-1111-4111-8111-111111111111",
+      },
+      {
+        type: "CREATE",
+        path: ["writeConnectionId"],
+        value: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      },
+    ]);
+    expect(approval?.previewDiff).not.toEqual(baseRow.preview_diff);
+    expect(approval).not.toHaveProperty("action_request");
+  });
+
+  it.each([
+    ["missing request", { action_request: null }],
+    [
+      "wrong application",
+      {
+        action_request: {
+          ...buildInvalidRequest(),
+          applicationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        },
+      },
+    ],
+    ["action digest mismatch", { action_request_sha256: "f".repeat(64) }],
+    ["approval digest mismatch", { request_sha256: "f".repeat(64) }],
+    [
+      "wrong approval identity",
+      { action_approval_id: "88888888-8888-4888-8888-888888888888" },
+    ],
+    ["wrong action status", { action_status: "executing" }],
+    ["wrong risk", { risk: "2" }],
+    ["missing action", { action_id: null }],
+    [
+      "changed content",
+      {
+        action_request: {
+          ...buildInvalidRequest(),
+          content: { ...buildInvalidRequest().content, title: "tampered" },
+        },
+      },
+    ],
+    [
+      "changed marker",
+      {
+        action_request: {
+          ...buildInvalidRequest(),
+          content: {
+            ...buildInvalidRequest().content,
+            marker: "<!-- lantern:github-issue:v1:tampered -->",
+          },
+        },
+      },
+    ],
+    [
+      "tampered preview",
+      {
+        action_request: {
+          ...buildInvalidRequest(),
+          previewDiff: [...buildInvalidRequest().previewDiff].reverse(),
+        },
+      },
+    ],
+  ])(
+    "marks a GitHub preview unavailable for %s while preserving the card",
+    async (_name, override) => {
+      warn.mockReset();
+      const request = buildInvalidRequest();
+      const digest = gitHubIssueCreateRequestSha256(request);
+      const row = {
+        approval_kind: "external_action" as const,
+        approval_id: "99999999-9999-4999-8999-999999999999",
+        action_id: "77777777-7777-4777-8777-777777777777",
+        application_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        application_name: "Spore",
+        subject: githubIssueCreateCapability,
+        risk: "3",
+        requested_at: new Date("2026-09-07T11:00:00.000Z"),
+        request_sha256: digest,
+        preview_diff: request.previewDiff,
+        action_request: request,
+        action_request_sha256: digest,
+        action_approval_id: "99999999-9999-4999-8999-999999999999",
+        action_status: "pending_approval",
+        ...override,
+      };
+      const sql = (() => Promise.resolve([row])) as unknown as Sql;
+      const [approval] = await new PostgresDashboardStore(
+        sql,
+      ).pendingApprovals();
+
+      expect(approval).toMatchObject({
+        approvalId: row.approval_id,
+        actionId: row.action_id,
+        applicationId: row.application_id,
+        subject: githubIssueCreateCapability,
+        githubIssuePreviewState: "unavailable",
+        previewDiff: null,
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "github_issue.approval_preview_unavailable",
+          applicationId: row.application_id,
+          actionId: row.action_id,
+          approvalId: row.approval_id,
+          errorCode: "stored_request_integrity_check_failed",
+        }),
+        "GitHub issue approval preview is unavailable",
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(
+        "Document the result",
+      );
+    },
+  );
+
+  it("preserves query errors instead of disguising them as unavailable previews", async () => {
+    const sql = (() =>
+      Promise.reject(new Error("database unavailable"))) as unknown as Sql;
+    await expect(
+      new PostgresDashboardStore(sql).pendingApprovals(),
+    ).rejects.toThrow("database unavailable");
+  });
+
+  it("does not classify an asset title as a GitHub external action", async () => {
+    const sql = (() =>
+      Promise.resolve([
+        {
+          approval_kind: "asset",
+          approval_id: "99999999-9999-4999-8999-999999999999",
+          action_id: null,
+          application_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          application_name: "Spore",
+          subject: githubIssueCreateCapability,
+          risk: "medium",
+          requested_at: new Date("2026-09-07T11:00:00.000Z"),
+          request_sha256: null,
+          preview_diff: [{ type: "CREATE", path: ["title"], value: "Issue" }],
+          action_request: null,
+          action_request_sha256: null,
+          action_approval_id: null,
+          action_status: null,
+        },
+      ])) as unknown as Sql;
+
+    const [approval] = await new PostgresDashboardStore(sql).pendingApprovals();
+
+    expect(approval?.githubIssuePreviewState).toBeNull();
+    expect(approval?.previewDiff).toEqual([
+      { type: "CREATE", path: ["title"], value: "Issue" },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  function buildInvalidRequest() {
+    const applicationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    return buildGitHubIssueCreateActionRequest({
+      schemaVersion: "1.0.0",
+      kind: "github_issue_create",
+      provider: "github",
+      adapterRevision: "github-issue-create.v1",
+      applicationId,
+      content: buildGitHubIssueContent({
+        applicationId,
+        bindingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        title: "Create a useful guide",
+        body: "Document the result",
+        roadmapItemId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      }),
+      repository: {
+        bindingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        version: 3,
+        readConnectionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        repositoryIdentity: "github://installations/12/repositories/34",
+        owner: "Example-Org",
+        name: "Lantern_repo",
+        baseBranch: "release/next",
+      },
+      decision: {
+        id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        requestSha256: "b".repeat(64),
+        citedEvidenceId: "11111111-1111-4111-8111-111111111111",
+        policyVersion: "github-issue-policy-v2",
+      },
+      writeConnection: {
+        id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        version: 8,
+        manifestRevision: "github-issue-write.v1",
+        accountIdentity: "github://installations/12/repositories/34",
+      },
+    });
+  }
 
   it("builds the home decision queue from page-scoped reads instead of the legacy summary", async () => {
     const { sql, queries } = portfolioSql();
