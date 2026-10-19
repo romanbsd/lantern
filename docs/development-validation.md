@@ -101,6 +101,11 @@ node scripts/development-delegate-review.mjs prepare \
   --background-file <requirements.md>
 ```
 
+When pinning `--ocr-bin /trusted/bin/ocr-pinned`, expose that same binary as
+`ocr` on `PATH` for preparation and canonical validation (for example,
+`PATH="/trusted/bin:$PATH"`); verification resolves trusted `ocr` through
+`PATH` and requires the same real path, hash and version.
+
 The nonempty background file is the review brief frozen into context; keep it
 separate from the authorization file's user instruction and rationale.
 
