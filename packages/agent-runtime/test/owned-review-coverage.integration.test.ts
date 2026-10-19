@@ -332,7 +332,7 @@ if (!databaseUrl) {
       const f = await fixture();
       await f.collect(
         Array.from({ length: 501 }, (_, index) => ({
-          id: `cap-review-${index}`,
+          id: `cap-review-${String(index)}`,
           rating: 3,
           locale: "en",
           text: "The app is crashing.",
