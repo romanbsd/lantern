@@ -3,13 +3,17 @@ import type {
   SupportRoadmapLineage,
   SupportRoadmapLineageUnavailableReason,
 } from "@lantern/contracts";
+import {
+  SupportRoadmapLineageSchema,
+  supportProductClusterMemberLimit,
+} from "@lantern/contracts";
 import type { Sql } from "postgres";
 import {
   hydrateSupportSources,
   supportSourceRecallBlocked,
 } from "./support-product-signal-store.js";
 
-const maxSignals = 25;
+const maxSignals = supportProductClusterMemberLimit;
 const maxSources = 500;
 
 type ReceiptRow = {
@@ -28,7 +32,7 @@ function unavailable(
   reason: SupportRoadmapLineageUnavailableReason,
   currentClusterVersion: number | null = null,
 ): SupportRoadmapLineage {
-  return {
+  return SupportRoadmapLineageSchema.parse({
     status: "unavailable",
     materializationId: receipt.id ?? null,
     feedbackId: receipt.feedback_id ?? null,
@@ -38,7 +42,7 @@ function unavailable(
     reason,
     signalIds: [],
     sourceEvidenceIds: [],
-  };
+  });
 }
 
 export async function readSupportRoadmapLineage(
@@ -193,7 +197,7 @@ export async function readSupportRoadmapLineage(
   )
     return unavailable(receipt, "source_unavailable", currentVersion);
 
-  return {
+  return SupportRoadmapLineageSchema.parse({
     status: "available",
     materializationId: receipt.id,
     feedbackId: receipt.feedback_id,
@@ -202,5 +206,5 @@ export async function readSupportRoadmapLineage(
     currentClusterVersion: cluster.version,
     signalIds: members.map((member) => member.signal_id),
     sourceEvidenceIds,
-  };
+  });
 }
