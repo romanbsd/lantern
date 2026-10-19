@@ -6,11 +6,12 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
 import { createPacketReviewContext } from "../../skills/opencodereview/scripts/review-slice.mjs";
@@ -175,6 +176,131 @@ describe("serialized development validation", () => {
     }
   });
 
+  it("rejects malformed preparation CLI arguments before creating artifacts", () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    const cliPath = fileURLToPath(
+      new URL("../development-delegate-review.mjs", import.meta.url),
+    );
+    const baseArgs = [
+      "--from",
+      f.base,
+      "--to",
+      f.head,
+      "--authorization",
+      f.authorizationPath,
+      "--ocr-bin",
+      f.ocrBinary,
+    ];
+    const cases = [
+      {
+        args: [...baseArgs, "--background-file", f.contextPath, "--unknown"],
+        expected: "Unsupported preparation option: --unknown",
+      },
+      {
+        args: [
+          ...baseArgs,
+          "--background-file",
+          f.contextPath,
+          "--from",
+          f.base,
+        ],
+        expected: "Duplicate option: --from",
+      },
+      {
+        args: [...baseArgs, "--background-file", f.contextPath, "--to"],
+        expected: "Missing value for --to",
+      },
+      {
+        args: baseArgs,
+        expected: "A separate --background-file is required",
+      },
+    ];
+    try {
+      expect(existsSync(join(f.root, ".lantern-dev"))).toBe(false);
+      for (const { args, expected } of cases) {
+        const result = spawnSync(
+          process.execPath,
+          [cliPath, "prepare", ...args],
+          {
+            cwd: f.root,
+            env: {
+              ...process.env,
+              PATH: `${dirname(f.ocrBinary)}:${process.env.PATH ?? ""}`,
+            },
+            encoding: "utf8",
+          },
+        );
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(expected);
+        expect(existsSync(join(f.root, ".lantern-dev"))).toBe(false);
+      }
+    } finally {
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  });
+
+  it("refuses missing authorization or non-aggregate delegate evidence before phases", async () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    useArtifactDirectory(f.root, ".lantern-dev");
+    const { result, aggregate } = makeDelegateProof(f);
+    const groupPath = join(result.artifactRoot, "group-1.json");
+    let phaseRuns = 0;
+    const run = async (...args: string[]) =>
+      validateDevelopment(options(f.base, "--phase", "quality", ...args), {
+        root: f.root,
+        env,
+        databaseLock,
+        runner: async (name, _command, _args, context) => {
+          phaseRuns += 1;
+          return phase(String(name), String(context.directory));
+        },
+      });
+    try {
+      const authorizationPath = String(result.authorizationPath);
+      const cases: Array<{ args: string[]; expected: RegExp }> = [
+        {
+          args: ["--delegate-authorization", authorizationPath],
+          expected: /--delegate-authorization requires --review-report/,
+        },
+        {
+          args: ["--review-report", aggregate.reportPath],
+          expected: /requires a separately supplied --delegate-authorization/,
+        },
+        {
+          args: [
+            "--review-report",
+            result.requestPath,
+            "--delegate-authorization",
+            authorizationPath,
+          ],
+          expected: /not aggregate review evidence/,
+        },
+        {
+          args: [
+            "--review-report",
+            groupPath,
+            "--delegate-authorization",
+            authorizationPath,
+          ],
+          expected: /not aggregate review evidence/,
+        },
+      ];
+      for (const testCase of cases) {
+        const output = await run(...testCase.args);
+        expect(output.status).toBe("failed");
+        expect(output.error).toMatch(testCase.expected);
+        expect(output.phases).toHaveLength(0);
+      }
+      expect(phaseRuns).toBe(0);
+    } finally {
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  });
+
   it("routes separately authorized delegate proof through all canonical gates", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
@@ -209,6 +335,15 @@ describe("serialized development validation", () => {
       expect(output.review.lane).toBe("ocr-delegate-luna");
       expect(output.review.nativeAcceptance).toBe(false);
       expect(output.review.evidenceSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(
+        reviewEvidence(
+          f.root,
+          aggregate.reportPath,
+          { base: f.base, head: f.head },
+          f.inputSha256,
+          relative(f.root, String(result.authorizationPath)),
+        ).status,
+      ).toBe("clean");
       const nativeReport = nativeReports(f)[0];
       const acceptedNativePath = join(
         f.root,

@@ -53,9 +53,7 @@ if (process.argv.includes("--help")) {
       from: options.from,
       to: options.to ?? "HEAD",
       authorizationPath: resolve(options.authorization),
-      contextPath: options.backgroundfile
-        ? resolve(options.backgroundfile)
-        : undefined,
+      contextPath: resolve(options.backgroundfile),
       ocrBinary: options.ocrbin ? resolve(options.ocrbin) : undefined,
     });
     process.stdout.write(`${JSON.stringify(result)}\n`);
