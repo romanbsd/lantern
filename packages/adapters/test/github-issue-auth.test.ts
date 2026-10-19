@@ -3,6 +3,7 @@ import { inspect } from "node:util";
 import { jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import {
+  GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS,
   GitHubIssueAppCredentialsSchema,
   GitHubIssueAuthError,
   GitHubIssueInstallationAuthClient,
@@ -116,6 +117,8 @@ describe("GitHubIssueInstallationAuthClient", () => {
       .mockResolvedValueOnce(jsonResponse(tokenResponse(), 201))
       .mockResolvedValueOnce(jsonResponse(repository()));
     const auth = client(fetchImpl as unknown as typeof fetch);
+    expect(auth.appId).toBe(APP_ID);
+    expect(GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS).toBe(60_000);
     const result = await auth.authorize(scope());
 
     expect(result).toEqual({
@@ -208,6 +211,17 @@ describe("GitHubIssueInstallationAuthClient", () => {
         JSON.stringify(Object.getOwnPropertyDescriptor(auth, key)),
       ).not.toContain(pkcs8);
     }
+  });
+
+  it("preserves auth JSON parsing when providers omit content-type", async () => {
+    const fetchImpl = queuedFetch(
+      new Response(JSON.stringify(installation())),
+      new Response(JSON.stringify(tokenResponse()), { status: 201 }),
+      new Response(JSON.stringify(repository())),
+    );
+    await expect(client(fetchImpl).authorize(scope())).resolves.toMatchObject({
+      accessToken: TOKEN,
+    });
   });
 
   it("accepts a PKCS1 RSA key as well as PKCS8", async () => {

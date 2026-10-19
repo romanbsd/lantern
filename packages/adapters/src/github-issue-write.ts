@@ -7,13 +7,19 @@ import {
   parseGitHubIssueCreateActionRequest,
 } from "@lantern/core";
 import {
-  GitHubIssueAppCredentialsSchema,
-  GitHubIssueAuthError,
-  GitHubIssueInstallationAuthClient,
+  GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS,
   GITHUB_ISSUE_API_ROOT,
   GITHUB_ISSUE_API_VERSION,
+  GitHubIssueAuthError,
+  GitHubIssueInstallationAuthClient,
+  type GitHubIssueAuthorization,
   type GitHubIssueInstallationAuthOptions,
 } from "./github-issue-auth.js";
+import {
+  cancelGitHubIssueResponseBody,
+  githubIssueAbortErrorCode,
+  readGitHubIssueBoundedJson,
+} from "./github-issue-http.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -45,7 +51,7 @@ export class GitHubIssueWriteError extends Error {
 export type GitHubIssueWriteOptions = GitHubIssueInstallationAuthOptions;
 export type GitHubIssuePreparedCreate = {
   create(
-    beforeDispatch: () => Promise<void>,
+    beforeDispatch: (signal: AbortSignal) => Promise<void>,
   ): Promise<GitHubIssueConfirmedEffect>;
 };
 
@@ -60,10 +66,7 @@ function isPositiveSafeNumber(value: unknown): value is number {
 }
 
 function abortCode(signal: AbortSignal): "aborted" | "timeout" {
-  return signal.reason instanceof DOMException &&
-    signal.reason.name === "TimeoutError"
-    ? "timeout"
-    : "aborted";
+  return githubIssueAbortErrorCode(signal);
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -82,7 +85,10 @@ function assertAuthorizationLive(
 ): void {
   const nowMs = finiteNow(now);
   const expiresAtMs = Date.parse(authorization.expiresAt);
-  if (!Number.isFinite(expiresAtMs) || nowMs >= expiresAtMs)
+  if (
+    !Number.isFinite(expiresAtMs) ||
+    nowMs + GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS >= expiresAtMs
+  )
     throw new GitHubIssueWriteError("authorization_failed");
 }
 
@@ -105,95 +111,76 @@ function parseRequest(raw: unknown) {
   }
 }
 
-function writeSignal(signal?: AbortSignal): AbortSignal {
+function operationSignal(signal?: AbortSignal): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
-function cancelBody(response: Response): void {
-  if (response.body) void response.body.cancel().catch(() => undefined);
-}
-
-async function readBoundedJson(
-  response: Response,
+async function awaitAdmission(
+  beforeDispatch: (signal: AbortSignal) => Promise<void>,
   signal: AbortSignal,
-): Promise<unknown> {
-  const contentType = response.headers
-    .get("content-type")
-    ?.split(";", 1)[0]
-    ?.trim()
-    .toLowerCase();
-  if (contentType !== "application/json" && !contentType?.endsWith("+json")) {
-    cancelBody(response);
-    throw new GitHubIssueWriteError(
-      "invalid_provider_response",
-      response.status,
-    );
-  }
-  const declaredLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
-    cancelBody(response);
-    throw new GitHubIssueWriteError(
-      "invalid_provider_response",
-      response.status,
-    );
-  }
-  if (!response.body)
-    throw new GitHubIssueWriteError(
-      "invalid_provider_response",
-      response.status,
-    );
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+): Promise<void> {
+  throwIfAborted(signal);
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(new GitHubIssueWriteError(abortCode(signal)));
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
   });
+  const admission = Promise.resolve().then(() => {
+    throwIfAborted(signal);
+    return beforeDispatch(signal);
+  });
   try {
-    for (;;) {
-      const next = await Promise.race([reader.read(), aborted]);
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        throw new GitHubIssueWriteError(
-          "invalid_provider_response",
-          response.status,
-        );
-      }
-      chunks.push(next.value);
-    }
-  } catch (error) {
-    void reader.cancel().catch(() => undefined);
-    if (error instanceof GitHubIssueWriteError) throw error;
-    if (signal.aborted) throw new GitHubIssueWriteError(abortCode(signal));
-    throw new GitHubIssueWriteError(
-      "invalid_provider_response",
-      response.status,
-    );
+    await Promise.race([admission, aborted]);
   } finally {
     if (onAbort) signal.removeEventListener("abort", onAbort);
-    reader.releaseLock();
   }
+}
 
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  } catch {
-    throw new GitHubIssueWriteError(
-      "invalid_provider_response",
-      response.status,
-    );
-  }
+function cancelBody(response: Response): void {
+  cancelGitHubIssueResponseBody(response);
+}
+
+function readBoundedJson(
+  response: Response,
+  signal: AbortSignal,
+): Promise<unknown> {
+  return readGitHubIssueBoundedJson(response, signal, {
+    maxBytes: MAX_RESPONSE_BYTES,
+    requireJsonContentType: true,
+    error: (code, status) => new GitHubIssueWriteError(code, status),
+  });
 }
 
 function expectedRepositoryUrl(
   request: ReturnType<typeof parseRequest>,
 ): string {
   return `${GITHUB_ISSUE_API_ROOT}/repos/${encodeURIComponent(request.repository.owner)}/${encodeURIComponent(request.repository.name)}`;
+}
+
+function sameRepositoryUrl(observed: unknown, expected: string): boolean {
+  if (typeof observed !== "string" || observed.includes("\\")) return false;
+  try {
+    const rawPath = /^https:\/\/[^/]+(\/[^?#]*)$/i.exec(observed)?.[1];
+    const actualUrl = new URL(observed);
+    const expectedUrl = new URL(expected);
+    return (
+      rawPath !== undefined &&
+      observed === observed.trim() &&
+      !observed.includes("?") &&
+      !observed.includes("#") &&
+      actualUrl.origin === GITHUB_ISSUE_API_ROOT &&
+      actualUrl.username === "" &&
+      actualUrl.password === "" &&
+      actualUrl.search === "" &&
+      actualUrl.hash === "" &&
+      rawPath.toLowerCase() === expectedUrl.pathname.toLowerCase() &&
+      actualUrl.pathname.toLowerCase() === expectedUrl.pathname.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
 }
 
 function expectedRepositoryId(
@@ -219,7 +206,7 @@ function normalizeIssue(
     !isPositiveSafeNumber(issueNumber) ||
     raw.title !== request.content.title ||
     raw.body !== request.content.body ||
-    raw.repository_url !== expectedRepositoryUrl(request) ||
+    !sameRepositoryUrl(raw.repository_url, expectedRepositoryUrl(request)) ||
     Object.hasOwn(raw, "pull_request")
   ) {
     throw new GitHubIssueWriteError("invalid_provider_response");
@@ -262,30 +249,23 @@ function normalizeIssue(
 /** One-shot GitHub issue creation with a trusted durable-dispatch admission guard. */
 export class GitHubIssueWriteClient {
   readonly #auth: GitHubIssueInstallationAuthClient;
-  readonly #credentials: { appId: string };
   readonly #options: GitHubIssueWriteOptions;
 
   constructor(credentials: unknown, options: GitHubIssueWriteOptions = {}) {
-    const parsed = GitHubIssueAppCredentialsSchema.safeParse(credentials);
     try {
       this.#auth = new GitHubIssueInstallationAuthClient(credentials, options);
     } catch (error) {
       mapAuthorizationError(error);
     }
-    if (!parsed.success)
-      throw new GitHubIssueWriteError("authorization_failed");
-    this.#credentials = { appId: parsed.data.appId };
     this.#options = options;
   }
 
-  async prepareCreate(
-    rawRequest: unknown,
+  private authorize(
+    request: ReturnType<typeof parseRequest>,
     signal?: AbortSignal,
-  ): Promise<GitHubIssuePreparedCreate> {
-    const request = parseRequest(rawRequest);
-    let authorization;
-    try {
-      authorization = await this.#auth.authorize(
+  ): Promise<GitHubIssueAuthorization> {
+    return this.#auth
+      .authorize(
         {
           applicationId: request.applicationId,
           bindingId: request.repository.bindingId,
@@ -295,10 +275,16 @@ export class GitHubIssueWriteClient {
           expectedDefaultBranch: request.repository.baseBranch,
         },
         signal,
-      );
-    } catch (error) {
-      mapAuthorizationError(error);
-    }
+      )
+      .catch(mapAuthorizationError);
+  }
+
+  async prepareCreate(
+    rawRequest: unknown,
+    signal?: AbortSignal,
+  ): Promise<GitHubIssuePreparedCreate> {
+    const request = parseRequest(rawRequest);
+    const authorization = await this.authorize(request, signal);
     const body = JSON.stringify({
       title: request.content.title,
       body: request.content.body,
@@ -308,17 +294,17 @@ export class GitHubIssueWriteClient {
     return {
       create: async (beforeDispatch) => {
         if (consumed) throw new GitHubIssueWriteError("already_dispatched");
+        // Any attempted create consumes the capability, even a bad callback.
         consumed = true;
         if (typeof beforeDispatch !== "function")
           throw new GitHubIssueWriteError("invalid_request");
-        throwIfAborted(signal);
+        const requestSignal = operationSignal(signal);
+        throwIfAborted(requestSignal);
         assertAuthorizationLive(authorization, this.#options.now ?? Date.now);
-        await beforeDispatch();
-        throwIfAborted(signal);
+        await awaitAdmission(beforeDispatch, requestSignal);
+        throwIfAborted(requestSignal);
         assertAuthorizationLive(authorization, this.#options.now ?? Date.now);
 
-        const requestSignal = writeSignal(signal);
-        throwIfAborted(requestSignal);
         let response: Response;
         try {
           response = await (this.#options.fetchImpl ?? fetch)(
@@ -345,7 +331,7 @@ export class GitHubIssueWriteClient {
           throw new GitHubIssueWriteError("provider_rejected", response.status);
         }
         const raw = await readBoundedJson(response, requestSignal);
-        return normalizeIssue(raw, request, this.#credentials.appId);
+        return normalizeIssue(raw, request, this.#auth.appId);
       },
     };
   }
@@ -373,23 +359,8 @@ export class GitHubIssueWriteClient {
     const issueNumber = rawExpected.issueNumber;
     const issueId = rawExpected.issueId;
     throwIfAborted(signal);
-    let authorization;
-    try {
-      authorization = await this.#auth.authorize(
-        {
-          applicationId: request.applicationId,
-          bindingId: request.repository.bindingId,
-          repositoryIdentity: request.repository.repositoryIdentity,
-          owner: request.repository.owner,
-          name: request.repository.name,
-          expectedDefaultBranch: request.repository.baseBranch,
-        },
-        signal,
-      );
-    } catch (error) {
-      mapAuthorizationError(error);
-    }
-    const requestSignal = writeSignal(signal);
+    const authorization = await this.authorize(request, signal);
+    const requestSignal = operationSignal(signal);
     throwIfAborted(requestSignal);
     assertAuthorizationLive(authorization, this.#options.now ?? Date.now);
     let response: Response;
@@ -416,7 +387,7 @@ export class GitHubIssueWriteClient {
       throw new GitHubIssueWriteError("provider_rejected", response.status);
     }
     const raw = await readBoundedJson(response, requestSignal);
-    const effect = normalizeIssue(raw, request, this.#credentials.appId);
+    const effect = normalizeIssue(raw, request, this.#auth.appId);
     if (effect.issueId !== issueId || effect.issueNumber !== issueNumber) {
       throw new GitHubIssueWriteError("invalid_provider_response", 200);
     }

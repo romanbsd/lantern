@@ -17,6 +17,7 @@ import {
   GitHubRepositoryIdentitySchema,
   GitHubBranchNameSchema,
   githubProvider,
+  parseGitHubRepositoryIdentity,
   RepositoryBindingInputSchema,
 } from "./repository-ci-evidence.js";
 
@@ -26,16 +27,58 @@ export const githubIssueWriteConnectionProvider = "github_issue_write";
 export const githubIssueWriteConnectionManifestRevision =
   "github-issue-write.v1";
 
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+function isCanonicalPositiveSafeId(value: string): boolean {
+  return (
+    /^[1-9][0-9]*$/.test(value) &&
+    value.length <= 16 &&
+    Number.isSafeInteger(Number(value))
+  );
+}
+
+/** The provider identity with the request path's canonical numeric ID rules. */
+export const CanonicalGitHubRepositoryIdentitySchema =
+  GitHubRepositoryIdentitySchema.superRefine((identity, context) => {
+    let installationId: string;
+    let repositoryId: string;
+    try {
+      ({ installationId, repositoryId } =
+        parseGitHubRepositoryIdentity(identity));
+    } catch {
+      context.addIssue({
+        code: "custom",
+        message: "GitHub repository identity is malformed",
+      });
+      return;
+    }
+    if (
+      !isCanonicalPositiveSafeId(installationId) ||
+      !isCanonicalPositiveSafeId(repositoryId)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "GitHub repository identity must use canonical safe numeric IDs",
+      });
+    }
+  });
+
 /** A normalized receipt fact for a provider-confirmed issue create/read. */
 export const GitHubIssueConfirmedEffectSchema = z
   .object({
     schemaVersion: z.literal("1.0.0"),
-    applicationId: ApplicationIdSchema,
-    bindingId: RepositoryBindingIdSchema,
-    roadmapItemId: RoadmapItemIdSchema,
-    repositoryIdentity: GitHubRepositoryIdentitySchema,
-    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    applicationId: ApplicationIdSchema.refine(
+      (value) => value === value.toLowerCase(),
+    ),
+    bindingId: RepositoryBindingIdSchema.refine(
+      (value) => value === value.toLowerCase(),
+    ),
+    roadmapItemId: RoadmapItemIdSchema.refine(
+      (value) => value === value.toLowerCase(),
+    ),
+    repositoryIdentity: CanonicalGitHubRepositoryIdentitySchema,
+    requestSha256: Sha256Schema,
+    contentSha256: Sha256Schema,
     issueId: z
       .string()
       .max(16)
@@ -48,7 +91,6 @@ export type GitHubIssueConfirmedEffect = z.infer<
   typeof GitHubIssueConfirmedEffectSchema
 >;
 
-const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const SnapshotVersionSchema = z.number().int().positive();
 const NonblankText = (max: number) =>
   z

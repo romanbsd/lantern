@@ -9,6 +9,11 @@ import {
 } from "@lantern/contracts";
 import { SignJWT } from "jose";
 import { z } from "zod";
+import {
+  cancelGitHubIssueResponseBody,
+  githubIssueAbortErrorCode,
+  readGitHubIssueBoundedJson,
+} from "./github-issue-http.js";
 
 export const GITHUB_ISSUE_API_ROOT = "https://api.github.com";
 export const GITHUB_ISSUE_API_VERSION = "2026-03-10";
@@ -21,7 +26,9 @@ const MAX_INSTALLATION_TOKEN_BYTES = 16_384;
 const MIN_RSA_MODULUS_BITS = 2_048;
 const APP_JWT_BACKDATE_SECONDS = 60;
 const APP_JWT_LIFETIME_SECONDS = 9 * 60;
-const MIN_INSTALLATION_TOKEN_REMAINING_MS = 60_000;
+export const GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS = 60_000;
+const MIN_INSTALLATION_TOKEN_REMAINING_MS =
+  GITHUB_ISSUE_AUTHORIZATION_EXPIRY_MARGIN_MS;
 
 const CanonicalPositiveIdSchema = z
   .string()
@@ -105,17 +112,8 @@ function positiveSafeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function cancelBody(response: Response): void {
-  if (response.body) void response.body.cancel().catch(() => undefined);
-}
-
 function abortError(signal: AbortSignal): GitHubIssueAuthError {
-  return new GitHubIssueAuthError(
-    signal.reason instanceof DOMException &&
-      signal.reason.name === "TimeoutError"
-      ? "timeout"
-      : "aborted",
-  );
+  return new GitHubIssueAuthError(githubIssueAbortErrorCode(signal));
 }
 
 function throwIfAborted(signal: AbortSignal): void {
@@ -138,70 +136,19 @@ function assertTokenRemaining(
   }
 }
 
-async function readBoundedJson(
+function cancelBody(response: Response): void {
+  cancelGitHubIssueResponseBody(response);
+}
+
+function readBoundedJson(
   response: Response,
   signal: AbortSignal,
 ): Promise<unknown> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
-    cancelBody(response);
-    throw new GitHubIssueAuthError(
-      "invalid_provider_response",
-      response.status,
-    );
-  }
-  if (!response.body) {
-    throw new GitHubIssueAuthError(
-      "invalid_provider_response",
-      response.status,
-    );
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(abortError(signal));
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
+  return readGitHubIssueBoundedJson(response, signal, {
+    maxBytes: MAX_RESPONSE_BYTES,
+    requireJsonContentType: false,
+    error: (code, status) => new GitHubIssueAuthError(code, status),
   });
-  try {
-    for (;;) {
-      const next = await Promise.race([reader.read(), aborted]);
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        throw new GitHubIssueAuthError(
-          "invalid_provider_response",
-          response.status,
-        );
-      }
-      chunks.push(next.value);
-    }
-  } catch (error) {
-    void reader.cancel().catch(() => undefined);
-    if (error instanceof GitHubIssueAuthError) throw error;
-    if (signal.aborted) throw abortError(signal);
-    throw new GitHubIssueAuthError(
-      "invalid_provider_response",
-      response.status,
-    );
-  } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
-
-  try {
-    const text = Buffer.concat(chunks).toString("utf8");
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new GitHubIssueAuthError(
-      "invalid_provider_response",
-      response.status,
-    );
-  }
 }
 
 function parseCredentials(value: unknown): GitHubIssueAppCredentials {
@@ -320,6 +267,11 @@ export class GitHubIssueInstallationAuthClient {
     this.#appId = parsedCredentials.appId;
     this.#privateKey = parsePrivateKey(parsedCredentials.privateKey);
     readFiniteClock(this.options.now ?? Date.now);
+  }
+
+  /** Canonical App ID metadata; the private key and installation token stay private. */
+  get appId(): string {
+    return this.#appId;
   }
 
   async authorize(
