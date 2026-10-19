@@ -11,7 +11,9 @@ export function OpportunityDerivationDetails({
   if (!derivation || opportunity.applicationId !== applicationId) return null;
 
   const cooldownUntil = new Date(derivation.cooldownUntil);
-  const validCooldownUntil = Number.isFinite(cooldownUntil.getTime());
+  const cooldownUntilIso = Number.isFinite(cooldownUntil.getTime())
+    ? cooldownUntil.toISOString()
+    : null;
 
   return (
     <section
@@ -24,10 +26,8 @@ export function OpportunityDerivationDetails({
       </p>
       <p>
         Recorded candidate reuse window ends:{" "}
-        {validCooldownUntil ? (
-          <time dateTime={cooldownUntil.toISOString()}>
-            {cooldownUntil.toISOString()} UTC
-          </time>
+        {cooldownUntilIso !== null ? (
+          <time dateTime={cooldownUntilIso}>{cooldownUntilIso} UTC</time>
         ) : (
           <>
             invalid recorded date: <code>{derivation.cooldownUntil}</code>

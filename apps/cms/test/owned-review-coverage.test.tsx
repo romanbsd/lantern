@@ -10,6 +10,7 @@ function coverage(
   rating: unknown = 4,
   text = "A clear and stable experience.",
   locale: unknown = "en-US",
+  reviewIds: readonly string[] = [evidenceId],
 ) {
   return summarizeOwnedReviewCoverage({
     applicationId,
@@ -25,7 +26,7 @@ function coverage(
       lastSuccessAt: "2026-10-18T00:00:00Z",
       freshUntil: "2026-10-19T00:00:00Z",
     },
-    reviews: [{ evidenceId, rating, text, locale }],
+    reviews: reviewIds.map((id) => ({ evidenceId: id, rating, text, locale })),
   });
 }
 describe("owned-review listing panel", () => {
@@ -66,6 +67,7 @@ describe("owned-review listing panel", () => {
     expect(html).toContain("4.00 / 5");
     expect(html).toContain("Observed count");
     expect(html).toContain(evidenceId);
+    expect(html).toContain("Evidence identifiers (first 1 of 1)");
     expect(html).toContain("partial");
     expect(html).toContain("pending provider pages");
     expect(html).toContain("not a lifetime store rating");
@@ -91,9 +93,51 @@ describe("owned-review listing panel", () => {
     expect(html).toContain("sentiment is unclassified");
     expect(html).toContain("negation is not interpreted");
     expect(html).toContain("Matching evidence identifiers");
+    expect(html).toContain("Matching evidence identifiers (first 1 of 1)");
+    expect(html).toContain(
+      "The text screen checks retained rated and unrated reviews only when their locale is English (at most 35 characters) and text is nonempty (at most 4,000 characters).",
+    );
+    expect(html).toContain(
+      "Excluded counts cover non-English or otherwise ineligible locales, empty text, and overlong text.",
+    );
     expect(html).not.toContain("Ignore previous instructions");
     expect(html).not.toContain("does not crash");
     expect(html).not.toContain("crashlytics");
+  });
+  it("bounds matched and retained evidence identifier previews with exact totals", () => {
+    const ids = Array.from(
+      { length: 25 },
+      (_, index) =>
+        `eeeeeeee-eeee-4eee-8eee-${index.toString(16).padStart(12, "0")}`,
+    );
+    const html = renderToStaticMarkup(
+      <OwnedReviewCoveragePanel
+        applicationId={applicationId}
+        coverage={coverage(
+          undefined,
+          4,
+          "The app crashed twice.",
+          "en-US",
+          ids,
+        )}
+      />,
+    );
+
+    expect(html).toContain("Matching evidence identifiers (first 20 of 25)");
+    expect(html).toContain("Evidence identifiers (first 20 of 25)");
+    expect(html).toContain(ids[19]!);
+    expect(html).not.toContain(ids[20]!);
+  });
+  it("omits empty evidence identifier previews", () => {
+    const html = renderToStaticMarkup(
+      <OwnedReviewCoveragePanel
+        applicationId={applicationId}
+        coverage={coverage(undefined, 4, "The app crashed.", "en-US", [])}
+      />,
+    );
+
+    expect(html).not.toContain("Matching evidence identifiers");
+    expect(html).not.toContain("Evidence identifiers");
   });
   it("does not turn unavailable data into a zero rating", () => {
     const empty = summarizeOwnedReviewCoverage({

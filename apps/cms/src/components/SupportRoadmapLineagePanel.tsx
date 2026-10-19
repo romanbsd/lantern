@@ -1,5 +1,36 @@
 import type { SupportRoadmapLineage } from "@lantern/contracts";
 import { Card } from "../operator-ui/card";
+import { identifierPreviewLimit } from "./identifier-preview";
+
+function LineageIdentifiers({
+  label,
+  ids,
+}: {
+  label: string;
+  ids: readonly string[];
+}) {
+  const preview = ids.slice(0, identifierPreviewLimit);
+  return (
+    <>
+      <p>
+        {label} ({ids.length})
+      </p>
+      {preview.length > 0 ? (
+        <ul className="list-disc space-y-1 pl-5">
+          {preview.map((id) => (
+            <li key={id}>{id}</li>
+          ))}
+        </ul>
+      ) : null}
+      {ids.length > preview.length ? (
+        <p>
+          Showing first {preview.length} of {ids.length};{" "}
+          {ids.length - preview.length} omitted from this preview.
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 export function SupportRoadmapLineagePanel({
   lineage,
@@ -22,18 +53,14 @@ export function SupportRoadmapLineagePanel({
             Cluster revision {lineage.recordedClusterVersion} was materialized;
             current validated revision is {lineage.currentClusterVersion}.
           </p>
-          <p>Validated support signals ({lineage.signalIds.length})</p>
-          <ul className="list-disc space-y-1 pl-5">
-            {lineage.signalIds.map((id) => (
-              <li key={id}>{id}</li>
-            ))}
-          </ul>
-          <p>Available source evidence ({lineage.sourceEvidenceIds.length})</p>
-          <ul className="list-disc space-y-1 pl-5">
-            {lineage.sourceEvidenceIds.map((id) => (
-              <li key={id}>{id}</li>
-            ))}
-          </ul>
+          <LineageIdentifiers
+            label="Validated support signals"
+            ids={lineage.signalIds}
+          />
+          <LineageIdentifiers
+            label="Available source evidence"
+            ids={lineage.sourceEvidenceIds}
+          />
           <p className="text-xs text-lantern-ink/55">
             This records provenance only; it does not establish release
             attribution or a causal outcome.
@@ -41,7 +68,10 @@ export function SupportRoadmapLineagePanel({
         </div>
       ) : (
         <div className="mt-3 space-y-2 text-sm text-lantern-ink/75">
-          <p>Current support sources are unavailable for this roadmap item.</p>
+          <p>
+            Current support provenance cannot be confirmed for this roadmap
+            item.
+          </p>
           <p>Reason: {lineage.reason.replaceAll("_", " ")}</p>
           {lineage.materializationId ? (
             <p>Recorded materialization: {lineage.materializationId}</p>
