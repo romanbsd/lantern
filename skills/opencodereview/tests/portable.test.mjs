@@ -343,17 +343,42 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       assert.ok(count > 0 && trimmedSummary.omissions[field] >= count);
 
     for (const mode of ["missing-tools", "duplicate"]) {
-      const result = run(["--from", base], mode);
+      const result = run(
+        [
+          "--from",
+          base,
+          "--allowance",
+          join(root, ".ocr-review", `${mode}-task.json`),
+        ],
+        mode,
+      );
       assert.equal(result.status, 1);
       assert.notEqual(JSON.parse(result.stdout).result.status, "clean");
     }
+    const recoveryAllowance = join(root, ".ocr-review", "recovery-task.json");
+    const recoveryBudgetStart = readCalls().length;
     const incomplete = run(
-      ["--from", base, "--background-file", brief],
+      [
+        "--from",
+        base,
+        "--background-file",
+        brief,
+        "--allowance",
+        recoveryAllowance,
+        "--task-budget",
+        "100000",
+        "--task-minutes",
+        "5",
+      ],
       "incomplete",
     );
     assert.equal(incomplete.status, 1);
     const original = JSON.parse(incomplete.stdout),
       originalBytes = readFileSync(original.reportPath, "utf8");
+    assert.equal(
+      original.allowancePath,
+      join(realpathSync(root), ".ocr-review", "recovery-task.json"),
+    );
     const before = readCalls().length;
     const resumed = run([
       "--from",
@@ -362,6 +387,8 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       original.reportPath,
       "--background-file",
       brief,
+      "--allowance",
+      recoveryAllowance,
     ]);
     assert.equal(resumed.status, 0, resumed.stderr);
     const after = readCalls();
@@ -584,12 +611,34 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
         "1",
         "--background-file",
         brief,
+        "--task-budget",
+        "100001",
+        "--task-minutes",
+        "5",
       ],
       "clean",
       groupScript,
     );
-    assert.equal(grouped.status, 0, grouped.stderr);
-    const groupedReport = JSON.parse(grouped.stdout);
+    assert.equal(grouped.status, 1);
+    assert.match(grouped.stderr, /limits conflict/i);
+    const acceptedGrouped = run(
+      [
+        "--seed",
+        original.reportPath,
+        "--group-size",
+        "1",
+        "--background-file",
+        brief,
+        "--task-budget",
+        "100000",
+        "--task-minutes",
+        "5",
+      ],
+      "clean",
+      groupScript,
+    );
+    assert.equal(acceptedGrouped.status, 0, acceptedGrouped.stderr);
+    const groupedReport = JSON.parse(acceptedGrouped.stdout);
     assert.equal(groupedReport.result.status, "clean");
     assert.equal(groupedReport.groups.length, 1);
     assert.equal(
@@ -620,11 +669,29 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
       JSON.parse(groupResume.stdout).groups,
       groupedReport.groups,
     );
-    for (const args of readCalls()) {
-      if (!args.includes("--preview"))
-        assert.equal(args[args.indexOf("--max-tokens-budget") + 1], "5000000");
-    }
-    const overridden = run(["--from", base, "--budget", "250000"]);
+    const protectedBudgets = readCalls()
+      .slice(recoveryBudgetStart)
+      .filter((args) => !args.includes("--preview"))
+      .map((args) => Number(args[args.indexOf("--max-tokens-budget") + 1]));
+    assert.equal(protectedBudgets[0], 100_000);
+    assert.ok(
+      protectedBudgets.every(
+        (value, index) => index === 0 || value < protectedBudgets[index - 1],
+      ),
+    );
+    const allowanceState = JSON.parse(readFileSync(recoveryAllowance, "utf8"));
+    assert.deepEqual(allowanceState.limits, {
+      tokens: 100_000,
+      activeMs: 5 * 60_000,
+    });
+    const overridden = run([
+      "--from",
+      base,
+      "--budget",
+      "250000",
+      "--allowance",
+      join(root, ".ocr-review", "separate-budget.json"),
+    ]);
     assert.equal(overridden.status, 0, overridden.stderr);
     const overrideArgs = readCalls().at(-1);
     assert.equal(

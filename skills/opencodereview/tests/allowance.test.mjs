@@ -1,0 +1,555 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+  realpathSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { setTimeout } from "node:timers";
+import { execFileSync, spawn } from "node:child_process";
+import { dispatchWithAllowance } from "../scripts/review-allowance.mjs";
+import { validatedCoverageCount } from "../scripts/review-allowance.mjs";
+import { runPhase } from "../scripts/review-lib.mjs";
+
+function repository() {
+  const base = mkdtempSync(join(tmpdir(), "ocr-allowance-"));
+  const root = join(base, "main");
+  mkdirSync(root);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "user.name", "Fixture");
+  writeFileSync(join(root, ".gitignore"), ".lantern-dev/\n");
+  writeFileSync(join(root, "source.js"), "export const value = 1;\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const head = git("rev-parse", "HEAD");
+  writeFileSync(join(root, "source.js"), "export const value = 2;\n");
+  git("add", ".");
+  git("commit", "-qm", "change");
+  mkdirSync(join(root, ".lantern-dev"));
+  return { base, root, head, git };
+}
+
+function raw({ tokens = 10, completed = 1, failed = [], waived = [] } = {}) {
+  const items = Array.from({ length: Math.max(completed, 1) }, (_, index) => ({
+    item_id: `source-${index}`,
+    path: `source-${index}.js`,
+    fingerprint: `fixed-${index}`,
+  }));
+  return {
+    summary: { total_tokens: tokens },
+    tool_calls: { failure: 0 },
+    manifest: {
+      input: { resolved_base: "a", resolved_head: "b" },
+      coverage: {
+        selected: items,
+        completed: items.slice(0, completed),
+        reused: [],
+        failed,
+        waived,
+      },
+    },
+  };
+}
+
+function report() {
+  return {
+    inputSha256: "source-fingerprint",
+    range: { base: "a", head: "b" },
+    reviewContext: { sha256: "context" },
+  };
+}
+
+async function dispatch(
+  f,
+  {
+    budget = 100,
+    taskBudget = 500,
+    coverage = 1,
+    previousCoverage = coverage,
+    selectedCount = Math.max(coverage, 1),
+    tokens = 10,
+    runner,
+    identity = "full",
+  } = {},
+) {
+  const output = join(f.root, ".lantern-dev", "native.json");
+  const args = [
+    "review",
+    "--max-tokens-budget",
+    String(budget),
+    "--output",
+    output,
+  ];
+  const run =
+    runner ??
+    (async (_name, _command, argv, options) => {
+      assert.equal(options.timeoutMs > 0, true);
+      writeFileSync(
+        argv[argv.indexOf("--output") + 1],
+        JSON.stringify(raw({ tokens, completed: coverage })),
+      );
+      return { exitCode: 0, log: "fixture.log" };
+    });
+  return dispatchWithAllowance({
+    root: f.root,
+    requestedPath: join(f.root, ".lantern-dev", "review-allowance.json"),
+    limits: { tokens: taskBudget },
+    report: report(),
+    identity,
+    previousCoverage,
+    selectedCount,
+    budget,
+    args,
+    runner: run,
+    directory: join(f.root, ".lantern-dev"),
+  });
+}
+
+test("allowance clamps native tokens, charges native totals once, and blocks no-progress replay", async () => {
+  const f = repository();
+  try {
+    const first = await dispatch(f, {
+      taskBudget: 25,
+      budget: 100,
+      coverage: 0,
+      tokens: 10,
+    });
+    assert.equal(first.effectiveBudget, 25);
+    const second = await dispatch(f, {
+      taskBudget: 25,
+      budget: 100,
+      coverage: 0,
+      tokens: 10,
+    });
+    assert.equal(second.effectiveBudget, 15);
+    await assert.rejects(
+      dispatch(f, { taskBudget: 25, budget: 100, coverage: 0 }),
+      /no completed or reused coverage progress/,
+    );
+    const state = JSON.parse(readFileSync(first.allowancePath, "utf8"));
+    assert.equal(state.spent.tokens, 20);
+    assert.equal(state.limits.activeMs, 20 * 60_000);
+    const replanned = await dispatch(f, {
+      taskBudget: 25,
+      budget: 100,
+      coverage: 1,
+      tokens: 5,
+      identity: "different-group",
+    });
+    assert.equal(replanned.effectiveBudget, 5);
+    assert.equal(
+      JSON.parse(readFileSync(first.allowancePath, "utf8")).spent.tokens,
+      25,
+    );
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("progress baseline advances only with validated unique coverage", async () => {
+  const f = repository();
+  try {
+    await dispatch(f, {
+      identity: "advances",
+      coverage: 1,
+      previousCoverage: 0,
+    });
+    await dispatch(f, {
+      identity: "advances",
+      coverage: 2,
+      previousCoverage: 1,
+    });
+    await dispatch(f, {
+      identity: "advances",
+      coverage: 2,
+      previousCoverage: 2,
+      runner: async (_name, _command, argv, options) => {
+        assert.ok(options.timeoutMs > 0);
+        const result = raw({
+          completed: 2,
+          failed: [{ item_id: "remaining" }],
+        });
+        writeFileSync(
+          argv[argv.indexOf("--output") + 1],
+          JSON.stringify(result),
+        );
+        return { exitCode: 124, log: "fixture.log" };
+      },
+    });
+    await assert.rejects(
+      dispatch(f, {
+        identity: "advances",
+        coverage: 2,
+        previousCoverage: 2,
+      }),
+      /no completed or reused coverage progress/,
+    );
+    assert.equal(
+      validatedCoverageCount(raw({ completed: 2 }), undefined, report().range),
+      2,
+    );
+    const invalid = raw({ completed: 2 });
+    invalid.manifest.coverage.completed[1] =
+      invalid.manifest.coverage.completed[0];
+    assert.equal(validatedCoverageCount(invalid, undefined, report().range), 0);
+    const failedTool = raw({ completed: 2 });
+    failedTool.tool_calls.failure = 1;
+    assert.equal(
+      validatedCoverageCount(failedTool, undefined, report().range),
+      0,
+    );
+    const stale = raw({ completed: 2 });
+    stale.manifest.input.resolved_head = "stale-head";
+    assert.equal(validatedCoverageCount(stale, undefined, report().range), 0);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("elapsed time uses the monotonic clock and records beyond the remaining cap", async () => {
+  const f = repository();
+  try {
+    let clock = 0;
+    const path = join(f.root, ".lantern-dev", "clock.json");
+    const output = join(f.root, ".lantern-dev", "clock-native.json");
+    const result = await dispatchWithAllowance({
+      root: f.root,
+      requestedPath: path,
+      limits: { tokens: 10, activeMs: 100 },
+      report: report(),
+      identity: "clock",
+      budget: 10,
+      args: ["review", "--max-tokens-budget", "10", "--output", output],
+      runner: async (_name, _command, args) => {
+        clock += 120;
+        writeFileSync(
+          args[args.indexOf("--output") + 1],
+          JSON.stringify({
+            ...raw({ tokens: 100 }),
+            summary: { total_tokens: 100, cache_read_tokens: 60 },
+          }),
+        );
+        return { exitCode: 124, timedOut: true };
+      },
+      directory: join(f.root, ".lantern-dev"),
+      now: () => 50,
+      monotonicNow: () => clock,
+    });
+    assert.equal(result.remainingTokens, 0);
+    assert.equal(result.remainingMs, 0);
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(state.spent.tokens, 100);
+    assert.equal(state.spent.activeMs, 120);
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: f.root,
+        requestedPath: path,
+        report: report(),
+        identity: "clock",
+        budget: 10,
+        args: [],
+        runner: async () => ({ exitCode: 0 }),
+        directory: join(f.root, ".lantern-dev"),
+      }),
+      /exhausted/,
+    );
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("allowance rejects corrupt state, symlinks, and another repository", async () => {
+  const f = repository();
+  const foreign = repository();
+  try {
+    const corrupt = join(f.root, ".lantern-dev", "corrupt.json");
+    writeFileSync(corrupt, "{");
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: f.root,
+        requestedPath: corrupt,
+        report: report(),
+        identity: "bad",
+        budget: 10,
+        args: [],
+        runner: async () => ({ exitCode: 0 }),
+        directory: join(f.root, ".lantern-dev"),
+      }),
+      /corrupt/,
+    );
+    const target = join(f.root, ".lantern-dev", "target.json");
+    writeFileSync(target, "{}");
+    const symlink = join(f.root, ".lantern-dev", "link.json");
+    await import("node:fs").then(({ symlinkSync }) =>
+      symlinkSync(target, symlink),
+    );
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: f.root,
+        requestedPath: symlink,
+        report: report(),
+        identity: "link",
+        budget: 10,
+        args: [],
+        runner: async () => ({ exitCode: 0 }),
+        directory: join(f.root, ".lantern-dev"),
+      }),
+      /symlink/,
+    );
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: foreign.root,
+        requestedPath: target,
+        report: report(),
+        identity: "foreign",
+        budget: 10,
+        args: [],
+        runner: async () => ({ exitCode: 0 }),
+        directory: join(foreign.root, ".lantern-dev"),
+      }),
+      /ignored worktree/,
+    );
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+    rmSync(foreign.base, { recursive: true, force: true });
+  }
+});
+
+test("dispatches sharing one allowance serialize before either provider call", async () => {
+  const f = repository();
+  try {
+    let markStarted;
+    let releaseRunner;
+    const started = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    const held = new Promise((resolve) => {
+      releaseRunner = resolve;
+    });
+    const first = dispatch(f, {
+      runner: async (_name, _command, args) => {
+        markStarted();
+        await held;
+        writeFileSync(
+          args[args.indexOf("--output") + 1],
+          JSON.stringify(raw()),
+        );
+        return { exitCode: 0 };
+      },
+    });
+    await started;
+    await assert.rejects(dispatch(f), /locked/);
+    releaseRunner();
+    await first;
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("unknown usage charges the reservation and an interrupted call stays pending", async () => {
+  const f = repository();
+  try {
+    let argsSeen;
+    const first = await dispatch(f, {
+      taskBudget: 40,
+      budget: 40,
+      coverage: 1,
+      runner: async (_name, _command, args) => {
+        argsSeen = args;
+        return { exitCode: 1, log: "missing" };
+      },
+    });
+    assert.equal(first.effectiveBudget, 40);
+    assert.equal(
+      JSON.parse(readFileSync(first.allowancePath, "utf8")).spent.tokens,
+      40,
+    );
+    assert.equal(argsSeen[argsSeen.indexOf("--max-tokens-budget") + 1], "40");
+    await assert.rejects(
+      dispatch(f, { taskBudget: 40, budget: 100 }),
+      /exhausted/,
+    );
+
+    const g = repository();
+    const path = join(g.root, ".lantern-dev", "review-allowance.json");
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: g.root,
+        requestedPath: path,
+        limits: { tokens: 100 },
+        report: report(),
+        identity: "crash",
+        budget: 10,
+        args: [
+          "review",
+          "--max-tokens-budget",
+          "10",
+          "--output",
+          join(g.root, ".lantern-dev", "missing.json"),
+        ],
+        runner: async () => {
+          throw new Error("simulated interruption");
+        },
+        directory: join(g.root, ".lantern-dev"),
+      }),
+      /simulated interruption/,
+    );
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: g.root,
+        requestedPath: path,
+        report: report(),
+        identity: "crash",
+        budget: 10,
+        args: [],
+        runner: async () => ({ exitCode: 0 }),
+        directory: join(g.root, ".lantern-dev"),
+      }),
+      /unsettled pending reservation/,
+    );
+    rmSync(g.base, { recursive: true, force: true });
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("direct allowance calls reject invalid ceilings before provider dispatch", async () => {
+  const f = repository();
+  let calls = 0;
+  const common = {
+    root: f.root,
+    requestedPath: join(f.root, ".lantern-dev", "invalid-limits.json"),
+    report: report(),
+    identity: "invalid-limits",
+    budget: 10,
+    args: ["review", "--max-tokens-budget", "10", "--output", "unused"],
+    runner: async () => {
+      calls += 1;
+      return { exitCode: 0 };
+    },
+  };
+  try {
+    await assert.rejects(
+      dispatchWithAllowance({ ...common, budget: Number.NaN }),
+      /positive integer/,
+    );
+    await assert.rejects(
+      dispatchWithAllowance({
+        ...common,
+        limits: { activeMs: 1441 * 60_000 },
+      }),
+      /1440 minutes/,
+    );
+    assert.equal(calls, 0);
+    assert.equal(existsSync(common.requestedPath), false);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("explicit allowance can be shared from another worktree of the same repository", async () => {
+  const f = repository();
+  const second = join(f.base, "second");
+  try {
+    f.git("worktree", "add", "-qb", "second", second, f.head);
+    mkdirSync(join(second, ".lantern-dev"));
+    const path = join(f.root, ".lantern-dev", "shared.json");
+    const output = join(second, ".lantern-dev", "native.json");
+    const args = ["review", "--max-tokens-budget", "100", "--output", output];
+    const first = await dispatchWithAllowance({
+      root: second,
+      requestedPath: path,
+      limits: { tokens: 100 },
+      report: report(),
+      identity: "group-a",
+      budget: 100,
+      args,
+      runner: async () => {
+        writeFileSync(output, JSON.stringify(raw()));
+        return { exitCode: 0 };
+      },
+      directory: join(second, ".lantern-dev"),
+    });
+    assert.equal(
+      first.allowancePath,
+      join(realpathSync(dirname(path)), "shared.json"),
+    );
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).spent.tokens, 10);
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: f.root,
+        requestedPath: path,
+        limits: { tokens: 99 },
+        report: report(),
+        identity: "group-b",
+        budget: 10,
+        args,
+        runner: async () => ({ exitCode: 0 }),
+        directory: join(f.root, ".lantern-dev"),
+      }),
+      /conflict/,
+    );
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("production runner enforces deadline and kills descendants that ignore TERM", async (t) => {
+  const f = repository();
+  const marker = join(f.base, "survived");
+  const directory = join(f.root, ".lantern-dev");
+  try {
+    const childSource = `process.on('SIGTERM',()=>{});setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 700);setTimeout(()=>{},10000);`;
+    const source = `process.on('SIGTERM',()=>{});require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childSource)}], {stdio:'ignore'});setTimeout(()=>{},10000);`;
+    const result = await runPhase(
+      "deadline",
+      process.execPath,
+      ["-e", source],
+      { root: f.root, directory, timeoutMs: 100 },
+    );
+    assert.equal(result.timedOut, true);
+    assert.equal(result.exitCode, 124);
+    if (process.platform === "win32") {
+      t.skip("process groups are POSIX-specific");
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("protected process group cleanup runs when the invoking process gets SIGTERM", async () => {
+  const f = repository();
+  const marker = join(f.base, "cancel-survived");
+  const libUrl = new URL("../scripts/review-lib.mjs", import.meta.url).href;
+  const childSource = `process.on('SIGTERM',()=>{});setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 700);setTimeout(()=>{},10000);`;
+  const parentSource = `import {runPhase} from ${JSON.stringify(libUrl)};const r=await runPhase('cancel',process.execPath,['-e',${JSON.stringify(childSource)}],{root:${JSON.stringify(f.root)},directory:${JSON.stringify(join(f.root, ".lantern-dev"))},timeoutMs:10000});process.exitCode=r.exitCode===143?1:0;`;
+  try {
+    const parent = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", parentSource],
+      { stdio: "ignore" },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    parent.kill("SIGTERM");
+    const exitCode = await new Promise((resolve) =>
+      parent.once("exit", resolve),
+    );
+    assert.equal(exitCode, 1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});

@@ -99,8 +99,16 @@ SHA endpoints, previews before the first review, uses configured provider/model,
 and preserves medium effort, concurrency 3, timeout 4. It never accepts
 `--provider` or `--model`. The default per-run token budget is 5,000,000 (including
 cache-read tokens), shared with grouped recovery; budget
-exhaustion is incomplete review, **not** acceptance. Increase a budget explicitly
-only after inspecting the reported coverage and cost.
+exhaustion is incomplete review, **not** acceptance. Increase a per-call budget
+within the remaining task allowance only after inspecting coverage and cost.
+The [task allowance](slice-review-allowance.md) additionally limits the cumulative
+spend across those invocations: 5,000,000 reported tokens and 20 active review
+minutes by default. Keep the same ignored allowance file across fixes and use
+`--allowance FILE` to share it across worktrees. Creation-only `--task-budget`
+and `--task-minutes` configure that allowance; `--budget` still bounds each call.
+No-progress continuations and exhausted allowances stop before more dispatch.
+Unknown usage spends the reservation, and ambiguous pending calls never replay
+automatically. These spending controls do not certify review acceptance.
 Successful previews return exit code **2**, not the clean-review acceptance code
 0; incomplete review/findings return 1. Do not use preview as a CI approval gate.
 
@@ -111,6 +119,10 @@ Resume requires unchanged source fingerprint and range and
 never combines `--preview` with `--resume`. Finish unfinished review before editing
 if practical, fix all verified findings together, and review the new fix range.
 Never blindly restart the entire slice to recover one timeout.
+Treat all related verified findings as one fix batch on the same card. Test and
+commit the batch, then review its fix range once; avoid per-comment review rounds
+and an automatic duplicate review of already covered original source. A changed
+integration candidate still requires its combined review.
 
 Failed/partial OCR reports may contain `comments: null`. The wrapper retains
 their validated session, token totals, coverage counts, failure classifications,

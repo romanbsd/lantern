@@ -110,6 +110,12 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    the new committed fix range. Record accepted coverage for the original and fix
    ranges. No new source changes may remain uncovered. Any later source change
    invalidates relevant test/build/fingerprint evidence; repeat affected gates.
+   Treat related findings from one round as one fix batch on the existing card,
+   not one card/review per comment. Review the completed fix range once. Do not
+   automatically repeat an already covered original range; integration reviews
+   cover new combined source when needed. Keep one cumulative review allowance
+   through full review, resumes, groups and fixes. Stop/replan on exhaustion or
+   unchanged no-progress; a new invocation is not a new spending allowance.
 6. Run the project's complete acceptance commands from its profile/instructions,
    serializing shared resources and PostgreSQL suites as required. No Jev result
    changes their meaning. Evidence must identify the exact integrated SHA.
