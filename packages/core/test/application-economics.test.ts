@@ -300,9 +300,31 @@ describe("exact application economics", () => {
   });
   it("defaults omitted legacy cost source to unattributed and fails closed on invalid values", () => {
     expect(report().costs.provenance.unattributed.reservationCount).toBe(1);
-    expect(() =>
-      report({ costs: [cost({ source: "guessed" } as never)] }),
-    ).toThrow("Unknown economics cost source");
+    const reservationId = "a2f7c389-6b35-4d13-9c8e-0c7f5acbd8f1";
+    let validIdRefusal = "";
+    try {
+      report({
+        costs: [cost({ id: reservationId, source: "guessed" } as never)],
+      });
+    } catch (error) {
+      validIdRefusal = error instanceof Error ? error.message : String(error);
+    }
+    expect(validIdRefusal).toBe(
+      `Unknown economics cost source for reservation ${reservationId}`,
+    );
+    const hostileSource = "guess:api-key=top-secret";
+    const hostileId = "id=secret; source=another-secret";
+    let refusal = "";
+    try {
+      report({
+        costs: [cost({ id: hostileId, source: hostileSource } as never)],
+      });
+    } catch (error) {
+      refusal = error instanceof Error ? error.message : String(error);
+    }
+    expect(refusal).toBe("Unknown economics cost source");
+    expect(refusal).not.toContain(hostileSource);
+    expect(refusal).not.toContain(hostileId);
     expect(() =>
       report({ costs: [cost({ status: "pending" } as never)] }),
     ).toThrow("Unknown economics cost status");

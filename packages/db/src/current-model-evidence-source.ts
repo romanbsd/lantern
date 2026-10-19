@@ -9,10 +9,8 @@ import {
 // current-source pointers; callers retain application, expiry, sensitivity,
 // and time checks.
 export function currentModelEvidenceSource(sql: Sql | TransactionSql) {
-  const customerVoicePattern = `${customerVoiceEvidenceSourcePrefix}%`;
-  const socialListeningPattern = `${socialListeningEvidenceSourcePrefix}%`;
   return sql`((
-    evidence.source NOT LIKE ${customerVoicePattern}
+    NOT starts_with(evidence.source, ${customerVoiceEvidenceSourcePrefix})
     OR EXISTS (
       SELECT 1 FROM customer_voice_items item
       WHERE item.application_id = evidence.application_id
@@ -20,7 +18,7 @@ export function currentModelEvidenceSource(sql: Sql | TransactionSql) {
         AND item.lifecycle = 'active'
     )
   ) AND (
-    evidence.source NOT LIKE ${socialListeningPattern}
+    NOT starts_with(evidence.source, ${socialListeningEvidenceSourcePrefix})
     OR EXISTS (
       SELECT 1 FROM social_listening_mentions item
       WHERE item.application_id = evidence.application_id

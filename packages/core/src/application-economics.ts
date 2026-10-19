@@ -51,6 +51,8 @@ type EconomicsCostBucket = {
 };
 type EconomicsCostSource = "eve_model" | "billed_tool" | "unattributed";
 type EconomicsCostStatus = "settled" | "reserved" | "released";
+const economicsReservationIdSchema =
+  ApplicationEconomicsReportSchema.shape.costs.shape.reservationIds.element;
 
 function emptyEconomicsCostBucket(): EconomicsCostBucket {
   return {
@@ -278,8 +280,14 @@ export function buildApplicationEconomicsReport(input: {
   let attributionConflictCount = 0;
   for (const cost of input.costs) {
     const sourceValue: unknown = cost.source ?? "unattributed";
-    if (!isEconomicsCostSource(sourceValue))
-      throw new Error("Unknown economics cost source");
+    if (!isEconomicsCostSource(sourceValue)) {
+      const reservationId = economicsReservationIdSchema.safeParse(cost.id);
+      throw new Error(
+        reservationId.success
+          ? `Unknown economics cost source for reservation ${reservationId.data}`
+          : "Unknown economics cost source",
+      );
+    }
     const source = sourceValue;
     const statusValue: unknown = cost.status;
     if (!isEconomicsCostStatus(statusValue))

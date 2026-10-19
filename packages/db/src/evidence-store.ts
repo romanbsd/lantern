@@ -140,6 +140,7 @@ export class PostgresEvidenceStore {
       FROM evidence_records evidence
       WHERE evidence.application_id = ${applicationId}
         AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
+        AND evidence.sensitivity IN ('public', 'internal')
         AND ${currentModelEvidenceSource(this.sql)}
        ORDER BY evidence.observed_at DESC, evidence.id
        LIMIT ${Math.min(Math.max(limit, 1), 500)}
