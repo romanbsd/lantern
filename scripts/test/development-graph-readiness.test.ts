@@ -171,11 +171,26 @@ describe("fresh OCR graph readiness", () => {
       ),
     ).toHaveLength(5);
     const request = client.listTools.mock.calls[0]?.[1];
+    const pageCalls = client.callTool.mock.calls.filter(
+      ([call]) => call.name === "lantern_index_status",
+    );
+    const pageOptions = pageCalls.map(
+      (call) =>
+        (call as unknown[])[2] as {
+          timeout: number;
+          signal: AbortSignal;
+        },
+    );
     expect(
-      client.callTool.mock.calls.every(
-        (call) => (call as unknown[])[2] === request,
+      pageOptions.every(
+        (options) =>
+          options.timeout > 0 &&
+          options.timeout <= request!.timeout &&
+          options.signal instanceof AbortSignal &&
+          options.signal !== request!.signal,
       ),
     ).toBe(true);
+    expect(new Set(pageOptions.map((options) => options.signal)).size).toBe(1);
     expect(client.close).toHaveBeenCalledOnce();
   });
 
@@ -211,9 +226,18 @@ describe("fresh OCR graph readiness", () => {
     });
     expect(startupRequest?.signal).not.toBe(queryRequest?.signal);
     expect(
-      client.callTool.mock.calls.every(
-        (call) => (call as unknown[])[2] === queryRequest,
-      ),
+      client.callTool.mock.calls.every((call) => {
+        const options = (call as unknown[])[2] as {
+          timeout: number;
+          signal: AbortSignal;
+        };
+        return (
+          options.timeout > 0 &&
+          options.timeout <= queryRequest!.timeout &&
+          options.signal instanceof AbortSignal &&
+          options.signal !== queryRequest!.signal
+        );
+      }),
     ).toBe(true);
     expect(client.callTool.mock.calls.map(([call]) => call.name)).toEqual([
       "lantern_index_status",
@@ -283,9 +307,18 @@ describe("fresh OCR graph readiness", () => {
       const queryRequest = client.listTools.mock.calls[0]?.[1];
       expect(client.callTool.mock.calls).toHaveLength(6);
       expect(
-        client.callTool.mock.calls.every(
-          (call) => (call as unknown[])[2] === queryRequest,
-        ),
+        client.callTool.mock.calls.every((call) => {
+          const options = (call as unknown[])[2] as {
+            timeout: number;
+            signal: AbortSignal;
+          };
+          return (
+            options.timeout > 0 &&
+            options.timeout <= queryRequest!.timeout &&
+            options.signal instanceof AbortSignal &&
+            options.signal !== queryRequest!.signal
+          );
+        }),
       ).toBe(true);
       expect(client.callTool.mock.calls.map(([call]) => call.name)).toEqual([
         "lantern_index_status",

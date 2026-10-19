@@ -12,6 +12,7 @@ import {
   statSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -506,7 +507,8 @@ describe("allowlisted read operations", () => {
 
   it("reconstructs more than 32 bounded pages and refuses empty non-progress pages", async () => {
     const tool = reviewTools.memory[0]!;
-    const signal = new AbortController().signal;
+    const callerController = new AbortController();
+    const signals: AbortSignal[] = [];
     const original = {
       content: [{ type: "text", text: `${"\\\n雪".repeat(32_000)}tail` }],
     };
@@ -519,6 +521,7 @@ describe("allowlisted read operations", () => {
           _schema: unknown,
           options: { signal?: AbortSignal } | undefined,
         ) => {
+          if (options?.signal) signals.push(options.signal);
           // The handler is JavaScript; its boundary result is the MCP tool result.
           // eslint-disable-next-line @typescript-eslint/no-unsafe-return
           return handlers.call(params, options?.signal);
@@ -529,14 +532,15 @@ describe("allowlisted read operations", () => {
       client,
       tool,
       {},
-      { signal },
+      { signal: callerController.signal },
     );
     expect(reconstructed).toEqual(original);
     expect(client.callTool.mock.calls.length).toBeGreaterThan(32);
     expect(backend.callTool).toHaveBeenCalledTimes(1);
-    expect(
-      client.callTool.mock.calls.every((call) => call[2]?.signal === signal),
-    ).toBe(true);
+    expect(signals.length).toBe(client.callTool.mock.calls.length);
+    expect(new Set(signals).size).toBe(1);
+    expect(signals[0]).not.toBe(callerController.signal);
+    expect(signals[0]?.aborted).toBe(false);
 
     const brokenClient = {
       callTool: vi.fn(async () => ({
@@ -559,6 +563,229 @@ describe("allowlisted read operations", () => {
       "page sequence is invalid",
     );
     expect(brokenClient.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an already-aborted caller before dispatch", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const client = { callTool: vi.fn(async () => ({ content: [] })) };
+    await expect(
+      callReviewToolBounded(
+        client,
+        reviewTools.memory[0]!,
+        {},
+        {
+          signal: controller.signal,
+        },
+      ),
+    ).rejects.toThrow("OCR MCP bounded read cancelled");
+    expect(client.callTool).not.toHaveBeenCalled();
+  });
+
+  it("does not return a small result when caller cancellation wins at completion", async () => {
+    const controller = new AbortController();
+    const client = {
+      callTool: vi.fn(async () => {
+        controller.abort();
+        return { content: [{ type: "text", text: "small result" }] };
+      }),
+    };
+    await expect(
+      callReviewToolBounded(
+        client,
+        reviewTools.memory[0]!,
+        {},
+        { signal: controller.signal },
+      ),
+    ).rejects.toThrow("OCR MCP bounded read cancelled");
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an invalid aggregate timeout before dispatch", async () => {
+    const client = { callTool: vi.fn(async () => ({ content: [] })) };
+    await expect(
+      callReviewToolBounded(client, reviewTools.memory[0]!, {}, { timeout: 0 }),
+    ).rejects.toThrow("OCR MCP bounded read timeout is invalid");
+    expect(client.callTool).not.toHaveBeenCalled();
+  });
+
+  it("rejects a small result completed after the monotonic deadline", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const signals: AbortSignal[] = [];
+    const client = {
+      callTool: vi.fn(
+        async (
+          _params: unknown,
+          _schema: unknown,
+          options: { signal?: AbortSignal } | undefined,
+        ) => {
+          if (options?.signal) signals.push(options.signal);
+          now = 11;
+          return { content: [{ type: "text", text: "small result" }] };
+        },
+      ),
+    };
+    try {
+      await expect(
+        callReviewToolBounded(
+          client,
+          reviewTools.memory[0]!,
+          {},
+          {
+            timeout: 10,
+          },
+        ),
+      ).rejects.toThrow("OCR MCP bounded read timed out");
+      expect(signals[0]?.aborted).toBe(true);
+      expect(client.callTool).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("stops before dispatching the next page when the caller aborts between pages", async () => {
+    const tool = reviewTools.memory[0]!;
+    const caller = new AbortController();
+    const serialized = JSON.stringify({
+      content: [{ type: "text", text: "x".repeat(9_000) }],
+    });
+    const sha256 = createHash("sha256").update(serialized).digest("hex");
+    const responseAt = (offset: number) => {
+      const nextOffset = Math.min(offset + 4_000, serialized.length);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              _reviewPage: 1,
+              sha256,
+              offset,
+              totalLength: serialized.length,
+              fragment: serialized.slice(offset, nextOffset),
+              nextCursor:
+                nextOffset < serialized.length
+                  ? `cursor.${String(nextOffset)}`
+                  : null,
+            }),
+          },
+        ],
+      };
+    };
+    const client = {
+      callTool: vi.fn(
+        async (
+          params: { name: string; arguments: Record<string, unknown> },
+          _schema: unknown,
+          _options: { signal?: AbortSignal } | undefined,
+        ) => {
+          expect(_schema).toBeUndefined();
+          expect(_options?.signal).toBeDefined();
+          const cursor = params.arguments._reviewCursor;
+          const offset =
+            typeof cursor === "string" ? Number(cursor.split(".").at(-1)) : 0;
+          if (offset > 0) {
+            setTimeout(() => caller.abort(), 0);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          return responseAt(offset);
+        },
+      ),
+    };
+    await expect(
+      callReviewToolBounded(
+        client,
+        tool,
+        {},
+        {
+          signal: caller.signal,
+          timeout: 1_000,
+        },
+      ),
+    ).rejects.toThrow("OCR MCP bounded read cancelled");
+    expect(client.callTool).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses one aggregate deadline across slow continuations", async () => {
+    const tool = reviewTools.memory[0]!;
+    const serialized = JSON.stringify({
+      content: [{ type: "text", text: "x".repeat(9_000) }],
+    });
+    const sha256 = createHash("sha256").update(serialized).digest("hex");
+    const responseAt = (offset: number) => {
+      const nextOffset = Math.min(offset + 4_000, serialized.length);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              _reviewPage: 1,
+              sha256,
+              offset,
+              totalLength: serialized.length,
+              fragment: serialized.slice(offset, nextOffset),
+              nextCursor:
+                nextOffset < serialized.length
+                  ? `cursor.${String(nextOffset)}`
+                  : null,
+            }),
+          },
+        ],
+      };
+    };
+    const callTimeouts: number[] = [];
+    const client = {
+      callTool: vi.fn(
+        async (
+          params: { name: string; arguments: Record<string, unknown> },
+          _schema: unknown,
+          options: { timeout?: number; signal?: AbortSignal } | undefined,
+        ) => {
+          callTimeouts.push(options?.timeout ?? 0);
+          const cursor = params.arguments._reviewCursor;
+          const offset =
+            typeof cursor === "string" ? Number(cursor.split(".").at(-1)) : 0;
+          if (offset > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          }
+          return responseAt(offset);
+        },
+      ),
+    };
+    await expect(
+      callReviewToolBounded(client, tool, {}, { timeout: 25 }),
+    ).rejects.toThrow("OCR MCP bounded read timed out");
+    expect(client.callTool.mock.calls.length).toBeGreaterThan(1);
+    expect(client.callTool.mock.calls.length).toBeLessThan(4);
+    expect(callTimeouts.every((timeout) => timeout > 0 && timeout <= 25)).toBe(
+      true,
+    );
+  });
+
+  it("ends at the aggregate deadline when a client ignores timeout and cancellation", async () => {
+    const signals: AbortSignal[] = [];
+    const client = {
+      callTool: vi.fn(
+        async (
+          _params: unknown,
+          _schema: unknown,
+          options: { signal?: AbortSignal } | undefined,
+        ) => {
+          if (options?.signal) signals.push(options.signal);
+          return await new Promise(() => {});
+        },
+      ),
+    };
+    await expect(
+      callReviewToolBounded(
+        client,
+        reviewTools.memory[0]!,
+        {},
+        { timeout: 10 },
+      ),
+    ).rejects.toThrow("OCR MCP bounded read timed out");
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   it("reconstructs a near-limit escape-heavy MCP result within the shared reader cap", async () => {
@@ -684,5 +911,12 @@ describe("allowlisted read operations", () => {
     expect(schema.anyOf[1].required).toEqual(["_reviewCursor"]);
     expect(schema.anyOf[1].additionalProperties).toBe(false);
     expect(listed.tools[0]).not.toHaveProperty("outputSchema");
+    expect(listed.tools[0]!.description).toContain(
+      "five minutes after creation",
+    );
+    expect(listed.tools[0]!.description).toContain(
+      "eight newer oversized results",
+    );
+    expect(listed.tools[0]!.description).toContain("Continuation is optional");
   });
 });
