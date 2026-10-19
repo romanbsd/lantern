@@ -12,7 +12,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -603,6 +603,22 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     );
     assert.equal(readFileSync(legacyPath, "utf8"), legacyBytes);
 
+    const paidBeforeConflict = providerCalls();
+    const duplicateLimits = run(
+      [
+        "--seed",
+        original.reportPath,
+        "--task-budget",
+        "0",
+        "--task-budget",
+        "1000",
+      ],
+      "clean",
+      groupScript,
+    );
+    assert.equal(duplicateLimits.status, 1);
+    assert.match(duplicateLimits.stderr, /Duplicate option/);
+    assert.equal(providerCalls(), paidBeforeConflict);
     const grouped = run(
       [
         "--seed",
@@ -621,6 +637,7 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     );
     assert.equal(grouped.status, 1);
     assert.match(grouped.stderr, /limits conflict/i);
+    assert.equal(providerCalls(), paidBeforeConflict);
     const acceptedGrouped = run(
       [
         "--seed",
@@ -672,7 +689,11 @@ fs.writeFileSync(value('--output'), JSON.stringify(report));
     const protectedBudgets = readCalls()
       .slice(recoveryBudgetStart)
       .filter((args) => !args.includes("--preview"))
-      .map((args) => Number(args[args.indexOf("--max-tokens-budget") + 1]));
+      .map((args) => {
+        const index = args.indexOf("--max-tokens-budget");
+        assert.ok(index >= 0, "Paid dispatch must include its token budget");
+        return Number(args[index + 1]);
+      });
     assert.equal(protectedBudgets[0], 100_000);
     assert.ok(
       protectedBudgets.every(
@@ -710,6 +731,8 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
     ),
     { stage: "graph", mutation: "head", resume: true },
     { stage: "graph", mutation: "dirty", resume: true },
+    { stage: "resume-corrupt", mutation: "none", resume: true },
+    { stage: "output-absent", mutation: "none" },
   ];
   for (const { stage, mutation, resume } of cases) {
     const fixture = realpathSync(
@@ -746,6 +769,8 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
         saved.result = { status: "incomplete", sessionId: "resume-session" };
         writeFileSync(earlier.reportPath, JSON.stringify(saved));
         resumePath = earlier.reportPath;
+        if (stage === "resume-corrupt")
+          writeFileSync(join(dirname(resumePath), "ocr.json"), "{");
       }
       const changeCheckout = () => {
         writeFileSync(join(root, "code.js"), "export const value = 3;\n");
@@ -766,6 +791,13 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
           runner: async (name) => {
             calls.push(name);
             if (name === stage) changeCheckout();
+            if (stage === "output-absent" && name === "review")
+              return {
+                name,
+                exitCode: 124,
+                timedOut: true,
+                log: "timeout.log",
+              };
             return { name, exitCode: 0, log: `${name}.log` };
           },
           graphProbe: async () => {
@@ -776,13 +808,26 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
       );
       assert.deepEqual(
         calls,
-        resumePath ? [] : ["preview"],
+        stage === "output-absent"
+          ? ["preview", "review"]
+          : resumePath
+            ? []
+            : ["preview"],
         `${stage} ${mutation}`,
       );
       assert.equal(report.result.status, "failed", `${stage} ${mutation}`);
-      assert.match(report.result.reason, /changed before OCR review dispatch/);
+      const expectedReason =
+        stage === "resume-corrupt"
+          ? /Saved native OCR evidence is unreadable or corrupt/
+          : stage === "output-absent"
+            ? /exceeded the task active-time allowance.*exit 124/
+            : /changed before OCR review dispatch/;
+      assert.match(report.result.reason, expectedReason);
       assert.equal(report.range.head, head);
-      assert.equal(report.phases.length, resumePath ? 0 : 1);
+      assert.equal(
+        report.phases.length,
+        stage === "output-absent" ? 2 : resumePath ? 0 : 1,
+      );
       if (!resumePath) assert.equal(report.phases[0].name, "preview");
       assert.equal(existsSync(report.reportPath), true);
       const persisted = JSON.parse(readFileSync(report.reportPath, "utf8"));

@@ -18,11 +18,10 @@ export const DEFAULT_TASK_MINUTES = 20;
 const VERSION = 1;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const normalizeAlias = (path) =>
-  process.platform === "darwin" && path.startsWith("/var/")
+  process.platform === "darwin" &&
+  (path.startsWith("/var/") || path.startsWith("/tmp/"))
     ? `/private${path}`
-    : process.platform === "darwin" && path.startsWith("/tmp/")
-      ? `/private${path}`
-      : path;
+    : path;
 
 export function allowancePath(root, requested) {
   return resolve(
@@ -266,12 +265,10 @@ export function validatedCoverageCount(
 
 function atomicWrite(file, state) {
   const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  const descriptor = writeFileSync(
-    temp,
-    `${JSON.stringify(state, null, 2)}\n`,
-    { mode: 0o600, flag: "wx" },
-  );
-  void descriptor;
+  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, {
+    mode: 0o600,
+    flag: "wx",
+  });
   renameSync(temp, file);
 }
 
@@ -308,6 +305,26 @@ export async function dispatchWithAllowance({
 }) {
   if (!Number.isSafeInteger(budget) || budget <= 0)
     throw new Error("Review dispatch budget must be a positive integer");
+  const flagIndex = (flag) => {
+    if (!Array.isArray(args) || args.filter((arg) => arg === flag).length !== 1)
+      throw new Error(`Review dispatch requires exactly one ${flag}`);
+    const index = args.indexOf(flag);
+    if (
+      typeof args[index + 1] !== "string" ||
+      !args[index + 1] ||
+      args[index + 1].startsWith("--")
+    )
+      throw new Error(`Review dispatch requires a value for ${flag}`);
+    return index + 1;
+  };
+  const budgetIndex = flagIndex("--max-tokens-budget");
+  if (
+    !Number.isSafeInteger(Number(args[budgetIndex])) ||
+    Number(args[budgetIndex]) <= 0
+  )
+    throw new Error("Review native budget must be a positive integer");
+  const outputIndex = flagIndex("--output");
+  const output = resolve(root, args[outputIndex]);
   const file = validateLocation(root, allowancePath(root, requestedPath));
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const release = lock(file);
@@ -353,7 +370,11 @@ export async function dispatchWithAllowance({
       name,
       "ocr",
       args.map((arg, i) =>
-        args[i - 1] === "--max-tokens-budget" ? String(reservedTokens) : arg,
+        i === budgetIndex
+          ? String(reservedTokens)
+          : i === outputIndex
+            ? output
+            : arg,
       ),
       {
         root,
@@ -363,9 +384,7 @@ export async function dispatchWithAllowance({
     );
     let raw;
     try {
-      raw = JSON.parse(
-        readFileSync(args[args.indexOf("--output") + 1], "utf8"),
-      );
+      raw = JSON.parse(readFileSync(output, "utf8"));
     } catch {
       raw = null;
     }

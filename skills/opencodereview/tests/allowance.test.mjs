@@ -256,7 +256,7 @@ test("elapsed time uses the monotonic clock and records beyond the remaining cap
         report: report(),
         identity: "clock",
         budget: 10,
-        args: [],
+        args: nativeArgs(f.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(f.root, ".lantern-dev"),
       }),
@@ -280,7 +280,7 @@ test("allowance rejects corrupt state, symlinks, and another repository", async 
         report: report(),
         identity: "bad",
         budget: 10,
-        args: [],
+        args: nativeArgs(f.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(f.root, ".lantern-dev"),
       }),
@@ -299,7 +299,7 @@ test("allowance rejects corrupt state, symlinks, and another repository", async 
         report: report(),
         identity: "link",
         budget: 10,
-        args: [],
+        args: nativeArgs(f.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(f.root, ".lantern-dev"),
       }),
@@ -312,7 +312,7 @@ test("allowance rejects corrupt state, symlinks, and another repository", async 
         report: report(),
         identity: "foreign",
         budget: 10,
-        args: [],
+        args: nativeArgs(f.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(foreign.root, ".lantern-dev"),
       }),
@@ -410,7 +410,7 @@ test("unknown usage charges the reservation and an interrupted call stays pendin
         report: report(),
         identity: "crash",
         budget: 10,
-        args: [],
+        args: nativeArgs(f.root),
         runner: async () => ({ exitCode: 0 }),
         directory: join(g.root, ".lantern-dev"),
       }),
@@ -503,52 +503,168 @@ test("explicit allowance can be shared from another worktree of the same reposit
   }
 });
 
-test("production runner enforces deadline and kills descendants that ignore TERM", async (t) => {
-  const f = repository();
-  const marker = join(f.base, "survived");
-  const directory = join(f.root, ".lantern-dev");
-  try {
-    const childSource = `process.on('SIGTERM',()=>{});setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 700);setTimeout(()=>{},10000);`;
-    const source = `process.on('SIGTERM',()=>{});require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childSource)}], {stdio:'ignore'});setTimeout(()=>{},10000);`;
-    const result = await runPhase(
-      "deadline",
-      process.execPath,
-      ["-e", source],
-      { root: f.root, directory, timeoutMs: 100 },
-    );
-    assert.equal(result.timedOut, true);
-    assert.equal(result.exitCode, 124);
-    if (process.platform === "win32") {
-      t.skip("process groups are POSIX-specific");
-      return;
+function nativeArgs(root) {
+  return [
+    "review",
+    "--max-tokens-budget",
+    "10",
+    "--output",
+    join(root, ".lantern-dev", "native.json"),
+  ];
+}
+
+async function waitForReady(file) {
+  const deadline = Date.now() + 5_000;
+  while (!existsSync(file) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(
+    existsSync(file),
+    true,
+    "Child must be running before cancellation",
+  );
+}
+
+function heartbeatSource(ready, heartbeat) {
+  return `const fs=require('node:fs');process.on('SIGTERM',()=>{});fs.writeFileSync(${JSON.stringify(heartbeat)},'started');fs.writeFileSync(${JSON.stringify(ready)},'ready');setInterval(()=>fs.writeFileSync(${JSON.stringify(heartbeat)},String(Date.now())),25);`;
+}
+
+async function assertHeartbeatStopped(file) {
+  const final = readFileSync(file, "utf8");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(
+    readFileSync(file, "utf8"),
+    final,
+    "Descendant must stop writing after cleanup",
+  );
+}
+
+test(
+  "production deadline kills an ignoring descendant after its parent exits on TERM",
+  { skip: process.platform === "win32" },
+  async () => {
+    const f = repository();
+    const ready = join(f.base, "ready");
+    const heartbeat = join(f.base, "heartbeat");
+    try {
+      const source = `require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{stdio:'ignore'});setTimeout(()=>{},10000);`;
+      const result = await runPhase(
+        "deadline",
+        process.execPath,
+        ["-e", source],
+        {
+          root: f.root,
+          directory: join(f.root, ".lantern-dev"),
+          timeoutMs: 1_500,
+        },
+      );
+      assert.equal(result.timedOut, true);
+      assert.equal(result.exitCode, 124);
+      assert.equal(
+        existsSync(ready),
+        true,
+        "Deadline test must actually start its descendant",
+      );
+      await assertHeartbeatStopped(heartbeat);
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(existsSync(marker), false);
+  },
+);
+
+test(
+  "protected process group cleanup runs when the invoking process gets SIGTERM",
+  { skip: process.platform === "win32" },
+  async () => {
+    const f = repository();
+    const ready = join(f.base, "cancel-ready");
+    const heartbeat = join(f.base, "cancel-heartbeat");
+    const libUrl = new URL("../scripts/review-lib.mjs", import.meta.url).href;
+    const source = `import {runPhase} from ${JSON.stringify(libUrl)};const r=await runPhase('cancel',process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{root:${JSON.stringify(f.root)},directory:${JSON.stringify(join(f.root, ".lantern-dev"))},timeoutMs:10000});process.exitCode=r.exitCode===143?1:0;`;
+    let parent;
+    try {
+      parent = spawn(process.execPath, ["--input-type=module", "-e", source], {
+        stdio: "ignore",
+      });
+      const exited = new Promise((resolve) => parent.once("exit", resolve));
+      await waitForReady(ready);
+      parent.kill("SIGTERM");
+      assert.equal(await exited, 1);
+      await assertHeartbeatStopped(heartbeat);
+    } finally {
+      parent?.kill("SIGKILL");
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test("dispatch rejects malformed native flags before reserving or calling the provider", async () => {
+  const f = repository();
+  const path = join(f.root, ".lantern-dev", "flags.json");
+  let calls = 0;
+  const valid = nativeArgs(f.root);
+  const cases = [
+    ["review", "--output", valid.at(-1)],
+    ["review", "--max-tokens-budget", "--output", valid.at(-1)],
+    ["review", "--max-tokens-budget", "NaN", "--output", valid.at(-1)],
+    [...valid, "--max-tokens-budget", "10"],
+    valid.slice(0, 3),
+    [...valid, "--output", valid.at(-1)],
+  ];
+  try {
+    for (const args of cases) {
+      await assert.rejects(
+        dispatchWithAllowance({
+          root: f.root,
+          requestedPath: path,
+          report: report(),
+          identity: "flags",
+          budget: 10,
+          args,
+          runner: async () => {
+            calls++;
+            return { exitCode: 0 };
+          },
+        }),
+        /requires|positive integer/,
+      );
+      assert.equal(calls, 0);
+      assert.equal(existsSync(path), false);
+      assert.equal(existsSync(`${path}.lock`), false);
+    }
   } finally {
     rmSync(f.base, { recursive: true, force: true });
   }
 });
 
-test("protected process group cleanup runs when the invoking process gets SIGTERM", async () => {
+test("relative native output is resolved against the runner root", async () => {
   const f = repository();
-  const marker = join(f.base, "cancel-survived");
-  const libUrl = new URL("../scripts/review-lib.mjs", import.meta.url).href;
-  const childSource = `process.on('SIGTERM',()=>{});setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 700);setTimeout(()=>{},10000);`;
-  const parentSource = `import {runPhase} from ${JSON.stringify(libUrl)};const r=await runPhase('cancel',process.execPath,['-e',${JSON.stringify(childSource)}],{root:${JSON.stringify(f.root)},directory:${JSON.stringify(join(f.root, ".lantern-dev"))},timeoutMs:10000});process.exitCode=r.exitCode===143?1:0;`;
+  const output = join(f.root, ".lantern-dev", "relative.json");
   try {
-    const parent = spawn(
-      process.execPath,
-      ["--input-type=module", "-e", parentSource],
-      { stdio: "ignore" },
+    assert.notEqual(process.cwd(), f.root);
+    const result = await dispatchWithAllowance({
+      root: f.root,
+      requestedPath: join(f.root, ".lantern-dev", "relative-allowance.json"),
+      report: report(),
+      identity: "relative",
+      budget: 10,
+      args: [
+        "review",
+        "--max-tokens-budget",
+        "100",
+        "--output",
+        ".lantern-dev/relative.json",
+      ],
+      runner: async (_name, _command, args) => {
+        assert.equal(args.at(-1), output);
+        assert.equal(args[2], "10");
+        writeFileSync(output, JSON.stringify(raw({ tokens: 3 })));
+        return { exitCode: 0 };
+      },
+    });
+    assert.equal(
+      JSON.parse(readFileSync(result.allowancePath, "utf8")).spent.tokens,
+      3,
     );
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    parent.kill("SIGTERM");
-    const exitCode = await new Promise((resolve) =>
-      parent.once("exit", resolve),
-    );
-    assert.equal(exitCode, 1);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(existsSync(marker), false);
   } finally {
     rmSync(f.base, { recursive: true, force: true });
   }

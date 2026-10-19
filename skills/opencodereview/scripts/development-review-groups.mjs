@@ -307,20 +307,17 @@ export async function reviewGroupStep(
     );
   if (suppliedContext && suppliedContext.sha256 !== reviewContext.sha256)
     throw new Error("Supplied brief differs from seed review context");
-  const savedAllowance = previous?.allowancePath
+  const previousAllowance = previous?.allowancePath
     ? validatedAllowancePath(root, previous.allowancePath)
-    : seed.allowancePath
-      ? validatedAllowancePath(root, seed.allowancePath)
-      : undefined;
+    : undefined;
+  const seedAllowance = seed.allowancePath
+    ? validatedAllowancePath(root, seed.allowancePath)
+    : undefined;
+  const savedAllowance = previousAllowance ?? seedAllowance;
   const explicitAllowance = options.allowance
     ? validatedAllowancePath(root, options.allowance)
     : undefined;
-  if (
-    previous?.allowancePath &&
-    seed.allowancePath &&
-    validatedAllowancePath(root, previous.allowancePath) !==
-      validatedAllowancePath(root, seed.allowancePath)
-  )
+  if (previousAllowance && seedAllowance && previousAllowance !== seedAllowance)
     throw new Error("Grouped report and seed name different review allowances");
   if (
     savedAllowance &&
@@ -697,7 +694,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
             : args[i] === "--task-minutes"
               ? "taskMinutes"
               : args[i].slice(2);
-      if (options[key]) throw new Error("Duplicate option");
+      if (Object.hasOwn(options, key)) throw new Error("Duplicate option");
       options[key] = ["--budget", "--task-budget", "--task-minutes"].includes(
         args[i],
       )
