@@ -34,6 +34,30 @@ function coverage(
     })),
   });
 }
+
+function localeCoverage(locales: readonly string[]) {
+  return summarizeOwnedReviewCoverage({
+    applicationId,
+    externalAppId: "com.example.spore",
+    now: new Date("2026-10-18T00:00:00Z"),
+    source: {
+      connectionId: "33333333-3333-4333-8333-333333333333",
+      name: "Official Play",
+      usable: true,
+      cursorStatus: "healthy",
+      checkpoint: { nextPageToken: null },
+      lastAttemptAt: "2026-10-18T00:00:00Z",
+      lastSuccessAt: "2026-10-18T00:00:00Z",
+      freshUntil: "2026-10-19T00:00:00Z",
+    },
+    reviews: locales.map((locale, index) => ({
+      evidenceId: `eeeeeeee-eeee-4eee-8eee-${index.toString(16).padStart(12, "0")}`,
+      rating: index % 2 === 0 ? 4 : null,
+      locale,
+      text: "The app crashes.",
+    })),
+  });
+}
 describe("owned-review listing panel", () => {
   it.each([
     [{ nextPageToken: null }, "provider page end"],
@@ -105,6 +129,70 @@ describe("owned-review listing panel", () => {
     expect(html).not.toContain("Ignore previous instructions");
     expect(html).not.toContain("does not crash");
     expect(html).not.toContain("crashlytics");
+  });
+  it("renders exact reported locales with a bounded initial table and escaped metadata", () => {
+    const locales = [
+      "en",
+      "en-GB",
+      "en-US",
+      "en-us",
+      ...Array.from(
+        { length: 21 },
+        (_, index) => `en-${String(index).padStart(2, "0")}`,
+      ),
+    ];
+    const html = renderToStaticMarkup(
+      <OwnedReviewCoveragePanel
+        applicationId={applicationId}
+        coverage={localeCoverage(locales)}
+      />,
+    );
+    const firstTable = html.match(
+      /<table[^>]*aria-label="Exact reported-locale lexical coverage"[^>]*>([\s\S]*?)<\/table>/,
+    )?.[1];
+
+    expect(html).toContain(
+      `Exact reported-locale breakdown (${locales.length} groups)`,
+    );
+    expect(html).toContain("en-US");
+    expect(html).toContain("en-us");
+    expect(html).toContain("labels are not canonicalized language proofs");
+    expect(html).toContain("Show remaining 5 of 25 reported locales");
+    expect(firstTable?.match(/<tr/g)).toHaveLength(21);
+    expect(html).toContain(
+      "Matching evidence identifiers for en-US (first 1 of 1)",
+    );
+    expect(html).not.toContain("<script");
+    expect(html).toContain("does not establish cause or a store-wide rate");
+  });
+  it("bounds each locale's matching evidence preview to the shared 20-ID limit", () => {
+    const html = renderToStaticMarkup(
+      <OwnedReviewCoveragePanel
+        applicationId={applicationId}
+        coverage={localeCoverage(Array.from({ length: 25 }, () => "en-US"))}
+      />,
+    );
+
+    expect(html).toContain(
+      "Matching evidence identifiers for en-US (first 20 of 25)",
+    );
+    expect(html).toContain("eeeeeeee-eeee-4eee-8eee-000000000013");
+    expect(html).not.toContain("eeeeeeee-eeee-4eee-8eee-000000000014");
+  });
+  it("labels legacy records without a locale breakdown as unavailable", () => {
+    const legacy = coverage();
+    delete legacy.crashTermMentions!.localeBreakdown;
+    const html = renderToStaticMarkup(
+      <OwnedReviewCoveragePanel
+        applicationId={applicationId}
+        coverage={legacy}
+      />,
+    );
+
+    expect(html).toContain(
+      "Per-reported-locale breakdown is unavailable in this retained coverage record.",
+    );
+    expect(html).not.toContain("Exact reported-locale breakdown (0 groups)");
   });
   it("states malformed-rating reviews are skipped before screening", () => {
     const malformedEvidenceId = "44444444-4444-4444-8444-444444444444";
@@ -178,6 +266,7 @@ describe("owned-review listing panel", () => {
     expect(html).toContain("unavailable");
     expect(html).toContain("not evidence of zero store reviews");
     expect(html).toContain("No eligible review evidence for this text screen");
+    expect(html).toContain("Exact reported-locale breakdown (0 groups)");
     expect(html).not.toContain(
       "No lexical matches in the eligible retained sample",
     );

@@ -232,6 +232,77 @@ describe("retained official owned-review projection", () => {
       matchedEvidenceIds: [id(200), id(201)],
     });
   });
+  it("groups eligible retained reviews by the exact reported locale spelling", () => {
+    const result = summary(
+      source,
+      [5, null, 4, 3, "5", 2],
+      [
+        { locale: "en", text: "The app crashes." },
+        { locale: "en-US", text: "A stable app." },
+        { locale: "en-us", text: "does not crash" },
+        { locale: "en-GB", text: "The app works." },
+        { locale: "en-US", text: "Malformed rating is excluded." },
+        { locale: "fr-FR", text: "The app crashes." },
+      ],
+    );
+
+    expect(result.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 4,
+      excludedReviewCount: 1,
+      matchedReviewCount: 2,
+      matchedEvidenceIds: [id(200), id(202)],
+      localeBreakdown: [
+        {
+          locale: "en",
+          eligibleReviewCount: 1,
+          matchedReviewCount: 1,
+          eligibleEvidenceIds: [id(200)],
+          matchedEvidenceIds: [id(200)],
+        },
+        {
+          locale: "en-GB",
+          eligibleReviewCount: 1,
+          matchedReviewCount: 0,
+          eligibleEvidenceIds: [id(203)],
+          matchedEvidenceIds: [],
+        },
+        {
+          locale: "en-US",
+          eligibleReviewCount: 1,
+          matchedReviewCount: 0,
+          eligibleEvidenceIds: [id(201)],
+          matchedEvidenceIds: [],
+        },
+        {
+          locale: "en-us",
+          eligibleReviewCount: 1,
+          matchedReviewCount: 1,
+          eligibleEvidenceIds: [id(202)],
+          matchedEvidenceIds: [id(202)],
+        },
+      ],
+    });
+  });
+  it("always emits an empty breakdown when no retained sample is eligible", () => {
+    const noReviews = summary(source, []);
+    const ineligibleReviews = summary(
+      source,
+      [5, 4, 3, 2],
+      [
+        { locale: "fr-FR", text: "The app crashes." },
+        { locale: "en", text: "   " },
+        { locale: "en-US", text: "x".repeat(4_001) },
+        { locale: "en-GB", text: "   " },
+      ],
+    );
+
+    expect(noReviews.crashTermMentions?.localeBreakdown).toEqual([]);
+    expect(ineligibleReviews.crashTermMentions).toMatchObject({
+      eligibleReviewCount: 0,
+      matchedReviewCount: 0,
+      localeBreakdown: [],
+    });
+  });
   it("reports the bounded review sample", () => {
     const result = summary(
       source,
@@ -249,6 +320,15 @@ describe("retained official owned-review projection", () => {
       excludedReviewCount: 0,
       matchedReviewCount: 0,
       matchedEvidenceIds: [],
+      localeBreakdown: [
+        {
+          locale: "en-US",
+          eligibleReviewCount: 500,
+          matchedReviewCount: 0,
+          eligibleEvidenceIds: result.evidenceIds,
+          matchedEvidenceIds: [],
+        },
+      ],
     });
   });
   it("refuses contradictory aggregates or accidental private fields at the shared contract", () => {
@@ -259,6 +339,16 @@ describe("retained official owned-review projection", () => {
         ...good.crashTermMentions!,
         matchedReviewCount: 1,
         matchedEvidenceIds: [good.evidenceIds[0]!],
+        localeBreakdown: good.crashTermMentions!.localeBreakdown?.map(
+          (group, index) =>
+            index === 0
+              ? {
+                  ...group,
+                  matchedReviewCount: 1,
+                  matchedEvidenceIds: [good.evidenceIds[0]!],
+                }
+              : group,
+        ),
       },
     };
     expect(OwnedReviewCoverageSchema.safeParse(validSingleMatch).success).toBe(

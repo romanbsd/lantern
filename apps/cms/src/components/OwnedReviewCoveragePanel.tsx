@@ -5,6 +5,7 @@ import {
   ownedReviewSampleLimit,
   ownedReviewWindowDays,
   type OwnedReviewCoverage,
+  type OwnedReviewCrashLocaleGroup,
 } from "@lantern/contracts";
 import { Card } from "../operator-ui/card";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
@@ -18,9 +19,47 @@ const tones: Record<OwnedReviewCoverage["state"], StatusTone> = {
   degraded: "warning",
   stale: "warning",
 };
+const localePreviewLimit = 20;
 function cursorDescription(partial: boolean | null): string {
   if (partial === null) return "unknown";
   return partial ? "pending provider pages" : "provider page end";
+}
+
+function LocaleGroupTable({
+  groups,
+  label,
+}: {
+  groups: readonly OwnedReviewCrashLocaleGroup[];
+  label: string;
+}) {
+  return (
+    <table className="w-full text-left text-sm" aria-label={label}>
+      <thead>
+        <tr>
+          <th scope="col">Reported locale</th>
+          <th scope="col">Eligible retained reviews</th>
+          <th scope="col">Lexical matching reviews</th>
+        </tr>
+      </thead>
+      <tbody>
+        {groups.map((group) => (
+          <tr key={group.locale}>
+            <th scope="row">
+              <code>{group.locale}</code>
+            </th>
+            <td>{group.eligibleReviewCount}</td>
+            <td>
+              {group.matchedReviewCount}
+              <EvidenceIdDetails
+                label={`Matching evidence identifiers for ${group.locale}`}
+                ids={group.matchedEvidenceIds}
+              />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 function EvidenceIdDetails({
@@ -158,7 +197,7 @@ export function OwnedReviewCoveragePanel({
                 {coverage.crashTermMentions.ruleId}/
                 {coverage.crashTermMentions.ruleVersion}. This is not an
                 incident count; sentiment is unclassified and negation is not
-                interpreted.
+                interpreted. It does not establish cause or a store-wide rate.
               </p>
               <p className="text-xs">
                 The text screen checks retained rated and unrated reviews only
@@ -199,6 +238,59 @@ export function OwnedReviewCoveragePanel({
                 label="Matching evidence identifiers"
                 ids={coverage.crashTermMentions.matchedEvidenceIds}
               />
+              {coverage.crashTermMentions.localeBreakdown === undefined ? (
+                <p role="status">
+                  Per-reported-locale breakdown is unavailable in this retained
+                  coverage record.
+                </p>
+              ) : coverage.crashTermMentions.localeBreakdown.length === 0 ? (
+                <div>
+                  <h4 className="font-medium">
+                    Exact reported-locale breakdown (0 groups)
+                  </h4>
+                  <p role="status">
+                    No eligible reported-locale groups in the retained sample.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <h4 className="font-medium">
+                    Exact reported-locale breakdown (
+                    {coverage.crashTermMentions.localeBreakdown.length} groups)
+                  </h4>
+                  <p className="text-xs">
+                    Groups preserve the exact reported locale metadata spelling
+                    under the same English-prefix screen; labels are not
+                    canonicalized language proofs.
+                  </p>
+                  <LocaleGroupTable
+                    groups={coverage.crashTermMentions.localeBreakdown.slice(
+                      0,
+                      localePreviewLimit,
+                    )}
+                    label="Exact reported-locale lexical coverage"
+                  />
+                  {coverage.crashTermMentions.localeBreakdown.length >
+                  localePreviewLimit ? (
+                    <details>
+                      <summary>
+                        Show remaining{" "}
+                        {coverage.crashTermMentions.localeBreakdown.length -
+                          localePreviewLimit}{" "}
+                        of {coverage.crashTermMentions.localeBreakdown.length}{" "}
+                        reported locales
+                      </summary>
+                      <LocaleGroupTable
+                        groups={coverage.crashTermMentions.localeBreakdown.slice(
+                          localePreviewLimit,
+                          ownedReviewSampleLimit,
+                        )}
+                        label="Remaining exact reported-locale lexical coverage"
+                      />
+                    </details>
+                  ) : null}
+                </div>
+              )}
             </section>
           ) : null}
           {source === null ? (
