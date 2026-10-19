@@ -61,7 +61,9 @@ export function OperatorSocialListeningMentions({
                   </header>
 
                   <p className="whitespace-pre-wrap break-words text-sm">
-                    {mention.content.text ?? "Text unavailable."}
+                    {mention.content.text?.trim()
+                      ? mention.content.text
+                      : "Text unavailable."}
                   </p>
 
                   {mention.content.sourceUrl ? (

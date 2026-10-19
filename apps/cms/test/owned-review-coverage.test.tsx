@@ -26,7 +26,12 @@ function coverage(
       lastSuccessAt: "2026-10-18T00:00:00Z",
       freshUntil: "2026-10-19T00:00:00Z",
     },
-    reviews: reviewIds.map((id) => ({ evidenceId: id, rating, text, locale })),
+    reviews: reviewIds.map((id, index) => ({
+      evidenceId: id,
+      rating: Array.isArray(rating) ? rating[index] : rating,
+      text,
+      locale,
+    })),
   });
 }
 describe("owned-review listing panel", () => {
@@ -95,11 +100,31 @@ describe("owned-review listing panel", () => {
     expect(html).toContain("Matching evidence identifiers");
     expect(html).toContain("Matching evidence identifiers (first 1 of 1)");
     expect(html).toContain(
-      "The text screen checks retained rated and unrated reviews only when their locale is English (at most 35 characters) and text is nonempty (at most 4,000 characters). Longer original reviews may be truncated before screening. Excluded counts apply to retained records with ineligible locales, empty text, or text beyond these bounds.",
+      "The text screen checks retained rated and unrated reviews only when their locale is English (at most 35 characters) and text is nonempty (at most 4,000 characters). Longer original reviews may be truncated before screening. Malformed-rating records are excluded before text screening. Other excluded counts apply to retained records with ineligible locales, empty text, or text beyond these bounds.",
     );
     expect(html).not.toContain("Ignore previous instructions");
     expect(html).not.toContain("does not crash");
     expect(html).not.toContain("crashlytics");
+  });
+  it("states malformed-rating reviews are skipped before screening", () => {
+    const malformedEvidenceId = "44444444-4444-4444-8444-444444444444";
+    const html = renderToStaticMarkup(
+      <OwnedReviewCoveragePanel
+        applicationId={applicationId}
+        coverage={coverage(undefined, [4, 6], "The app crashed.", "en-US", [
+          evidenceId,
+          malformedEvidenceId,
+        ])}
+      />,
+    );
+
+    expect(html).toContain("Excluded malformed rating records: 1.");
+    expect(html).toContain(
+      "Malformed-rating records are excluded before text screening.",
+    );
+    expect(html).toMatch(
+      /<dt>Reviews excluded from text screen<\/dt>\s*<dd>0<\/dd>/,
+    );
   });
   it("bounds matched and retained evidence identifier previews with exact totals", () => {
     const ids = Array.from(

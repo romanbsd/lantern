@@ -299,6 +299,7 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
           `Persisted Mastodon mention content is invalid for application ${row.application_id}, evidence ${row.evidence_id}`,
         );
       const parsedContent = parsed.data;
+      // Recheck query-enforced scope/lifecycle/visibility against future predicate changes.
       if (
         row.application_id !== applicationId ||
         row.lifecycle !== parsedContent.lifecycle ||

@@ -81,6 +81,7 @@ export const OwnedReviewCoverageSchema = z
   .strict()
   .refine(
     (value) => {
+      const evidenceIdSet = new Set(value.evidenceIds);
       const rated = Object.values(value.ratingCounts).reduce(
         (sum, bucket) => sum + bucket,
         0,
@@ -101,10 +102,10 @@ export const OwnedReviewCoverageSchema = z
             value.crashTermMentions.excludedReviewCount ===
             value.reviewCount &&
             value.crashTermMentions.matchedEvidenceIds.every((id) =>
-              value.evidenceIds.includes(id),
+              evidenceIdSet.has(id),
             ))) &&
         value.evidenceIds.length === value.reviewCount &&
-        new Set(value.evidenceIds).size === value.reviewCount &&
+        evidenceIdSet.size === value.reviewCount &&
         value.averageRating === (rated === 0 ? null : weighted / rated) &&
         Date.parse(value.windowEnd) - Date.parse(value.windowStart) ===
           ownedReviewWindowMilliseconds &&
