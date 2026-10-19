@@ -61,7 +61,22 @@ never become permission to skip checks. No confidence value proves correctness.
 fix range.** Run the project's fixed-range wrapper, inspect exact coverage and
 findings, verify findings against source, fix and test, then review the committed
 fixes. Resume incomplete reviews on unchanged input before editing when practical.
-Never waive failures or substitute Jev/Sol approval for a complete clean OCR.
+Native configured OCR is the default. Never waive failures or substitute
+Jev/Sol approval for review evidence. For an incomplete native review, prefer
+unchanged-input resume to reuse completed native items; use bounded native groups
+when they are likely to progress. Sol may use the separately user-authorized Luna
+delegate lane when actual native reports/attempts show a bottleneck; do not repeat
+zero-progress calls just to exhaust recovery.
+Follow the [delegate lane in the
+OpenCodeReview skill](../opencodereview/SKILL.md#user-authorized-luna-delegate-lane).
+Sol records the existing instruction in a separate range-bound authorization
+file; do not ask again when that authority already covers the review. Keep
+native reports/findings intact, require exact full-range selected coverage and
+excluded-file inspection, and record the host-selected reviewer honestly.
+Treat native comments as hypotheses: require `nativeCommentDispositions` with
+exactly one source-backed receipt per raw comment across all groups. Fix
+actionable findings from either lane. A clean delegate proof can satisfy
+the authorized delegate review gate while native findings remain unchanged.
 Inspect excluded tests/docs locally. Final required checks and integration must
 also pass before marking done. The board tracks implementation, review,
 validation, blockers and handoffs; it does not grant live-action authority.

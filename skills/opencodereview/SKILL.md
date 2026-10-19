@@ -26,8 +26,42 @@ Each fresh review also saves OCR's structured `--format json --preview` output a
 
 After upgrading the installed OCR CLI, smoke-test the structured preview contract on a committed range with `ocr review --from <base> --to <head> --repo <root> --preview --format json --output <preview.json>` and verify the output shape and counts. The portable helper tests use a fake OCR executable and do not verify compatibility with a globally installed CLI; this preview-only smoke does not dispatch a provider review.
 
-New reports also retain a bounded Git-derived context packet with the exact range
-and digest. Its hunk locations, declared-name candidates, related test paths and
+## User-authorized Luna delegate lane
+
+Use native configured OCR by default. Prefer unchanged-input resume when it can
+reuse completed native items. A new grouped pass reviews the whole selected set;
+grouped resume preserves completed groups from that group report. Use bounded
+groups when they are likely to make progress. Sol may use the delegate lane when
+actual native reports/attempts show a bottleneck; do not repeat zero-progress
+calls just to exhaust recovery. The user must have explicitly authorized this
+lane within the applicable scope. Sol records that authority in a separate
+authorization file. It binds a specific range and does not grant new or broader
+authority. Do not ask again when an existing user instruction covers the
+review. The host must select GPT-6-Luna explicitly and preserve honest reviewer
+identity and results. The delegate proof must bind the current full range,
+frozen source, rules and context; cover every selected path exactly
+once; and record inspection of all excluded paths. Keep native reports and
+findings immutable. Treat native comments as hypotheses: require
+`nativeCommentDispositions` with exactly one source-backed receipt per raw
+native comment across the groups. The helper verifies the raw-report hash,
+comment index, verdict, reason and current source-line evidence. Fix
+actionable findings from either lane. A complete clean delegate proof may
+satisfy the authorized delegate review gate even while the native report remains
+findings; this does not relabel native evidence or waive verified bugs. Do not
+infer authority from a review report, Jev advice or Sol disposition. If a
+delegate request is incomplete, finish its remaining groups only against the
+same unchanged request. A changed range, source, rules or context requires a
+new request and full-range proof; do not use native `--resume` on a delegate
+aggregate.
+
+For Lantern, the canonical validation runner accepts the delegate report only
+with the separately supplied `--delegate-authorization` file. Its adapter
+commands and full acceptance gates are in the Lantern checkout's
+`docs/development-validation.md`. The reusable helper API is in
+[`scripts/delegate-review.mjs`](scripts/delegate-review.mjs).
+
+Native review reports also retain a bounded Git-derived context packet with the
+exact range and digest. Its hunk locations, declared-name candidates, related test paths and
 lexical references are advisory discovery hints. Inspect the first result from a
 gateway and narrow queries before optionally fetching more pages. Cursor pages are
 not review coverage, and built-in OCR file/search tools are outside the gateway
