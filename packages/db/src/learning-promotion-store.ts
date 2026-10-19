@@ -6,6 +6,7 @@ import {
   type LearningPromotion,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
+import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
 
 export type LearningPromotionCandidate = {
   companyId: string;
@@ -227,24 +228,7 @@ export class PostgresLearningPromotionStore
              AND evidence.id = cited.id::uuid
             WHERE evidence.id IS NULL
                OR evidence.expires_at <= ${now}
-               OR (
-                 evidence.source LIKE 'customer_voice:%'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM customer_voice_items item
-                   WHERE item.application_id = evidence.application_id
-                     AND item.current_evidence_id = evidence.id
-                     AND item.lifecycle = 'active'
-                 )
-               )
-               OR (
-                 evidence.source LIKE 'social_listening:%'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM social_listening_mentions item
-                   WHERE item.application_id = evidence.application_id
-                     AND item.current_evidence_id = evidence.id
-                     AND item.lifecycle = 'active'
-                 )
-               )
+               OR NOT ${currentModelEvidenceSource(this.sql)}
           )
         )
       ORDER BY
@@ -270,24 +254,7 @@ export class PostgresLearningPromotionStore
             WHERE evidence.application_id = ${applicationId}
               AND evidence.id = ANY(${evidenceIds}::uuid[])
               AND (evidence.expires_at IS NULL OR evidence.expires_at > ${now})
-              AND (
-                evidence.source NOT LIKE 'customer_voice:%'
-                OR EXISTS (
-                  SELECT 1 FROM customer_voice_items item
-                  WHERE item.application_id = evidence.application_id
-                    AND item.current_evidence_id = evidence.id
-                    AND item.lifecycle = 'active'
-                )
-              )
-              AND (
-                evidence.source NOT LIKE 'social_listening:%'
-                OR EXISTS (
-                  SELECT 1 FROM social_listening_mentions item
-                  WHERE item.application_id = evidence.application_id
-                    AND item.current_evidence_id = evidence.id
-                    AND item.lifecycle = 'active'
-                )
-              )
+              AND ${currentModelEvidenceSource(this.sql)}
           `;
     const currentEvidenceIds = new Set(currentEvidence.map((row) => row.id));
 
