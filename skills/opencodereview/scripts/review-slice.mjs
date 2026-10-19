@@ -427,8 +427,12 @@ export async function reviewSlice(
           priorCoverage = validatedCoverageCount(priorRaw, undefined, range);
           const selected = priorRaw?.manifest?.coverage?.selected;
           if (Array.isArray(selected)) selectedCount = selected.length;
-        } catch {
-          priorCoverage = 0;
+        } catch (error) {
+          if (error.code !== "ENOENT")
+            throw new Error(
+              "Saved native OCR evidence is unreadable or corrupt",
+              { cause: error },
+            );
         }
       }
       const dispatch = await dispatchWithAllowance({
@@ -452,10 +456,18 @@ export async function reviewSlice(
         remainingMs: dispatch.remainingMs,
       };
       report.phases.push(phase);
-      report.result = classifyReview(
-        JSON.parse(readFileSync(output, "utf8")),
-        range,
-      );
+      let raw;
+      try {
+        raw = JSON.parse(readFileSync(output, "utf8"));
+      } catch (error) {
+        const reason = phase.timedOut
+          ? "OCR exceeded the task active-time allowance"
+          : phase.cancelled
+            ? "OCR was cancelled"
+            : "OCR output is missing or malformed";
+        throw new Error(`${reason} (exit ${phase.exitCode})`, { cause: error });
+      }
+      report.result = classifyReview(raw, range);
       // Detect a daemon disappearing between preflight and OCR's own connect.
       assertGraph(phase);
       if (phase.exitCode)
