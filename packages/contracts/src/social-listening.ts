@@ -11,6 +11,7 @@ import {
 export const mastodonMentionCollectionCapability =
   "evidence.collect.social_listening.mastodon_mentions";
 export const mastodonNotificationsReadScope = "read:notifications";
+export const socialListeningEvidenceSourcePrefix = "social_listening:";
 
 /**
  * ponytail: Mastodon's notifications API returns four public visibility
@@ -182,5 +183,4 @@ export type SocialListeningOperatorMention = z.infer<
   typeof SocialListeningOperatorMentionSchema
 >;
 
-export const SOCIAL_LISTENING_MASTODON_MENTION_SOURCE =
-  "social_listening:mastodon_mention";
+export const SOCIAL_LISTENING_MASTODON_MENTION_SOURCE = `${socialListeningEvidenceSourcePrefix}mastodon_mention`;
