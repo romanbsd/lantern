@@ -156,6 +156,9 @@ provider account's total credit balance. Monthly periods are UTC calendar months
 
 ## Task 59 — Establish terminal proof for a Mastodon gap
 
+The current-runtime finding and proposed blocked proof protocol are in
+[W05a — Mastodon terminal-proof design](slice-w05a-mastodon-terminal-proof.md).
+
 - **Problem:** Existing [gap quarantine](slice-m13-s01ac-mastodon-dispatch-gap-quarantine.md),
   [read](slice-m13-s01ad-gap-bound-recovery-reads.md),
   [attribution](slice-m13-s01ae-diagnostic-gap-attribution.md), and
