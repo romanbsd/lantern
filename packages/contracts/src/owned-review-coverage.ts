@@ -11,6 +11,9 @@ export const ownedReviewWindowMilliseconds = ownedReviewWindowDays * 86_400_000;
 export const ownedReviewSampleLimit = 500;
 export const ownedReviewCrashMentionsRuleId = "owned-review-crash-mentions";
 export const ownedReviewCrashMentionsRuleVersion = "v1";
+// Changing these screening bounds requires an explicit rule-version decision.
+export const ownedReviewCrashMentionsLocaleMaxLength = 35;
+export const ownedReviewCrashMentionsTextMaxLength = 4_000;
 const count = z.number().int().nonnegative();
 export const OwnedReviewCrashMentionsSchema = z
   .object({
