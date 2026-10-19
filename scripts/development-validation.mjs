@@ -5,7 +5,7 @@ import {
   rmSync,
   realpathSync,
 } from "node:fs";
-import { join, relative, isAbsolute, sep } from "node:path";
+import { join, relative, isAbsolute, sep, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import ts from "typescript";
@@ -209,7 +209,7 @@ export function reviewEvidence(root, path, range, hash, authorizationPath) {
     const result = verifyDelegateReview({
       root,
       reportPath: target,
-      authorizationPath,
+      authorizationPath: resolve(root, authorizationPath),
       range,
       inputSha256: hash,
     });
@@ -445,9 +445,8 @@ export async function validateDevelopment(
         );
         if (
           current.lane !== report.review.lane ||
-          (current.lane === "ocr-delegate-luna"
-            ? current.evidenceSha256 !== report.review.evidenceSha256
-            : current.sessionId !== report.review.sessionId)
+          current.sessionId !== report.review.sessionId ||
+          current.evidenceSha256 !== report.review.evidenceSha256
         )
           throw new Error("Review evidence changed during validation");
       }

@@ -25,6 +25,7 @@ const REVIEWER_MODEL = "gpt-6-luna";
 const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
 const MAX_AUTH_BYTES = 64 * 1024;
 const HASH = /^[a-f0-9]{64}$/;
+const shellQuote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const comparePaths = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -861,23 +862,35 @@ export function prepareDelegateReview({
     MAX_AUTH_BYTES,
   );
   validateAuthorization(sourceAuthorization.value, root, range, inputSha256);
+  if (!contextPath) fail("A separate background context file is required");
+  const authorizationStat = lstatSync(sourceAuthorization.path);
+  const contextStat = lstatSync(contextPath);
+  if (!contextStat.isFile() || contextStat.isSymbolicLink())
+    fail("Background context must be a regular non-symlink file");
+  if (
+    contextPath === sourceAuthorization.path ||
+    (contextStat.dev === authorizationStat.dev &&
+      contextStat.ino === authorizationStat.ino)
+  )
+    fail("Authorization and background context must be separate files");
+  if (!contextStat.size || contextStat.size > 16 * 1024)
+    fail("Background context must be nonempty and within the 16 KiB bound");
+  if (realpathSync(contextPath) !== contextPath)
+    fail("Background context path must be its absolute realpath");
+  const contextBytes = readFileSync(contextPath);
+  if (
+    !nonempty(contextBytes.toString("utf8")) ||
+    contextBytes.length > 16 * 1024
+  )
+    fail(
+      "Background context must contain non-whitespace text and be within the 16 KiB bound",
+    );
   const out = makeDirectory(root, artifactRoot);
   const authorization = writePrivate(
     join(out, "authorization.json"),
     sourceAuthorization.bytes,
     { maxBytes: MAX_AUTH_BYTES },
   );
-  if (!contextPath) fail("A separate background context file is required");
-  const contextStat = lstatSync(contextPath);
-  if (!contextStat.isFile() || contextStat.isSymbolicLink())
-    fail("Background context must be a regular non-symlink file");
-  if (!contextStat.size || contextStat.size > 16 * 1024)
-    fail("Background context must be nonempty and within the 16 KiB bound");
-  if (realpathSync(contextPath) !== contextPath)
-    fail("Background context path must be its absolute realpath");
-  const contextBytes = readFileSync(contextPath);
-  if (!contextBytes.length || contextBytes.length > 16 * 1024)
-    fail("Background context must be nonempty and within the 16 KiB bound");
   const context = writePrivate(join(out, "context.md"), contextBytes, {
     maxBytes: 16 * 1024,
   });
@@ -942,7 +955,20 @@ export function prepareDelegateReview({
     inputSha256,
     selected: selected.length,
     excluded: excluded.length,
-    nativeCommand: `node scripts/development-validation.mjs --reason delegate-review --from ${range.base} --review-report <aggregate-report> --delegate-authorization ${authorization.path}`,
+    nativeCommand: [
+      "node",
+      "scripts/development-validation.mjs",
+      "--reason",
+      "delegate-review",
+      "--from",
+      range.base,
+      "--review-report",
+      "<aggregate-report>",
+      "--delegate-authorization",
+      authorization.path,
+    ]
+      .map(shellQuote)
+      .join(" "),
   };
 }
 
@@ -962,6 +988,7 @@ export function writeDelegateAggregate({
   const request = jsonBytes(requestFile.bytes, "Delegate request");
   if (request.schemaVersion !== 1 || request.kind !== REQUEST_KIND)
     fail("Expected a version 1 delegate request");
+  const invocationId = randomUUID();
   const groupRefs = groups.map((path) => {
     const file = privateRegularFile(path);
     assertInside(artifactRoot, file.path);
@@ -976,7 +1003,10 @@ export function writeDelegateAggregate({
     const file = privateRegularFile(entry.path);
     const parsed = jsonBytes(file.bytes, "Native evidence");
     const copied = writePrivate(
-      join(artifactRoot, `native-${entry.role}-${index + 1}.json`),
+      join(
+        artifactRoot,
+        `native-${entry.role}-${invocationId}-${index + 1}.json`,
+      ),
       file.bytes,
     );
     return {
@@ -1100,6 +1130,19 @@ export function verifyDelegateReview({
     request.context,
     "Delegate context",
   );
+  const authorizationStat = statSync(authorizationFile.path);
+  const contextStat = statSync(contextRef.path);
+  if (
+    contextRef.path === authorizationFile.path ||
+    (contextStat.dev === authorizationStat.dev &&
+      contextStat.ino === authorizationStat.ino)
+  )
+    fail("Authorization and background context must be separate files");
+  const contextText = contextRef.bytes.toString("utf8");
+  if (contextRef.bytes.length > 16 * 1024 || !nonempty(contextText))
+    fail(
+      "Background context must contain non-whitespace text and be within the 16 KiB bound",
+    );
   if (
     !isRecord(request.ocr) ||
     !HASH.test(request.ocr.sha256 ?? "") ||
