@@ -13,6 +13,10 @@ import {
 
 const sourceArtifactPreviewLimit = 10;
 
+function reservationNoun(count: number): string {
+  return count === 1 ? "reservation" : "reservations";
+}
+
 function ExcludedEvidenceIds({
   label,
   ids,
@@ -336,7 +340,8 @@ export function OperatorEconomics({
             {report.costs.truncated
               ? "Retained prefix only — not period totals: "
               : ""}
-            {report.costs.unresolvedCount} unresolved reservations ·{" "}
+            {report.costs.unresolvedCount} unresolved{" "}
+            {reservationNoun(report.costs.unresolvedCount)} ·{" "}
             {report.costs.releasedCount} released
           </p>
           <p>
@@ -374,10 +379,7 @@ export function OperatorEconomics({
               ).map(([label, bucket]) => (
                 <li key={label}>
                   {label}: {bucket.reservationCount}{" "}
-                  {bucket.reservationCount === 1
-                    ? "reservation"
-                    : "reservations"}{" "}
-                  · actual settled{" "}
+                  {reservationNoun(bucket.reservationCount)} · actual settled{" "}
                   {formatEconomicsMicros(
                     bucket.settledMicros,
                     report.costs.currency,
