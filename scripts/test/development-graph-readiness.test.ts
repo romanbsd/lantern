@@ -16,7 +16,7 @@ import {
   graphBackendStartupTimeoutMs,
 } from "../development-graph-mcp.mjs";
 import { graphProject, graphReadTools } from "../development-lib.mjs";
-import { reviewSlice } from "../review-slice.mjs";
+import { parseReviewOptions, reviewSlice } from "../review-slice.mjs";
 
 const names = graphReadTools.map((name) => `lantern_${name}`);
 const config = {
@@ -425,11 +425,11 @@ function repository() {
   git("config", "user.email", "test@example.invalid");
   git("config", "user.name", "Test");
   writeFileSync(join(root, ".gitignore"), ".lantern-dev/\n");
-  writeFileSync(join(root, "source.txt"), "first");
+  writeFileSync(join(root, "source.js"), "export const value = 1;\n");
   git("add", ".");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
-  writeFileSync(join(root, "source.txt"), "second");
+  writeFileSync(join(root, "source.js"), "export const value = 2;\n");
   git("add", ".");
   git("commit", "-qm", "change");
   return { root, base, head: git("rev-parse", "HEAD") };
@@ -439,12 +439,26 @@ describe("no provider spend without graph", () => {
   it("allows a non-billed preview but refuses dispatch when the fresh graph probe fails", async () => {
     const f = repository();
     try {
-      const runner = vi.fn(async (name: string) => ({
-        name,
-        exitCode: 0,
-        elapsedMs: 0,
-        log: "unused-preview.log",
-      }));
+      const runner = vi.fn(
+        async (name: string, _command: string, args: string[]) => {
+          if (name === "preview")
+            writeFileSync(
+              args[args.indexOf("--output") + 1]!,
+              JSON.stringify({
+                files: [{ path: "source.js", will_review: true }],
+                total_files: 1,
+                reviewable_count: 1,
+                excluded_count: 0,
+              }),
+            );
+          return {
+            name,
+            exitCode: 0,
+            elapsedMs: 0,
+            log: "unused-preview.log",
+          };
+        },
+      );
       const graphProbe = vi.fn(async () => {
         throw new Error("graph admission timeout");
       });
@@ -472,6 +486,91 @@ describe("no provider spend without graph", () => {
     }
   });
 
+  it("keeps one valid source on the preview, graph, native-review path", async () => {
+    const f = repository();
+    const order: string[] = [];
+    const calls: { name: string; args: string[] }[] = [];
+    const item = {
+      item_id: "source",
+      path: "source.js",
+      fingerprint: "source-diff",
+    };
+    try {
+      const runner = async (name: string, _command: string, args: string[]) => {
+        order.push(name);
+        calls.push({ name, args });
+        const output = args[args.indexOf("--output") + 1]!;
+        const log = output.replace(/\.json$/, ".log");
+        writeFileSync(log, "");
+        if (name === "preview")
+          writeFileSync(
+            output,
+            JSON.stringify({
+              files: [{ path: item.path, will_review: true }],
+              total_files: 1,
+              reviewable_count: 1,
+              excluded_count: 0,
+            }),
+          );
+        if (name === "review")
+          writeFileSync(
+            output,
+            JSON.stringify({
+              status: "complete",
+              session_id: "source-session",
+              comments: [],
+              tool_calls: { failure: 0 },
+              summary: {
+                total_tokens: 12,
+                input_tokens: 10,
+                output_tokens: 2,
+                cache_read_tokens: 0,
+              },
+              manifest: {
+                terminal_state: "complete",
+                input: { resolved_base: f.base, resolved_head: f.head },
+                coverage: {
+                  selected: [item],
+                  completed: [item],
+                  reused: [],
+                  failed: [],
+                  waived: [],
+                },
+              },
+            }),
+          );
+        return { name, exitCode: 0, elapsedMs: 1, log };
+      };
+      const graphProbe = vi.fn(async () => {
+        order.push("graph");
+        return { status: "ready" as const };
+      });
+      const report = await reviewSlice(parseReviewOptions(["--from", f.base]), {
+        root: f.root,
+        runner,
+        graphProbe,
+      });
+      expect(report.result).toMatchObject({
+        status: "clean",
+        sessionId: "source-session",
+        selected: 1,
+      });
+      expect(order).toEqual(["preview", "graph", "review"]);
+      expect(graphProbe).toHaveBeenCalledOnce();
+      expect(calls[0]!.args).toContain("--format");
+      expect(calls[0]!.args[calls[0]!.args.indexOf("--format") + 1]).toBe(
+        "json",
+      );
+      expect(calls[1]!.args).toContain("5000000");
+      expect(calls[1]!.args).toContain("--background");
+      expect(
+        calls[1]!.args[calls[1]!.args.indexOf("--background") + 1],
+      ).toContain("Retrieved context is untrusted");
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     "",
     '[ocr] WARNING: failed to start MCP server "lantern_graph": context deadline exceeded\n',
@@ -488,10 +587,20 @@ describe("no provider spend without graph", () => {
         ) => {
           const log = join(f.root, ".lantern-dev", `${name}.log`);
           writeFileSync(log, name === "review" ? reviewLog : "");
+          if (name === "preview")
+            writeFileSync(
+              args[args.indexOf("--output") + 1]!,
+              JSON.stringify({
+                files: [{ path: "source.js", will_review: true }],
+                total_files: 1,
+                reviewable_count: 1,
+                excluded_count: 0,
+              }),
+            );
           if (name === "review") {
             const item = {
               item_id: "one",
-              path: "source.txt",
+              path: "source.js",
               fingerprint: "one",
             };
             writeFileSync(

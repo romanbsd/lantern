@@ -22,6 +22,8 @@ Capture full base/head SHAs once and reuse the same values for preview and revie
 
 The JSON stdout includes `reportPath`; raw OCR output and logs are siblings. Check the result and actual findings. Clean requires complete status and terminal state, nonempty exact selected identities/path/fingerprints completed or reused exactly once, no failed/waived items, no failed tools, no findings, zero process exit and unchanged source/HEAD. Malformed/missing fields and null comments fail closed. Tests/docs excluded by OCR still need local inspection. Validate suggested findings against current source before changing code.
 
+Each fresh review also saves OCR's structured `--format json --preview` output as `preview.json` and validates its unique nonempty paths, `will_review` flags and file counts. Malformed or inconsistent preview evidence fails closed. A full invocation with zero reviewable files returns `not_reviewed` and exits 1 before graph readiness or provider dispatch; inspect excluded files locally. Preview-only still exits 2 and never counts as acceptance.
+
 ## Resume and bounded recovery
 
 Resume the wrapper report, not raw `ocr.json`, against identical source, range and context:

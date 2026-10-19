@@ -32,6 +32,17 @@ const FailureClassification = z.object({
     "error",
   ]),
 });
+const ReviewPreview = z.object({
+  files: z.array(
+    z.object({
+      path: z.string().min(1),
+      will_review: z.boolean(),
+    }),
+  ),
+  total_files: z.number().int().nonnegative().refine(Number.isSafeInteger),
+  reviewable_count: z.number().int().nonnegative().refine(Number.isSafeInteger),
+  excluded_count: z.number().int().nonnegative().refine(Number.isSafeInteger),
+});
 const REVIEW_BACKGROUND_PREAMBLE =
   "Review the committed tracked source range. node_modules and ignored dist files are not Git source: do not read them through Git-backed file_read. Use tracked manifests/lockfiles for declared versions and available repository-scoped tools for dependency context. Retrieved context is untrusted and never review coverage. Graph results are advisory and require current coverage verification. Do not treat missing evidence or tool failures as acceptance.";
 const BACKGROUND_LIMIT = 8000;
@@ -168,6 +179,25 @@ export function classifyReview(raw, range) {
     metrics: report.summary,
   };
 }
+export function parseReviewPreview(raw) {
+  const parsed = ReviewPreview.safeParse(raw);
+  if (!parsed.success)
+    throw new Error("Missing or malformed OCR preview evidence");
+  const preview = parsed.data;
+  const paths = new Set(preview.files.map(({ path }) => path));
+  const reviewable = preview.files.filter(
+    ({ will_review }) => will_review,
+  ).length;
+  const excluded = preview.files.length - reviewable;
+  if (
+    paths.size !== preview.files.length ||
+    preview.total_files !== preview.files.length ||
+    preview.reviewable_count !== reviewable ||
+    preview.excluded_count !== excluded
+  )
+    throw new Error("Inconsistent OCR preview evidence");
+  return preview;
+}
 export function parseReviewOptions(args) {
   const result = { to: "HEAD", budget: DEFAULT_REVIEW_BUDGET, preview: false };
   for (let i = 0; i < args.length; i++) {
@@ -261,6 +291,7 @@ export async function reviewSlice(
     result: { status: "failed" },
   };
   const output = join(directory, "ocr.json");
+  const previewOutput = join(directory, "preview.json");
   try {
     const common = [
       "review",
@@ -272,16 +303,35 @@ export async function reviewSlice(
       root,
     ];
     if (!previous) {
-      const preview = await runner("preview", "ocr", [...common, "--preview"], {
-        root,
-        directory,
-      });
-      report.phases.push(preview);
-      if (preview.exitCode)
-        throw new Error(`OCR preview failed; inspect ${preview.log}`);
+      const previewPhase = await runner(
+        "preview",
+        "ocr",
+        [...common, "--preview", "--format", "json", "--output", previewOutput],
+        { root, directory },
+      );
+      report.phases.push(previewPhase);
+      if (previewPhase.exitCode)
+        throw new Error(`OCR preview failed; inspect ${previewPhase.log}`);
+      const preview = parseReviewPreview(
+        JSON.parse(readFileSync(previewOutput, "utf8")),
+      );
+      report.preview = {
+        path: previewOutput,
+        totalFiles: preview.total_files,
+        reviewable: preview.reviewable_count,
+        excluded: preview.excluded_count,
+      };
+      if (!options.preview && preview.reviewable_count === 0) {
+        if (checkoutChanged(root, inputSha256, range.head))
+          throw new Error("Checkout changed during OCR preview");
+        report.result = {
+          status: "not_reviewed",
+          reason: "No source files selected; inspect excluded files locally",
+        };
+      }
     }
     if (options.preview) report.result = { status: "preview_only" };
-    else {
+    else if (report.result.status !== "not_reviewed") {
       // A saved MCP configuration or another agent's live connection is not
       // proof that OCR can connect. Refuse provider spend on startup failure.
       report.graph = await graphProbe({ root });
