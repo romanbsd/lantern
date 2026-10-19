@@ -6,6 +6,7 @@ import {
   mkdirSync,
   writeFileSync,
   chmodSync,
+  lstatSync,
   readFileSync,
   rmSync,
   statSync,
@@ -105,7 +106,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 const recordOutput = path => fs.appendFileSync(process.env.OCR_TEST_OUTPUTS,
-  JSON.stringify({path, sha256: crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex'), mode: fs.statSync(path).mode & 0o777}) + '\\n');
+  JSON.stringify({path, sha256: crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex'), mode: fs.statSync(path).mode & 0o777, nlink: fs.statSync(path).nlink}) + '\\n');
 const recordSpecial = path => fs.appendFileSync(process.env.OCR_TEST_OUTPUTS,
   JSON.stringify({path, fifo: fs.statSync(path).isFIFO(), mode: fs.statSync(path).mode & 0o777, nlink: fs.statSync(path).nlink, size: fs.statSync(path).size}) + '\\n');
 fs.appendFileSync(process.env.OCR_TEST_CALLS, JSON.stringify(args) + '\\n');
@@ -121,6 +122,7 @@ if (args.includes('--preview')) {
       recordSpecial(output);
       process.exit(0);
     }
+    if (process.env.OCR_TEST_MODE === 'preview-failed-missing') process.exit(9);
     const zero = process.env.OCR_TEST_MODE === 'zero-source';
     const files = zero
       ? [{path:'README.md',status:'modified',insertions:1,deletions:0,will_review:false}]
@@ -130,6 +132,7 @@ if (args.includes('--preview')) {
     }));
     fs.chmodSync(output, 0o644);
     recordOutput(output);
+    if (process.env.OCR_TEST_MODE === 'preview-failed-output') process.exit(9);
   }
   process.exit(0);
 }
@@ -147,6 +150,11 @@ const output = value('--output');
 if (process.env.OCR_TEST_MODE === 'raw-missing') process.exit(0);
 if (process.env.OCR_TEST_MODE === 'raw-symlink') {
   fs.symlinkSync(process.env.OCR_TEST_TARGET, output);
+  process.exit(0);
+}
+if (process.env.OCR_TEST_MODE === 'raw-hardlink') {
+  fs.linkSync(process.env.OCR_TEST_TARGET, output);
+  recordOutput(output);
   process.exit(0);
 }
 if (process.env.OCR_TEST_MODE === 'raw-fifo') {
@@ -231,6 +239,7 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
     const previewSource = readOutputs().find(
       ({ path }) => path === previewReport.preview.path,
     );
+    assert.ok(previewSource, "preview output should be recorded");
     assert.equal(previewSource.mode, 0o644);
     assert.equal(
       createHash("sha256")
@@ -334,6 +343,7 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
     const rawSource = readOutputs().find(
       ({ path }) => path === cleanReport.rawOutput,
     );
+    assert.ok(rawSource, "raw review output should be recorded");
     assert.equal(rawSource.mode, 0o644);
     assert.equal(statSync(cleanReport.rawOutput).mode & 0o777, 0o600);
     assert.equal(
@@ -702,6 +712,11 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
     writeFileSync(foreignArtifact, foreignBytes);
     chmodSync(foreignArtifact, 0o644);
     const foreignSha = createHash("sha256").update(foreignBytes).digest("hex");
+    const hardlinkTarget = join(fixture, "foreign-hardlink-target.json");
+    writeFileSync(hardlinkTarget, foreignBytes);
+    chmodSync(hardlinkTarget, 0o644);
+    const hardlinkTargetCount = statSync(hardlinkTarget).nlink;
+    const foreignLinkCount = statSync(foreignArtifact).nlink;
     const paidBeforePreviewLink = providerCalls();
     const previewLink = run(
       ["--from", base],
@@ -713,38 +728,97 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
       },
     );
     assert.equal(previewLink.status, 1);
-    assert.equal(JSON.parse(previewLink.stdout).result.status, "failed");
+    const previewLinkReport = JSON.parse(previewLink.stdout);
+    assert.equal(previewLinkReport.result.status, "failed");
+    assert.match(previewLinkReport.result.reason, /ELOOP/);
     assert.equal(providerCalls(), paidBeforePreviewLink);
-    for (const mode of ["raw-symlink", "raw-directory", "raw-missing"]) {
+    assert.equal(
+      createHash("sha256").update(readFileSync(foreignArtifact)).digest("hex"),
+      foreignSha,
+    );
+    assert.equal(statSync(foreignArtifact).mode & 0o777, 0o644);
+    assert.equal(statSync(foreignArtifact).nlink, foreignLinkCount);
+    const previewFailureCalls = providerCalls();
+    const failedPreviewWithOutput = run(
+      ["--from", base],
+      "preview-failed-output",
+    );
+    assert.equal(failedPreviewWithOutput.status, 1);
+    const failedPreviewReport = JSON.parse(failedPreviewWithOutput.stdout);
+    assert.match(
+      failedPreviewReport.result.reason,
+      /OCR preview failed; inspect .*preview\.log$/,
+    );
+    assert.deepEqual(
+      failedPreviewReport.phases.map(({ name }) => name),
+      ["preview"],
+    );
+    const failedPreviewSource = readOutputs().find(
+      ({ path }) => path === failedPreviewReport.preview.path,
+    );
+    assert.ok(failedPreviewSource, "failed preview output should be recorded");
+    assert.equal(failedPreviewSource.mode, 0o644);
+    assert.equal(
+      statSync(failedPreviewReport.preview.path).mode & 0o777,
+      0o600,
+    );
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(failedPreviewReport.preview.path))
+        .digest("hex"),
+      failedPreviewSource.sha256,
+    );
+    const failedPreviewMissing = run(
+      ["--from", base],
+      "preview-failed-missing",
+    );
+    assert.equal(failedPreviewMissing.status, 1);
+    const failedPreviewMissingReport = JSON.parse(failedPreviewMissing.stdout);
+    assert.match(
+      failedPreviewMissingReport.result.reason,
+      /OCR preview failed; inspect .*preview\.log$/,
+    );
+    assert.equal(existsSync(failedPreviewMissingReport.preview.path), false);
+    assert.equal(providerCalls(), previewFailureCalls);
+
+    for (const mode of [
+      "raw-symlink",
+      "raw-hardlink",
+      "raw-directory",
+      "raw-missing",
+    ]) {
+      const allowancePath = join(root, ".ocr-review", `${mode}-task.json`);
+      const targetPath =
+        mode === "raw-hardlink" ? hardlinkTarget : foreignArtifact;
       const before = providerCalls();
-      const result = spawnSync(
-        process.execPath,
+      const result = run(
         [
-          script,
           "--from",
           base,
           "--allowance",
-          join(root, ".ocr-review", `${mode}-task.json`),
+          allowancePath,
           "--task-budget",
           "500000",
           "--task-minutes",
           "120",
         ],
-        {
-          cwd: join(root, "sub"),
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            PATH: `${bin}:${process.env.PATH}`,
-            OCR_TEST_MODE: mode,
-            OCR_TEST_CALLS: calls,
-            OCR_TEST_OUTPUTS: outputs,
-            OCR_TEST_TARGET: foreignArtifact,
-          },
-        },
+        mode,
+        script,
+        undefined,
+        { OCR_TEST_TARGET: targetPath },
+        10_000,
       );
+      assert.equal(result.error, undefined);
       assert.equal(result.status, 1, result.stderr);
-      assert.equal(JSON.parse(result.stdout).result.status, "failed");
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.result.status, "failed");
+      const expectedReason = {
+        "raw-symlink": /ELOOP/,
+        "raw-hardlink": /owned regular file with one link/,
+        "raw-directory": /owned regular file with one link/,
+        "raw-missing": /missing or unreadable \(ENOENT\)/,
+      }[mode];
+      assert.match(report.result.reason, expectedReason, mode);
       assert.equal(
         providerCalls(),
         before + 1,
@@ -753,17 +827,37 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
           .join(",")}`,
       );
       assert.equal(
-        createHash("sha256")
-          .update(readFileSync(foreignArtifact))
-          .digest("hex"),
+        createHash("sha256").update(readFileSync(targetPath)).digest("hex"),
         foreignSha,
       );
-      assert.equal(statSync(foreignArtifact).mode & 0o777, 0o644);
-      const artifactPath = JSON.parse(result.stdout).rawOutput;
+      assert.equal(statSync(targetPath).mode & 0o777, 0o644);
+      assert.equal(
+        statSync(targetPath).nlink,
+        hardlinkTargetCount + (mode === "raw-hardlink" ? 1 : 0),
+      );
+      const artifactPath = report.rawOutput;
       if (mode === "raw-missing") assert.equal(existsSync(artifactPath), false);
       if (mode === "raw-directory")
         assert.equal(statSync(artifactPath).isDirectory(), true);
+      if (mode === "raw-symlink")
+        assert.equal(lstatSync(artifactPath).isSymbolicLink(), true);
+      if (mode === "raw-hardlink") {
+        const source = readOutputs().find(({ path }) => path === artifactPath);
+        assert.ok(source, "hardlink output should be recorded");
+        assert.equal(statSync(artifactPath).nlink, source.nlink);
+        assert.equal(statSync(artifactPath).mode & 0o777, source.mode);
+        assert.equal(
+          createHash("sha256").update(readFileSync(artifactPath)).digest("hex"),
+          source.sha256,
+        );
+      }
+      const allowanceState = JSON.parse(readFileSync(allowancePath, "utf8"));
+      assert.ok(allowanceState.pending, `${mode} must leave usage unsettled`);
+      assert.equal(allowanceState.spent.tokens, 0, mode);
+      assert.deepEqual(Object.keys(allowanceState.progress), [], mode);
     }
+    // Portable tests cannot assume permission to create a foreign-UID artifact;
+    // the production check compares fstat(uid) with process.getuid() before chmod.
     if (process.platform !== "win32") {
       const paidBeforePreviewFifo = providerCalls();
       const previewFifo = run(
@@ -783,6 +877,7 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
       const previewFifoBefore = readOutputs().find(
         ({ path }) => path === previewFifoReport.preview.path,
       );
+      assert.ok(previewFifoBefore, "FIFO preview should be recorded");
       const previewFifoAfter = statSync(previewFifoReport.preview.path);
       assert.equal(previewFifoBefore.fifo, true);
       assert.equal(previewFifoAfter.isFIFO(), true);
@@ -792,10 +887,8 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
 
       const rawFifoAllowance = join(root, ".ocr-review", "raw-fifo-task.json");
       const paidBeforeRawFifo = providerCalls();
-      const rawFifo = spawnSync(
-        process.execPath,
+      const rawFifo = run(
         [
-          script,
           "--from",
           base,
           "--allowance",
@@ -805,29 +898,26 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
           "--task-minutes",
           "120",
         ],
-        {
-          cwd: join(root, "sub"),
-          encoding: "utf8",
-          timeout: 10_000,
-          env: {
-            ...process.env,
-            PATH: `${bin}:${process.env.PATH}`,
-            OCR_TEST_MODE: "raw-fifo",
-            OCR_TEST_CALLS: calls,
-            OCR_TEST_OUTPUTS: outputs,
-          },
-        },
+        "raw-fifo",
+        script,
+        undefined,
+        {},
+        10_000,
       );
       assert.equal(rawFifo.error, undefined);
       assert.equal(rawFifo.status, 1);
       const rawFifoReport = JSON.parse(rawFifo.stdout);
       assert.equal(rawFifoReport.result.status, "failed");
       assert.match(rawFifoReport.result.reason, /owned regular file/);
-      assert.equal(rawFifoReport.phases.length, 2);
+      assert.deepEqual(
+        rawFifoReport.phases.map(({ name }) => name),
+        ["preview", "review"],
+      );
       assert.equal(providerCalls(), paidBeforeRawFifo + 1);
       const rawFifoBefore = readOutputs().find(
         ({ path }) => path === rawFifoReport.rawOutput,
       );
+      assert.ok(rawFifoBefore, "FIFO raw output should be recorded");
       const rawFifoAfter = statSync(rawFifoReport.rawOutput);
       assert.equal(rawFifoBefore.fifo, true);
       assert.equal(rawFifoAfter.isFIFO(), true);
@@ -1092,7 +1182,7 @@ test("zero-source previews stop before graph readiness and malformed previews fa
     {
       label: "missing output",
       rawPreview: null,
-      expectedReason: "OCR preview output missing or unreadable",
+      expectedReason: "OCR preview output missing or unreadable (ENOENT)",
       pathInReason: true,
     },
     {
@@ -1496,6 +1586,8 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
     { stage: "graph", mutation: "head", resume: true },
     { stage: "graph", mutation: "dirty", resume: true },
     { stage: "resume-corrupt", mutation: "none", resume: true },
+    { stage: "preview-timeout", mutation: "none" },
+    { stage: "preview-cancelled", mutation: "none" },
     { stage: "output-absent", mutation: "none" },
   ];
   for (const { stage, mutation, resume } of cases) {
@@ -1570,6 +1662,20 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
             calls.push(name);
             if (name === "preview") writeValidPreview(args);
             if (name === stage) changeCheckout();
+            if (stage === "preview-timeout" && name === "preview")
+              return {
+                name,
+                exitCode: 124,
+                timedOut: true,
+                log: "preview-timeout.log",
+              };
+            if (stage === "preview-cancelled" && name === "preview")
+              return {
+                name,
+                exitCode: 130,
+                cancelled: true,
+                log: "preview-cancelled.log",
+              };
             if (stage === "output-absent" && name === "review")
               return {
                 name,
@@ -1595,6 +1701,12 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
         expectedReason = /Saved native OCR evidence is unreadable or corrupt/;
       } else if (stage === "output-absent") {
         expectedReason = /exceeded the task active-time allowance.*exit 124/;
+      } else if (stage === "preview-timeout") {
+        expectedReason =
+          /OCR preview exceeded the task active-time allowance.*inspect preview-timeout\.log/;
+      } else if (stage === "preview-cancelled") {
+        expectedReason =
+          /OCR preview was cancelled.*inspect preview-cancelled\.log/;
       }
       assert.match(report.result.reason, expectedReason);
       if (stage === "resume-corrupt")

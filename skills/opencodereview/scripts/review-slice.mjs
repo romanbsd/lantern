@@ -239,7 +239,11 @@ export function parseReviewPreview(raw) {
     throw new Error("Inconsistent OCR preview evidence");
   return preview;
 }
-function normalizeCompletedOutput(path, description) {
+function normalizeCompletedOutput(
+  path,
+  description,
+  { allowMissing = false } = {},
+) {
   if (
     process.platform === "win32" ||
     !Number.isInteger(fsConstants.O_NOFOLLOW) ||
@@ -280,22 +284,25 @@ function normalizeCompletedOutput(path, description) {
       );
     return readFileSync(descriptor, "utf8");
   } catch (error) {
+    if (error.code === "ENOENT" && allowMissing) return null;
     if (error.code === "ENOENT")
       throw new Error(
-        `OCR ${description} output missing or unreadable: ${path}`,
+        `OCR ${description} output missing or unreadable (ENOENT): ${path}`,
         {
           cause: error,
         },
+      );
+    if (error.code)
+      throw new Error(
+        `OCR ${description} output could not be opened without following symlinks as an owned regular file (${error.code}): ${path}`,
+        { cause: error },
       );
     throw error;
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
 }
-function readReviewPreview(
-  path,
-  contents = normalizeCompletedOutput(path, "preview"),
-) {
+function readReviewPreview(path, contents) {
   let raw;
   try {
     raw = JSON.parse(contents);
@@ -495,12 +502,35 @@ export async function reviewSlice(
         { root, directory },
       );
       report.phases.push(previewPhase);
+      if (
+        previewPhase.exitCode ||
+        previewPhase.timedOut ||
+        previewPhase.cancelled
+      ) {
+        let artifactFailure;
+        try {
+          normalizeCompletedOutput(previewOutput, "preview", {
+            allowMissing: true,
+          });
+        } catch (error) {
+          artifactFailure = error;
+        }
+        const reason = previewPhase.timedOut
+          ? `OCR preview exceeded the task active-time allowance (exit ${previewPhase.exitCode}); inspect ${previewPhase.log}`
+          : previewPhase.cancelled
+            ? `OCR preview was cancelled (exit ${previewPhase.exitCode}); inspect ${previewPhase.log}`
+            : `OCR preview failed; inspect ${previewPhase.log}`;
+        throw new Error(
+          artifactFailure
+            ? `${reason}; artifact validation failed: ${errorMessage(artifactFailure)}`
+            : reason,
+          artifactFailure ? { cause: artifactFailure } : undefined,
+        );
+      }
       const previewContents = normalizeCompletedOutput(
         previewOutput,
         "preview",
       );
-      if (previewPhase.exitCode)
-        throw new Error(`OCR preview failed; inspect ${previewPhase.log}`);
       const preview = readReviewPreview(previewOutput, previewContents);
       report.preview = {
         ...report.preview,
