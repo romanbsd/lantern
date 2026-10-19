@@ -43,4 +43,5 @@ export * from "./paid-media-draft-simulation.js";
 export * from "./paid-media-provider-readiness.js";
 export * from "./coding-sandbox.js";
 export * from "./github-issue-actions.js";
+export * from "./github-issue-publication.js";
 export * from "./owned-review-coverage.js";
