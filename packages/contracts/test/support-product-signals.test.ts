@@ -5,6 +5,7 @@ import {
   SupportProductSignalDispositionInputSchema,
   SupportProductSignalProposeInputSchema,
   SupportProductSignalStatusSchema,
+  SupportRoadmapLineageSchema,
 } from "../src/support-product-signals.js";
 
 const evidenceId = "11111111-1111-4111-8111-111111111111";
@@ -27,6 +28,39 @@ function proposal(overrides: Record<string, unknown> = {}) {
 }
 
 describe("support product signal contracts", () => {
+  it("bounds roadmap lineage and requires unavailable projections to carry no source IDs", () => {
+    const lineage = {
+      status: "available" as const,
+      materializationId: requestId,
+      feedbackId: evidenceId,
+      clusterId: "33333333-3333-4333-8333-333333333333",
+      recordedClusterVersion: 3,
+      currentClusterVersion: 4,
+      signalIds: ["44444444-4444-4444-8444-444444444444"],
+      sourceEvidenceIds: [evidenceId],
+    };
+    expect(SupportRoadmapLineageSchema.parse(lineage)).toEqual(lineage);
+    expect(
+      SupportRoadmapLineageSchema.safeParse({
+        ...lineage,
+        clusterSummary: "untrusted source text",
+      }).success,
+    ).toBe(false);
+    expect(
+      SupportRoadmapLineageSchema.safeParse({
+        status: "unavailable",
+        materializationId: requestId,
+        feedbackId: evidenceId,
+        clusterId: lineage.clusterId,
+        recordedClusterVersion: 3,
+        currentClusterVersion: 5,
+        reason: "cluster_changed",
+        signalIds: [lineage.signalIds[0]],
+        sourceEvidenceIds: [],
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects unknown fields and empty or duplicate evidence ids", () => {
     expect(
       SupportProductSignalProposeInputSchema.safeParse({

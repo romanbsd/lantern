@@ -24,6 +24,7 @@ import { submitLanternCommand } from "../lantern-command-endpoint";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { SupportRoadmapLineagePanel } from "./SupportRoadmapLineagePanel";
 
 type FormStatus =
   | { kind: "idle" }
@@ -463,6 +464,8 @@ export function OperatorRoadmapItem({
             : ""}
         </p>
       </Card>
+
+      <SupportRoadmapLineagePanel lineage={detail.supportLineage} />
 
       <DecideRoadmapItemForm
         applicationId={detail.applicationId}

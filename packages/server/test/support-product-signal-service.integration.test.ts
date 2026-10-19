@@ -34,6 +34,7 @@ import {
 import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { SupportProductSignalService } from "../src/support-product-signal-service.js";
 import { hydrateSupportSources } from "../../db/src/support-product-signal-store.js";
+import { readSupportRoadmapLineage } from "../../db/src/support-roadmap-lineage-read.js";
 import { createApp } from "../src/app.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -605,6 +606,307 @@ if (!databaseUrl) {
       (await dashboard.applicationRoadmapItem(applicationId, item.id))
         ?.acceptanceTarget?.id,
     ).toBe(goal.id);
+    const detail = await dashboard.applicationRoadmapItem(
+      applicationId,
+      item.id,
+    );
+    expect(detail?.supportLineage).toMatchObject({
+      status: "available",
+      materializationId: materialized.id,
+      feedbackId: materialized.feedbackId,
+      clusterId: materialized.clusterId,
+      recordedClusterVersion: materialized.clusterVersion,
+      currentClusterVersion: materialized.clusterVersion + 1,
+      signalIds: [expect.any(String)],
+      sourceEvidenceIds: [sourceId],
+    });
+    expect(
+      await readSupportRoadmapLineage(
+        sql,
+        applicationId,
+        input.feedbackProposal,
+        item.originEvidenceId,
+      ),
+    ).toMatchObject({ status: "available", sourceEvidenceIds: [sourceId] });
+    expect(
+      await readSupportRoadmapLineage(
+        sql,
+        applicationId,
+        {
+          ...input.feedbackProposal,
+          feedbackId: randomUUID(),
+        },
+        randomUUID(),
+      ),
+    ).toBeNull();
+    expect(
+      await readSupportRoadmapLineage(
+        sql,
+        otherApplicationId,
+        input.feedbackProposal,
+        item.originEvidenceId,
+      ),
+    ).toBeNull();
+    expect(
+      await readSupportRoadmapLineage(
+        sql,
+        applicationId,
+        undefined,
+        item.originEvidenceId,
+      ),
+    ).toBeNull();
+    const event = await sql<
+      Array<{
+        request_id: string;
+        request_sha256: string;
+        kind: string;
+        status: string;
+        actor_id: string;
+      }>
+    >`
+      SELECT request_id::text, request_sha256, kind, status, actor_id
+        FROM support_product_signal_cluster_events
+       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+         AND sequence = ${materialized.clusterVersion + 1}
+    `;
+    const originalEvent = event[0];
+    expect(originalEvent).toBeTruthy();
+    await sql`UPDATE support_product_signal_cluster_events
+      SET request_sha256 = ${"f".repeat(64)}
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND sequence = ${materialized.clusterVersion + 1}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "cluster_changed",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE support_product_signal_cluster_events SET request_sha256 = ${originalEvent!.request_sha256}
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND sequence = ${materialized.clusterVersion + 1}`;
+    await sql`UPDATE support_product_signal_clusters SET canonical_sha256 = ${"f".repeat(64)}
+      WHERE application_id = ${applicationId} AND id = ${materialized.clusterId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "cluster_changed",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE support_product_signal_clusters SET canonical_sha256 = ${materialized.clusterSha256}
+      WHERE application_id = ${applicationId} AND id = ${materialized.clusterId}`;
+    await sql`DELETE FROM support_product_signal_cluster_events
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND sequence = ${materialized.clusterVersion + 1}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "cluster_changed",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`INSERT INTO support_product_signal_cluster_events (
+      application_id, cluster_id, sequence, request_id, request_sha256, kind, status, actor_id
+    ) VALUES (
+      ${applicationId}, ${materialized.clusterId}, ${materialized.clusterVersion + 1},
+      ${originalEvent!.request_id}, ${originalEvent!.request_sha256}, ${originalEvent!.kind},
+      ${originalEvent!.status}, ${originalEvent!.actor_id}
+    )`;
+    const currentCluster = await sql<Array<{ version: number }>>`
+      SELECT version FROM support_product_signal_clusters
+       WHERE application_id = ${applicationId} AND id = ${materialized.clusterId}
+    `;
+    const liveVersion = currentCluster[0]!.version;
+    await sql`UPDATE support_product_signal_clusters SET version = version + 1
+      WHERE application_id = ${applicationId} AND id = ${materialized.clusterId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "cluster_changed",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE support_product_signal_clusters SET version = ${liveVersion}
+      WHERE application_id = ${applicationId} AND id = ${materialized.clusterId}`;
+    await sql`UPDATE product_feedback_submissions SET version = version + 1
+      WHERE application_id = ${applicationId} AND id = ${materialized.feedbackId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "feedback_mismatch",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE product_feedback_submissions SET version = ${input.feedbackProposal.feedbackVersion}
+      WHERE application_id = ${applicationId} AND id = ${materialized.feedbackId}`;
+    await sql`UPDATE customer_voice_items voice SET current_evidence_id = ${sourceId}
+      FROM product_feedback_submissions feedback
+      WHERE feedback.application_id = voice.application_id
+        AND feedback.provider = voice.provider AND feedback.stream = voice.stream
+        AND feedback.external_key_sha256 = voice.external_key_sha256
+        AND feedback.application_id = ${applicationId} AND feedback.id = ${materialized.feedbackId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "feedback_mismatch",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE customer_voice_items voice SET current_evidence_id = ${materialized.evidenceId}
+      FROM product_feedback_submissions feedback
+      WHERE feedback.application_id = voice.application_id
+        AND feedback.provider = voice.provider AND feedback.stream = voice.stream
+        AND feedback.external_key_sha256 = voice.external_key_sha256
+        AND feedback.application_id = ${applicationId} AND feedback.id = ${materialized.feedbackId}`;
+    await sql`UPDATE product_feedback_submissions SET status = 'resolved'
+      WHERE application_id = ${applicationId} AND id = ${materialized.feedbackId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "feedback_mismatch",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE product_feedback_submissions SET status = 'new'
+      WHERE application_id = ${applicationId} AND id = ${materialized.feedbackId}`;
+    const membership = await sql<Array<{ signal_id: string }>>`
+      SELECT signal_id::text FROM support_product_signal_cluster_members
+       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+       ORDER BY signal_id LIMIT 1
+    `;
+    expect(membership[0]?.signal_id).toBeTruthy();
+    await sql`UPDATE support_product_signal_cluster_members SET membership_state = 'rejected'
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND signal_id = ${membership[0]!.signal_id}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "member_invalid",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE support_product_signal_cluster_members SET membership_state = 'validated'
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND signal_id = ${membership[0]!.signal_id}`;
+    await sql`UPDATE support_product_signals SET status = 'rejected'
+      WHERE application_id = ${applicationId} AND id = ${membership[0]!.signal_id}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "member_invalid",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE support_product_signals SET status = 'validated'
+      WHERE application_id = ${applicationId} AND id = ${membership[0]!.signal_id}`;
+
+    await sql`DELETE FROM support_product_signal_cluster_evidence
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND evidence_id = ${sourceId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "source_unavailable",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`INSERT INTO support_product_signal_cluster_evidence (application_id, cluster_id, evidence_id)
+      VALUES (${applicationId}, ${materialized.clusterId}, ${sourceId})`;
+    await sql`UPDATE evidence_records SET expires_at = now() - interval '1 minute'
+      WHERE application_id = ${applicationId} AND id = ${sourceId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "source_unavailable",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`UPDATE evidence_records SET expires_at = NULL
+      WHERE application_id = ${applicationId} AND id = ${sourceId}`;
+
+    const overflowIds = Array.from({ length: 500 }, () => randomUUID());
+    await sql`INSERT INTO evidence_records (
+      application_id, id, company_id, source, observed_at, content, content_sha256,
+      confidence, sensitivity, trace_id, created_by_kind, created_by_id
+    ) SELECT ${applicationId}, source.id, ${companyId}, 'support-lineage-fixture', now(),
+             '{}'::jsonb, ${"a".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'fixture'
+        FROM unnest(${overflowIds.slice(0, 499)}::uuid[]) AS source(id)`;
+    await sql`INSERT INTO support_product_signal_cluster_evidence (
+      application_id, cluster_id, evidence_id
+    ) SELECT ${applicationId}, ${materialized.clusterId}, source.id
+        FROM unnest(${overflowIds.slice(0, 499)}::uuid[]) AS source(id)`;
+    const atLimit = await dashboard.applicationRoadmapItem(
+      applicationId,
+      item.id,
+    );
+    expect(atLimit?.supportLineage).toMatchObject({ status: "available" });
+    expect(
+      atLimit?.supportLineage?.status === "available" &&
+        atLimit.supportLineage.sourceEvidenceIds,
+    ).toHaveLength(500);
+    await sql`INSERT INTO evidence_records (
+      application_id, id, company_id, source, observed_at, content, content_sha256,
+      confidence, sensitivity, trace_id, created_by_kind, created_by_id
+    ) VALUES (${applicationId}, ${overflowIds[499]}, ${companyId}, 'support-lineage-fixture', now(),
+      '{}'::jsonb, ${"b".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'fixture')`;
+    await sql`INSERT INTO support_product_signal_cluster_evidence (
+      application_id, cluster_id, evidence_id
+    ) VALUES (${applicationId}, ${materialized.clusterId}, ${overflowIds[499]})`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "source_limit_exceeded",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
+    await sql`DELETE FROM support_product_signal_cluster_evidence
+      WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
+        AND evidence_id = ANY(${overflowIds}::uuid[])`;
+    await sql`DELETE FROM evidence_records WHERE application_id = ${applicationId}
+      AND id = ANY(${overflowIds}::uuid[])`;
+    await sql`INSERT INTO customer_voice_privacy_requests (
+      request_id, company_id, application_id, provider, stream, external_key_sha256,
+      target_evidence_id, tombstone_evidence_id, action, reason, requested_by, requested_at
+    ) SELECT ${randomUUID()}, ${companyId}, ${applicationId}, voice.provider, voice.stream,
+             voice.external_key_sha256, voice.current_evidence_id, ${sourceId}, 'redact',
+             'Fixture privacy invalidation', 'operator-1', now()
+        FROM customer_voice_items voice
+       WHERE voice.application_id = ${applicationId}
+         AND voice.current_evidence_id = ${materialized.evidenceId}`;
+    expect(
+      (await dashboard.applicationRoadmapItem(applicationId, item.id))
+        ?.supportLineage,
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "source_unavailable",
+      signalIds: [],
+      sourceEvidenceIds: [],
+    });
     await sql`UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00.000Z' WHERE application_id = ${applicationId} AND id = ${sourceId}`;
     const decision = {
       requestId: randomUUID(),
