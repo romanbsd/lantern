@@ -12,6 +12,7 @@ import {
   CapabilityAutonomyStaleRevisionError,
   CapabilityAutonomyStaleKillControlError,
   CapabilityAutonomyTransitionError,
+  GitHubIssueIntentAdmissionError,
 } from "@lantern/db";
 import {
   BudgetExceededError,
@@ -196,6 +197,14 @@ export type HttpErrorClassification = {
 export function classifyHttpError(
   error: unknown,
 ): HttpErrorClassification | null {
+  if (error instanceof GitHubIssueIntentAdmissionError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "GitHub issue intent admission refused",
+      body: { error: "GitHubIssueIntentAdmissionRefused" },
+    };
+  }
   if (error instanceof AppTweakCreditError) {
     const notFound = error.resourceMissing;
     return {

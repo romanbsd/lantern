@@ -52,6 +52,7 @@ import {
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
+  PostgresGitHubIssueIntentStore,
   PostgresMastodonDispatchStore,
   PostgresExperimentDecisionStore,
   PostgresGrowthBookExperimentStore,
@@ -118,6 +119,7 @@ import {
   type ReleaseArtifactStore,
   type ReleaseTrainStore,
   type SocialExportStore,
+  type GitHubIssueIntentStore,
 } from "@lantern/db";
 import {
   PayloadDraftService,
@@ -162,6 +164,7 @@ import { ApprovalCommandService } from "./approval-command-service.js";
 import { CampaignCommandService } from "./campaign-command-service.js";
 import { CollectionQueueService } from "./collection-queue-service.js";
 import { ExternalActionProposalService } from "./external-action-proposal-service.js";
+import { GitHubIssueProposalService } from "./github-issue-proposal-service.js";
 import { GooglePlayReleaseLifecycleCommandService } from "./google-play-release-lifecycle-command-service.js";
 import { IntegrationConnectionCommandService } from "./integration-connection-command-service.js";
 import { LifecycleOpsCommandService } from "./lifecycle-ops-command-service.js";
@@ -294,6 +297,7 @@ export function createApp(options: {
   assetApprovalStore?: AssetApprovalStore;
   assetReviewStore?: AssetReviewStore;
   externalActionStore?: ExternalActionCommandStore;
+  githubIssueIntentStore?: GitHubIssueIntentStore;
   lifecycleStore?: LifecycleStore;
   lifecycleDeliveryStore?: LifecycleDeliveryStore;
   lifecycleMeasurementStore?: LifecycleMeasurementStore;
@@ -618,6 +622,11 @@ export function createApp(options: {
     evidence,
     campaignStore,
   );
+  const githubIssueProposals = new GitHubIssueProposalService(
+    options.githubIssueIntentStore ??
+      new PostgresGitHubIssueIntentStore(options.database.sql),
+    recordAudit,
+  );
   const applicationCommands = new ApplicationCommandService(
     applicationStore,
     recordAudit,
@@ -926,6 +935,7 @@ export function createApp(options: {
     paidMedia,
     paidMediaDrafts,
     externalActionProposals,
+    githubIssueProposals,
     ...(options.memoryProjectionCommands
       ? { memoryProjections: options.memoryProjectionCommands }
       : {}),
