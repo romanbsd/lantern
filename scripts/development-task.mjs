@@ -536,6 +536,9 @@ export async function prepareTaskReview(
     prepareReview ??
     (await import("../skills/opencodereview/scripts/delegate-review.mjs"))
       .prepareDelegateReview;
+  const { useArtifactDirectory } =
+    await import("../skills/opencodereview/scripts/review-lib.mjs");
+  useArtifactDirectory(root, ".lantern-dev");
   const result = prepare({
     root,
     from: scope.range.base,

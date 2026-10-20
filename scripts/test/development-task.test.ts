@@ -23,6 +23,7 @@ import {
 } from "../development-task.mjs";
 
 import { runPhase } from "../development-lib.mjs";
+import { artifactBase } from "../../skills/opencodereview/scripts/review-lib.mjs";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -374,6 +375,7 @@ describe("bounded task scope and preflight", () => {
       root: f.root,
       prepareReview: () => {
         calls++;
+        expect(artifactBase(f.root)).toBe(join(f.root, ".lantern-dev"));
         return { selected: 1, excluded: 0 };
       },
     };
