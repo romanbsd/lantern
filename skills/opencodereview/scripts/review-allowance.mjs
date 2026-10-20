@@ -11,7 +11,8 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { artifactBase, git } from "./review-lib.mjs";
+import { artifactBase, checkoutChanged, git } from "./review-lib.mjs";
+import { withNativeReviewSlot } from "./native-review-slot.mjs";
 
 export const DEFAULT_TASK_BUDGET = 5_000_000;
 export const DEFAULT_TASK_MINUTES = 20;
@@ -304,7 +305,7 @@ function lock(file) {
   return () => rmSync(lockPath, { recursive: true, force: false });
 }
 
-export async function dispatchWithAllowance({
+async function dispatchWithAllowanceReserved({
   root,
   requestedPath,
   limits,
@@ -320,6 +321,7 @@ export async function dispatchWithAllowance({
   now = Date.now,
   monotonicNow = () => performance.now(),
   fileOps,
+  lifecycle,
 }) {
   if (!Number.isSafeInteger(budget) || budget <= 0)
     throw new Error("Review dispatch budget must be a positive integer");
@@ -402,6 +404,12 @@ export async function dispatchWithAllowance({
         root,
         directory,
         timeoutMs: remainingMs,
+        ...(lifecycle
+          ? {
+              onSpawn: lifecycle.onSpawn,
+              onCleanupConfirmed: lifecycle.onCleanupConfirmed,
+            }
+          : {}),
       },
     );
     let raw;
@@ -453,4 +461,24 @@ export async function dispatchWithAllowance({
   } finally {
     release();
   }
+}
+
+export async function dispatchWithAllowance(options) {
+  if (!options || typeof options !== "object")
+    throw new Error("Review dispatch options are required");
+  const nativeSlot =
+    options.nativeReviewSlot ??
+    ((slotOptions) =>
+      withNativeReviewSlot(slotOptions, options.nativeReviewSlotDependencies));
+  if (typeof nativeSlot !== "function")
+    throw new Error("Review dispatch native slot dependency is invalid");
+  const { root, report } = options;
+  return nativeSlot({
+    root,
+    report,
+    sourceCheck: () =>
+      !checkoutChanged(root, report?.inputSha256, report?.range?.head),
+    run: (lifecycle) =>
+      dispatchWithAllowanceReserved({ ...options, lifecycle }),
+  });
 }

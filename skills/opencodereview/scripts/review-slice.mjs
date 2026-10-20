@@ -389,6 +389,7 @@ export async function reviewSlice(
     assertGraph = (phase) => {
       void phase;
     },
+    nativeReviewSlot,
   } = {},
 ) {
   const range = resolveRange(root, options.from, options.to);
@@ -639,6 +640,7 @@ export async function reviewSlice(
           return phase;
         },
         directory,
+        nativeReviewSlot,
       });
       const phase = dispatch.phase;
       report.allowancePath = dispatch.allowancePath;

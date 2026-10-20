@@ -74,6 +74,33 @@ free. An identical continuation that adds no coverage blocks the next identical
 dispatch; changed source/group scope can replan within the remaining allowance.
 Exhaustion/no progress never means clean review or permission to waive coverage.
 
+Paid native dispatches for full reviews, unchanged-input resumes and bounded
+groups share one cooperative slot for the current OS user on this machine.
+Preview, graph checks and delegate preparation do not wait for it. Its default
+queue limit is 600 seconds; queue wait is recorded separately and does not use
+the task's active review time or provider budget. The slot is local coordination,
+not an OS security boundary or a fairness guarantee. If a wrapper dies before
+it can confirm process cleanup, the next dispatch refuses while a pending marker
+remains. Inspect it with `node <skill-directory>/scripts/native-review-slot.mjs
+status`; never remove the marker or lock file by hand. Explicit recovery is
+available only for the exact recorded invocation, after the owner exits and the
+recorded native process group is confirmed absent (or the marker proves native
+dispatch never started):
+
+```sh
+node <skill-directory>/scripts/native-review-slot.mjs recover --expected-invocation <uuid>
+```
+
+Recovery preserves the old marker as private history and does not reset or replay
+the task allowance. A live, unknown or unrecorded native process group requires
+manual process and evidence diagnosis; recovery refuses it.
+The status command's `no_pending` result means only that it found no pending
+marker; status does not probe the advisory OS lock and does not claim that no
+other process is between lock acquisition and marker creation.
+Queue wait covers the observed wait through its terminal outcome. Slot-held and
+execution durations are reported only after their acquisition and native-start
+transitions are observed; a null duration means that transition was unknown.
+
 Review reports retain a bounded Git-derived context packet with the exact range
 and digest. Its hunk locations, declared-name candidates, related test paths and
 lexical references are advisory discovery hints. Inspect the first result from a
