@@ -5,6 +5,8 @@ import {
   SupportProductSignalDispositionInputSchema,
   SupportProductSignalProposeInputSchema,
   SupportProductSignalExtractLabelInputSchema,
+  SupportProductSignalExtractLabelsInputSchema,
+  SupportProductSignalExtractLabelsOutputSchema,
   SupportProductSignalStatusSchema,
   SupportRoadmapLineageSchema,
 } from "../src/support-product-signals.js";
@@ -29,6 +31,39 @@ function proposal(overrides: Record<string, unknown> = {}) {
 }
 
 describe("support product signal contracts", () => {
+  it("strictly bounds queued endpoint label extraction", () => {
+    const endpointId = "51515151-5151-4151-8151-515151515151";
+    expect(
+      SupportProductSignalExtractLabelsInputSchema.parse({ endpointId }),
+    ).toEqual({
+      endpointId,
+      limit: 10,
+    });
+    for (const limit of [0, 26, 1.5]) {
+      expect(
+        SupportProductSignalExtractLabelsInputSchema.safeParse({
+          endpointId,
+          limit,
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      SupportProductSignalExtractLabelsInputSchema.safeParse({
+        endpointId,
+        actorId: "operator-override",
+      }).success,
+    ).toBe(false);
+    expect(
+      SupportProductSignalExtractLabelsOutputSchema.parse({
+        signalIds: [],
+        candidateCount: 0,
+        processedCount: 0,
+        refusedCount: 0,
+        stoppedReason: null,
+      }).stoppedReason,
+    ).toBeNull();
+  });
+
   it("accepts only scoped source id and allowlisted signal kind for label extraction", () => {
     const input = { sourceEvidenceId: evidenceId, signalKind: "bug" };
     expect(SupportProductSignalExtractLabelInputSchema.parse(input)).toEqual(

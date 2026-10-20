@@ -20,6 +20,8 @@ import {
   PostgresCodingSandboxStore,
   PostgresRepositoryCiEvidenceStore,
   PostgresSupportInvestigationStore,
+  PostgresApplicationStore,
+  PostgresSupportProductSignalStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -107,6 +109,7 @@ import { registerGrowthBookExperimentActionAdapter } from "./growthbook-experime
 import { registerGitHubIssueCreateActionAdapter } from "./github-issue-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { registerLearningPromotionReevaluationCapability } from "./learning-promotion-reevaluation.js";
+import { registerSupportLabelExtractionCapability } from "./support-label-extraction.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
 import { ScheduleDispatcher } from "./schedule-dispatcher.js";
@@ -208,6 +211,12 @@ async function main(): Promise<void> {
     recordAudit,
     alerts,
   );
+  registerSupportLabelExtractionCapability(runtime, {
+    applications: new PostgresApplicationStore(database.sql),
+    signals: new PostgresSupportProductSignalStore(database.sql),
+    audit: recordAudit,
+    logger: logger.child({ component: "support-label-extraction" }),
+  });
   const memoryBackend = new MnemonDerivedMemoryBackend(
     mnemonBackendOptionsFromEnv(
       environment,
