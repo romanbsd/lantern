@@ -305,7 +305,10 @@ if (!databaseUrl) {
       mode: "success" | "provider_failure",
       calls: string[],
       action: ExternalAction,
-      beforeReadback?: () => Promise<void>,
+      hooks: {
+        beforeReadback?: () => Promise<void>;
+        afterPost?: () => Promise<void>;
+      } = {},
     ) {
       const request = action.request as {
         content: { title: string; body: string };
@@ -381,13 +384,14 @@ if (!databaseUrl) {
           });
           if (mode === "provider_failure")
             return json({ message: "private body" }, 502);
+          await hooks.afterPost?.();
           return json(issue, 201);
         }
         if (
           url.pathname === "/repos/lantern-test/issue-worker/issues/42" &&
           method === "GET"
         ) {
-          await beforeReadback?.();
+          await hooks.beforeReadback?.();
           return json(issue);
         }
         throw new Error(
@@ -572,7 +576,7 @@ if (!databaseUrl) {
       };
       const drainOutcome = await execute(
         action.id,
-        transport("success", calls, action, beforeReadback),
+        transport("success", calls, action, { beforeReadback }),
       );
       expect(drainOutcome).toEqual({ firstDrain: true, secondDrain: false });
       expect(receiptObservedAtReadback).toBeDefined();
@@ -736,6 +740,178 @@ if (!databaseUrl) {
       expect(
         await sql!`SELECT count(*)::int AS count FROM evidence_records WHERE application_id = ${applicationId} AND id = ${receiptRows[0]?.evidence_id}`,
       ).toMatchObject([{ count: 1 }]);
+    });
+
+    it("retains the confirmed receipt and refuses broadened current write authorization", async () => {
+      const action = await proposeAndApprove();
+      const calls: string[] = [];
+      const request = action.request as {
+        content: {
+          bindingId: string;
+          roadmapItemId: string;
+          contentSha256: string;
+        };
+        repository: { repositoryIdentity: string };
+      };
+      const expectedEffect = {
+        schemaVersion: "1.0.0",
+        applicationId,
+        bindingId: request.content.bindingId,
+        roadmapItemId: request.content.roadmapItemId,
+        repositoryIdentity: request.repository.repositoryIdentity,
+        requestSha256: action.requestSha256,
+        contentSha256: request.content.contentSha256,
+        issueId: "9901",
+        issueNumber: 42,
+      };
+      let drainOutcome:
+        { firstDrain: boolean; secondDrain: boolean } | undefined;
+      try {
+        drainOutcome = await execute(
+          action.id,
+          transport("success", calls, action, {
+            afterPost: async () => {
+              const [broadened] = await sql!<
+                { capabilities: string[]; granted_scopes: string[] }[]
+              >`
+                UPDATE integration_connections
+                   SET capabilities = capabilities || ${sql!.json(["repository:admin"])},
+                       granted_scopes = granted_scopes || ${sql!.json(["issues:read"])}
+                 WHERE application_id = ${applicationId}
+                   AND id = ${writeConnectionId}
+                RETURNING capabilities, granted_scopes`;
+              expect(broadened).toEqual({
+                capabilities: [githubIssueCreateCapability, "repository:admin"],
+                granted_scopes: [githubIssueWriteScope, "issues:read"],
+              });
+            },
+          }),
+        );
+      } finally {
+        await sql!`
+          UPDATE integration_connections
+             SET capabilities = ${sql!.json([githubIssueCreateCapability])},
+                 granted_scopes = ${sql!.json([githubIssueWriteScope])}
+           WHERE application_id = ${applicationId}
+             AND id = ${writeConnectionId}`;
+      }
+      expect(drainOutcome).toEqual({ firstDrain: true, secondDrain: false });
+      expect(
+        calls.filter(
+          (call) => call === "POST /repos/lantern-test/issue-worker/issues",
+        ),
+      ).toHaveLength(1);
+      expect(
+        calls.filter(
+          (call) => call === "POST /app/installations/71/access_tokens",
+        ),
+      ).toHaveLength(1);
+      expect(
+        calls.some(
+          (call) => call === "GET /repos/lantern-test/issue-worker/issues/42",
+        ),
+      ).toBe(false);
+
+      const [row] = await sql!<
+        {
+          status: string;
+          last_error_code: string | null;
+          request_sha256: string;
+          approved_request_sha256: string;
+          approval_id: string;
+          request: unknown;
+        }[]
+      >`
+        SELECT status, last_error_code, request_sha256, approved_request_sha256,
+               approval_id::text, request
+          FROM external_actions
+         WHERE application_id = ${applicationId} AND id = ${action.id}`;
+      expect(row).toEqual({
+        status: "reconciling",
+        last_error_code: "readback_authorization_failed",
+        request_sha256: action.requestSha256,
+        approved_request_sha256: action.requestSha256,
+        approval_id: action.approvalId,
+        request: action.request,
+      });
+
+      const receiptRows = await sql!<
+        {
+          evidence_id: string;
+          dispatch_lease_id: string;
+          request_sha256: string;
+          effect: unknown;
+          evidence_content: unknown;
+          evidence_content_sha256: string;
+        }[]
+      >`
+        SELECT receipt.evidence_id::text, receipt.dispatch_lease_id::text,
+               receipt.request_sha256, receipt.effect,
+               evidence.content AS evidence_content,
+               evidence.content_sha256 AS evidence_content_sha256
+          FROM github_issue_receipts receipt
+          JOIN evidence_records evidence
+            ON evidence.application_id = receipt.application_id
+           AND evidence.id = receipt.evidence_id
+         WHERE receipt.application_id = ${applicationId}
+           AND receipt.action_id = ${action.id}`;
+      expect(receiptRows).toHaveLength(1);
+      const evidenceContent = {
+        schemaVersion: "1.0.0",
+        kind: "github_issue_confirmed_effect",
+        actionId: action.id,
+        dispatchLeaseId: receiptRows[0]?.dispatch_lease_id,
+        effect: expectedEffect,
+      };
+      expect(receiptRows[0]).toMatchObject({
+        request_sha256: action.requestSha256,
+        effect: expectedEffect,
+        evidence_content: evidenceContent,
+        evidence_content_sha256: canonicalSha256(evidenceContent),
+      });
+
+      const [fence] = await sql!<
+        {
+          dispatch_started_at: Date | null;
+          dispatch_action_id: string | null;
+          dispatch_lease_id: string | null;
+          dispatch_request_sha256: string | null;
+          attempt_count: number;
+        }[]
+      >`
+        SELECT intent.dispatch_started_at, intent.dispatch_action_id::text,
+               intent.dispatch_lease_id::text, intent.dispatch_request_sha256,
+               action.execution_attempt_count AS attempt_count
+          FROM github_issue_intents intent
+          JOIN external_actions action
+            ON action.application_id = intent.application_id
+           AND action.id = intent.active_action_id
+         WHERE intent.application_id = ${applicationId}
+           AND intent.active_action_id = ${action.id}`;
+      expect(fence).toMatchObject({
+        dispatch_started_at: expect.any(Date),
+        dispatch_action_id: action.id,
+        dispatch_lease_id: receiptRows[0]?.dispatch_lease_id,
+        dispatch_request_sha256: action.requestSha256,
+        attempt_count: 1,
+      });
+      const events = await sql!<{ event_type: string }[]>`
+        SELECT event_type FROM company_events
+         WHERE application_id = ${applicationId} AND aggregate_id = ${action.id}`;
+      expect(
+        events.filter(
+          (event) => event.event_type === "github_issue.dispatch_started",
+        ),
+      ).toHaveLength(1);
+      expect(
+        events.filter(
+          (event) =>
+            event.event_type === "github_issue.confirmed_effect_recorded",
+        ),
+      ).toHaveLength(1);
+      expect(
+        await sql!`SELECT count(*)::int AS count FROM github_issue_receipts WHERE application_id = ${applicationId} AND action_id = ${action.id}`,
+      ).toEqual([{ count: 1 }]);
     });
 
     it("rechecks the actual dispatch guard after a valid worker claim and does not POST when revoked", async () => {

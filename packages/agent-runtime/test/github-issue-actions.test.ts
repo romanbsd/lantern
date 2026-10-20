@@ -166,6 +166,34 @@ const writeConnection: IntegrationConnection = {
   updatedAt: new Date(nowMs).toISOString(),
 };
 
+const broadenedWriteConnectionCases: readonly {
+  name: string;
+  override: Partial<IntegrationConnection>;
+}[] = [
+  {
+    name: "an extra capability",
+    override: {
+      capabilities: [githubIssueCreateCapability, "repository:admin"],
+    },
+  },
+  {
+    name: "a duplicate capability",
+    override: {
+      capabilities: [githubIssueCreateCapability, githubIssueCreateCapability],
+    },
+  },
+  {
+    name: "an extra scope",
+    override: { grantedScopes: [githubIssueWriteScope, "issues:read"] },
+  },
+  {
+    name: "a duplicate scope",
+    override: {
+      grantedScopes: [githubIssueWriteScope, githubIssueWriteScope],
+    },
+  },
+];
+
 const readConnection: IntegrationConnection = {
   ...writeConnection,
   id: readConnectionId,
@@ -639,6 +667,31 @@ describe("GitHub issue worker adapter", () => {
     expect(f.events).not.toContain("dispatch");
   });
 
+  it.each(broadenedWriteConnectionCases)(
+    "refuses the current write connection with $name before dispatch",
+    async ({ override }) => {
+      const f = fixture({ connectionOverride: override });
+      await expect(f.adapter.execute(f.context())).rejects.toMatchObject({
+        code: "write_connection_unauthorized",
+        outcomeUnknown: false,
+        retryable: false,
+      });
+      expect(f.calls).toEqual([]);
+      expect(f.events).not.toContain("dispatch");
+      expect(f.events).not.toContain("receipt");
+      expect(f.logs).toContainEqual(
+        expect.objectContaining({
+          eventType: "github_issue.execution_refused",
+          applicationId,
+          companyId,
+          actionId,
+          errorCode: "write_connection_unauthorized",
+        }),
+      );
+      expect(JSON.stringify(f.logs)).not.toContain(privateKeyPem);
+    },
+  );
+
   it("refuses missing current write credentials before dispatch", async () => {
     const f = fixture({ missingSecret: true });
     await expect(f.adapter.execute(f.context())).rejects.toMatchObject({
@@ -949,6 +1002,53 @@ describe("GitHub issue worker adapter", () => {
     expect(f.storedReceipt).toMatchObject({ effect });
     expect(f.events).not.toContain("issue_get");
   });
+
+  it.each(broadenedWriteConnectionCases)(
+    "retains the receipt but refuses readback after $name",
+    async ({ override }) => {
+      const f = fixture({ readbackConnectionOverride: override });
+      let failure: unknown;
+      try {
+        await f.adapter.execute(f.context());
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toMatchObject({
+        code: "readback_authorization_failed",
+        outcomeUnknown: true,
+        retryable: false,
+        message: "GitHub issue outcome requires reconciliation",
+      });
+      expect((failure as Error & { cause?: unknown }).cause).toBeUndefined();
+      expect(f.storedReceipt).toMatchObject({ effect });
+      expect(f.events.filter((event) => event === "dispatch")).toHaveLength(1);
+      expect(f.events.filter((event) => event === "receipt")).toHaveLength(1);
+      expect(f.events).not.toContain("issue_get");
+      expect(
+        f.calls.filter((call) => call.url.endsWith("/access_tokens")),
+      ).toHaveLength(1);
+      expect(
+        f.calls.filter(
+          (call) => call.method === "POST" && call.url.endsWith("/issues"),
+        ),
+      ).toHaveLength(1);
+      expect(f.calls.some((call) => call.url.endsWith("/issues/42"))).toBe(
+        false,
+      );
+      expect(f.logs).toContainEqual(
+        expect.objectContaining({
+          eventType: "github_issue.reconciliation_required",
+          applicationId,
+          companyId,
+          actionId,
+          errorCode: "readback_authorization_failed",
+        }),
+      );
+      const diagnostics = JSON.stringify({ error: failure, logs: f.logs });
+      expect(diagnostics).not.toContain(privateKeyPem);
+      expect(diagnostics).not.toContain("private provider transport detail");
+    },
+  );
 
   it("keeps the receipt and refuses readback when the current read connection is unauthorized", async () => {
     const f = fixture({
