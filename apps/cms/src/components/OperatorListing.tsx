@@ -14,6 +14,7 @@ import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
 import { StoreListingCollectionControls } from "./StoreListingCollectionControls";
 import type { ListingCollectionConnection } from "../listing-collection-options";
 import { OwnedReviewCoveragePanel } from "./OwnedReviewCoveragePanel";
+import { OwnedReviewRatingObservationPanel } from "./OwnedReviewRatingObservationPanel";
 
 export function OperatorListing({
   listing,
@@ -230,6 +231,10 @@ function PlatformListing({
                 ) : null}
               </dl>
             ) : null}
+            <OwnedReviewRatingObservationPanel
+              applicationId={listing.id}
+              snapshot={snapshot}
+            />
             <ScreenshotReferences snapshot={snapshot} />
             <LinkedIds
               applicationId={listing.id}
