@@ -1,6 +1,6 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MemoryRecord } from "@lantern/company-model";
@@ -51,22 +51,12 @@ if (!testDatabaseUrl) {
   });
 } else {
   const schemaName = `lantern_memory_${randomBytes(6).toString("hex")}`;
-  const filenames = [
-    "0001_foundation.sql",
-    "0002_application_configurations.sql",
-    "0003_budget_reservations_occurred_at.sql",
-    "0004_approvals_pending_asset_unique.sql",
-    "0005_autonomous_company_foundation.sql",
-    "0006_production_observability.sql",
-    "0007_agent_result_materialization.sql",
-    "0008_governed_execution_and_projection.sql",
-  ];
-  const migrationSql = filenames
+  const migrationDirectory = new URL("../../db/migrations/", import.meta.url);
+  const migrationSql = readdirSync(migrationDirectory)
+    .filter((filename) => /^\d+.*\.sql$/u.test(filename))
+    .sort()
     .map((filename) =>
-      readFileSync(
-        new URL(`../../db/migrations/${filename}`, import.meta.url),
-        "utf8",
-      ),
+      readFileSync(new URL(filename, migrationDirectory), "utf8"),
     )
     .join("\n");
   const quoteIdent = (value: string): string =>
@@ -88,12 +78,12 @@ if (!testDatabaseUrl) {
     }
     await sql`
       INSERT INTO evidence_records (
-        application_id, id, company_id, source, observed_at, content_sha256,
+        application_id, id, company_id, source, observed_at, content, content_sha256,
         confidence, sensitivity, provenance, trace_id, created_by_kind,
         created_by_id
       ) VALUES (
         ${applicationId}, ${evidenceId}, ${companyId}, 'memory-test',
-        '2026-09-02T09:00:00Z', ${"e".repeat(64)}, 0.9, 'internal', '[]',
+        '2026-09-02T09:00:00Z', '{}'::jsonb, ${"e".repeat(64)}, 0.9, 'internal', '[]',
         '88888888-8888-4888-8888-888888888888', 'service', 'memory-test'
       )
     `;
@@ -122,6 +112,13 @@ if (!testDatabaseUrl) {
       temporalContext: "2026-09-04T00:00:00Z",
     });
     expect(recalled.map((record) => record.id)).toEqual([replacement.id]);
+    await expect(
+      memory.hydrate([replacement.id], {
+        companyId,
+        applicationId,
+        temporalContext: "2026-09-04T00:00:00Z",
+      }),
+    ).resolves.toMatchObject([{ id: replacement.id }]);
 
     await memory.invalidate(replacement.id, "Product facts changed");
     await expect(
