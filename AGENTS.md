@@ -113,6 +113,13 @@ not required unless requested.
 
 ## Implementation and testing
 
+- For a small task (about 15 minutes of implementation), cap initial research and
+  planning at three minutes, freeze one outcome and exact owned paths, and defer
+  adjacent improvements to a handoff note. Use one card; add children only for
+  independently useful parallel work. Implement directly when a worker handoff
+  would cost more than the change, retaining independent committed-range review.
+  If a concrete blocker requires more investigation, state it before expanding
+  scope; do not turn the task into a new tooling project.
 - Use the [fast development pilot](docs/development-fast-path.md): exact task
   manifests and prerequisite/static/focused checks before paid review; one chosen
   primary lane, default explicitly authorized GPT-6-Luna with exact committed
