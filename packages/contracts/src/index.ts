@@ -16,6 +16,7 @@ export * from "./common.js";
 export * from "./content-review.js";
 export * from "./customer-voice.js";
 export * from "./owned-review-coverage.js";
+export * from "./owned-review-snapshot.js";
 export * from "./delivery-gates.js";
 export * from "./eve.js";
 export * from "./eve-fleet.js";
