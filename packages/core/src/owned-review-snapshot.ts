@@ -55,16 +55,20 @@ export function buildOwnedReviewRatingObservation(
     normalizedCoverageEvidenceIds,
     "coverage evidence IDs",
   );
+  const normalizedCoverageInput = { ...coverage };
+  delete normalizedCoverageInput.crashTermMentions;
   const normalizedCoverage = OwnedReviewCoverageSchema.parse({
-    ...coverage,
+    ...normalizedCoverageInput,
     applicationId: normalized(coverage.applicationId),
     evidenceIds: normalizedCoverageEvidenceIds,
     source:
-      coverage.source === null
+      normalizedCoverageInput.source === null
         ? null
         : {
-            ...coverage.source,
-            connectionId: normalized(coverage.source.connectionId),
+            ...normalizedCoverageInput.source,
+            connectionId: normalized(
+              normalizedCoverageInput.source.connectionId,
+            ),
           },
   });
 
@@ -106,13 +110,11 @@ export function buildOwnedReviewRatingObservation(
       "Source evidence references must cover the sampled rating rows",
     );
 
-  const sortedRefs = refs.sort((left, right) =>
-    left.evidenceId < right.evidenceId
-      ? -1
-      : left.evidenceId > right.evidenceId
-        ? 1
-        : 0,
-  );
+  const sortedRefs = refs.sort((left, right) => {
+    if (left.evidenceId < right.evidenceId) return -1;
+    if (left.evidenceId > right.evidenceId) return 1;
+    return 0;
+  });
   const sortedEligibleIds = [...normalizedCoverageEvidenceIds].sort();
   const source = normalizedCoverage.source;
   const content = {

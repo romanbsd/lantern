@@ -189,6 +189,62 @@ describe("buildOwnedReviewRatingObservation", () => {
     );
   });
 
+  it("normalizes uppercase coverage IDs after validating and omitting lexical detail", () => {
+    const upperFirst = ids.first.toUpperCase();
+    const upperSecond = ids.second.toUpperCase();
+    const uppercaseCoverage = coverage({
+      evidenceIds: [
+        upperFirst as OwnedReviewCoverage["evidenceIds"][number],
+        upperSecond as OwnedReviewCoverage["evidenceIds"][number],
+      ],
+      crashTermMentions: {
+        ruleId: "owned-review-crash-mentions",
+        ruleVersion: "v1",
+        eligibleReviewCount: 2,
+        excludedReviewCount: 0,
+        matchedReviewCount: 1,
+        matchedEvidenceIds: [
+          upperFirst as OwnedReviewCoverage["evidenceIds"][number],
+        ],
+        localeBreakdown: [
+          {
+            locale: "en-US",
+            eligibleReviewCount: 2,
+            matchedReviewCount: 1,
+            eligibleEvidenceIds: [
+              upperFirst,
+              upperSecond,
+            ] as OwnedReviewCoverage["evidenceIds"],
+            matchedEvidenceIds: [
+              upperFirst,
+            ] as OwnedReviewCoverage["evidenceIds"],
+          },
+        ],
+      },
+    });
+    const initiallyValidated =
+      OwnedReviewCoverageSchema.parse(uppercaseCoverage);
+    expect(initiallyValidated).toEqual(uppercaseCoverage);
+
+    const built = buildOwnedReviewRatingObservation(
+      input({
+        coverage: initiallyValidated,
+        sourceEvidenceRefs: [
+          ref(ids.invalid),
+          ref(upperSecond),
+          ref(upperFirst),
+        ],
+      }),
+    );
+    expect(built.eligibleEvidenceIds).toEqual([ids.first, ids.second]);
+    expect(built.sourceEvidenceRefs.map((item) => item.evidenceId)).toEqual([
+      ids.first,
+      ids.second,
+      ids.invalid,
+    ]);
+    expect(built).not.toHaveProperty("crashTermMentions");
+  });
+
   it("preserves a true empty no_data state with a null mean", () => {
     const emptyCoverage = coverage({
       state: "no_data",

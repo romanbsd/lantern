@@ -7,6 +7,7 @@ import {
   IntegrationConnectionIdSchema,
   StoreListingSnapshotIdSchema,
 } from "./identifiers.js";
+import { GooglePlayAccountIdentitySchema } from "./store-reports.js";
 import {
   ownedReviewSampleLimit,
   ownedReviewWindowMilliseconds,
@@ -67,6 +68,16 @@ export type OwnedReviewRatingObservationSourceEvidenceRef = z.infer<
 const ratingCountsSchema = z
   .object({ 1: count, 2: count, 3: count, 4: count, 5: count })
   .strict();
+const googlePlayPackageName = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine(
+    (value) =>
+      GooglePlayAccountIdentitySchema.safeParse(`applications/${value}`)
+        .success,
+    { message: "External app ID must be a valid Google Play package name" },
+  );
 
 export const OwnedReviewRatingObservationContentSchema = z
   .object({
@@ -76,14 +87,14 @@ export const OwnedReviewRatingObservationContentSchema = z
     listingSnapshotId: CanonicalSnapshotIdSchema,
     listingRevisionSha256: sha256,
     platform: z.literal("google_play"),
-    externalAppId: z.string().min(1).max(500),
+    externalAppId: googlePlayPackageName,
     sampledAt: IsoDateTimeSchema,
     windowStart: IsoDateTimeSchema,
     windowEnd: IsoDateTimeSchema,
     source: z
       .object({
         connectionId: CanonicalConnectionIdSchema,
-        accountIdentity: z.string().min(1).max(600),
+        accountIdentity: GooglePlayAccountIdentitySchema.max(600),
         manifestRevision: z.string().min(1).max(500).nullable(),
         state: z.enum(["never", "healthy", "stale", "failed"]),
         partial: z.boolean().nullable(),
@@ -134,8 +145,6 @@ export const OwnedReviewRatingObservationContentSchema = z
       value.ratedReviewCount === 0
         ? null
         : weightedTotal / value.ratedReviewCount;
-    const sampleIdsUnique = new Set(sourceIds).size === sourceIds.length;
-    const eligibleIdsUnique = new Set(eligibleIds).size === eligibleIds.length;
     const sourceIdSet = new Set(sourceIds);
     const overflowId = value.overflowEvidenceRef?.evidenceId;
     const windowStart = Date.parse(value.windowStart);
@@ -154,20 +163,6 @@ export const OwnedReviewRatingObservationContentSchema = z
       (Date.parse(value.overflowEvidenceRef.observedAt) <= sampledAt &&
         Date.parse(value.overflowEvidenceRef.sourceUpdatedAt) >= windowStart &&
         Date.parse(value.overflowEvidenceRef.sourceUpdatedAt) <= windowEnd);
-    const noDataConsistent =
-      value.coverageState !== "no_data" ||
-      (value.reviewCount === 0 &&
-        value.invalidReviewCount === 0 &&
-        value.sourceEvidenceRefs.length === 0 &&
-        expectedMean === null);
-    const observedConsistent =
-      value.coverageState !== "observed" ||
-      (value.source.state === "healthy" &&
-        value.source.partial !== true &&
-        value.invalidReviewCount === 0 &&
-        !value.sampleLimitReached &&
-        value.overflowEvidenceRef === null &&
-        value.reviewCount > 0);
     const overflowConsistent = value.sampleLimitReached
       ? value.sourceEvidenceRefs.length === ownedReviewSampleLimit &&
         value.overflowEvidenceRef !== null &&
@@ -200,8 +195,6 @@ export const OwnedReviewRatingObservationContentSchema = z
     if (
       !sortedUnique(eligibleIds) ||
       !sortedUnique(sourceIds) ||
-      !eligibleIdsUnique ||
-      !sampleIdsUnique ||
       eligibleIds.length !== value.reviewCount ||
       eligibleIds.some((id) => !sourceIdSet.has(id))
     )
@@ -226,7 +219,21 @@ export const OwnedReviewRatingObservationContentSchema = z
         message:
           "Overflow witness must be present only for a full truncated sample and be distinct",
       });
-    if (!noDataConsistent || !observedConsistent)
+    let expectedCoverageState: typeof value.coverageState;
+    if (value.invalidReviewCount > 0 || value.source.state === "failed") {
+      expectedCoverageState = "degraded";
+    } else if (value.sampleLimitReached || value.source.partial === true) {
+      expectedCoverageState = "partial";
+    } else if (value.source.state === "stale") {
+      expectedCoverageState = "stale";
+    } else if (value.reviewCount === 0) {
+      expectedCoverageState = "no_data";
+    } else if (value.source.state === "never") {
+      expectedCoverageState = "partial";
+    } else {
+      expectedCoverageState = "observed";
+    }
+    if (value.coverageState !== expectedCoverageState)
       context.addIssue({
         code: "custom",
         message: "Coverage state must agree with observed source facts",
@@ -250,7 +257,7 @@ export const OwnedReviewRatingObservationEvidenceContentSchema = z
     listingRevisionSha256: sha256,
     observationSha256: sha256,
     platform: z.literal("google_play"),
-    externalAppId: z.string().min(1).max(500),
+    externalAppId: googlePlayPackageName,
     sampledAt: IsoDateTimeSchema,
     windowStart: IsoDateTimeSchema,
     windowEnd: IsoDateTimeSchema,
@@ -304,22 +311,17 @@ export const OwnedReviewRatingObservationEvidenceContentSchema = z
         code: "custom",
         message: "Rating counts, mean, and source references must agree",
       });
-    if (
+    const noDataInconsistent =
       value.coverageState === "no_data" &&
       (value.reviewCount !== 0 ||
         value.invalidReviewCount !== 0 ||
-        value.averageRating !== null)
-    )
-      context.addIssue({
-        code: "custom",
-        message: "Coverage state must agree with observed source facts",
-      });
-    if (
+        value.averageRating !== null);
+    const observedInconsistent =
       value.coverageState === "observed" &&
       (value.reviewCount === 0 ||
         value.invalidReviewCount !== 0 ||
-        value.sampleLimitReached)
-    )
+        value.sampleLimitReached);
+    if (noDataInconsistent || observedInconsistent)
       context.addIssue({
         code: "custom",
         message: "Coverage state must agree with observed source facts",
