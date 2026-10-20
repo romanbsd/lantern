@@ -107,6 +107,9 @@ export function testOperatorServices(
     ...(overrides.externalActionProposals
       ? { externalActionProposals: overrides.externalActionProposals }
       : {}),
+    ...(overrides.githubIssueProposals
+      ? { githubIssueProposals: overrides.githubIssueProposals }
+      : {}),
     ...(overrides.memoryProjections
       ? { memoryProjections: overrides.memoryProjections }
       : {}),

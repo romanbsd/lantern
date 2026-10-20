@@ -125,6 +125,7 @@ export class ApprovalCommandService {
         ) => Promise<void>)
       | undefined;
     if (existing?.capability === githubIssueCreateCapability) {
+      // Attach the guard for every listed status: the resolver reloads and locks independently.
       beforeResolve = guardApprovalInTransaction;
     }
     if (

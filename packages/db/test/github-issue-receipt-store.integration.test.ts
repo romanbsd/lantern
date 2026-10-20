@@ -377,9 +377,9 @@ if (!databaseUrl) {
       const concurrent = await Promise.all(
         Array.from({ length: 6 }, () =>
           store.recordConfirmedEffect({
-            applicationId,
-            actionId,
-            dispatchLeaseId: leaseId,
+            applicationId: applicationId.toUpperCase(),
+            actionId: actionId.toUpperCase(),
+            dispatchLeaseId: leaseId.toUpperCase(),
             effect,
           }),
         ),
@@ -387,7 +387,9 @@ if (!databaseUrl) {
       expect(new Set(concurrent.map((item) => item.evidenceId)).size).toBe(1);
       expect(new Set(concurrent.map((item) => item.recordedAt)).size).toBe(1);
       const first = concurrent[0]!;
-      expect(await store.get(applicationId, actionId)).toEqual(first);
+      expect(
+        await store.get(applicationId.toUpperCase(), actionId.toUpperCase()),
+      ).toEqual(first);
       expect(await store.get(foreignApplicationId, actionId)).toBeNull();
 
       const counts = await sql<
@@ -528,12 +530,25 @@ if (!databaseUrl) {
       ]);
       expect(
         await store.recordConfirmedEffect({
-          applicationId,
-          actionId,
-          dispatchLeaseId: leaseId,
+          applicationId: applicationId.toUpperCase(),
+          actionId: actionId.toUpperCase(),
+          dispatchLeaseId: leaseId.toUpperCase(),
           effect,
         }),
       ).toEqual(first);
+      const replayCounts = await sql<
+        Array<{ receipts: number; evidence: number; receipt_events: number }>
+      >`
+        SELECT
+          (SELECT count(*)::integer FROM github_issue_receipts WHERE application_id = ${applicationId} AND action_id = ${actionId}) AS receipts,
+          (SELECT count(*)::integer FROM evidence_records WHERE application_id = ${applicationId} AND source = 'github:issue_confirmed_effect') AS evidence,
+          (SELECT count(*)::integer FROM company_events WHERE application_id = ${applicationId} AND event_type = 'github_issue.confirmed_effect_recorded') AS receipt_events
+      `;
+      expect(replayCounts[0]).toEqual({
+        receipts: 1,
+        evidence: 1,
+        receipt_events: 1,
+      });
 
       const connection = await sql<Array<{ enabled: boolean }>>`
         SELECT enabled FROM integration_connections
