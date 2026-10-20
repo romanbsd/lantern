@@ -84,6 +84,18 @@ export type ExternalActionRegistrationOptions = {
   shutdownSafe?: boolean;
 };
 
+const supportedAdmissionProfiles: ReadonlyMap<
+  string,
+  ExternalActionRegistrationOptions["policyAdmission"]
+> = new Map([
+  [mastodonPublicationCapability, mastodonAutonomyProfile],
+  [githubIssueCreateCapability, githubIssueCreateAutonomyProfile],
+]);
+
+const nonReplayableCapabilities: ReadonlySet<string> = new Set([
+  githubIssueCreateCapability,
+]);
+
 export class ExternalActionAdapterRegistry {
   private readonly adapters = new Map<
     string,
@@ -106,21 +118,17 @@ export class ExternalActionAdapterRegistry {
         `External-action adapter already registered: ${capability}`,
       );
     const requiredAdmission =
-      capability === mastodonPublicationCapability
-        ? mastodonAutonomyProfile
-        : capability === githubIssueCreateCapability
-          ? githubIssueCreateAutonomyProfile
-          : "approval_only";
+      supportedAdmissionProfiles.get(capability) ?? "approval_only";
     if (options?.policyAdmission !== requiredAdmission)
       throw new Error(
         `Explicit, supported policy admission coverage is required: ${capability}`,
       );
     if (
-      capability === githubIssueCreateCapability &&
+      nonReplayableCapabilities.has(capability) &&
       (options.retryAfterExpiredLease === true || options.shutdownSafe === true)
     )
       throw new Error(
-        "GitHub issue creation cannot retry expired leases or dispatch during shutdown",
+        `External-action capability '${capability}' does not permit expired-lease replay or shutdown-safe execution`,
       );
     this.adapters.set(capability, {
       adapter,

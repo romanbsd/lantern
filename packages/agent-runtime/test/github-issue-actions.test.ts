@@ -226,6 +226,8 @@ type FixtureOptions = {
   onReceipt?: () => Promise<void>;
   postStatus?: number;
   invalidPost?: boolean;
+  credentialJson?: string;
+  authFailureStatus?: number;
   missingSecret?: boolean;
   rejectDispatchWithUnknownError?: boolean;
   mutatePreparedSecretRefDuringAuthorization?: boolean;
@@ -244,15 +246,15 @@ function fixture(options: FixtureOptions = {}) {
     signal?: AbortSignal;
     body?: string;
   }[] = [];
+  const logs: Record<string, unknown>[] = [];
   let admissionSignal: AbortSignal | undefined;
   let storedReceipt: GitHubIssueReceipt | null = null;
   const privateEnvironment = options.missingSecret
     ? {}
     : {
-        [secretRef]: JSON.stringify({
-          appId: "123",
-          privateKey: privateKeyPem,
-        }),
+        [secretRef]:
+          options.credentialJson ??
+          JSON.stringify({ appId: "123", privateKey: privateKeyPem }),
         ...(options.mutatePreparedSecretRefDuringAuthorization
           ? {
               GITHUB_ROTATED_APP_CREDENTIALS: JSON.stringify({
@@ -366,13 +368,16 @@ function fixture(options: FixtureOptions = {}) {
       )
         initiallyPreparedConnection.secretRef =
           "GITHUB_ROTATED_APP_CREDENTIALS";
-      return jsonResponse({
-        id: 71,
-        app_id: 123,
-        suspended_at: null,
-        account: { login: "lantern-test" },
-        permissions: { issues: "write", metadata: "read" },
-      });
+      return jsonResponse(
+        {
+          id: 71,
+          app_id: 123,
+          suspended_at: null,
+          account: { login: "lantern-test" },
+          permissions: { issues: "write", metadata: "read" },
+        },
+        options.authFailureStatus ?? 200,
+      );
     }
     if (
       pathname === "/app/installations/71/access_tokens" &&
@@ -439,20 +444,23 @@ function fixture(options: FixtureOptions = {}) {
     dispatch,
     environment: privateEnvironment,
     fetchImpl,
-    logger: options.abortOnReadbackVerified
-      ? ({
-          info(fields) {
-            if (
-              (fields as { eventType?: string }).eventType ===
-              "github_issue.readback_verified"
-            )
-              options.abortOnReadbackVerified?.abort();
-          },
-          warn() {},
-          error() {},
-          debug() {},
-        } as never)
-      : undefined,
+    logger: {
+      info(fields) {
+        const safeFields = fields as Record<string, unknown>;
+        logs.push(safeFields);
+        if (safeFields.eventType === "github_issue.readback_verified")
+          options.abortOnReadbackVerified?.abort();
+      },
+      warn(fields) {
+        logs.push(fields as Record<string, unknown>);
+      },
+      error(fields) {
+        logs.push(fields as Record<string, unknown>);
+      },
+      debug(fields) {
+        logs.push(fields as Record<string, unknown>);
+      },
+    } as never,
     now: () => nowMs,
     receipts,
   });
@@ -470,6 +478,7 @@ function fixture(options: FixtureOptions = {}) {
     calls,
     context,
     events,
+    logs,
     get admissionSignal() {
       return admissionSignal;
     },
@@ -639,6 +648,70 @@ describe("GitHub issue worker adapter", () => {
     });
     expect(f.calls).toEqual([]);
     expect(f.events).not.toContain("dispatch");
+  });
+
+  it("maps malformed and schema-invalid credential JSON to static safe refusals", async () => {
+    const cases = [
+      '{"privateKey":"PRIVATE_CREDENTIAL_CANARY"',
+      JSON.stringify({
+        appId: "INVALID_APP_ID_CANARY",
+        privateKey: "PRIVATE_KEY_CANARY",
+      }),
+    ];
+    for (const credentialJson of cases) {
+      const f = fixture({ credentialJson });
+      let failure: unknown;
+      try {
+        await f.adapter.execute(f.context());
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toMatchObject({
+        code: "write_secret_invalid",
+        outcomeUnknown: false,
+        retryable: false,
+      });
+      expect((failure as Error).message).toBe(
+        "GitHub issue execution was refused",
+      );
+      expect((failure as Error & { cause?: unknown }).cause).toBeUndefined();
+      expect(f.calls).toEqual([]);
+      expect(f.events).not.toContain("dispatch");
+      expect(f.events).not.toContain("receipt");
+      const serializedDiagnostics = JSON.stringify({ failure, logs: f.logs });
+      expect(serializedDiagnostics).not.toContain("PRIVATE_CREDENTIAL_CANARY");
+      expect(serializedDiagnostics).not.toContain("INVALID_APP_ID_CANARY");
+      expect(serializedDiagnostics).not.toContain("PRIVATE_KEY_CANARY");
+      expect(serializedDiagnostics).not.toContain(privateKeyPem);
+      expect(f.logs).toContainEqual(
+        expect.objectContaining({
+          eventType: "github_issue.execution_refused",
+          errorCode: "write_secret_invalid",
+          applicationId,
+          companyId,
+          actionId,
+        }),
+      );
+    }
+  });
+
+  it("preserves the typed authorization failure code before dispatch", async () => {
+    const f = fixture({ authFailureStatus: 401 });
+    await expect(f.adapter.execute(f.context())).rejects.toMatchObject({
+      code: "github_write_authorization_failed",
+      outcomeUnknown: false,
+      retryable: false,
+    });
+    expect(f.calls.some((call) => call.url.endsWith("/installation"))).toBe(
+      true,
+    );
+    expect(
+      f.calls.some(
+        (call) => call.method === "POST" && call.url.endsWith("/issues"),
+      ),
+    ).toBe(false);
+    expect(f.events).not.toContain("dispatch");
+    expect(f.events).not.toContain("receipt");
   });
 
   it("never creates again when a historical receipt already exists", async () => {

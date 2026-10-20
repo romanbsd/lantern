@@ -42,21 +42,26 @@ import {
 
 const MAX_CREDENTIAL_JSON_BYTES = 40_000;
 
+const localFailureCodes = [
+  "malformed_action",
+  "existing_receipt",
+  "receipt_lookup_failed",
+  "write_connection_unavailable",
+  "write_connection_unauthorized",
+  "write_secret_unavailable",
+  "write_secret_invalid",
+  "dispatch_not_authorized",
+  "dispatch_outcome_unknown",
+  "effect_receipt_failed",
+  "readback_authorization_failed",
+  "readback_mismatch",
+  "readback_failed",
+  "execution_aborted",
+] as const;
+
+type LocalFailureCode = (typeof localFailureCodes)[number];
 type SafeFailureCode =
-  | "malformed_action"
-  | "existing_receipt"
-  | "receipt_lookup_failed"
-  | "write_connection_unavailable"
-  | "write_connection_unauthorized"
-  | "write_secret_unavailable"
-  | "write_secret_invalid"
-  | "dispatch_not_authorized"
-  | "dispatch_outcome_unknown"
-  | "effect_receipt_failed"
-  | "readback_authorization_failed"
-  | "readback_mismatch"
-  | "readback_failed"
-  | "execution_aborted"
+  | LocalFailureCode
   | `github_auth_${GitHubIssueAuthError["code"]}`
   | `github_write_${GitHubIssueWriteError["code"]}`;
 
@@ -363,10 +368,15 @@ function loadCredentials(environment: NodeJS.ProcessEnv, secretRef: string) {
       name: secretRef,
       maxBytes: MAX_CREDENTIAL_JSON_BYTES,
     }).reveal();
-    const parsed = GitHubIssueAppCredentialsSchema.safeParse(
-      JSON.parse(secret),
-    );
-    if (!parsed.success) throw new Error();
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(secret);
+    } catch {
+      throw new Error("GitHub App credentials contain invalid JSON");
+    }
+    const parsed = GitHubIssueAppCredentialsSchema.safeParse(decoded);
+    if (!parsed.success)
+      throw new Error("GitHub App credentials failed schema validation");
     return parsed.data;
   } catch (error) {
     throw safeExecutionFailure({
@@ -507,43 +517,9 @@ function mapFailure(
   return { code: "dispatch_not_authorized", outcomeUnknown: false };
 }
 
-function allowedFailureCode(code: string): SafeFailureCode {
-  const candidates: readonly SafeFailureCode[] = [
-    "malformed_action",
-    "existing_receipt",
-    "receipt_lookup_failed",
-    "write_connection_unavailable",
-    "write_connection_unauthorized",
-    "write_secret_unavailable",
-    "write_secret_invalid",
-    "dispatch_not_authorized",
-    "dispatch_outcome_unknown",
-    "effect_receipt_failed",
-    "readback_authorization_failed",
-    "readback_mismatch",
-    "readback_failed",
-    "execution_aborted",
-    "github_auth_invalid_credentials",
-    "github_auth_invalid_scope",
-    "github_auth_invalid_private_key",
-    "github_auth_invalid_clock",
-    "github_auth_aborted",
-    "github_auth_timeout",
-    "github_auth_network_error",
-    "github_auth_provider_rejected",
-    "github_auth_invalid_provider_response",
-    "github_write_invalid_request",
-    "github_write_invalid_clock",
-    "github_write_authorization_failed",
-    "github_write_already_dispatched",
-    "github_write_aborted",
-    "github_write_timeout",
-    "github_write_network_error",
-    "github_write_provider_rejected",
-    "github_write_invalid_provider_response",
-  ];
-  return candidates.includes(code as SafeFailureCode)
-    ? (code as SafeFailureCode)
+function allowedFailureCode(code: string): LocalFailureCode {
+  return (localFailureCodes as readonly string[]).includes(code)
+    ? (code as LocalFailureCode)
     : "dispatch_outcome_unknown";
 }
 

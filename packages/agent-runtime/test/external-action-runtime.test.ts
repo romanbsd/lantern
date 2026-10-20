@@ -5,6 +5,8 @@ import type { ExternalActionClaim } from "@lantern/db";
 import {
   githubIssueCreateAutonomyProfile,
   githubIssueCreateCapability,
+  mastodonAutonomyProfile,
+  mastodonPublicationCapability,
 } from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
 import {
@@ -80,13 +82,17 @@ describe("ExternalActionRuntime", () => {
         policyAdmission: githubIssueCreateAutonomyProfile,
         retryAfterExpiredLease: true,
       }),
-    ).toThrow(/cannot retry expired leases/);
+    ).toThrow(
+      `External-action capability '${githubIssueCreateCapability}' does not permit expired-lease replay or shutdown-safe execution`,
+    );
     expect(() =>
       registry.register(githubIssueCreateCapability, adapter, {
         policyAdmission: githubIssueCreateAutonomyProfile,
         shutdownSafe: true,
       }),
-    ).toThrow(/cannot retry expired leases/);
+    ).toThrow(
+      `External-action capability '${githubIssueCreateCapability}' does not permit expired-lease replay or shutdown-safe execution`,
+    );
 
     registry.register(githubIssueCreateCapability, adapter, {
       policyAdmission: githubIssueCreateAutonomyProfile,
@@ -101,6 +107,33 @@ describe("ExternalActionRuntime", () => {
     ]);
     expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([]);
     expect(registry.shutdownSafeCapabilities()).toEqual([]);
+  });
+
+  it("uses declared admission profiles and treats prototype-like names as ordinary capabilities", () => {
+    const registry = new ExternalActionAdapterRegistry();
+    const adapter = { execute: vi.fn() };
+    registry.register(mastodonPublicationCapability, adapter, {
+      policyAdmission: mastodonAutonomyProfile,
+      retryAfterExpiredLease: true,
+      shutdownSafe: true,
+    });
+    registry.register("__proto__", adapter, {
+      policyAdmission: "approval_only",
+    });
+    expect(registry.admissionCoverage()).toEqual([
+      { capability: "__proto__", policyAdmission: "approval_only" },
+      {
+        capability: mastodonPublicationCapability,
+        policyAdmission: mastodonAutonomyProfile,
+      },
+    ]);
+    expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([
+      mastodonPublicationCapability,
+    ]);
+    expect(registry.shutdownSafeCapabilities()).toEqual([
+      mastodonPublicationCapability,
+    ]);
+    expect(registry.resolve("__proto__")).toBe(adapter);
   });
 
   it("recovers expired leases before polling and stops its timer", async () => {
