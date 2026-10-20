@@ -77,6 +77,12 @@ runtime and declaration output before attributing downstream type errors to
 product code. Rebuild from the pinned source/configuration within the isolated
 checkout; do not substitute hand-written declarations or another checkout's
 mutable build output.
+
+Before canonical validation, inspect the project's build entrypoint for required
+Git submodules. Verify each required path is populated at the Gitlink commit
+recorded in that checkout. Initialize only those paths at their pins, without
+following branch heads. A successful package install does not populate missing
+submodules.
 Configure graph/memory/project tools for the actual worker checkout and verify
 coverage there. A primary-checkout graph verdict cannot certify changed worker
 source. If the project's required OCR preflight cannot verify the worktree,
