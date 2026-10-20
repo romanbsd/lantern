@@ -851,6 +851,16 @@ describe("PostgresDashboardStore", () => {
       queries.some((query) => query.includes("FROM store_listing_proposals")),
     ).toBe(true);
     expect(
+      queries.filter((query) =>
+        query.includes("SELECT company_id::text FROM applications WHERE id ="),
+      ),
+    ).toHaveLength(1);
+    expect(
+      queries.filter((query) =>
+        query.includes("SELECT configuration FROM application_configurations"),
+      ),
+    ).toHaveLength(1);
+    expect(
       queries.some((query) => query.includes("JOIN application_controls")),
     ).toBe(false);
   });
@@ -1488,13 +1498,19 @@ function listingSql(): { sql: Sql; queries: string[] } {
   const sql = ((strings: TemplateStringsArray) => {
     const query = strings.join("");
     queries.push(query);
-    if (query.includes("LEFT JOIN application_configurations")) {
+    if (
+      query.includes("SELECT company_id::text FROM applications WHERE id =")
+    ) {
       return Promise.resolve([
         {
           company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-          configuration: null,
         },
       ]);
+    }
+    if (
+      query.includes("SELECT configuration FROM application_configurations")
+    ) {
+      return Promise.resolve([{ configuration: null }]);
     }
     if (
       query.includes("SELECT app.id::text, app.name") &&
