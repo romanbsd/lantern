@@ -60,6 +60,7 @@ const localFailureCodes = [
 ] as const;
 
 type LocalFailureCode = (typeof localFailureCodes)[number];
+const localFailureCodeSet: ReadonlySet<string> = new Set(localFailureCodes);
 type SafeFailureCode =
   | LocalFailureCode
   | `github_auth_${GitHubIssueAuthError["code"]}`
@@ -368,16 +369,8 @@ function loadCredentials(environment: NodeJS.ProcessEnv, secretRef: string) {
       name: secretRef,
       maxBytes: MAX_CREDENTIAL_JSON_BYTES,
     }).reveal();
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(secret);
-    } catch {
-      throw new Error("GitHub App credentials contain invalid JSON");
-    }
-    const parsed = GitHubIssueAppCredentialsSchema.safeParse(decoded);
-    if (!parsed.success)
-      throw new Error("GitHub App credentials failed schema validation");
-    return parsed.data;
+    const decoded: unknown = JSON.parse(secret);
+    return GitHubIssueAppCredentialsSchema.parse(decoded);
   } catch (error) {
     throw safeExecutionFailure({
       code:
@@ -518,7 +511,7 @@ function mapFailure(
 }
 
 function allowedFailureCode(code: string): LocalFailureCode {
-  return (localFailureCodes as readonly string[]).includes(code)
+  return localFailureCodeSet.has(code)
     ? (code as LocalFailureCode)
     : "dispatch_outcome_unknown";
 }

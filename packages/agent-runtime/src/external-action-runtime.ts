@@ -84,16 +84,27 @@ export type ExternalActionRegistrationOptions = {
   shutdownSafe?: boolean;
 };
 
-const supportedAdmissionProfiles: ReadonlyMap<
+const capabilityPolicies: ReadonlyMap<
   string,
-  ExternalActionRegistrationOptions["policyAdmission"]
+  {
+    policyAdmission: ExternalActionRegistrationOptions["policyAdmission"];
+    forbidsExpiredLeaseReplayOrShutdownSafe: boolean;
+  }
 > = new Map([
-  [mastodonPublicationCapability, mastodonAutonomyProfile],
-  [githubIssueCreateCapability, githubIssueCreateAutonomyProfile],
-]);
-
-const nonReplayableCapabilities: ReadonlySet<string> = new Set([
-  githubIssueCreateCapability,
+  [
+    mastodonPublicationCapability,
+    {
+      policyAdmission: mastodonAutonomyProfile,
+      forbidsExpiredLeaseReplayOrShutdownSafe: false,
+    },
+  ],
+  [
+    githubIssueCreateCapability,
+    {
+      policyAdmission: githubIssueCreateAutonomyProfile,
+      forbidsExpiredLeaseReplayOrShutdownSafe: true,
+    },
+  ],
 ]);
 
 export class ExternalActionAdapterRegistry {
@@ -117,14 +128,15 @@ export class ExternalActionAdapterRegistry {
       throw new Error(
         `External-action adapter already registered: ${capability}`,
       );
+    const capabilityPolicy = capabilityPolicies.get(capability);
     const requiredAdmission =
-      supportedAdmissionProfiles.get(capability) ?? "approval_only";
+      capabilityPolicy?.policyAdmission ?? "approval_only";
     if (options?.policyAdmission !== requiredAdmission)
       throw new Error(
         `Explicit, supported policy admission coverage is required: ${capability}`,
       );
     if (
-      nonReplayableCapabilities.has(capability) &&
+      capabilityPolicy?.forbidsExpiredLeaseReplayOrShutdownSafe === true &&
       (options.retryAfterExpiredLease === true || options.shutdownSafe === true)
     )
       throw new Error(
