@@ -1,6 +1,7 @@
 import {
   OwnedReviewCoverageSchema,
   expectedOwnedReviewCoverageState,
+  hasOwnedReviewFreshnessProof,
   ownedReviewSampleLimit,
   ownedReviewWindowMilliseconds,
   ownedReviewCrashMentionsRuleId,
@@ -83,9 +84,14 @@ export function summarizeOwnedReviewCoverage(input: {
       else if (source.cursorStatus !== "healthy" || partial === null)
         state = "failed";
       else if (
-        !source.lastSuccessAt ||
-        !source.freshUntil ||
-        Date.parse(source.freshUntil) <= input.now.getTime()
+        !hasOwnedReviewFreshnessProof(
+          {
+            partial,
+            lastSuccessAt: source.lastSuccessAt,
+            freshUntil: source.freshUntil,
+          },
+          input.now,
+        )
       )
         state = "stale";
       else state = "healthy";

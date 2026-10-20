@@ -3,6 +3,7 @@ import {
   OwnedReviewCoverageSchema,
   OwnedReviewCrashLocaleGroupSchema,
   expectedOwnedReviewCoverageState,
+  hasOwnedReviewFreshnessProof,
   type OwnedReviewCoverage,
 } from "../src/owned-review-coverage.js";
 
@@ -56,6 +57,31 @@ const coverage = (): OwnedReviewCoverage =>
   }) as OwnedReviewCoverage;
 
 describe("owned-review exact-reported-locale contract", () => {
+  it("shares the producer freshness-proof truth table without changing Date.parse semantics", () => {
+    const sample = "2026-10-18T00:00:00.000Z";
+    const base = {
+      partial: false,
+      lastSuccessAt: "2026-10-17T00:00:00.000Z",
+      freshUntil: "2026-10-19T00:00:00.000Z",
+    };
+    const cases = [
+      [base, sample, true],
+      [{ ...base, partial: true }, sample, true],
+      [{ ...base, partial: null }, sample, false],
+      [{ ...base, lastSuccessAt: null }, sample, false],
+      [{ ...base, lastSuccessAt: "" }, sample, false],
+      [{ ...base, freshUntil: null }, sample, false],
+      [{ ...base, freshUntil: "" }, sample, false],
+      [{ ...base, freshUntil: sample }, sample, false],
+      [{ ...base, freshUntil: "2026-10-17T23:59:59.999Z" }, sample, false],
+      // Preserve the producer's prior `Date.parse(freshUntil) <= now` test: NaN compares false.
+      [{ ...base, freshUntil: "not-a-date" }, sample, true],
+      [base, new Date(Number.NaN), true],
+    ] as const;
+    for (const [source, sampledAt, expected] of cases)
+      expect(hasOwnedReviewFreshnessProof(source, sampledAt)).toBe(expected);
+  });
+
   it("uses the shared producer precedence for every source and sample branch", () => {
     const cases = [
       [
