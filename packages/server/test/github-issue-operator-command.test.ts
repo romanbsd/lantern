@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { OperatorCommandService } from "../src/operator-command-service.js";
-import type { OperatorCommandServices } from "../src/operator-command-service.js";
+import type { ExternalAction } from "@lantern/company-model";
+import type { GitHubIssueProposalService } from "../src/github-issue-proposal-service.js";
+import { testOperatorCommands } from "./helpers/command-services.js";
 
 const command = {
   type: "github_issue_create.propose",
@@ -16,18 +17,15 @@ const command = {
   },
 } as const;
 
-const minimalServices = (githubIssueProposals?: {
-  propose: ReturnType<typeof vi.fn>;
-}) =>
-  ({
-    githubIssueProposals,
-  }) as unknown as OperatorCommandServices;
-
 describe("GitHub issue operator command", () => {
   it("relays through the configured proposal service with only the authenticated actor", async () => {
     const proposed = { id: "action-id" };
-    const propose = vi.fn(async () => proposed);
-    const commands = new OperatorCommandService(minimalServices({ propose }));
+    const propose = vi.fn<GitHubIssueProposalService["propose"]>(
+      async () => proposed as unknown as ExternalAction,
+    );
+    const commands = testOperatorCommands({
+      githubIssueProposals: { propose },
+    });
 
     await expect(commands.execute(command, "session-user:42")).resolves.toBe(
       proposed,
@@ -40,7 +38,7 @@ describe("GitHub issue operator command", () => {
   });
 
   it("fails closed when the GitHub proposal service is not configured", async () => {
-    const commands = new OperatorCommandService(minimalServices());
+    const commands = testOperatorCommands();
 
     await expect(commands.execute(command, "session-user:42")).rejects.toThrow(
       "GitHub issue proposal service is unavailable",
