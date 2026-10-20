@@ -41,6 +41,11 @@ function fixture() {
   writeFileSync(join(root, ".gitignore"), ".lantern-dev/\n");
   mkdirSync(join(root, ".lantern-dev"));
   mkdirSync(join(root, "packages/adapters/src"), { recursive: true });
+  mkdirSync(join(root, "scripts/test"), { recursive: true });
+  writeFileSync(
+    join(root, "scripts/test/example.test.ts"),
+    "// Declared fixture test; execution is supplied by the trusted test runner seam.\n",
+  );
   writeFileSync(
     join(root, "packages/adapters/src/local.ts"),
     "export const result = 1;\n",
@@ -64,7 +69,10 @@ function fixture() {
   writeFileSync(path, JSON.stringify(manifest));
   return { root, path, manifest, git };
 }
-function checked(root: string, contents = " Tests  2 passed (2)\n") {
+function checked(
+  root: string,
+  contents = " Test Files  1 passed (1)\n Tests  2 passed (2)\n",
+) {
   const log = join(root, ".lantern-dev/focused.log");
   writeFileSync(log, contents, { mode: 0o600 });
   return {
@@ -242,6 +250,54 @@ describe("bounded task scope and preflight", () => {
     );
     expect(result.status).toBe("failed");
     expect(result.error).toBe("Source changed during task checks");
+  });
+  it("refuses a missing declared test before invoking a runner", async () => {
+    const f = fixture();
+    writeFileSync(
+      f.path,
+      JSON.stringify({
+        ...f.manifest,
+        tests: ["scripts/test/missing.test.ts"],
+      }),
+    );
+    let calls = 0;
+    await expect(
+      checkTask(
+        { manifest: f.path },
+        {
+          root: f.root,
+          devCheck: async () => {
+            calls++;
+            return checked(f.root);
+          },
+        },
+      ),
+    ).rejects.toThrow("Declared behavior test is missing");
+    expect(calls).toBe(0);
+  });
+  it("rejects a passing runner that omitted one declared test file", async () => {
+    const f = fixture();
+    const extra = "scripts/test/extra.test.ts";
+    writeFileSync(join(f.root, extra), "// Second declared test fixture\n");
+    writeFileSync(
+      f.path,
+      JSON.stringify({
+        ...f.manifest,
+        ownedPaths: [...f.manifest.ownedPaths, extra],
+        tests: [...f.manifest.tests, extra],
+      }),
+    );
+    const result = await checkTask(
+      { manifest: f.path },
+      {
+        root: f.root,
+        runner: staticRunner,
+        preflight: () => ({ status: "passed" }),
+        devCheck: async () => checked(f.root),
+      },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.error).toMatch(/all declared files/);
   });
   it("executes real Node tests, accepting success and rejecting an actual assertion failure", async () => {
     const f = fixture();

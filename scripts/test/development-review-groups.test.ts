@@ -42,7 +42,7 @@ type OcrRecipeProfile = {
 function readOcrRecipeProfile(path: string): OcrRecipeProfile {
   return JSON.parse(readFileSync(path, "utf8")) as OcrRecipeProfile;
 }
-it("uses frozen base and head endpoints in Lantern OCR recipes", () => {
+it("binds task recipes to checked manifests and retains frozen legacy endpoints", () => {
   const workflow = readOcrRecipeProfile(
     join(import.meta.dirname, "../..", "workflow.lantern.json"),
   );
@@ -53,12 +53,26 @@ it("uses frozen base and head endpoints in Lantern OCR recipes", () => {
       "skills/sol-luna-workflow/assets/profile.example.json",
     ),
   );
-  for (const config of [workflow, profile]) {
-    for (const operation of ["preview", "review"] as const) {
-      const recipe = config.ocr[operation];
-      expect(recipe[recipe.indexOf("--from") + 1]).toBe("<base>");
-      expect(recipe[recipe.indexOf("--to") + 1]).toBe("<head>");
-    }
+  expect(workflow.ocr.preview).toContain("scripts/development-task.mjs");
+  expect(workflow.ocr.preview).toContain("scope");
+  expect(workflow.ocr.review).toContain("scripts/development-task.mjs");
+  expect(workflow.ocr.review).toContain("review");
+  for (const operation of ["preview", "review"] as const) {
+    const recipe = workflow.ocr[operation];
+    expect(recipe[recipe.indexOf("--manifest") + 1]).toBe(
+      ".lantern-dev/task.json",
+    );
+  }
+  expect(
+    workflow.ocr.review[workflow.ocr.review.indexOf("--preflight") + 1],
+  ).toBe(".lantern-dev/task-preflight.json");
+  expect(
+    workflow.ocr.review[workflow.ocr.review.indexOf("--authorization") + 1],
+  ).toBe(".lantern-dev/task-review-authorization.json");
+  for (const operation of ["preview", "review"] as const) {
+    const recipe = profile.ocr[operation];
+    expect(recipe[recipe.indexOf("--from") + 1]).toBe("<base>");
+    expect(recipe[recipe.indexOf("--to") + 1]).toBe("<head>");
   }
 });
 function entry(items = [a]) {

@@ -186,7 +186,8 @@ export function planChecks(root, files, packages, tests = []) {
           {
             name: "focused",
             command: "./node_modules/.bin/vitest",
-            args: ["run", ...tests, "--maxWorkers=2"],
+            // Match the canonical suite's existing subprocess-test timeout.
+            args: ["run", ...tests, "--maxWorkers=2", "--testTimeout=15000"],
           },
         ]
       : existing.some((file) => /\.[cm]?[jt]sx?$/.test(file))
@@ -199,6 +200,7 @@ export function planChecks(root, files, packages, tests = []) {
                 ...existing.filter((file) => /\.[cm]?[jt]sx?$/.test(file)),
                 "--run",
                 "--maxWorkers=2",
+                "--testTimeout=15000",
                 "--passWithNoTests",
               ],
             },
