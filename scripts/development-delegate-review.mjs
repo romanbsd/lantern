@@ -36,7 +36,7 @@ function parse(args) {
 
 if (process.argv.includes("--help")) {
   process.stdout.write(
-    "node scripts/development-delegate-review.mjs prepare --from BASE --authorization AUTHORIZATION --background-file FILE [--to HEAD] [--ocr-bin /absolute/ocr]\nCreates private provider-free preview, rules, context and source-hash evidence. The separate authorization binds authority/scope; the background file is the review brief. Supply the returned copied authorization path separately to development-validation.mjs.\n",
+    "node scripts/development-delegate-review.mjs prepare --from BASE --authorization AUTHORIZATION --background-file FILE [--to HEAD] [--ocr-bin /absolute/ocr]\nCreates private provider-free preview, rules, context and source-hash evidence. Set authorization.reviewMode to primary to authorize Luna as the primary reviewer; omit it for legacy recovery mode, which requires native wrapper and raw OCR evidence. Optional authorization.reviewLimits accepts maxMinutes (1-20), maxRequests (1-50), and maxContextChars (1-200000). The separate authorization binds authority/scope; the background file is the review brief. Supply the returned copied authorization path separately to development-validation.mjs.\n",
   );
 } else {
   try {
