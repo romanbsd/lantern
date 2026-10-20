@@ -163,17 +163,33 @@ export function assertTaskScope(root, manifest) {
     throw new Error(
       "Task exceeds routine review boundary; record a bounded reviewPlan or split the behavior before dispatch",
     );
-  if (production.length && !manifest.tests.length)
+  if (
+    (production.length ||
+      paths.some((path) => /\.test\.[cm]?[jt]sx?$/.test(path))) &&
+    !manifest.tests.length
+  )
     throw new Error("Implementation tasks require explicit behavior tests");
+  const routineDocumentation = (path) =>
+    /^(?:docs\/(?:[^/]+\/)*[^/]+\.md|(?:AGENTS|README)\.md|skills\/[^/]+\/(?:SKILL\.md|references\/(?:[^/]+\/)*[^/]+\.md))$/.test(
+      path,
+    );
+  const routineDevelopmentTest = (path) =>
+    /^(?:scripts\/test\/|skills\/[^/]+\/tests\/).+\.test\.[cm]?[jt]sx?$/.test(
+      path,
+    );
   const highRisk = paths.some(
     (path) =>
-      /^(?:packages\/(?:contracts|db)\/|patches\/|scripts\/|skills\/|test-support\/)/.test(
+      !routineDocumentation(path) &&
+      !routineDevelopmentTest(path) &&
+      (/^(?:packages\/(?:contracts|db)\/|patches\/|scripts\/|skills\/|test-support\/)/.test(
         path,
       ) ||
-      /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|.*config\.[^/]+)$/.test(path) ||
-      /(?:auth|budget|account|admission|external-action|lifecycle|kill-switch|policy)/i.test(
-        path,
-      ),
+        /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|.*config\.[^/]+)$/.test(
+          path,
+        ) ||
+        /(?:auth|budget|account|admission|external-action|lifecycle|kill-switch|policy)/i.test(
+          path,
+        )),
   );
   return {
     range,

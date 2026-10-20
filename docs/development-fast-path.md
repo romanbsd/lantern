@@ -7,6 +7,12 @@ remain enforced. The local board remains the task authority.
 
 ## Start a task
 
+For a task with about 15 minutes of implementation, spend at most three minutes
+on initial research/planning, freeze one outcome and exact owned paths, and keep
+adjacent improvements in a handoff note. Prefer one card and direct implementation
+when delegation would take longer; retain independent review. Name a concrete
+blocker before expanding scope. New workflow infrastructure is a separate task.
+
 Sol writes `.lantern-dev/task.json` from the bounded brief **before edits**:
 
 ```json
@@ -115,6 +121,14 @@ refused. Explicit high risk and detected contract/database/auth/policy/accountin
 execution/dependency/tooling changes make validation due immediately. Relevant
 real-PostgreSQL tests must still accompany affected database behavior. A task
 count never postpones migration/RLS/transaction safety tests or release gates.
+
+Development-tool test entry files under `scripts/test/` and `skills/<skill>/tests/`,
+and Markdown under `docs/`, root `AGENTS.md`/`README.md`, or skill instructions and
+references, do not trigger full validation merely because of their paths. They
+still need relevant focused checks and review. Test helpers, fixtures, configuration,
+executable tooling and product safety paths keep their existing triggers; a test-like
+filename elsewhere is not an exemption. Explicit `risk:"high"` always wins, and
+any high-risk file in a mixed change makes the task high risk.
 
 Use the ledger baseline and a clean full-range review for the final integration:
 
