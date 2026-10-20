@@ -71,6 +71,36 @@ const snapshot = StoreListingSnapshotSchema.parse({
   createdAt: "2026-09-05T09:00:01.000Z",
 });
 
+const snapshotWithRatingObservation = StoreListingSnapshotSchema.parse({
+  ...snapshot,
+  evidenceIds: [evidenceId],
+  ownedReviewRatingObservation: {
+    status: "available",
+    evidenceId,
+    content: {
+      schemaVersion: "1.0.0",
+      kind: "owned_review_rating_observation",
+      applicationId,
+      listingSnapshotId: snapshot.id,
+      listingRevisionSha256: snapshot.revisionSha256,
+      observationSha256: "c".repeat(64),
+      platform: "google_play",
+      externalAppId: snapshot.externalAppId,
+      sampledAt: "2026-10-20T08:00:00.000Z",
+      windowStart: "2026-09-20T08:00:00.000Z",
+      windowEnd: "2026-10-20T08:00:00.000Z",
+      coverageState: "observed",
+      sampleLimitReached: false,
+      reviewCount: 2,
+      ratedReviewCount: 2,
+      unratedReviewCount: 0,
+      invalidReviewCount: 0,
+      averageRating: 4.5,
+      ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 },
+    },
+  },
+});
+
 function proposal(status: "current" | "stale") {
   return StoreListingProposalSchema.parse({
     id: "14141414-1414-4414-8414-141414141414",
@@ -398,6 +428,36 @@ describe("OperatorListing", () => {
     expect(html).toContain("Healthy native Apple");
     expect(html).toContain("Queue native iOS read");
     expect(html).not.toContain("PRIVATE_APPLE_KEY_REFERENCE");
+  });
+
+  it("renders the snapshot observation returned through the authenticated page", async () => {
+    applicationListing.mockResolvedValue({
+      ...emptyListing,
+      snapshots: [snapshotWithRatingObservation],
+    });
+    applicationSetup.mockResolvedValue({
+      id: applicationId,
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "Fixture",
+        stores: { googlePlayPackage: "com.example.spore" },
+      }),
+      integrationConnections: [],
+    });
+
+    const page = await ListingPage({
+      params: Promise.resolve({ applicationId }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(requireOperatorUser).toHaveBeenCalledWith(
+      `/applications/${applicationId}/listing`,
+    );
+    expect(applicationListing).toHaveBeenCalledWith(applicationId);
+    expect(html).toContain("Snapshot rating observation");
+    expect(html).toContain("4.50 / 5");
+    expect(html).toContain("Observation Evidence");
+    expect(html).toContain(evidenceId);
+    expect(html).toContain("Official owned-review evidence");
   });
 
   it("offers only matching healthy app bindings and strips all private connection fields", async () => {
