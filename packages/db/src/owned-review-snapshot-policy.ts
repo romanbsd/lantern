@@ -6,21 +6,12 @@ import type { Sql, TransactionSql } from "postgres";
 
 type Query = Sql | TransactionSql;
 
-/** SQL gate for the immutable observation's relational and current-source policy. */
-export function ownedReviewRatingObservationIsCurrent(
-  sql: Query,
-  applicationId: string,
-  evidenceId: string,
-) {
-  return sql`owned_review_rating_observation_is_current(
-    ${applicationId}::uuid, ${evidenceId}::uuid
-  )`;
-}
-
 /**
  * Adds the canonical observation gate when an Evidence row claims the reserved
  * source/kind or an actual immutable observation row owns its ID. The SQL
  * function is definition-time bound by migration 0096 and is SECURITY INVOKER.
+ * Callers must expose their Evidence relation under the SQL alias `evidence`;
+ * this fragment deliberately references that alias and its canonical columns.
  */
 export function currentOwnedReviewRatingEvidenceSource(sql: Query) {
   return sql`(

@@ -17,6 +17,7 @@ import {
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { customerVoiceCheckpointStream } from "./customer-voice-checkpoint.js";
+import { timestampToIso } from "./owned-review-snapshot-read.js";
 
 type Query = Sql | TransactionSql;
 
@@ -176,6 +177,9 @@ export async function readOwnedReviewCapture(
           AND evidence.application_id = item.application_id AND evidence.company_id = item.company_id
         WHERE item.application_id = ${applicationId}
           AND item.connection_id = ${source.connection_id}
+          AND item.provider = ${googlePlayConsoleProvider}
+          AND item.lifecycle = 'active'
+          AND item.stream = ${customerVoiceItemStream("app_review", source.connection_id)}
           AND owned_review_rating_source_is_eligible(
             ${applicationId}::uuid, evidence.id, ${source.connection_id}::uuid,
             ${identity}, ${from}::timestamptz, ${asOf}::timestamptz, ${asOf}::timestamptz
@@ -257,7 +261,5 @@ export async function readOwnedReviewCoverage(
 
 function isoOrNull(value: Date | string | null): string | null {
   if (value === null) return null;
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
+  return timestampToIso(value);
 }
