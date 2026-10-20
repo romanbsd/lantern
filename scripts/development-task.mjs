@@ -22,7 +22,11 @@ import {
   writeReport,
   errorMessage,
 } from "./development-lib.mjs";
-import { reviewEvidence, testCounts } from "./development-validation.mjs";
+import {
+  reviewEvidence,
+  testCounts,
+  testFileCounts,
+} from "./development-validation.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const safePath = z
@@ -69,6 +73,8 @@ export function readTaskManifest(root, path) {
   for (const path of manifest.tests)
     if (!/\.test\.(?:tsx?|mjs)$/.test(path))
       throw new Error("Tests must be explicit .test.ts/.tsx/.mjs paths");
+    else if (sourceHash(root, path) === null)
+      throw new Error(`Declared behavior test is missing: ${path}`);
   return manifest;
 }
 
@@ -264,14 +270,17 @@ export async function checkTask(options, dependencies = {}) {
     if (vitest.length) {
       const phase = checked.phases.find((phase) => phase.name === "focused");
       const counts = phase && testCounts(readFileSync(phase.log, "utf8"));
+      const files = phase && testFileCounts(readFileSync(phase.log, "utf8"));
       if (
         !counts?.length ||
+        files?.length !== 1 ||
+        files[0] !== vitest.length ||
         counts.some(
           (count) => count.failed || count.skipped || count.passed === 0,
         )
       )
         throw new Error(
-          "Focused tests must execute and pass without skipped cases",
+          "Focused tests must execute and pass all declared files without skipped cases",
         );
     }
     const nodeTests = manifest.tests.filter((path) => path.endsWith(".mjs"));
