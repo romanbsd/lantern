@@ -4,9 +4,20 @@ import {
   createEvidenceReference,
   EvidencePolicyError,
   formatEvidenceForModel,
+  isReservedEvidenceSource,
+  RESERVED_EVIDENCE_SOURCES,
 } from "../src/index.js";
 
 describe("evidence boundary", () => {
+  it("reserves owned-review rating observations for the canonical producer", () => {
+    expect(RESERVED_EVIDENCE_SOURCES).toContain(
+      "lantern:owned-review-rating-observation",
+    );
+    expect(
+      isReservedEvidenceSource("lantern:owned-review-rating-observation"),
+    ).toBe(true);
+  });
+
   it("allows only HTTPS evidence on explicitly trusted domains", () => {
     expect(
       assertAllowedEvidenceUrl("https://research.example.com/report", [
