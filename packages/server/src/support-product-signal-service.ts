@@ -1,4 +1,5 @@
 import {
+  SupportProductSignalExtractLabelInputSchema,
   ApplicationIdSchema,
   SupportProductClusterDispositionInputSchema,
   SupportProductClusterProposeInputSchema,
@@ -13,6 +14,7 @@ import {
   type SupportProductMaterialization,
   type SupportProductMaterializeInput,
   type SupportProductSignal,
+  type SupportProductSignalExtractLabelInput,
   type SupportProductSignalDispositionInput,
   type SupportProductSignalEvent,
   type SupportProductSignalProposeInput,
@@ -55,6 +57,35 @@ export class SupportProductSignalService {
         canonicalSha256: signal.canonicalSha256,
         evidenceCount: input.sourceEvidenceIds.length,
         signalKind: signal.signalKind,
+      },
+    );
+    return signal;
+  }
+
+  async extractLabel(
+    applicationId: string,
+    rawInput: SupportProductSignalExtractLabelInput,
+    actorId: string,
+  ): Promise<SupportProductSignal> {
+    const input = SupportProductSignalExtractLabelInputSchema.parse(rawInput);
+    const companyId = await this.companyId(applicationId);
+    const signal = await this.signals.extractLabel(
+      applicationId,
+      input,
+      actorId,
+    );
+    await this.auditMutation(
+      companyId,
+      applicationId,
+      actorId,
+      "support_product_signal.label_extracted",
+      {
+        signalId: signal.id,
+        canonicalSha256: signal.canonicalSha256,
+        evidenceCount: signal.sourceEvidenceIds.length,
+        signalKind: signal.signalKind,
+        extractorId: signal.extractor.id,
+        extractorRevision: signal.extractor.revision,
       },
     );
     return signal;

@@ -3,6 +3,10 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import request from "supertest";
+import {
+  normalizeChatwootWebhookEvent,
+  parseChatwootWebhook,
+} from "@lantern/adapters";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
@@ -11,6 +15,7 @@ import {
   chatwootWebhookSigningCapability,
   GoalCommitmentSchema,
   RoadmapItemSchema,
+  SupportProductSignalSchema,
   type NormalizedSupportEvent,
 } from "@lantern/contracts";
 import {
@@ -125,7 +130,7 @@ if (!databaseUrl) {
         provider: "chatwoot",
         endpointKind: "support_inbox",
         externalAccountId: appId === applicationId ? "42" : "43",
-        externalEndpointId: randomUUID().slice(0, 8),
+        externalEndpointId: String(1000 + Math.floor(Math.random() * 8000)),
         authenticationScheme: chatwootWebhookSignatureScheme,
         authenticationSecretRef: "CHATWOOT_WEBHOOK_SECRET",
       },
@@ -136,6 +141,101 @@ if (!databaseUrl) {
     const recorded = await events.recordReceipt(receipt(resolved, text));
     if (!recorded.evidenceId) throw new Error("evidence missing");
     return recorded.evidenceId;
+  }
+
+  async function recordLabelEvidence(
+    conversationId = `case-${randomUUID()}`,
+    labels = ["product-bug", "provider-label"],
+    existingEndpointId?: string,
+    appId = applicationId,
+    appConnectionId = connectionId,
+    timestampMode: "current" | "null" | "future" = "current",
+  ): Promise<{ evidenceId: string; endpointId: string }> {
+    const accountId = appId === applicationId ? "42" : "43";
+    await sql`UPDATE integration_connections SET health_status = 'healthy' WHERE id = ${appConnectionId}`;
+    const events = new PostgresSupportEventStore(sql);
+    const endpoint = existingEndpointId
+      ? null
+      : await events.createEndpoint(
+          appId,
+          appConnectionId,
+          {
+            provider: "chatwoot",
+            endpointKind: "support_inbox",
+            externalAccountId: accountId,
+            externalEndpointId: String(1000 + Math.floor(Math.random() * 8000)),
+            authenticationScheme: chatwootWebhookSignatureScheme,
+            authenticationSecretRef: "CHATWOOT_WEBHOOK_SECRET",
+          },
+          "operator-1",
+        );
+    const endpointId = existingEndpointId ?? endpoint!.id;
+    const endpointView = (
+      await events.listEndpoints(appId, appConnectionId)
+    ).find((item) => item.id === endpointId);
+    if (!endpointView) throw new Error("endpoint view missing");
+    const resolved = await events.resolveEndpoint(endpointId);
+    if (!resolved) throw new Error("endpoint missing");
+    const now = new Date().toISOString();
+    const nowSeconds = Math.floor(Date.now() / 1_000);
+    const rawBody = Buffer.from(
+      JSON.stringify({
+        event: "conversation_updated",
+        account_id: Number(accountId),
+        inbox_id: Number(endpointView.externalEndpointId),
+        id: Number(conversationId.replace(/\D/g, "").slice(-8)) || 555,
+        updated_at:
+          timestampMode === "null"
+            ? undefined
+            : timestampMode === "future"
+              ? nowSeconds + 60
+              : nowSeconds,
+        conversation: {
+          id: Number(conversationId.replace(/\D/g, "").slice(-8)) || 555,
+          inbox_id: Number(endpointView.externalEndpointId),
+          updated_at:
+            timestampMode === "null"
+              ? undefined
+              : timestampMode === "future"
+                ? nowSeconds + 60
+                : nowSeconds,
+          status: "open",
+          labels,
+        },
+      }),
+    );
+    const payload = parseChatwootWebhook(rawBody);
+    const normalizedResult = normalizeChatwootWebhookEvent(
+      rawBody,
+      payload,
+      randomUUID(),
+    );
+    if (!normalizedResult.supported || !normalizedResult.normalized)
+      throw new Error(
+        "fixture did not normalize into a supported conversation update",
+      );
+    const normalized = normalizedResult.normalized;
+    const result = await events.recordReceipt({
+      endpoint: resolved,
+      traceId: randomUUID(),
+      providerDeliveryId: randomUUID(),
+      replayFingerprintSha256: normalizedResult.replayFingerprintSha256,
+      rawBodySha256: normalizedResult.rawBodySha256,
+      providerEventType: normalized.providerEventType,
+      normalizedKind: normalized.kind,
+      providerConversationId: normalized.providerConversationId,
+      providerMessageId: null,
+      occurredAt: now,
+      providerUpdatedAt: now,
+      receivedAt: now,
+      lifecycle: "recorded",
+      contentState: "not_applicable",
+      reasonCode: null,
+      normalized,
+      normalizedContentSha256: normalizedResult.normalizedContentSha256,
+    });
+    if (!result.evidenceId) throw new Error("support label evidence missing");
+    return { evidenceId: result.evidenceId, endpointId };
   }
 
   function receipt(
@@ -229,6 +329,466 @@ if (!databaseUrl) {
       },
     };
   }
+
+  it("extracts a metadata-only support label through the authenticated command and serializes concurrent replay", async () => {
+    const source = await recordLabelEvidence();
+    const secret = "disposable-support-label-command-secret";
+    const app = createApp({
+      database: {
+        sql,
+        db: {} as never,
+        close: async () => {},
+      } as DatabaseClient,
+      trustedOrigins: ["https://operator.example"],
+      sessionResolver: async (incoming) =>
+        incoming.header("authorization") === "Bearer fixture-session"
+          ? {
+              session: { id: "fixture-session", userId: "operator-1" },
+              user: {
+                id: "operator-1",
+                email: "operator@example.test",
+                name: "Operator",
+              },
+            }
+          : null,
+      payloadCommandSecrets: [secret],
+      payloadServiceId: "payload-cms",
+      audit: new PostgresAuditStore(sql),
+      logger: createLogger({ service: "support-label-test", level: "silent" }),
+    });
+    const command = {
+      actor: { id: "payload-user:operator" },
+      command: {
+        type: "support_product_signal.extract_label",
+        applicationId,
+        input: { sourceEvidenceId: source.evidenceId, signalKind: "bug" },
+      },
+    };
+    const endpoint = "/internal/payload/commands";
+    expect((await request(app).post(endpoint).send(command)).status).toBe(401);
+    const response = await request(app)
+      .post(endpoint)
+      .set({
+        authorization: `Bearer ${secret}`,
+        "x-lantern-service-id": "payload-cms",
+      })
+      .send(command);
+    expect(response.status).toBe(200);
+    const signal = SupportProductSignalSchema.parse(response.body.result);
+    const foreignCommand = {
+      ...command,
+      command: {
+        ...command.command,
+        applicationId: otherApplicationId,
+      },
+    };
+    const foreignResponse = await request(app)
+      .post(endpoint)
+      .set({
+        authorization: `Bearer ${secret}`,
+        "x-lantern-service-id": "payload-cms",
+      })
+      .send(foreignCommand);
+    expect(foreignResponse.status).toBe(409);
+    const casingReplay = await new PostgresSupportProductSignalStore(
+      sql,
+    ).extractLabel(
+      applicationId.toUpperCase(),
+      { sourceEvidenceId: source.evidenceId.toUpperCase(), signalKind: "bug" },
+      "payload-user:operator",
+    );
+    expect(casingReplay.id).toBe(signal.id);
+    expect(signal).toMatchObject({
+      applicationId,
+      signalKind: "bug",
+      statement:
+        "Support case carries the product-bug label; a bug remains unverified.",
+      confidence: 0,
+      extractor: {
+        kind: "deterministic",
+        id: "support-label",
+        revision: "support-label-v1",
+      },
+      status: "proposed",
+      sourceEvidenceIds: [source.evidenceId],
+    });
+    const persisted = await sql<
+      Array<{
+        actor_id: string;
+        extractor_kind: string;
+        extractor_id: string;
+        extractor_revision: string;
+        confidence: number;
+        status: string;
+      }>
+    >`
+      SELECT event.actor_id, signal.extractor_kind, signal.extractor_id,
+             signal.extractor_revision, signal.confidence, signal.status
+        FROM support_product_signal_events event
+        JOIN support_product_signals signal
+          ON signal.application_id = event.application_id AND signal.id = event.signal_id
+       WHERE event.application_id = ${applicationId} AND signal.id = ${signal.id}
+    `;
+    expect(persisted[0]).toMatchObject({
+      actor_id: "payload-user:operator",
+      extractor_kind: "deterministic",
+      extractor_id: "support-label",
+      extractor_revision: "support-label-v1",
+      confidence: 0,
+      status: "proposed",
+    });
+    const auditRows = await sql<
+      Array<{ actor_kind: string; actor_id: string; metadata: unknown }>
+    >`
+      SELECT actor_kind, actor_id, metadata FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND event_type = 'support_product_signal.label_extracted'
+         AND metadata->>'signalId' = ${signal.id}
+    `;
+    expect(auditRows[0]).toMatchObject({
+      actor_kind: "human",
+      actor_id: "payload-user:operator",
+    });
+    expect(JSON.stringify(auditRows[0]?.metadata)).not.toContain("product-bug");
+    expect(JSON.stringify(auditRows[0]?.metadata)).not.toContain(
+      "untrusted:provider-label",
+    );
+    expect(JSON.stringify(auditRows[0]?.metadata)).not.toContain(
+      signal.statement,
+    );
+
+    const racySource = await recordLabelEvidence();
+    const secondSql = postgres(databaseUrl!, { max: 1, prepare: false });
+    const thirdSql = postgres(databaseUrl!, { max: 1, prepare: false });
+    try {
+      await secondSql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+      await thirdSql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+      const input = {
+        sourceEvidenceId: racySource.evidenceId,
+        signalKind: "bug" as const,
+      };
+      const [replayA, replayB] = await Promise.all([
+        new PostgresSupportProductSignalStore(secondSql).extractLabel(
+          applicationId,
+          input,
+          "operator-1",
+        ),
+        new PostgresSupportProductSignalStore(thirdSql).extractLabel(
+          applicationId,
+          input,
+          "operator-1",
+        ),
+      ]);
+      expect(replayB.id).toBe(replayA.id);
+      const counts = await sql<Array<{ signals: number; events: number }>>`
+        SELECT (SELECT count(*)::int FROM support_product_signals signal
+                 JOIN support_product_signal_evidence evidence
+                   ON evidence.application_id = signal.application_id AND evidence.signal_id = signal.id
+                WHERE evidence.application_id = ${applicationId}
+                  AND evidence.evidence_id = ${racySource.evidenceId}) AS signals,
+               (SELECT count(*)::int FROM support_product_signal_events event
+                WHERE event.application_id = ${applicationId} AND event.signal_id = ${replayA.id}) AS events
+      `;
+      expect(counts[0]).toEqual({ signals: 1, events: 1 });
+    } finally {
+      await Promise.all([secondSql.end(), thirdSql.end()]);
+    }
+  });
+
+  it("refuses stale snapshots and changed bindings before replay", async () => {
+    const initial = await recordLabelEvidence("case-777");
+    const proposal = await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: initial.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    const latest = await recordLabelEvidence(
+      "case-777",
+      ["product-bug"],
+      initial.endpointId,
+    );
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: initial.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: latest.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SupportProductSignalConflictError);
+    const bound = await recordLabelEvidence("case-888");
+    const boundSignal = await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: bound.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    await sql`UPDATE integration_connection_endpoints SET enabled = false, revision = revision + 1
+              WHERE application_id = ${applicationId} AND id = ${bound.endpointId}`;
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: bound.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+    const rows = await sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM support_product_signals
+       WHERE application_id = ${applicationId} AND id = ANY(${[proposal.id, boundSignal.id]}::uuid[])
+    `;
+    expect(rows[0]?.count).toBe(2);
+  });
+
+  it("refuses expired, invalidated, foreign-scope and revoked-grant sources without extra signals", async () => {
+    const foreign = await recordLabelEvidence("case-909");
+    await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: foreign.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    await expect(
+      service.extractLabel(
+        otherApplicationId,
+        {
+          sourceEvidenceId: foreign.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+
+    const expired = await recordLabelEvidence("case-910");
+    await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: expired.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    await sql`UPDATE evidence_records
+                 SET observed_at = clock_timestamp() - interval '2 days',
+                     expires_at = clock_timestamp() - interval '1 day'
+              WHERE application_id = ${applicationId} AND id = ${expired.evidenceId}`;
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: expired.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+
+    const invalidated = await recordLabelEvidence("case-911");
+    await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: invalidated.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    await sql`INSERT INTO customer_voice_privacy_requests (
+        request_id, company_id, application_id, provider, stream,
+        external_key_sha256, target_evidence_id, tombstone_evidence_id,
+        action, reason, requested_by, requested_at
+      ) VALUES (
+        ${randomUUID()}, ${companyId}, ${applicationId}, 'chatwoot', 'support',
+        ${"d".repeat(64)}, ${invalidated.evidenceId}, ${invalidated.evidenceId},
+        'delete', 'Fixture privacy invalidation', 'operator-1', clock_timestamp()
+      )`;
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: invalidated.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "invalidated_evidence" });
+
+    const stale = await recordLabelEvidence("case-913");
+    await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: stale.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    await sql`UPDATE evidence_records SET observed_at = clock_timestamp() - interval '31 days'
+              WHERE application_id = ${applicationId} AND id = ${stale.evidenceId}`;
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: stale.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+
+    const nullTimestamp = await recordLabelEvidence(
+      "case-914",
+      ["product-bug"],
+      undefined,
+      applicationId,
+      connectionId,
+      "null",
+    );
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: nullTimestamp.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+    const futureTimestamp = await recordLabelEvidence(
+      "case-915",
+      ["product-bug"],
+      undefined,
+      applicationId,
+      connectionId,
+      "future",
+    );
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: futureTimestamp.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+
+    const revoked = await recordLabelEvidence("case-912");
+    const accepted = await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: revoked.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    await sql`UPDATE integration_connections SET granted_scopes = '[]'::jsonb
+              WHERE id = ${connectionId}`;
+    await expect(
+      service.extractLabel(
+        applicationId,
+        {
+          sourceEvidenceId: revoked.evidenceId,
+          signalKind: "bug",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "support_label_source_ineligible" });
+
+    await sql`UPDATE integration_connections SET granted_scopes = ${sql.json([chatwootWebhookReadScope])}
+              WHERE id = ${connectionId}`;
+    const sameCaseCurrent = await recordLabelEvidence("case-999");
+    const sameCaseOther = await recordLabelEvidence(
+      "case-999",
+      ["product-bug"],
+      undefined,
+      otherApplicationId,
+      otherConnectionId,
+    );
+    const currentSignal = await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: sameCaseCurrent.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    const otherSignal = await service.extractLabel(
+      otherApplicationId,
+      {
+        sourceEvidenceId: sameCaseOther.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    expect(otherSignal.id).not.toBe(currentSignal.id);
+
+    const counts = await sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM support_product_signals
+       WHERE application_id = ${applicationId} AND id = ${accepted.id}
+    `;
+    expect(counts[0]?.count).toBe(1);
+  });
+
+  it("rolls back a label proposal when the canonical proposal event insert fails", async () => {
+    const source = await recordLabelEvidence("case-818");
+    await sql.unsafe(`CREATE FUNCTION reject_support_signal_event() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture event failure'; END $$`);
+    await sql.unsafe(`CREATE TRIGGER reject_support_signal_event
+      BEFORE INSERT ON support_product_signal_events
+      FOR EACH ROW EXECUTE FUNCTION reject_support_signal_event()`);
+    try {
+      await expect(
+        service.extractLabel(
+          applicationId,
+          {
+            sourceEvidenceId: source.evidenceId,
+            signalKind: "bug",
+          },
+          "operator-1",
+        ),
+      ).rejects.toThrow("fixture event failure");
+      const rolledBack = await sql<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM support_product_signals signal
+          JOIN support_product_signal_evidence evidence
+            ON evidence.application_id = signal.application_id AND evidence.signal_id = signal.id
+         WHERE evidence.application_id = ${applicationId} AND evidence.evidence_id = ${source.evidenceId}
+      `;
+      expect(rolledBack[0]?.count).toBe(0);
+    } finally {
+      await sql.unsafe(
+        "DROP TRIGGER reject_support_signal_event ON support_product_signal_events",
+      );
+      await sql.unsafe("DROP FUNCTION reject_support_signal_event()");
+    }
+    const recovered = await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: source.evidenceId,
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    expect(recovered.status).toBe("proposed");
+  });
 
   it("turns a redacted support event into one product feedback item without a roadmap decision", async () => {
     const evidenceId = await recordSupportEvidence(applicationId, connectionId);

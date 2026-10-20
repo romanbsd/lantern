@@ -31,6 +31,47 @@ function serviceWith(store: Partial<PostgresSupportProductSignalStore>) {
 }
 
 describe("SupportProductSignalService", () => {
+  it("keeps the operator as actor and audits label extraction without source metadata", async () => {
+    const proposed = {
+      id: signalId,
+      signalKind: "bug",
+      status: "proposed",
+      version: 1,
+      canonicalSha256: "b".repeat(64),
+      statement: "fixed statement",
+      sourceEvidenceIds: ["44444444-4444-4444-8444-444444444444"],
+      confidence: 0,
+      extractor: {
+        kind: "deterministic",
+        id: "support-label",
+        revision: "support-label-v1",
+      },
+    };
+    const extractLabel = vi.fn(
+      async (_app: string, _input: unknown, actor: string) => {
+        expect(actor).toBe("operator-1");
+        return proposed;
+      },
+    );
+    const { audits, service } = serviceWith({ extractLabel });
+    const result = await service.extractLabel(
+      applicationId,
+      {
+        sourceEvidenceId: "44444444-4444-4444-8444-444444444444",
+        signalKind: "bug",
+      },
+      "operator-1",
+    );
+    expect(result).toBe(proposed);
+    expect(extractLabel).toHaveBeenCalledOnce();
+    expect(JSON.stringify(audits)).not.toContain("fixed statement");
+    expect(audits[0]).toMatchObject({
+      signalId,
+      signalKind: "bug",
+      extractorId: "support-label",
+    });
+  });
+
   it("audits ids and digests without the derived statement", async () => {
     const statement = "Calendar export fails after the latest update";
     const signal = {

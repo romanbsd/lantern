@@ -4,6 +4,7 @@ import {
   SupportProductClusterProposeInputSchema,
   SupportProductSignalDispositionInputSchema,
   SupportProductSignalProposeInputSchema,
+  SupportProductSignalExtractLabelInputSchema,
   SupportProductSignalStatusSchema,
   SupportRoadmapLineageSchema,
 } from "../src/support-product-signals.js";
@@ -28,6 +29,39 @@ function proposal(overrides: Record<string, unknown> = {}) {
 }
 
 describe("support product signal contracts", () => {
+  it("accepts only scoped source id and allowlisted signal kind for label extraction", () => {
+    const input = { sourceEvidenceId: evidenceId, signalKind: "bug" };
+    expect(SupportProductSignalExtractLabelInputSchema.parse(input)).toEqual(
+      input,
+    );
+    expect(
+      SupportProductSignalExtractLabelInputSchema.safeParse({
+        ...input,
+        label: "chatwoot:product-bug",
+      }).success,
+    ).toBe(false);
+    expect(
+      SupportProductSignalExtractLabelInputSchema.safeParse({
+        ...input,
+        signalKind: "language",
+      }).success,
+    ).toBe(false);
+    expect(
+      PayloadOperatorCommandSchema.safeParse({
+        type: "support_product_signal.extract_label",
+        applicationId: "51515151-5151-4151-8151-515151515151",
+        input,
+      }).success,
+    ).toBe(true);
+    expect(
+      PayloadOperatorCommandSchema.safeParse({
+        type: "support_product_signal.extract_label",
+        applicationId: "51515151-5151-4151-8151-515151515151",
+        input: { ...input, statement: "caller supplied" },
+      }).success,
+    ).toBe(false);
+  });
+
   it("bounds roadmap lineage and requires unavailable projections to carry no source IDs", () => {
     const lineage = {
       status: "available" as const,
