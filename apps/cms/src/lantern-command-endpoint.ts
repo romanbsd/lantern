@@ -3,9 +3,9 @@ import {
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import type { Endpoint, PayloadHandler } from "payload";
-import { createLanternCommandHandler as createRelayHandler } from "./lantern-command-relay.js";
+import { createLanternCommandHandler as createRelayHandler } from "./lantern-command-relay";
 
-export { createLanternCommandHandler } from "./lantern-command-relay.js";
+export { createLanternCommandHandler } from "./lantern-command-relay";
 
 type Fetch = typeof fetch;
 
