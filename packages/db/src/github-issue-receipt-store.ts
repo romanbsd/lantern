@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
-  ApplicationIdSchema,
   GitHubIssueConfirmedEffectSchema,
   githubIssueCreateAdapterRevision,
   githubIssueCreateCapability,
@@ -14,6 +13,7 @@ import {
   parseGitHubIssueCreateActionRequest,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { z } from "zod";
 import { insertCompanyEvent } from "./company-event-store.js";
 import { recordEvidenceInTransaction } from "./evidence-store.js";
 import { requireTransactionHandle } from "./transaction-handle.js";
@@ -95,26 +95,13 @@ export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore 
     readonly dispatchLeaseId: string;
     readonly effect: unknown;
   }): Promise<GitHubIssueReceipt> {
-    if (
-      Object.keys(input).some(
-        (key) =>
-          !["applicationId", "actionId", "dispatchLeaseId", "effect"].includes(
-            key,
-          ),
-      )
-    )
-      throw new GitHubIssueReceiptStateError(
-        "Receipt input contains unsupported fields",
-      );
-    const applicationId = parseLowerUuid(input.applicationId, "applicationId");
-    const actionId = parseLowerUuid(input.actionId, "actionId");
-    const dispatchLeaseId = parseLowerUuid(
-      input.dispatchLeaseId,
-      "dispatchLeaseId",
-    );
+    const parsedInput = parseReceiptInput(input);
+    const applicationId = parsedInput.applicationId;
+    const actionId = parsedInput.actionId;
+    const dispatchLeaseId = parsedInput.dispatchLeaseId;
     let effect: GitHubIssueConfirmedEffect;
     try {
-      effect = GitHubIssueConfirmedEffectSchema.parse(input.effect);
+      effect = GitHubIssueConfirmedEffectSchema.parse(parsedInput.effect);
     } catch {
       throw new GitHubIssueReceiptStateError("Confirmed effect is invalid");
     }
@@ -301,23 +288,91 @@ export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore 
     rawApplicationId: string,
     rawActionId: string,
   ): Promise<GitHubIssueReceipt | null> {
-    const applicationId = parseLowerUuid(rawApplicationId, "applicationId");
-    const actionId = parseLowerUuid(rawActionId, "actionId");
+    const applicationId = parseReceiptUuid(rawApplicationId, "applicationId");
+    const actionId = parseReceiptUuid(rawActionId, "actionId");
     const row = await readReceipt(this.sql, applicationId, actionId);
     return row ? mapReceipt(row) : null;
   }
 }
 
-function parseLowerUuid(value: string, field: string): string {
-  let parsed: string;
+const receiptInputFields = [
+  "applicationId",
+  "actionId",
+  "dispatchLeaseId",
+  "effect",
+] as const;
+
+type ParsedReceiptInput = {
+  readonly applicationId: string;
+  readonly actionId: string;
+  readonly dispatchLeaseId: string;
+  readonly effect: unknown;
+};
+
+function parseReceiptInput(rawInput: unknown): ParsedReceiptInput {
   try {
-    parsed = ApplicationIdSchema.parse(value);
+    if (
+      typeof rawInput !== "object" ||
+      rawInput === null ||
+      Array.isArray(rawInput) ||
+      Object.getPrototypeOf(rawInput) !== Object.prototype
+    )
+      throw new GitHubIssueReceiptStateError("Receipt input is invalid");
+
+    const keys = Reflect.ownKeys(rawInput);
+    if (
+      keys.length !== receiptInputFields.length ||
+      keys.some(
+        (key) =>
+          typeof key !== "string" ||
+          !receiptInputFields.includes(
+            key as (typeof receiptInputFields)[number],
+          ),
+      )
+    )
+      throw new GitHubIssueReceiptStateError(
+        "Receipt input contains unsupported fields",
+      );
+
+    const descriptors = Object.getOwnPropertyDescriptors(rawInput);
+    if (
+      receiptInputFields.some((field) => {
+        const descriptor = descriptors[field];
+        return (
+          !descriptor ||
+          !descriptor.enumerable ||
+          !("value" in descriptor) ||
+          descriptor.get !== undefined ||
+          descriptor.set !== undefined
+        );
+      })
+    )
+      throw new GitHubIssueReceiptStateError("Receipt input is invalid");
+
+    const values = Object.fromEntries(
+      receiptInputFields.map((field) => [field, descriptors[field]?.value]),
+    ) as Record<(typeof receiptInputFields)[number], unknown>;
+    return {
+      applicationId: parseReceiptUuid(values.applicationId, "applicationId"),
+      actionId: parseReceiptUuid(values.actionId, "actionId"),
+      dispatchLeaseId: parseReceiptUuid(
+        values.dispatchLeaseId,
+        "dispatchLeaseId",
+      ),
+      effect: values.effect,
+    };
+  } catch (error) {
+    if (error instanceof GitHubIssueReceiptStateError) throw error;
+    throw new GitHubIssueReceiptStateError("Receipt input is invalid");
+  }
+}
+
+function parseReceiptUuid(value: unknown, field: string): string {
+  try {
+    return z.uuid().parse(value).toLowerCase();
   } catch {
     throw new GitHubIssueReceiptStateError(`${field} is invalid`);
   }
-  if (parsed !== parsed.toLowerCase())
-    throw new GitHubIssueReceiptStateError(`${field} must be lowercase`);
-  return parsed;
 }
 
 function parseRequest(raw: unknown) {
@@ -382,25 +437,38 @@ function replay(
   dispatchLeaseId: string,
   effect: GitHubIssueConfirmedEffect,
 ): GitHubIssueReceipt {
+  const storedEffect = parseStoredEffect(row.effect);
   if (
     row.dispatch_lease_id !== dispatchLeaseId ||
-    canonicalJson(GitHubIssueConfirmedEffectSchema.parse(row.effect)) !==
-      canonicalJson(effect)
+    canonicalJson(storedEffect) !== canonicalJson(effect)
   )
     throw new GitHubIssueReceiptConflictError(
       "A different confirmed effect is already recorded",
     );
-  return mapReceipt(row);
+  return mapReceipt(row, storedEffect);
 }
 
-function mapReceipt(row: ReceiptRow): GitHubIssueReceipt {
+function mapReceipt(
+  row: ReceiptRow,
+  effect = parseStoredEffect(row.effect),
+): GitHubIssueReceipt {
   return {
     applicationId: row.application_id,
     actionId: row.action_id,
     dispatchLeaseId: row.dispatch_lease_id,
     requestSha256: row.request_sha256,
-    effect: GitHubIssueConfirmedEffectSchema.parse(row.effect),
+    effect,
     evidenceId: row.evidence_id,
     recordedAt: row.recorded_at.toISOString(),
   };
+}
+
+function parseStoredEffect(rawEffect: unknown): GitHubIssueConfirmedEffect {
+  try {
+    return GitHubIssueConfirmedEffectSchema.parse(rawEffect);
+  } catch {
+    throw new GitHubIssueReceiptStateError(
+      "Stored confirmed effect is invalid",
+    );
+  }
 }
