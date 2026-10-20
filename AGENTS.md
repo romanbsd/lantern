@@ -113,6 +113,22 @@ not required unless requested.
 
 ## Implementation and testing
 
+- Use the [fast development pilot](docs/development-fast-path.md): exact task
+  manifests and prerequisite/static/focused checks before paid review; one chosen
+  primary lane, default explicitly authorized GPT-6-Luna with exact committed
+  proof. Primary review does not require an unsuccessful paid native attempt.
+  Native recovery retains its original evidence and findings.
+- Routine tasks use focused verification; full build, serial PostgreSQL and
+  quality run at ten tasks or 24 hours, and immediately for high-risk changes or
+  before release. Relevant safety/SQL tests still run per affected task. The
+  shared batch ledger blocks admissions when due or failed; focused receipts
+  always have `acceptance:false`. This cadence governs older per-slice full-gate
+  wording below. Full batch acceptance still requires clean current review and
+  all canonical phases. Do not duplicate child and parent acceptance by default.
+- Keep at most two independent implementation workers and one integration batch.
+  Finish shared seams before consumers. Measure execution, queue/blocked time and
+  rework separately; unavailable host usage remains unknown.
+
 - For the Sol/Luna workflow, use
   [the reusable skill](skills/sol-luna-workflow/SKILL.md) and
   [Lantern profile](workflow.lantern.json). Sol owns research/specification and
@@ -144,9 +160,9 @@ not required unless requested.
   fixed committed range, bounded token budget, exact fail-closed coverage. Resume
   its unchanged report before editing; never combine preview/resume or restart a
   whole review merely to recover timed-out items. Inspect excluded files locally.
-- Native OpenCodeReview remains the default. Use the separate Luna delegate lane
-  when actual native reports/attempts show a bottleneck and only within the
-  user's explicit scope authority. Sol records that instruction in a separate
+- Choose the review lane once at intake under the fast pilot. Use the native
+  recovery lane when actual native reports/attempts show a bottleneck and only
+  within the user's explicit scope authority. Sol records that instruction in a separate
   authorization file; do not seek approval again when it already covers the
   review. Prefer unchanged-input
   native resume to reuse completed items. Use bounded native groups when they

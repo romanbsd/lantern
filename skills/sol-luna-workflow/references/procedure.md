@@ -101,8 +101,12 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
 3. Capture full base/head SHAs once before preview, replacing the profile
    placeholders with those same values for both commands. Use a clean isolated
    coordinator; never recalculate a mutable HEAD between preview and execution.
-   Run native OCR preview and inspect selected files. A preview is not acceptance.
-   Native configured OpenCodeReview remains the default: Lantern uses
+   Use the project's selected primary lane once. Lantern's fast-path profile
+   prepares an authorized primary Luna request after scope/preflight; Sol invokes
+   one independent actual Luna reviewer. This needs no failed native attempt.
+   Inspect official selected/excluded files; preparation is not review completion.
+   For a task explicitly choosing native OCR, run its preview and inspect selected
+   files. A preview is not acceptance. Legacy native projects use
    `node scripts/review-slice.mjs --from <base> --to <head> --preview`, then
    `node scripts/review-slice.mjs --from <base> --to <head>`. The wrapper rechecks
    source/HEAD after preview and graph readiness before paid dispatch. Other
@@ -151,7 +155,10 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    reviews cover new combined source when needed. Keep one cumulative review
    allowance through full review, resumes, groups and fixes. Stop and replan on
    exhaustion or unchanged no-progress; a new invocation does not reset spending.
-7. Run the project's complete acceptance commands from its profile/instructions,
+7. Follow the project's focused-task/batch cadence. Lantern admits reviewed task
+   receipts and runs full acceptance at ten tasks/24 hours, immediately for risk,
+   and before release. Do not label a focused receipt full acceptance. Run the
+   project's complete acceptance commands when due from its profile/instructions,
    serializing shared resources and PostgreSQL suites as required. No Jev result
    changes their meaning. Evidence must identify the exact integrated SHA.
 8. Integrate only within user authority. If merge is separate, hand off to review

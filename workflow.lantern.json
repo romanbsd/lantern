@@ -13,11 +13,20 @@
     "maxInputBytes": 24000
   },
   "checks": {
-    "focused": [["node", "scripts/dev-check.mjs", "--from", "<base>"]],
+    "focused": [
+      [
+        "node",
+        "scripts/development-task.mjs",
+        "check",
+        "--manifest",
+        ".lantern-dev/task.json"
+      ]
+    ],
     "acceptance": [
       [
         "node",
-        "scripts/development-validation.mjs",
+        "scripts/development-batch.mjs",
+        "validate",
         "--reason",
         "workflow",
         "--from",
@@ -30,20 +39,23 @@
   "ocr": {
     "preview": [
       "node",
-      "scripts/review-slice.mjs",
-      "--from",
-      "<base>",
-      "--to",
-      "<head>",
-      "--preview"
+      "scripts/development-task.mjs",
+      "scope",
+      "--manifest",
+      ".lantern-dev/task.json"
     ],
     "review": [
       "node",
-      "scripts/review-slice.mjs",
-      "--from",
-      "<base>",
-      "--to",
-      "<head>"
+      "scripts/development-task.mjs",
+      "review",
+      "--manifest",
+      ".lantern-dev/task.json",
+      "--preflight",
+      ".lantern-dev/task-preflight.json",
+      "--authorization",
+      ".lantern-dev/task-review-authorization.json",
+      "--background-file",
+      ".lantern-dev/task-review.md"
     ]
   }
 }
