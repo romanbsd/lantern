@@ -8,11 +8,17 @@ import {
   SupportObservedLabelSchema,
   canRoundTripSupportLabel,
   SupportHumanAssistResultSchema,
+  SupportAcknowledgementActionRequestSchema,
+  WebsiteAcknowledgementContextSchema,
+  chatwootAcknowledgeText,
+  type SupportAcknowledgementActionRequest,
+  type WebsiteAcknowledgementContext,
   type SupportActionProviderState,
   type SupportHumanAssistActionRequest,
   type SupportHumanAssistResult,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
+import { canonicalSha256 } from "@lantern/core";
 import { z } from "zod";
 import { readBoundedCustomerVoiceBody } from "./customer-voice.js";
 
@@ -110,6 +116,60 @@ const StatusSchema = z
   })
   .loose();
 
+const WebsiteConversationSchema = z
+  .object({
+    id: z.number().int().positive(),
+    inbox_id: z.number().int().positive(),
+    channel: z.string().min(1).max(80),
+    can_reply: z.boolean(),
+    messages: z
+      .array(
+        z
+          .object({
+            id: z.number().int().positive(),
+            private: z.boolean(),
+            message_type: z.number().int().min(0).max(3),
+          })
+          .loose(),
+      )
+      .length(1),
+    first_reply_created_at: z.iso.datetime().nullable(),
+    priority: z.enum(["urgent", "high", "medium", "low", "none"]).nullable(),
+    status: z.enum(["open", "resolved", "pending", "snoozed"]),
+    labels: z.array(SupportObservedLabelSchema).max(100),
+    meta: z
+      .object({
+        assignee: z
+          .object({ id: z.number().int().positive() })
+          .loose()
+          .nullable(),
+        assignee_type: z.string().max(40).nullable(),
+        team: z.object({ id: z.number().int().positive() }).loose().nullable(),
+      })
+      .loose(),
+  })
+  .loose();
+
+const WebsiteInboxSchema = z
+  .object({
+    id: z.number().int().positive(),
+    channel_type: z.string().min(1).max(80),
+    continuity_via_email: z.boolean(),
+    greeting_enabled: z.boolean(),
+    working_hours_enabled: z.boolean(),
+  })
+  .loose();
+
+const PublicMessageResponseSchema = z
+  .object({
+    id: z.number().int().positive(),
+    private: z.literal(false),
+    conversation_id: z.number().int().positive(),
+    account_id: z.number().int().positive().optional(),
+    inbox_id: z.number().int().positive().optional(),
+  })
+  .loose();
+
 /**
  * Bounded Chatwoot write port for human-assist operations.
  * Paths and methods are fixed. Callers cannot supply a URL or HTTP method.
@@ -142,6 +202,170 @@ export class ChatwootSupportActions {
     return this.loadConversation(
       ExternalChatwootIdSchema.parse(externalConversationId),
     );
+  }
+
+  async readWebsiteAcknowledgementContext(
+    externalConversationId: string,
+    signal?: AbortSignal,
+  ): Promise<WebsiteAcknowledgementContext> {
+    const conversationId = ExternalChatwootIdSchema.parse(
+      externalConversationId,
+    );
+    const conversationBody = await this.send(
+      "GET",
+      `/conversations/${conversationId}`,
+      undefined,
+      signal,
+      () => undefined,
+    );
+    const parsedConversation = WebsiteConversationSchema.safeParse(
+      parseJson(conversationBody, "before_dispatch"),
+    );
+    if (
+      !parsedConversation.success ||
+      String(parsedConversation.data.id) !== conversationId ||
+      String(parsedConversation.data.inbox_id) !== this.expectedInboxId
+    )
+      throw new ChatwootSupportActionError(
+        "Chatwoot conversation acknowledgement context was malformed",
+        "malformed",
+        "before_dispatch",
+      );
+    const inboxBody = await this.send(
+      "GET",
+      `/inboxes/${this.expectedInboxId}`,
+      undefined,
+      signal,
+      () => undefined,
+    );
+    const parsedInbox = WebsiteInboxSchema.safeParse(
+      parseJson(inboxBody, "before_dispatch"),
+    );
+    if (
+      !parsedInbox.success ||
+      String(parsedInbox.data.id) !== this.expectedInboxId
+    )
+      throw new ChatwootSupportActionError(
+        "Chatwoot inbox acknowledgement context was malformed",
+        "malformed",
+        "before_dispatch",
+      );
+    const latest = parsedConversation.data.messages[0];
+    if (!latest || parsedConversation.data.messages.length !== 1)
+      throw new ChatwootSupportActionError(
+        "Chatwoot conversation has no latest chat message",
+        "malformed",
+        "before_dispatch",
+      );
+    return WebsiteAcknowledgementContextSchema.parse({
+      accountIdentity: this.accountIdentity,
+      inboxId: String(parsedConversation.data.inbox_id),
+      conversationId: String(parsedConversation.data.id),
+      channel: parsedConversation.data.channel,
+      canReply: parsedConversation.data.can_reply,
+      latestMessageId: String(latest.id),
+      latestMessagePrivate: latest.private,
+      latestMessageType:
+        latest.message_type === 0
+          ? "incoming"
+          : latest.message_type === 1
+            ? "outgoing"
+            : "unknown",
+      firstReplyCreatedAt: parsedConversation.data.first_reply_created_at,
+      priority: parsedConversation.data.priority,
+      status: parsedConversation.data.status,
+      labels: normalizeLabels(
+        parsedConversation.data.labels,
+        "before_dispatch",
+      ),
+      assigneeId: parsedConversation.data.meta.assignee
+        ? String(parsedConversation.data.meta.assignee.id)
+        : null,
+      assigneeType: parsedConversation.data.meta.assignee_type,
+      teamId: parsedConversation.data.meta.team
+        ? String(parsedConversation.data.meta.team.id)
+        : null,
+      inboxChannel: parsedInbox.data.channel_type,
+      continuityViaEmail: parsedInbox.data.continuity_via_email,
+      greetingEnabled: parsedInbox.data.greeting_enabled,
+      workingHoursEnabled: parsedInbox.data.working_hours_enabled,
+    });
+  }
+
+  async executeWebsiteAcknowledgement(
+    rawRequest: SupportAcknowledgementActionRequest,
+    signal?: AbortSignal,
+  ): Promise<{ response: unknown; providerReference: string }> {
+    const parsed =
+      SupportAcknowledgementActionRequestSchema.safeParse(rawRequest);
+    if (!parsed.success)
+      throw new ChatwootSupportActionError(
+        "Chatwoot acknowledgement request was malformed",
+        "malformed",
+        "before_dispatch",
+      );
+    const request = parsed.data;
+    if (
+      request.accountIdentity !== this.accountIdentity ||
+      request.inboxId !== this.expectedInboxId ||
+      request.contextSha256 !== digestWebsiteContext(request.context)
+    )
+      throw new ChatwootSupportActionError(
+        "Chatwoot acknowledgement scope or digest did not match",
+        "authorization_scope",
+        "before_dispatch",
+      );
+    const current = await this.readWebsiteAcknowledgementContext(
+      request.conversationId,
+      signal,
+    );
+    if (digestWebsiteContext(current) !== request.contextSha256)
+      throw new ChatwootSupportActionError(
+        "Chatwoot acknowledgement context changed before dispatch",
+        "provider_state_mismatch",
+        "before_dispatch",
+      );
+    const body = await this.send(
+      "POST",
+      `/conversations/${request.conversationId}/messages`,
+      {
+        content: chatwootAcknowledgeText,
+        message_type: "outgoing",
+        private: false,
+        content_type: "text",
+      },
+      signal,
+      () => undefined,
+    );
+    try {
+      const result = PublicMessageResponseSchema.safeParse(
+        parseJson(body, "after_dispatch"),
+      );
+      if (
+        !result.success ||
+        String(result.data.conversation_id) !== request.conversationId ||
+        (result.data.account_id !== undefined &&
+          String(result.data.account_id) !== request.externalAccountId) ||
+        (result.data.inbox_id !== undefined &&
+          String(result.data.inbox_id) !== request.inboxId)
+      )
+        throw new Error("invalid public message result");
+      return {
+        response: {
+          messageId: result.data.id,
+          conversationId: request.conversationId,
+          inboxId: request.inboxId,
+          private: false,
+        },
+        providerReference: `chatwoot:conversation:${request.conversationId}:message:${String(result.data.id)}`,
+      };
+    } catch {
+      throw new ChatwootSupportActionError(
+        "Chatwoot acknowledgement result was malformed after dispatch",
+        "malformed",
+        "after_dispatch",
+      );
+    }
   }
 
   async execute(
@@ -566,7 +790,10 @@ export class ChatwootSupportActions {
     markDispatched: () => void,
     failurePhase: "before_dispatch" | "after_dispatch" = "before_dispatch",
   ): Promise<string> {
-    if (!path.startsWith("/conversations/")) {
+    if (
+      !path.startsWith("/conversations/") &&
+      !/^\/inboxes\/[0-9]+$/.test(path)
+    ) {
       throw new ChatwootSupportActionError(
         "Chatwoot path is not a fixed conversation resource",
         "malformed",
@@ -825,4 +1052,10 @@ export function digestSupportActionState(
       }),
     )
     .digest("hex");
+}
+
+export function digestWebsiteContext(
+  context: WebsiteAcknowledgementContext,
+): string {
+  return canonicalSha256(context);
 }

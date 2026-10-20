@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SupportAutomationConfigurationSchema } from "./support-acknowledgements.js";
 import {
   AppTweakMonthlyCreditLimitSchema,
   AppTweakCreditReconciliationInputSchema,
@@ -320,6 +321,11 @@ const LifecycleStageSchema = z.enum([
 
 export const ApplicationConfigurationSchema = z
   .object({
+    supportAutomation: SupportAutomationConfigurationSchema.default({
+      enabled: false,
+      endpointIds: [],
+      maxAcknowledgementsPerDay: 20,
+    }),
     publicHost: HostnameSchema.nullable().optional(),
     appTweakMonthlyCreditLimit: AppTweakMonthlyCreditLimitSchema.optional(),
     locale: LocaleTagSchema.optional(),

@@ -98,7 +98,11 @@ import { registerExperimentEvaluationCapability } from "./experiment-evaluation.
 import { experimentDecisionMaxAgeHoursFromEnv } from "./experiment-decision-service.js";
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
-import { registerChatwootSupportActionAdapter } from "./chatwoot-support-actions.js";
+import {
+  registerChatwootSupportActionAdapter,
+  registerChatwootSupportAcknowledgementAdapter,
+} from "./chatwoot-support-actions.js";
+import { SupportAcknowledgementScheduler } from "./support-acknowledgements.js";
 import { registerGrowthBookExperimentActionAdapter } from "./growthbook-experiment-actions.js";
 import { registerGitHubIssueCreateActionAdapter } from "./github-issue-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
@@ -130,6 +134,7 @@ type WorkerResources = {
   memoryBackend: MnemonDerivedMemoryBackend;
   telemetry: TelemetryRuntime;
   scheduler: ScheduleDispatcher;
+  supportAcknowledgementScheduler: SupportAcknowledgementScheduler;
 };
 
 let resources: WorkerResources | undefined;
@@ -342,6 +347,16 @@ async function main(): Promise<void> {
     },
     logger.child({ component: "chatwoot-human-assist" }),
   );
+  registerChatwootSupportAcknowledgementAdapter(
+    actionRegistry,
+    database,
+    environment,
+    {
+      timeoutMs: config.chatwootTimeoutMs,
+      allowedHosts: config.chatwootAllowedHosts,
+    },
+    logger.child({ component: "chatwoot-automatic-acknowledgement" }),
+  );
   registerGrowthBookExperimentActionAdapter(
     actionRegistry,
     database,
@@ -389,6 +404,16 @@ async function main(): Promise<void> {
       batchSize: config.schedulerBatchSize,
     },
   );
+  const supportAcknowledgementScheduler = new SupportAcknowledgementScheduler(
+    database,
+    environment,
+    {
+      timeoutMs: config.chatwootTimeoutMs,
+      allowedHosts: config.chatwootAllowedHosts,
+    },
+    recordAudit,
+    logger.child({ component: "support-acknowledgement-scheduler" }),
+  );
   const platformEmergencyStop = new PostgresPlatformEmergencyStopStore(
     database.sql,
   );
@@ -423,6 +448,7 @@ async function main(): Promise<void> {
     memoryBackend,
     telemetry,
     scheduler,
+    supportAcknowledgementScheduler,
   };
   const marketingConfig: MarketingModelConfig = {
     defaultModel: {
@@ -685,6 +711,7 @@ async function main(): Promise<void> {
   memoryProjector.start();
   safetyProjector.start();
   await actionRuntime.start();
+  await supportAcknowledgementScheduler.start();
   await codingSandboxRuntime?.start();
   const healthHost = config.healthHost;
   const healthPort = config.healthPort;
@@ -868,6 +895,11 @@ async function shutdown(signal: string): Promise<void> {
       eventType: "scheduler.shutdown_failed",
       message: "Schedule dispatcher shutdown failed",
       run: () => current.scheduler.stop(),
+    },
+    {
+      eventType: "support.acknowledgement.scheduler_shutdown_failed",
+      message: "Support acknowledgement scheduler shutdown failed",
+      run: () => current.supportAcknowledgementScheduler.stop(),
     },
     {
       eventType: "telemetry.shutdown_failed",

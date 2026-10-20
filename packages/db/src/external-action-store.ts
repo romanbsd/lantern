@@ -83,6 +83,67 @@ export class ExternalActionApprovalStateError extends Error {
   override readonly name = "ExternalActionApprovalStateError";
 }
 
+/** Resolve the exact pending approval in the caller's transaction. */
+export async function resolveExternalActionApprovalInTransaction(
+  transaction: TransactionSql,
+  action: Readonly<ExternalAction>,
+  status: "approved" | "rejected",
+  actorId: string,
+  reason: string | null,
+  onResolved?: (
+    transaction: TransactionSql,
+    action: ExternalAction,
+    status: "approved" | "rejected",
+  ) => Promise<void>,
+): Promise<ExternalAction> {
+  if (!action.approvalId || action.status !== "pending_approval") {
+    throw new ExternalActionApprovalStateError(
+      `External action cannot be resolved from ${action.status}`,
+    );
+  }
+  const approvals = await transaction<ApprovalRow[]>`
+    UPDATE external_action_approvals
+       SET status = ${status}, resolved_at = now(), resolved_by = ${actorId},
+           reason = ${reason}
+     WHERE application_id = ${action.applicationId} AND id = ${action.approvalId}
+       AND external_action_id = ${action.id} AND status = 'pending'
+       AND request_sha256 = ${action.requestSha256}
+     RETURNING id
+  `;
+  if (!approvals[0]) {
+    throw new ExternalActionApprovalStateError(
+      "External action approval is no longer pending or its digest changed",
+    );
+  }
+  const rows = await transaction<ExternalActionRow[]>`
+    UPDATE external_actions
+       SET status = ${status},
+           approved_request_sha256 = ${status === "approved" ? action.requestSha256 : null}
+     WHERE application_id = ${action.applicationId} AND id = ${action.id}
+     RETURNING id, company_id, application_id, run_id, approval_id,
+               action_type, risk_class, request, idempotency_key,
+               request_sha256, status, created_at, trace_id, causation_id,
+               correlation_id, provenance, created_by_kind, created_by_id,
+               provider_reference
+  `;
+  const resolved = rows[0];
+  if (!resolved)
+    throw new Error("External action resolution returned no record");
+  const result = mapAction(resolved);
+  if (onResolved) await onResolved(transaction, result, status);
+  await insertCompanyEvent(transaction, {
+    companyId: action.companyId,
+    applicationId: action.applicationId,
+    runId: action.runId,
+    eventType: `external_action.${status}`,
+    aggregateType: "external_action",
+    aggregateId: action.id,
+    idempotencyKey: `${action.idempotencyKey}:${status}`,
+    payload: { requestSha256: action.requestSha256, actorId, reason },
+  });
+  return result;
+}
+
 export async function lockExternalActionProposalKey(
   transaction: TransactionSql,
   applicationId: string,
@@ -605,49 +666,18 @@ export class PostgresExternalActionStore {
           `External action cannot be resolved from ${action.status}`,
         );
       }
-      const approvals = await transaction<ApprovalRow[]>`
-        UPDATE external_action_approvals
-           SET status = ${status}, resolved_at = now(), resolved_by = ${actorId},
-               reason = ${reason}
-         WHERE application_id = ${applicationId} AND id = ${action.approvalId}
-           AND external_action_id = ${actionId} AND status = 'pending'
-           AND request_sha256 = ${action.requestSha256}
-        RETURNING id, application_id, external_action_id, request_sha256,
-                  status, requested_at, resolved_at, resolved_by, reason
-      `;
-      if (!approvals[0]) {
-        throw new ExternalActionApprovalStateError(
-          "External action approval is no longer pending or its digest changed",
-        );
-      }
-      const updated = await transaction<ExternalActionRow[]>`
-        UPDATE external_actions
-           SET status = ${status},
-               approved_request_sha256 = ${status === "approved" ? action.requestSha256 : null}
-         WHERE application_id = ${applicationId} AND id = ${actionId}
-        RETURNING id, company_id, application_id, run_id, approval_id,
-                  action_type, risk_class, request, idempotency_key,
-                  request_sha256, status, created_at, trace_id, causation_id,
-                  correlation_id, provenance, created_by_kind, created_by_id,
-                  provider_reference
-      `;
-      const resolved = updated[0];
-      if (!resolved)
-        throw new Error("External action resolution returned no record");
-      if (onResolved) {
-        await onResolved(transaction, mapAction(resolved), status);
-      }
-      await insertCompanyEvent(transaction, {
-        companyId: action.companyId,
-        applicationId,
-        runId: action.runId,
-        eventType: `external_action.${status}`,
-        aggregateType: "external_action",
-        aggregateId: actionId,
-        idempotencyKey: `${action.idempotencyKey}:${status}`,
-        payload: { requestSha256: action.requestSha256, actorId, reason },
-      });
-      return mapAction(resolved);
+      const resolved = await resolveExternalActionApprovalInTransaction(
+        transaction,
+        action,
+        status,
+        actorId,
+        reason,
+        onResolved
+          ? (sameTransaction, resolvedAction, resolvedStatus) =>
+              onResolved(sameTransaction, resolvedAction, resolvedStatus)
+          : undefined,
+      );
+      return resolved;
     });
   }
 
