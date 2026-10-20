@@ -314,8 +314,7 @@ export class PostgresCustomerVoiceStore {
                  AND evidence.content ->> 'externalKeySha256' = ${item.external_key_sha256}
                )
                OR (
-                memory.application_id = ${input.applicationId}
-                AND memory.company_id = ${input.companyId}
+                memory.company_id = ${input.companyId}
                 AND EXISTS (
                   SELECT 1
                     FROM store_listing_owned_review_observations observation

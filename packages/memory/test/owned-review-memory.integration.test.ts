@@ -313,6 +313,119 @@ if (!databaseUrl) {
     expect(privacy?.invalidated_memory_count).toBe(1);
   });
 
+  it("privacy-invalidates a legacy company memory linked to a derived observation", async () => {
+    const fixture = await captureObservation(4);
+    const legacyCompanyMemory = memoryRecord({
+      applicationId: null,
+      scope: "company",
+      scopeId: null,
+      evidenceIds: [fixture.listingEvidenceId],
+      content: "A legacy company memory with an owned-review citation",
+    });
+    await memory.retain(legacyCompanyMemory);
+    await sql`UPDATE memory_records
+      SET evidence_ids = array_append(evidence_ids, ${fixture.derivedEvidenceId}::uuid)
+      WHERE id = ${legacyCompanyMemory.id}`;
+    await sql`INSERT INTO memory_evidence (memory_id, evidence_id)
+      VALUES (${legacyCompanyMemory.id}, ${fixture.derivedEvidenceId})`;
+
+    const unrelatedCompanyMemory = memoryRecord({
+      applicationId: null,
+      scope: "company",
+      scopeId: null,
+      evidenceIds: [fixture.listingEvidenceId],
+      content: "An ordinary company memory remains available",
+    });
+    await memory.retain(unrelatedCompanyMemory);
+
+    const unrelatedApplicationId = randomUUID();
+    const unrelatedEvidenceId = randomUUID();
+    const unrelatedContent = { kind: "ordinary_memory_test_evidence" };
+    await sql`INSERT INTO applications (
+      id, company_id, slug, name, status, default_monthly_budget_micros
+    ) VALUES (
+      ${unrelatedApplicationId}, ${companyId}, ${`memory-${unrelatedApplicationId}`},
+      'Unrelated application fixture', 'active', 1000000
+    )`;
+    await sql`INSERT INTO evidence_records (
+      application_id, id, company_id, source, observed_at, content,
+      content_sha256, confidence, sensitivity, provenance, trace_id,
+      created_by_kind, created_by_id
+    ) VALUES (
+      ${unrelatedApplicationId}, ${unrelatedEvidenceId}, ${companyId},
+      'memory-test', now(), ${sql.json(unrelatedContent)},
+      ${canonicalSha256(unrelatedContent)}, 1, 'internal', '[]', ${randomUUID()},
+      'service', 'memory-test'
+    )`;
+    const unrelatedApplicationMemory = memoryRecord({
+      applicationId: unrelatedApplicationId,
+      evidenceIds: [unrelatedEvidenceId],
+      content: "An unrelated application memory remains available",
+    });
+    await memory.retain(unrelatedApplicationMemory);
+
+    const query = {
+      companyId,
+      applicationId: fixture.applicationId,
+      includeCompanyMemory: true,
+    };
+    const before = await memory.recall(query);
+    expect(before.map(({ id }) => id)).not.toContain(legacyCompanyMemory.id);
+    expect(before.map(({ id }) => id)).toContain(unrelatedCompanyMemory.id);
+    const beforeState = await sideEffectCounts(legacyCompanyMemory.id);
+    expect(beforeState).toEqual({
+      memories: 1,
+      events: 1,
+      outbox: 1,
+      links: 2,
+    });
+
+    const request = {
+      companyId,
+      applicationId: fixture.applicationId,
+      request: {
+        requestId: randomUUID(),
+        evidenceId: fixture.sourceEvidenceId,
+        action: "delete" as const,
+        reason: "Remove this customer voice source",
+      },
+      requestedBy: "fixture-operator",
+    };
+    const applied = await voice.requestPrivacyAction(request);
+    expect(applied.invalidatedMemoryCount).toBe(1);
+    await expect(voice.requestPrivacyAction(request)).resolves.toEqual(applied);
+
+    const after = await memory.recall(query);
+    expect(after.map(({ id }) => id)).not.toContain(legacyCompanyMemory.id);
+    expect(after.map(({ id }) => id)).toContain(unrelatedCompanyMemory.id);
+    await expect(
+      memory.recall({ companyId, applicationId: unrelatedApplicationId }),
+    ).resolves.toMatchObject([{ id: unrelatedApplicationMemory.id }]);
+    const [afterState] = await sql<
+      Array<{
+        invalidated_at: Date | null;
+        invalidation_reason: string | null;
+        invalidations: number;
+        outbox: number;
+      }>
+    >`
+      SELECT memory.invalidated_at, memory.invalidation_reason,
+             (SELECT count(*)::int FROM memory_outbox
+               WHERE memory_id = memory.id AND operation = 'invalidate') AS invalidations,
+             (SELECT count(*)::int FROM memory_outbox WHERE memory_id = memory.id) AS outbox
+        FROM memory_records memory WHERE memory.id = ${legacyCompanyMemory.id}`;
+    expect(afterState?.invalidated_at).toBeInstanceOf(Date);
+    expect(afterState).toMatchObject({
+      invalidation_reason: "customer_voice_privacy:delete",
+      invalidations: 1,
+      outbox: 2,
+    });
+    const [privacy] = await sql<Array<{ invalidated_memory_count: number }>>`
+      SELECT invalidated_memory_count FROM customer_voice_privacy_requests
+       WHERE request_id = ${request.request.requestId}`;
+    expect(privacy?.invalidated_memory_count).toBe(1);
+  });
+
   it("invalidates a canonical 501st overflow witness without affecting another application", async () => {
     const fixture = await captureObservation(4, 501);
     const [observation] = await sql<
