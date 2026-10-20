@@ -20,6 +20,60 @@ export class SupportProductSignalPolicyError extends Error {
   }
 }
 
+const supportLabelProposals = {
+  bug: {
+    label: "chatwoot:product-bug",
+    statement:
+      "Support case carries the product-bug label; a bug remains unverified.",
+  },
+  feature_request: {
+    label: "chatwoot:product-feature-request",
+    statement:
+      "Support case carries the product-feature-request label; a feature request remains unverified.",
+  },
+  pain: {
+    label: "chatwoot:product-pain",
+    statement:
+      "Support case carries the product-pain label; user pain remains unverified.",
+  },
+} as const;
+
+export function supportLabelProposal(
+  signalKind: keyof typeof supportLabelProposals,
+  rawContent: unknown,
+): { statement: string; revision: "support-label-v1" } {
+  const parsed = SupportEventEvidenceContentSchema.safeParse(rawContent);
+  if (
+    !parsed.success ||
+    parsed.data.eventKind !== "conversation_updated" ||
+    parsed.data.direction !== "unknown" ||
+    parsed.data.isPrivate ||
+    parsed.data.contentState !== "not_applicable" ||
+    parsed.data.text !== null ||
+    parsed.data.attachmentCount !== 0 ||
+    parsed.data.attachmentTypes.length !== 0 ||
+    parsed.data.attachmentBytes !== 0 ||
+    !parsed.data.providerUpdatedAt ||
+    !Number.isFinite(Date.parse(parsed.data.providerUpdatedAt)) ||
+    Date.parse(parsed.data.providerUpdatedAt) > Date.now() ||
+    Date.parse(parsed.data.providerUpdatedAt) < Date.now() - 30 * 86400_000 ||
+    !parsed.data.providerConversationId
+  ) {
+    throw new SupportProductSignalPolicyError(
+      "support_label_source_ineligible",
+      "Source is not an eligible metadata-only conversation update",
+    );
+  }
+  const mapping = supportLabelProposals[signalKind];
+  if (!parsed.data.labels.includes(mapping.label)) {
+    throw new SupportProductSignalPolicyError(
+      "support_label_missing",
+      "Source case does not carry the selected product label",
+    );
+  }
+  return { statement: mapping.statement, revision: "support-label-v1" };
+}
+
 const allowedEvidenceKinds = new Set([
   "support_event",
   "support_investigation",

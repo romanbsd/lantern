@@ -2,6 +2,15 @@ import { z } from "zod";
 import { ApplicationIdSchema } from "./identifiers.js";
 
 export const supportProductSignalStatementLimit = 500;
+export const SupportProductSignalExtractLabelInputSchema = z
+  .object({
+    sourceEvidenceId: z.uuid(),
+    signalKind: z.enum(["bug", "feature_request", "pain"]),
+  })
+  .strict();
+export type SupportProductSignalExtractLabelInput = z.infer<
+  typeof SupportProductSignalExtractLabelInputSchema
+>;
 export const supportProductSignalEvidenceLimit = 20;
 export const supportProductClusterMemberLimit = 25;
 export const supportRoadmapLineageSourceLimit = 500;

@@ -2,11 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
   CustomerVoiceEvidenceContentSchema,
+  ChatwootAccountIdentitySchema,
   SupportProductClusterSchema,
   SupportProductClusterEventSchema,
   SupportProductMaterializationSchema,
   SupportProductSignalEventSchema,
   SupportProductSignalSchema,
+  SupportProductSignalProposeInputSchema,
+  SupportProductSignalExtractLabelInputSchema,
   productFeedbackProvider,
   productFeedbackStream,
   type ProductFeedbackCategory,
@@ -21,6 +24,7 @@ import {
   type SupportProductSignalEvent,
   type SupportProductSignalProposeInput,
   type SupportProductSignalSupersedeInput,
+  type SupportProductSignalExtractLabelInput,
 } from "@lantern/contracts";
 import {
   SupportProductSignalPolicyError,
@@ -28,6 +32,7 @@ import {
   clusterWindow,
   feedbackCategoryForSignal,
   supportSignalCanonicalSha256,
+  supportLabelProposal,
   type HydratedSupportSource,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
@@ -82,32 +87,191 @@ export class PostgresSupportProductSignalStore {
         requestSha256,
       );
       if (replay) return replay;
-      await assertRelease(
-        sql,
-        applicationId,
-        input.signalKind,
-        input.releaseId,
+      return insertCanonicalSignalProposal(sql, applicationId, input, actorId);
+    });
+  }
+
+  async extractLabel(
+    applicationId: string,
+    rawInput: SupportProductSignalExtractLabelInput,
+    actorId: string,
+  ): Promise<SupportProductSignal> {
+    const input = SupportProductSignalExtractLabelInputSchema.parse(rawInput);
+    return this.sql.begin(async (tx) => {
+      const sql = tx as unknown as Sql;
+      const company = await sql<Array<{ id: string }>>`
+        SELECT company.id::text
+          FROM applications app
+          JOIN companies company ON company.id = app.company_id
+         WHERE app.id = ${applicationId}
+         FOR SHARE OF company
+      `;
+      if (!company[0])
+        throw new SupportProductSignalNotFoundError("Application not found");
+      await lockApplication(sql, applicationId);
+      const receipts = await sql<
+        Array<{
+          id: string;
+          connection_id: string;
+          endpoint_id: string;
+          conversation_id: string;
+          external_account_id: string;
+          account_identity: string;
+        }>
+      >`
+        SELECT receipt.id::text, receipt.connection_id::text,
+               receipt.endpoint_id::text,
+               receipt.provider_conversation_id AS conversation_id,
+               receipt.external_account_id, connection.account_identity
+          FROM support_event_receipts receipt
+          JOIN applications app ON app.id = receipt.application_id
+          JOIN companies company ON company.id = app.company_id
+          JOIN evidence_records evidence
+            ON evidence.application_id = receipt.application_id
+           AND evidence.id = receipt.evidence_id
+          JOIN integration_connection_endpoints endpoint
+            ON endpoint.application_id = receipt.application_id
+           AND endpoint.id = receipt.endpoint_id
+          JOIN integration_connections connection
+            ON connection.application_id = endpoint.application_id
+           AND connection.id = receipt.connection_id
+         WHERE receipt.application_id = ${applicationId}
+           AND receipt.evidence_id = ${input.sourceEvidenceId}::uuid
+           AND receipt.provider = 'chatwoot'
+           AND receipt.lifecycle = 'recorded'
+           AND receipt.normalized_kind = 'conversation_updated'
+           AND receipt.content_state = 'not_applicable'
+           AND receipt.provider_conversation_id IS NOT NULL
+           AND receipt.retention_deadline > clock_timestamp()
+           AND receipt.received_at <= clock_timestamp()
+           AND (receipt.occurred_at IS NULL OR receipt.occurred_at <= clock_timestamp())
+           AND receipt.provider_updated_at IS NOT NULL
+           AND receipt.provider_updated_at <= clock_timestamp()
+           AND app.status = 'active' AND company.status = 'active'
+           AND app.company_id = receipt.company_id
+           AND company.id = ${company[0].id}::uuid
+           AND connection.company_id = receipt.company_id
+           AND endpoint.enabled AND endpoint.revision = receipt.endpoint_revision
+           AND endpoint.connection_id = receipt.connection_id
+           AND endpoint.company_id = receipt.company_id
+           AND endpoint.external_account_id = receipt.external_account_id
+           AND endpoint.external_endpoint_id = receipt.external_endpoint_id
+           AND connection.enabled AND connection.health_status = 'healthy'
+           AND connection.provider = 'chatwoot' AND connection.scope = 'application'
+           AND connection.capabilities @> '["support.webhooks.receive"]'::jsonb
+           AND connection.granted_scopes @> '["chatwoot.webhooks.read"]'::jsonb
+           AND evidence.source = 'customer_voice:chatwoot_webhook'
+           AND evidence.sensitivity <> 'restricted'
+           AND evidence.expires_at > clock_timestamp()
+           AND evidence.observed_at <= clock_timestamp()
+           AND evidence.observed_at >= clock_timestamp() - interval '30 days'
+           AND evidence.content->>'provider' = 'chatwoot'
+           AND evidence.content->>'endpointId' = endpoint.id::text
+           AND evidence.content->>'endpointRevision' = receipt.endpoint_revision::text
+           AND evidence.content->>'providerConversationId' = receipt.provider_conversation_id
+           AND evidence.content->>'providerMessageId' IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM support_event_receipts newer
+              WHERE newer.application_id = receipt.application_id
+                AND newer.connection_id = receipt.connection_id
+                AND newer.endpoint_id = receipt.endpoint_id
+                AND newer.provider_conversation_id = receipt.provider_conversation_id
+                AND newer.id <> receipt.id
+                AND newer.lifecycle = 'recorded'
+                AND newer.normalized_kind = 'conversation_updated'
+                AND newer.retention_deadline > clock_timestamp()
+                AND (newer.received_at >= receipt.received_at
+                  OR (newer.provider_updated_at IS NOT NULL
+                    AND (receipt.provider_updated_at IS NULL
+                      OR newer.provider_updated_at >= receipt.provider_updated_at)))
+           )
+         FOR UPDATE OF receipt, endpoint, connection, evidence
+      `;
+      const receipt = receipts[0];
+      if (!receipt) {
+        throw new SupportProductSignalPolicyError(
+          "support_label_source_ineligible",
+          "Support source is unavailable or no longer eligible",
+        );
+      }
+      const [source] = await hydrateSupportSources(sql, [
+        input.sourceEvidenceId,
+      ]);
+      if (!source?.expiresAt || Date.parse(source.expiresAt) <= Date.now()) {
+        throw new SupportProductSignalPolicyError(
+          "support_label_source_ineligible",
+          "Support source is unavailable or no longer eligible",
+        );
+      }
+      const mapped = supportLabelProposal(input.signalKind, source.content);
+      const accountIdentity = ChatwootAccountIdentitySchema.safeParse(
+        receipt.account_identity,
       );
-      const sources = await hydrateSupportSources(sql, input.sourceEvidenceIds);
-      acceptSupportSources({
+      const parsedAccount = accountIdentity.success
+        ? new URL(accountIdentity.data).pathname.split("/").at(-1)
+        : null;
+      if (parsedAccount !== receipt.external_account_id) {
+        throw new SupportProductSignalPolicyError(
+          "support_label_source_ineligible",
+          "Support connection account no longer matches its endpoint",
+        );
+      }
+      const observedAt = Date.parse(source.observedAt);
+      const now = Date.now();
+      if (
+        !Number.isFinite(observedAt) ||
+        observedAt > now ||
+        observedAt < now - 30 * 86400_000
+      ) {
+        throw new SupportProductSignalPolicyError(
+          "support_label_source_stale",
+          "Support source observation is outside the extraction window",
+        );
+      }
+      const requestId = deterministicSupportLabelRequestId(
         applicationId,
-        sourceEvidenceIds: input.sourceEvidenceIds,
-        occurredAt: input.occurredAt,
-        sources,
+        receipt.connection_id,
+        receipt.endpoint_id,
+        receipt.conversation_id,
+        input.signalKind,
+      );
+      const proposal = SupportProductSignalProposeInputSchema.parse({
+        requestId,
+        signalKind: input.signalKind,
+        statement: mapped.statement,
+        sourceEvidenceIds: [input.sourceEvidenceId.toLowerCase()],
+        confidence: 0,
+        extractor: {
+          kind: "deterministic",
+          id: "support-label",
+          revision: mapped.revision,
+        },
+        locale: null,
+        appVersion: null,
+        occurredAt: { start: source.observedAt, end: source.observedAt },
+        releaseId: null,
+      });
+      const requestSha256 = canonicalSha256(proposal);
+      acceptSupportSources({
+        applicationId: applicationId.toLowerCase(),
+        sourceEvidenceIds: proposal.sourceEvidenceIds,
+        occurredAt: proposal.occurredAt,
+        sources: [source],
         now: new Date().toISOString(),
       });
-      const id = randomUUID();
-      const digest = supportSignalCanonicalSha256(input);
-      await insertSignal(sql, {
+      const replay = await replaySignal(
+        sql,
         applicationId,
-        id,
-        input,
+        requestId,
         requestSha256,
-        digest,
-        supersedesSignalId: null,
+      );
+      if (replay) return replay;
+      return insertCanonicalSignalProposal(
+        sql,
+        applicationId.toLowerCase(),
+        proposal,
         actorId,
-      });
-      return requireSignal(sql, applicationId, id);
+      );
     });
   }
 
@@ -1022,6 +1186,54 @@ async function insertSignal(
     status: "proposed",
     actorId: args.actorId,
   });
+}
+
+async function insertCanonicalSignalProposal(
+  sql: Sql,
+  applicationId: string,
+  input: SupportProductSignalProposeInput,
+  actorId: string,
+): Promise<SupportProductSignal> {
+  await assertRelease(sql, applicationId, input.signalKind, input.releaseId);
+  const sources = await hydrateSupportSources(sql, input.sourceEvidenceIds);
+  acceptSupportSources({
+    applicationId,
+    sourceEvidenceIds: input.sourceEvidenceIds,
+    occurredAt: input.occurredAt,
+    sources,
+    now: new Date().toISOString(),
+  });
+  const id = randomUUID();
+  await insertSignal(sql, {
+    applicationId,
+    id,
+    input,
+    requestSha256: canonicalSha256(input),
+    digest: supportSignalCanonicalSha256(input),
+    supersedesSignalId: null,
+    actorId,
+  });
+  return requireSignal(sql, applicationId, id);
+}
+
+function deterministicSupportLabelRequestId(
+  applicationId: string,
+  connectionId: string,
+  endpointId: string,
+  conversationId: string,
+  signalKind: string,
+): string {
+  const digest = createHash("sha256")
+    .update(
+      `support-label-case:${applicationId.toLowerCase()}:${connectionId.toLowerCase()}:${endpointId.toLowerCase()}:${conversationId}:${signalKind}`,
+    )
+    .digest("hex")
+    .slice(0, 32);
+  const hex = digest.split("");
+  hex[12] = "5";
+  hex[16] = ((parseInt(digest.charAt(16), 16) & 0x3) | 0x8).toString(16);
+  const value = hex.join("");
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 
 async function insertSignalEvent(

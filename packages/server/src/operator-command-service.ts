@@ -743,6 +743,12 @@ function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "support_product_signal.extract_label": (command, actorId) =>
+      supportProductSignals().extractLabel(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
     "support_product_signal.disposition": (command, actorId) =>
       supportProductSignals().dispositionSignal(
         command.applicationId,
