@@ -19,6 +19,7 @@ export * from "./mastodon-dispatch.js";
 export * from "./mastodon-reconciliation.js";
 export * from "./chatwoot-support-actions.js";
 export * from "./growthbook-experiment-actions.js";
+export * from "./github-issue-actions.js";
 export * from "./experiment-decision-service.js";
 export * from "./experiment-evaluation.js";
 export * from "./google-play-publication-actions.js";

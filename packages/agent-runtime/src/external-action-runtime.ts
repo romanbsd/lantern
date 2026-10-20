@@ -1,5 +1,7 @@
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  githubIssueCreateAutonomyProfile,
+  githubIssueCreateCapability,
   mastodonAutonomyProfile,
   mastodonPublicationCapability,
 } from "@lantern/contracts";
@@ -74,7 +76,10 @@ export class ExternalActionExecutionError extends Error {
 
 export type ExternalActionRegistrationOptions = {
   /** Approval-only is not transactional capability-policy admission. */
-  policyAdmission: "approval_only" | typeof mastodonAutonomyProfile;
+  policyAdmission:
+    | "approval_only"
+    | typeof mastodonAutonomyProfile
+    | typeof githubIssueCreateAutonomyProfile;
   retryAfterExpiredLease?: boolean;
   shutdownSafe?: boolean;
 };
@@ -103,10 +108,19 @@ export class ExternalActionAdapterRegistry {
     const requiredAdmission =
       capability === mastodonPublicationCapability
         ? mastodonAutonomyProfile
-        : "approval_only";
+        : capability === githubIssueCreateCapability
+          ? githubIssueCreateAutonomyProfile
+          : "approval_only";
     if (options?.policyAdmission !== requiredAdmission)
       throw new Error(
         `Explicit, supported policy admission coverage is required: ${capability}`,
+      );
+    if (
+      capability === githubIssueCreateCapability &&
+      (options.retryAfterExpiredLease === true || options.shutdownSafe === true)
+    )
+      throw new Error(
+        "GitHub issue creation cannot retry expired leases or dispatch during shutdown",
       );
     this.adapters.set(capability, {
       adapter,

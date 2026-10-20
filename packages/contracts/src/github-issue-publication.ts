@@ -22,6 +22,8 @@ import {
 } from "./repository-ci-evidence.js";
 
 export const githubIssueCreateAdapterRevision = "github-issue-create.v1";
+export const githubIssueCreateAutonomyProfile =
+  "github_issue_create_one_shot_v1";
 export const githubIssueCreateActionKind = "github_issue_create";
 export const githubIssueWriteConnectionProvider = "github_issue_write";
 export const githubIssueWriteConnectionManifestRevision =
