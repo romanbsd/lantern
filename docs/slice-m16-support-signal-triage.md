@@ -77,6 +77,21 @@ and deterministic entropy/safe-integer regression in
 Keep the failed acceptance report and old-range review immutable; re-review the
 new committed range and rerun full acceptance, without relaxing product policy.
 
+### Framework-neutral relay test boundary
+
+Full canonical lint revealed that importing the Payload-typed endpoint into the
+backend integration project also imports Next's global `ProcessEnv` augmentation.
+It incorrectly makes `NODE_ENV` required across unrelated backend subprocesses.
+Move the existing command handler and upstream parser unchanged into
+`apps/cms/src/lantern-command-relay.ts`, using a minimal structural request type.
+The existing endpoint imports/re-exports and consumes that same handler; its
+Payload `Endpoint` typing remains at the framework boundary. The PostgreSQL test
+imports the production-consumed neutral handler, not a mock or copied relay.
+Preserve all origin, authenticated actor, idempotency, timeout and response rules.
+No backend environment values, lint suppressions or ambient types are changed.
+The exact manifest expands to eight production files and 900 changed lines to
+include this narrow acceptance repair before its implementation.
+
 ## Adverse cases and evidence
 
 Component/page tests exercise production components and page auth/read wiring:

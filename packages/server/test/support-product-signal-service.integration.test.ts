@@ -41,7 +41,7 @@ import { SupportProductSignalService } from "../src/support-product-signal-servi
 import { hydrateSupportSources } from "../../db/src/support-product-signal-store.js";
 import { readSupportRoadmapLineage } from "../../db/src/support-roadmap-lineage-read.js";
 import { createApp } from "../src/app.js";
-import { createLanternCommandHandler } from "../../../apps/cms/src/lantern-command-endpoint.js";
+import { createLanternCommandHandler } from "../../../apps/cms/src/lantern-command-relay.js";
 
 const databaseUrl = databaseUrlForTests();
 
