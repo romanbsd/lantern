@@ -14,6 +14,7 @@ import {
   PostgresPaidMediaReconciliationStore,
   PostgresIntegrationConnectionStore,
   PostgresSocialListeningStore,
+  PostgresSupportProductSignalStore,
   type DatabaseClient,
 } from "@lantern/db";
 import { resolveSecret } from "@lantern/config";
@@ -43,6 +44,11 @@ export function getLanternApplicationEconomicsStore() {
 
 export function getLanternSocialListeningStore() {
   return new PostgresSocialListeningStore(getDashboardResources().database.sql);
+}
+export function getLanternSupportProductSignalStore() {
+  return new PostgresSupportProductSignalStore(
+    getDashboardResources().database.sql,
+  );
 }
 
 export function getLanternExternalActionStore() {

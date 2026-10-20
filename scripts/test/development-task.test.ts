@@ -239,6 +239,28 @@ describe("bounded task scope and preflight", () => {
       expect(() => readTaskManifest(f.root, f.path)).toThrow();
     }
   });
+  it("treats Next dynamic route brackets as literal owned paths", () => {
+    const f = fixture();
+    const route =
+      "apps/cms/src/app/(operator)/applications/[applicationId]/page.tsx";
+    mkdirSync(dirname(join(f.root, route)), { recursive: true });
+    writeFileSync(join(f.root, route), "export default function Page() {}\n");
+    f.manifest.ownedPaths.push(route);
+    writeFileSync(f.path, JSON.stringify(f.manifest));
+    expect(
+      assertTaskScope(f.root, readTaskManifest(f.root, f.path)).paths,
+    ).toEqual([route, "packages/adapters/src/local.ts"]);
+
+    const lookalike = "apps/cms/src/app/(operator)/applications/a/page.tsx";
+    mkdirSync(dirname(join(f.root, lookalike)), { recursive: true });
+    writeFileSync(
+      join(f.root, lookalike),
+      "export default function Page() {}\n",
+    );
+    expect(() =>
+      assertTaskScope(f.root, readTaskManifest(f.root, f.path)),
+    ).toThrow("unowned paths");
+  });
   it("requires a deliberate larger review plan and explicit behavior tests", () => {
     const f = fixture();
     writeFileSync(
