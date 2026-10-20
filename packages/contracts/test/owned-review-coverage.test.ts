@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   OwnedReviewCoverageSchema,
   OwnedReviewCrashLocaleGroupSchema,
+  expectedOwnedReviewCoverageState,
   type OwnedReviewCoverage,
 } from "../src/owned-review-coverage.js";
 
@@ -55,6 +56,163 @@ const coverage = (): OwnedReviewCoverage =>
   }) as OwnedReviewCoverage;
 
 describe("owned-review exact-reported-locale contract", () => {
+  it("uses the shared producer precedence for every source and sample branch", () => {
+    const cases = [
+      [
+        {
+          sourceState: "unavailable",
+          sourcePartial: null,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: false,
+        },
+        "unavailable",
+      ],
+      [
+        {
+          sourceState: "unavailable",
+          sourcePartial: true,
+          invalidReviewCount: 1,
+          sampleLimitReached: true,
+          hasRows: true,
+        },
+        "unavailable",
+      ],
+      [
+        {
+          sourceState: "failed",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: false,
+        },
+        "degraded",
+      ],
+      [
+        {
+          sourceState: "failed",
+          sourcePartial: true,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: true,
+        },
+        "degraded",
+      ],
+      [
+        {
+          sourceState: "healthy",
+          sourcePartial: false,
+          invalidReviewCount: 1,
+          sampleLimitReached: false,
+          hasRows: false,
+        },
+        "degraded",
+      ],
+      [
+        {
+          sourceState: "healthy",
+          sourcePartial: true,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: true,
+        },
+        "partial",
+      ],
+      [
+        {
+          sourceState: "healthy",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: true,
+          hasRows: true,
+        },
+        "partial",
+      ],
+      [
+        {
+          sourceState: "stale",
+          sourcePartial: true,
+          invalidReviewCount: 0,
+          sampleLimitReached: true,
+          hasRows: true,
+        },
+        "partial",
+      ],
+      [
+        {
+          sourceState: "stale",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: true,
+          hasRows: true,
+        },
+        "partial",
+      ],
+      [
+        {
+          sourceState: "stale",
+          sourcePartial: true,
+          invalidReviewCount: 1,
+          sampleLimitReached: true,
+          hasRows: true,
+        },
+        "degraded",
+      ],
+      [
+        {
+          sourceState: "stale",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: false,
+        },
+        "stale",
+      ],
+      [
+        {
+          sourceState: "healthy",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: false,
+        },
+        "no_data",
+      ],
+      [
+        {
+          sourceState: "never",
+          sourcePartial: null,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: false,
+        },
+        "no_data",
+      ],
+      [
+        {
+          sourceState: "never",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: true,
+        },
+        "partial",
+      ],
+      [
+        {
+          sourceState: "healthy",
+          sourcePartial: false,
+          invalidReviewCount: 0,
+          sampleLimitReached: false,
+          hasRows: true,
+        },
+        "observed",
+      ],
+    ] as const;
+    for (const [input, expected] of cases)
+      expect(expectedOwnedReviewCoverageState(input)).toBe(expected);
+  });
+
   it("accepts bounded English-prefix groups and permits retained legacy DTOs", () => {
     expect(
       OwnedReviewCrashLocaleGroupSchema.safeParse(group("en-US", [ids[0]!], []))

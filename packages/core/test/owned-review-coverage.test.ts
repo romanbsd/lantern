@@ -76,6 +76,20 @@ describe("retained official owned-review projection", () => {
       evidenceIds: [],
     });
   });
+  it("keeps producer state aligned with independent source and sample facts", () => {
+    const cases = [
+      [{ ...source, cursorStatus: "failed" }, [5], "degraded"],
+      [{ ...source, cursorStatus: "stale" }, [], "stale"],
+      [{ ...source, cursorStatus: "never", checkpoint: {} }, [5], "partial"],
+      [source, [], "no_data"],
+      [source, Array.from({ length: 501 }, () => 5), "partial"],
+      [{ ...source, checkpoint: { nextPageToken: "next" } }, [5], "partial"],
+      [source, ["invalid"], "degraded"],
+      [source, [5], "observed"],
+    ] as const;
+    for (const [selectedSource, ratings, expectedState] of cases)
+      expect(summary(selectedSource, ratings).state).toBe(expectedState);
+  });
   it("rejects injected sample data if no configured package exists", () => {
     expect(
       summarizeOwnedReviewCoverage({

@@ -180,3 +180,21 @@ export const OwnedReviewCoverageSchema = z
     { message: "Owned-review counts, mean, evidence and window must agree" },
   );
 export type OwnedReviewCoverage = z.infer<typeof OwnedReviewCoverageSchema>;
+
+export function expectedOwnedReviewCoverageState(input: {
+  sourceState: OwnedReviewSource["state"];
+  sourcePartial: boolean | null;
+  invalidReviewCount: number;
+  sampleLimitReached: boolean;
+  hasRows: boolean;
+}): OwnedReviewCoverage["state"] {
+  if (input.sourceState === "unavailable") return "unavailable";
+  if (input.invalidReviewCount > 0 || input.sourceState === "failed")
+    return "degraded";
+  if (input.sampleLimitReached || input.sourcePartial === true)
+    return "partial";
+  if (input.sourceState === "stale") return "stale";
+  if (!input.hasRows) return "no_data";
+  if (input.sourceState === "never") return "partial";
+  return "observed";
+}

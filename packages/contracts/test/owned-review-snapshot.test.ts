@@ -527,6 +527,96 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
     );
   });
 
+  it("requires healthy source metadata to prove freshness at sampledAt", () => {
+    const expectedMessage =
+      "Healthy source requires known completeness and freshness beyond sampledAt";
+    for (const change of [
+      (value: OwnedReviewRatingObservationContent) => {
+        value.source.partial = null;
+      },
+      (value: OwnedReviewRatingObservationContent) => {
+        value.source.lastSuccessAt = null;
+      },
+      (value: OwnedReviewRatingObservationContent) => {
+        value.source.freshUntil = null;
+      },
+      (value: OwnedReviewRatingObservationContent) => {
+        value.source.freshUntil = value.sampledAt;
+      },
+      (value: OwnedReviewRatingObservationContent) => {
+        value.source.freshUntil = "2026-10-19T12:00:00.000Z";
+      },
+    ]) {
+      const invalid = {
+        ...valid(),
+        coverageState: "observed" as const,
+        invalidReviewCount: 0,
+        reviewCount: 2,
+        ratedReviewCount: 2,
+        unratedReviewCount: 0,
+        averageRating: 4.5,
+        ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 },
+        sourceEvidenceRefs: valid().sourceEvidenceRefs.slice(0, 2),
+      };
+      change(invalid);
+      const result =
+        OwnedReviewRatingObservationContentSchema.safeParse(invalid);
+      expect(result.success).toBe(false);
+      if (result.success) throw new Error("Expected source freshness refusal");
+      expect(result.error.issues).toEqual([
+        expect.objectContaining({
+          code: "custom",
+          path: ["source"],
+          message: expectedMessage,
+        }),
+      ]);
+    }
+
+    const healthyPartial = {
+      ...valid(),
+      coverageState: "partial" as const,
+      invalidReviewCount: 0,
+      reviewCount: 2,
+      ratedReviewCount: 2,
+      unratedReviewCount: 0,
+      averageRating: 4.5,
+      ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 },
+      sourceEvidenceRefs: valid().sourceEvidenceRefs.slice(0, 2),
+    };
+    healthyPartial.source.partial = true;
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(healthyPartial),
+    ).toEqual(healthyPartial);
+
+    const noExtraTimestampRules = {
+      ...valid(),
+      coverageState: "observed" as const,
+      invalidReviewCount: 0,
+      reviewCount: 2,
+      ratedReviewCount: 2,
+      unratedReviewCount: 0,
+      averageRating: 4.5,
+      ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 },
+      sourceEvidenceRefs: valid().sourceEvidenceRefs.slice(0, 2),
+    };
+    noExtraTimestampRules.source.lastAttemptAt = null;
+    noExtraTimestampRules.source.lastSuccessAt = "2026-10-22T12:00:00.000Z";
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(noExtraTimestampRules),
+    ).toEqual(noExtraTimestampRules);
+
+    for (const state of ["never", "stale", "failed"] as const) {
+      const sourceWithoutSuccess = emptyObservation(state);
+      if (state === "failed") sourceWithoutSuccess.coverageState = "degraded";
+      sourceWithoutSuccess.source.lastAttemptAt = null;
+      sourceWithoutSuccess.source.lastSuccessAt = null;
+      sourceWithoutSuccess.source.freshUntil = null;
+      expect(
+        OwnedReviewRatingObservationContentSchema.parse(sourceWithoutSuccess),
+      ).toEqual(sourceWithoutSuccess);
+    }
+  });
+
   it("rejects unavailable source and coverage states with field-specific enum issues", () => {
     const unavailableSource = valid();
     unavailableSource.source.state = "unavailable" as "never";

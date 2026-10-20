@@ -56,6 +56,8 @@ export function buildOwnedReviewRatingObservation(
     "coverage evidence IDs",
   );
   const normalizedCoverageInput = { ...coverage };
+  // The first parse validates lexical references before snapshotting strips them.
+  // Keeping them would fail after rating evidence IDs are lowercased below.
   delete normalizedCoverageInput.crashTermMentions;
   const normalizedCoverage = OwnedReviewCoverageSchema.parse({
     ...normalizedCoverageInput,
