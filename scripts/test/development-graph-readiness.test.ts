@@ -27,12 +27,14 @@ import {
   parseReviewOptions,
   reviewSlice as guardedReviewSlice,
 } from "../review-slice.mjs";
+import { noNativeReviewSlotForAllowanceTests } from "../../skills/opencodereview/scripts/native-review-slot.mjs";
 
 const repairedOcrVersion = async () =>
   "open-code-review v1.13.1+lantern.1 (8eb8334+reasoning-replay) darwin/arm64";
 const reviewSlice: typeof guardedReviewSlice = (options, dependencies) =>
   guardedReviewSlice(options, {
     versionProbe: repairedOcrVersion,
+    nativeReviewSlot: noNativeReviewSlotForAllowanceTests,
     ...dependencies,
   });
 
