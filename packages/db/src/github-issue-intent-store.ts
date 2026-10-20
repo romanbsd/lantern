@@ -172,7 +172,7 @@ export class PostgresGitHubIssueIntentStore implements GitHubIssueIntentStore {
         ...trustedContext,
         request: structuredClone(trustedContext.request),
       };
-      const rawAction = buildAction(buildContext);
+      const rawAction: unknown = buildAction(buildContext);
       if (
         rawAction !== null &&
         typeof rawAction === "object" &&
@@ -270,8 +270,7 @@ export async function guardApprovalInTransaction(
   if (
     canonicalJson(current.request) !== canonicalJson(request) ||
     current.requestSha256 !== action.requestSha256 ||
-    !current.intent ||
-    current.intent.active_action_id !== action.id ||
+    current.intent?.active_action_id !== action.id ||
     current.intent.dispatch_started_at !== null ||
     current.companyId !== action.companyId
   )
@@ -331,7 +330,7 @@ function replayOrConflict(
 }
 
 function validateBuiltAction(
-  raw: ExternalAction,
+  raw: unknown,
   context: GitHubIssueIntentBuildContext,
   request: GitHubIssueCreateActionRequest,
 ): ExternalAction {
@@ -431,8 +430,7 @@ async function readCurrentAdmission(
   if (!source) throw new RoadmapItemNotFoundError("Roadmap item was not found");
   const decision = source.activeDecision;
   if (
-    !decision ||
-    decision.applicationId !== input.applicationId ||
+    decision?.applicationId !== input.applicationId ||
     decision.roadmapItemId !== source.item.id ||
     decision.action !== "commit" ||
     decision.verdict !== "accepted"

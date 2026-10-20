@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Sql } from "postgres";
+import type * as Observability from "@lantern/observability";
 import {
   ApplicationConfigurationSchema,
   GooglePlayReleaseLifecycleEvidenceContentSchema,
@@ -16,8 +17,7 @@ import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("@lantern/observability", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@lantern/observability")>();
+  const actual = await importOriginal<typeof Observability>();
   return { ...actual, createLogger: () => ({ warn }) };
 });
 
