@@ -20,6 +20,7 @@ export * from "./learning-promotion.js";
 export * from "./opportunity-ranking.js";
 export * from "./product-feedback.js";
 export * from "./support-product-signals.js";
+export * from "./support-acknowledgements.js";
 export * from "./product-roadmap-decision-policy.js";
 export * from "./product-goal-commitment-policy.js";
 export * from "./release-readiness.js";

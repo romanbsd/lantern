@@ -59,6 +59,30 @@ report intentionally omits feedback content and credentials. A successful
 sensor smoke is real-service evidence for that adapter, not proof of the full
 scheduled ingestion path.
 
+Website-chat automatic acknowledgements are a separate, default-off capability.
+To opt in, trusted application configuration must explicitly select an enabled
+Chatwoot endpoint and daily ceiling, and its healthy application-scoped
+connection must separately grant `support.chatwoot.acknowledge` with
+`chatwoot.conversations.acknowledge` (in addition to the required webhook
+read authority). For example:
+
+```json
+{
+  "supportAutomation": {
+    "enabled": true,
+    "endpointIds": ["<approved-endpoint-uuid>"],
+    "maxAcknowledgementsPerDay": 20
+  }
+}
+```
+
+Leave Chatwoot's native greeting, working-hours response, and email-continuity
+features disabled for this inbox; Lantern refuses to acknowledge when those
+features are enabled. The worker sends only the fixed acknowledgement, once per
+conversation, after current policy checks and its auditable approval lifecycle.
+This implementation is not live-provider or production validation; do not
+enable it on a production inbox based on local tests alone.
+
 The authenticated API exposes the read-side store lifecycle workspace at
 `/api/applications/:applicationId/store-listings`. Snapshot records are
 immutable and evidence-linked; proposals contain exact deterministic diffs and

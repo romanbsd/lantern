@@ -1,6 +1,8 @@
 import {
   chatwootHumanAssistCapability,
   chatwootHumanAssistScope,
+  chatwootAcknowledgeCapability,
+  SupportAcknowledgementActionRequestSchema,
   chatwootProvider,
   SupportHumanAssistActionRequestSchema,
 } from "@lantern/contracts";
@@ -9,6 +11,8 @@ import {
   PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresSupportEventStore,
+  PostgresSupportAcknowledgementStore,
+  SupportAcknowledgementRefusedError,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -72,6 +76,81 @@ export function registerChatwootSupportActionAdapter(
     { policyAdmission: "approval_only" },
     // A write whose outcome might be unknown must not be replayed after an
     // expired lease. Reconciliation is manual via external_action.resolve.
+  );
+}
+
+/** Public acknowledgements use separate authority, request schema, and dispatch checks. */
+export function registerChatwootSupportAcknowledgementAdapter(
+  registry: ExternalActionAdapterRegistry,
+  database: DatabaseClient,
+  environment: NodeJS.ProcessEnv,
+  options: { timeoutMs: number; allowedHosts: readonly string[] },
+  logger: LanternLogger,
+): void {
+  registry.register(
+    chatwootAcknowledgeCapability,
+    {
+      async execute(context) {
+        try {
+          const parsed = SupportAcknowledgementActionRequestSchema.safeParse(
+            context.action.request,
+          );
+          if (
+            !parsed.success ||
+            canonicalSha256(parsed.data) !== context.action.requestSha256 ||
+            parsed.data.applicationId !== context.action.applicationId ||
+            context.action.status !== "executing" ||
+            !context.action.approvalId ||
+            context.action.riskClass !== 3
+          )
+            throw new ExternalActionExecutionError(
+              "Chatwoot acknowledgement request integrity failed",
+              "malformed",
+              false,
+              false,
+            );
+          const request = parsed.data;
+          const dispatchAuthorization =
+            await new PostgresSupportAcknowledgementStore(
+              database.sql,
+            ).authorizeDispatch(context.action.id, request);
+          if (!dispatchAuthorization)
+            throw new ChatwootSupportActionError(
+              "Chatwoot acknowledgement authorization changed",
+              "authorization_scope",
+              "before_dispatch",
+            );
+          const dispatchClient = new ChatwootSupportActions(
+            dispatchAuthorization.accountIdentity,
+            resolveSecret(environment, {
+              name: dispatchAuthorization.secretRef,
+              maxBytes: 8_192,
+            }).reveal(),
+            options.allowedHosts,
+            options.timeoutMs,
+            dispatchAuthorization.inboxId,
+            fetch,
+            logger,
+          );
+          return await dispatchClient.executeWebsiteAcknowledgement(
+            request,
+            context.signal,
+          );
+        } catch (error) {
+          if (error instanceof SupportAcknowledgementRefusedError) {
+            throw new ExternalActionExecutionError(
+              error.message,
+              "authorization_scope",
+              false,
+              false,
+              { cause: error },
+            );
+          }
+          throw toExecutionError(error);
+        }
+      },
+    },
+    { policyAdmission: "approval_only" },
   );
 }
 

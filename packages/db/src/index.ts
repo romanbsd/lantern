@@ -64,6 +64,7 @@ export * from "./social-listening-store.js";
 export * from "./social-publisher-reservation-store.js";
 export * from "./store-listing-store.js";
 export * from "./support-event-store.js";
+export * from "./support-acknowledgement-store.js";
 export * from "./support-investigation-store.js";
 export * from "./support-product-signal-store.js";
 export * from "./schema.js";
