@@ -42,7 +42,9 @@
     "proof:g2": "node scripts/g2-production-proof.mjs",
     "preflight:g2": "node scripts/g2-vps-preflight.mjs",
     "check": "./scripts/quality.sh",
-    "knip": "knip"
+    "knip": "knip",
+    "dev:task": "node scripts/development-task.mjs",
+    "dev:batch": "node scripts/development-batch.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
