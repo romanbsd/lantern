@@ -3,6 +3,7 @@ import {
   IsoDateTimeSchema,
   OwnedReviewRatingObservationContentSchema,
   OwnedReviewRatingObservationEvidenceContentSchema,
+  GooglePlayAccountIdentitySchema,
   type OwnedReviewRatingObservationContent,
   type OwnedReviewRatingObservationSourceEvidenceRef,
 } from "../src/index.js";
@@ -84,6 +85,48 @@ function fullSample(): OwnedReviewRatingObservationContent {
   };
 }
 
+function emptyObservation(
+  sourceState: OwnedReviewRatingObservationContent["source"]["state"],
+): OwnedReviewRatingObservationContent {
+  const result = structuredClone(valid());
+  result.coverageState = sourceState === "stale" ? "stale" : "no_data";
+  result.source.state = sourceState;
+  result.source.partial = false;
+  result.reviewCount = 0;
+  result.ratedReviewCount = 0;
+  result.unratedReviewCount = 0;
+  result.invalidReviewCount = 0;
+  result.averageRating = null;
+  result.ratingCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  result.eligibleEvidenceIds = [];
+  result.sourceEvidenceRefs = [];
+  return result;
+}
+
+function compactValid() {
+  return {
+    schemaVersion: "1.0.0" as const,
+    kind: "owned_review_rating_observation" as const,
+    applicationId,
+    listingSnapshotId: snapshotId,
+    listingRevisionSha256: "b".repeat(64),
+    observationSha256: "c".repeat(64),
+    platform: "google_play" as const,
+    externalAppId: "com.example.app",
+    sampledAt: sampled,
+    windowStart: start,
+    windowEnd: sampled,
+    coverageState: "observed" as const,
+    sampleLimitReached: false,
+    reviewCount: 1,
+    ratedReviewCount: 1,
+    unratedReviewCount: 0,
+    invalidReviewCount: 0,
+    averageRating: 5,
+    ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 1 },
+  };
+}
+
 function expectIssue(
   candidate: unknown,
   path: Array<string | number>,
@@ -102,6 +145,69 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
   it("accepts a bounded author-free observation with invalid source evidence retained", () => {
     expect(OwnedReviewRatingObservationContentSchema.parse(valid())).toEqual(
       valid(),
+    );
+  });
+
+  it("uses the canonical Google Play account identity grammar for package and source", () => {
+    const uppercaseJavaPackage = valid();
+    uppercaseJavaPackage.externalAppId = "com.Example.App";
+    uppercaseJavaPackage.source.accountIdentity =
+      "applications/com.Example.App";
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(uppercaseJavaPackage),
+    ).toEqual(uppercaseJavaPackage);
+
+    const malformedPackage = valid();
+    malformedPackage.externalAppId = "not-a.package";
+    expectIssue(
+      malformedPackage,
+      ["externalAppId"],
+      "External app ID must be a valid Google Play package name",
+      "custom",
+    );
+
+    const malformedAccount = valid();
+    malformedAccount.source.accountIdentity = "applications/invalid";
+    const canonicalIdentityIssue = GooglePlayAccountIdentitySchema.safeParse(
+      "applications/invalid",
+    );
+    expect(canonicalIdentityIssue.success).toBe(false);
+    if (canonicalIdentityIssue.success)
+      throw new Error("Fixture must fail the canonical identity schema");
+    expectIssue(
+      malformedAccount,
+      ["source", "accountIdentity"],
+      canonicalIdentityIssue.error.issues[0]!.message,
+      "invalid_format",
+    );
+
+    const compactUppercasePackage = {
+      ...compactValid(),
+      externalAppId: "com.Example.App",
+    };
+    expect(
+      OwnedReviewRatingObservationEvidenceContentSchema.parse(
+        compactUppercasePackage,
+      ),
+    ).toEqual(compactUppercasePackage);
+
+    const compactMalformedPackage = {
+      ...compactValid(),
+      externalAppId: "not-a.package",
+    };
+    const compactResult =
+      OwnedReviewRatingObservationEvidenceContentSchema.safeParse(
+        compactMalformedPackage,
+      );
+    expect(compactResult.success).toBe(false);
+    if (compactResult.success)
+      throw new Error("Compact content must reject a malformed package");
+    expect(compactResult.error.issues).toContainEqual(
+      expect.objectContaining({
+        path: ["externalAppId"],
+        code: "custom",
+        message: "External app ID must be a valid Google Play package name",
+      }),
     );
   });
 
@@ -288,7 +394,7 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
     );
   });
 
-  it("requires observed and no_data states to agree with their source facts", () => {
+  it("requires coverage states to follow the source and sampled-row precedence", () => {
     const observed: OwnedReviewRatingObservationContent = {
       ...valid(),
       coverageState: "observed",
@@ -298,11 +404,44 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
     expect(OwnedReviewRatingObservationContentSchema.parse(observed)).toEqual(
       observed,
     );
+    for (const contradictoryState of [
+      "partial",
+      "stale",
+      "degraded",
+    ] as const) {
+      const contradictoryObservation = structuredClone(observed);
+      contradictoryObservation.coverageState = contradictoryState;
+      const result = OwnedReviewRatingObservationContentSchema.safeParse(
+        contradictoryObservation,
+      );
+      expect(result.success).toBe(false);
+      if (result.success)
+        throw new Error(
+          `Healthy observed data cannot be ${contradictoryState}`,
+        );
+      expect(result.error.issues).toHaveLength(1);
+      expect(result.error.issues[0]).toMatchObject({
+        code: "custom",
+        path: [],
+        message: "Coverage state must agree with observed source facts",
+      });
+    }
 
     const failedSource = structuredClone(observed);
     failedSource.source.state = "failed";
+    failedSource.coverageState = "degraded";
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(failedSource),
+    ).toEqual(failedSource);
+    const failedEmpty = emptyObservation("failed");
+    failedEmpty.coverageState = "degraded";
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(failedEmpty),
+    ).toEqual(failedEmpty);
+    const contradictoryFailed = structuredClone(failedEmpty);
+    contradictoryFailed.coverageState = "no_data";
     expectIssue(
-      failedSource,
+      contradictoryFailed,
       [],
       "Coverage state must agree with observed source facts",
       "custom",
@@ -310,8 +449,20 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
 
     const partialSource = structuredClone(observed);
     partialSource.source.partial = true;
+    partialSource.coverageState = "partial";
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(partialSource),
+    ).toEqual(partialSource);
+    const neverWithRows = structuredClone(observed);
+    neverWithRows.source.state = "never";
+    neverWithRows.coverageState = "partial";
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(neverWithRows),
+    ).toEqual(neverWithRows);
+    const contradictoryNever = structuredClone(neverWithRows);
+    contradictoryNever.coverageState = "observed";
     expectIssue(
-      partialSource,
+      contradictoryNever,
       [],
       "Coverage state must agree with observed source facts",
       "custom",
@@ -330,13 +481,41 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
     );
 
     const overflow = fullSample();
-    overflow.coverageState = "observed";
-    expectIssue(
+    expect(OwnedReviewRatingObservationContentSchema.parse(overflow)).toEqual(
       overflow,
+    );
+    const contradictoryOverflow = structuredClone(overflow);
+    contradictoryOverflow.coverageState = "stale";
+    expectIssue(
+      contradictoryOverflow,
       [],
       "Coverage state must agree with observed source facts",
       "custom",
     );
+
+    const staleEmpty = emptyObservation("stale");
+    expect(OwnedReviewRatingObservationContentSchema.parse(staleEmpty)).toEqual(
+      staleEmpty,
+    );
+    const contradictoryStale = structuredClone(staleEmpty);
+    contradictoryStale.coverageState = "degraded";
+    expectIssue(
+      contradictoryStale,
+      [],
+      "Coverage state must agree with observed source facts",
+      "custom",
+    );
+
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(
+        emptyObservation("never"),
+      ),
+    ).toEqual(emptyObservation("never"));
+    expect(
+      OwnedReviewRatingObservationContentSchema.parse(
+        emptyObservation("healthy"),
+      ),
+    ).toEqual(emptyObservation("healthy"));
 
     const noDataWithEvidence = structuredClone(valid());
     noDataWithEvidence.coverageState = "no_data";
@@ -556,6 +735,44 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
         path: [],
         code: "custom",
         message: "A truncated rating sample must contain exactly 500 rows",
+      }),
+    );
+  });
+
+  it("requires compact no_data and observed states to match their retained counts", () => {
+    const compact = compactValid();
+    const contradictoryNoData = {
+      ...compact,
+      coverageState: "no_data" as const,
+    };
+    const noDataResult =
+      OwnedReviewRatingObservationEvidenceContentSchema.safeParse(
+        contradictoryNoData,
+      );
+    expect(noDataResult.success).toBe(false);
+    if (noDataResult.success)
+      throw new Error("No-data compact content must have zero sample counts");
+    expect(noDataResult.error.issues).toContainEqual(
+      expect.objectContaining({
+        path: [],
+        code: "custom",
+        message: "Coverage state must agree with observed source facts",
+      }),
+    );
+
+    const contradictoryObserved = { ...compact, invalidReviewCount: 1 };
+    const observedResult =
+      OwnedReviewRatingObservationEvidenceContentSchema.safeParse(
+        contradictoryObserved,
+      );
+    expect(observedResult.success).toBe(false);
+    if (observedResult.success)
+      throw new Error("Observed compact content cannot include invalid rows");
+    expect(observedResult.error.issues).toContainEqual(
+      expect.objectContaining({
+        path: [],
+        code: "custom",
+        message: "Coverage state must agree with observed source facts",
       }),
     );
   });
