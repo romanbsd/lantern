@@ -4,15 +4,17 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fingerprint } from "../development-lib.mjs";
 import {
   admitTaskReceipt,
+  parseBatchOptions,
   readBatchStatus,
   validateBatch,
 } from "../development-batch.mjs";
@@ -94,6 +96,77 @@ async function admit(
 }
 
 describe("development batch ledger", () => {
+  it("admits a receipt using the documented CLI option mapping", async () => {
+    const f = fixture();
+    const item = commitTask(f, "cli-task");
+    const options = parseBatchOptions(["admit", "--receipt", item.receiptPath]);
+    await admitTaskReceipt({
+      ...options,
+      root: f.root,
+      verifyTaskReceipt: verifier(item.receipt),
+    });
+    const status = await readBatchStatus({ root: f.root });
+    expect(status.tasks).toMatchObject([
+      {
+        taskId: "cli-task",
+        receiptPath: item.receiptPath,
+        head: item.receipt.range.head,
+      },
+    ]);
+    expect(status.status).toBe("open");
+    expect(status.due).toBe(false);
+  });
+
+  it("routes the real CLI receipt through the clean-source guard before any ledger write", () => {
+    const f = fixture();
+    mkdirSync(join(f.root, "scripts"));
+    for (const name of ["development-batch.mjs", "development-lib.mjs"]) {
+      writeFileSync(
+        join(f.root, "scripts", name),
+        readFileSync(new URL(`../${name}`, import.meta.url)),
+      );
+    }
+    f.git("add", "scripts");
+    f.git("commit", "-qm", "CLI fixture");
+    writeFileSync(
+      join(f.root, "source.txt"),
+      "deliberately uncommitted source\n",
+    );
+    expect(f.git("status", "--porcelain")).toBe("M source.txt");
+    const receiptPath = join(f.root, ".lantern-dev", "invalid-receipt.json");
+    writeFileSync(receiptPath, JSON.stringify({ kind: "not-a-task-receipt" }), {
+      mode: 0o600,
+    });
+    const result = spawnSync(
+      process.execPath,
+      [
+        realpathSync(join(f.root, "scripts", "development-batch.mjs")),
+        "admit",
+        "--receipt",
+        receiptPath,
+      ],
+      { cwd: f.root, encoding: "utf8" },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe(
+      "Task receipts can only be admitted from a clean checkout",
+    );
+    expect(
+      existsSync(join(f.root, ".lantern-dev", "development-batch.json")),
+    ).toBe(false);
+  });
+
+  it("keeps missing and duplicate receipt options invalid", () => {
+    expect(() => parseBatchOptions(["admit"])).toThrow("requires --receipt");
+    expect(() => parseBatchOptions(["admit", "--receipt"])).toThrow(
+      "Missing value",
+    );
+    expect(() =>
+      parseBatchOptions(["admit", "--receipt", "a", "--receipt", "b"]),
+    ).toThrow("Duplicate option");
+  });
+
   it("admits ten sequential receipts, then blocks the eleventh until full validation", async () => {
     const f = fixture();
     for (let i = 1; i <= 10; i++) await admit(f, `task-${String(i)}`);
