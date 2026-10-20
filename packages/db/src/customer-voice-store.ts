@@ -306,10 +306,35 @@ export class PostgresCustomerVoiceStore {
            WHERE memory.company_id = ${input.companyId}
              AND (memory.application_id = ${input.applicationId} OR memory.application_id IS NULL)
              AND memory.invalidated_at IS NULL
-             AND evidence.application_id = ${input.applicationId}
-             AND evidence.content ->> 'kind' = 'customer_voice'
-             AND evidence.content ->> 'provider' = ${item.provider}
-             AND evidence.content ->> 'externalKeySha256' = ${item.external_key_sha256}
+             AND (
+               (
+                 evidence.application_id = ${input.applicationId}
+                 AND evidence.content ->> 'kind' = 'customer_voice'
+                 AND evidence.content ->> 'provider' = ${item.provider}
+                 AND evidence.content ->> 'externalKeySha256' = ${item.external_key_sha256}
+               )
+               OR (
+                memory.application_id = ${input.applicationId}
+                AND memory.company_id = ${input.companyId}
+                AND EXISTS (
+                  SELECT 1
+                    FROM store_listing_owned_review_observations observation
+                    JOIN store_listing_owned_review_sources lineage
+                      ON lineage.application_id = observation.application_id
+                     AND lineage.snapshot_id = observation.snapshot_id
+                    JOIN evidence_records source_evidence
+                      ON source_evidence.application_id = lineage.application_id
+                     AND source_evidence.company_id = observation.company_id
+                     AND source_evidence.id = lineage.evidence_id
+                   WHERE observation.application_id = ${input.applicationId}
+                     AND observation.company_id = ${input.companyId}
+                     AND observation.evidence_id = link.evidence_id
+                     AND source_evidence.content ->> 'kind' = 'customer_voice'
+                     AND source_evidence.content ->> 'provider' = ${item.provider}
+                     AND source_evidence.content ->> 'externalKeySha256' = ${item.external_key_sha256}
+                )
+               )
+             )
         )
         UPDATE memory_records memory
            SET invalidated_at = ${requestedAt},
