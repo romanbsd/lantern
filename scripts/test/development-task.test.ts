@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   assertPreflight,
   assertTaskScope,
@@ -112,6 +112,106 @@ describe("bounded task scope and preflight", () => {
     expect(assertTaskScope(f.root, readTaskManifest(f.root, f.path)).risk).toBe(
       "high",
     );
+  });
+  it("classifies only scoped development tests and documentation as routine", () => {
+    const cases = [
+      {
+        paths: [
+          "scripts/test/policy.test.ts",
+          "skills/demo/tests/check.test.mjs",
+          "docs/guide.md",
+          "AGENTS.md",
+          "README.md",
+          "skills/demo/SKILL.md",
+          "skills/demo/references/guide.md",
+        ],
+        risk: "routine",
+      },
+      {
+        paths: ["scripts/run.mjs"],
+        risk: "high",
+      },
+      { paths: ["scripts/test/fixture.ts"], risk: "high" },
+      { paths: ["scripts/test/settings.config.json"], risk: "high" },
+      { paths: ["skills/demo/SKILL.sh"], risk: "high" },
+      { paths: ["skills/demo/tests/helper.ts"], risk: "high" },
+      {
+        paths: ["skills/demo/tests/settings.config.json"],
+        risk: "high",
+      },
+      {
+        paths: ["packages/db/schema.md"],
+        risk: "high",
+      },
+      {
+        paths: ["packages/db/persistence.test.ts"],
+        risk: "high",
+      },
+      {
+        paths: ["product-packs/demo/policy.md"],
+        risk: "high",
+      },
+      { paths: ["scripts/check.test.ts"], risk: "high" },
+      {
+        paths: ["scripts/test/ok.test.ts", "scripts/run.mjs"],
+        risk: "high",
+      },
+      {
+        paths: ["README.md"],
+        risk: "high",
+        manifestRisk: "high",
+      },
+    ];
+    for (const { paths, risk, manifestRisk } of cases) {
+      const f = fixture();
+      for (const path of paths) {
+        const target = join(f.root, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, "// scoped change\n");
+      }
+      f.manifest.ownedPaths.push(...paths);
+      writeFileSync(
+        f.path,
+        JSON.stringify({
+          ...f.manifest,
+          ...(manifestRisk ? { risk: manifestRisk } : {}),
+        }),
+      );
+      expect(
+        assertTaskScope(f.root, readTaskManifest(f.root, f.path)).risk,
+      ).toBe(risk);
+    }
+  });
+  it("retains high risk from the old side of an allowed-path rename", () => {
+    const f = fixture();
+    mkdirSync(join(f.root, "scripts"), { recursive: true });
+    writeFileSync(join(f.root, "scripts/run.mjs"), "// old path\n");
+    f.git("add", "scripts/run.mjs");
+    f.git("commit", "-qm", "add executable");
+    f.manifest.base = f.git("rev-parse", "HEAD");
+    f.git("mv", "scripts/run.mjs", "scripts/test/renamed.test.ts");
+    f.manifest.ownedPaths.push(
+      "scripts/run.mjs",
+      "scripts/test/renamed.test.ts",
+    );
+    writeFileSync(f.path, JSON.stringify(f.manifest));
+    expect(assertTaskScope(f.root, readTaskManifest(f.root, f.path)).risk).toBe(
+      "high",
+    );
+  });
+  it("requires focused tests when only a test entry changes", () => {
+    const f = fixture();
+    f.git("checkout", "--", "packages/adapters/src/local.ts");
+    writeFileSync(
+      join(f.root, "scripts/test/example.test.ts"),
+      "// changed test\n",
+    );
+    f.manifest.ownedPaths = ["scripts/test/example.test.ts"];
+    f.manifest.tests = [];
+    writeFileSync(f.path, JSON.stringify(f.manifest));
+    expect(() =>
+      assertTaskScope(f.root, readTaskManifest(f.root, f.path)),
+    ).toThrow("Implementation tasks require explicit behavior tests");
   });
   it("refuses unowned files, including the old side of a rename", () => {
     const f = fixture();
