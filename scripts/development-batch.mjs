@@ -331,14 +331,17 @@ export function parseBatchOptions(args) {
       throw new Error(`Unsupported ${command} option: ${flag}`);
     if (!value || value.startsWith("--"))
       throw new Error(`Missing value for ${flag}`);
-    const key = flag
-      .slice(2)
-      .replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
+    const key =
+      flag === "--receipt"
+        ? "receiptPath"
+        : flag
+            .slice(2)
+            .replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     if (options[key] !== undefined)
       throw new Error(`Duplicate option: ${flag}`);
     options[key] = value;
   }
-  if (command === "admit" && !options.receipt)
+  if (command === "admit" && !options.receiptPath)
     throw new Error("admit requires --receipt PATH");
   if (command === "validate") {
     if (!options.from || !options.reviewReport || !options.reason)
