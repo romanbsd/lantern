@@ -358,6 +358,8 @@ if (!databaseUrl) {
       actionId: newActionId,
       leaseId: newLeaseId,
       sourceEvidenceId,
+      traceId: newTraceId,
+      request: newRequest,
       effect: newEffect,
       requestSha256: newRequestDigest,
     };
@@ -413,14 +415,12 @@ if (!databaseUrl) {
           request_sha256: string;
           evidence_id: string;
           effect: unknown;
-          effect_sha256: string;
           recorded_at: Date;
         }>
       >`
         SELECT application_id::text, action_id::text, company_id::text,
                binding_id::text, roadmap_item_id::text, dispatch_lease_id::text,
-               request_sha256, evidence_id::text, effect, effect_sha256,
-               recorded_at
+               request_sha256, evidence_id::text, effect, recorded_at
           FROM github_issue_receipts
          WHERE application_id = ${applicationId} AND action_id = ${actionId}
       `;
@@ -435,7 +435,6 @@ if (!databaseUrl) {
           request_sha256: requestSha256,
           evidence_id: first.evidenceId,
           effect,
-          effect_sha256: canonicalSha256(effect),
           recorded_at: new Date(first.recordedAt),
         },
       ]);
@@ -721,6 +720,40 @@ if (!databaseUrl) {
       expect(await countsForBothApplications()).toEqual(before);
     });
 
+    it("rejects malformed provenance timestamps and request markers with otherwise valid receipt links", async () => {
+      const before = await countsForBothApplications();
+      const malformedProvenanceFixture = await createReceiptFixture();
+      const malformedProvenanceEvidenceId = randomUUID();
+      await expect(
+        insertDirectReceipt(malformedProvenanceFixture, {
+          evidenceId: malformedProvenanceEvidenceId,
+          observedAt: "not-a-timestamp",
+        }),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expectNoDirectReceiptArtifacts(
+        malformedProvenanceFixture,
+        malformedProvenanceEvidenceId,
+        malformedProvenanceFixture.request,
+      );
+      expect(await countsForBothApplications()).toEqual(before);
+
+      const alteredMarkerFixture = await createReceiptFixture();
+      const alteredMarkerEvidenceId = randomUUID();
+      await expect(
+        insertDirectReceipt(alteredMarkerFixture, {
+          evidenceId: alteredMarkerEvidenceId,
+          observedAt: new Date().toISOString(),
+          alterActionMarker: true,
+        }),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expectNoDirectReceiptArtifacts(
+        alteredMarkerFixture,
+        alteredMarkerEvidenceId,
+        alteredMarkerFixture.request,
+      );
+      expect(await countsForBothApplications()).toEqual(before);
+    });
+
     it("refuses direct receipt update, delete, and truncate", async () => {
       const malformedEffect = Object.fromEntries(
         Object.entries(effect).filter(([key]) => key !== "issueId"),
@@ -736,13 +769,11 @@ if (!databaseUrl) {
           async (transaction) => transaction`
             INSERT INTO github_issue_receipts (
               application_id, action_id, company_id, binding_id, roadmap_item_id,
-              dispatch_lease_id, request_sha256, evidence_id, effect, effect_sha256,
-              recorded_at
+              dispatch_lease_id, request_sha256, evidence_id, effect, recorded_at
             ) VALUES (
               ${applicationId}, ${actionId}, ${companyId}, ${bindingId},
               ${roadmapItemId}, ${leaseId}, ${requestSha256}, ${stored!.evidence_id},
-              ${transaction.json(malformedEffect)}, ${canonicalSha256(malformedEffect)},
-              ${stored!.recorded_at}
+              ${transaction.json(malformedEffect)}, ${stored!.recorded_at}
             )
           `,
         ),
@@ -756,13 +787,13 @@ if (!databaseUrl) {
           await transaction`
               INSERT INTO github_issue_receipts (
                 application_id, action_id, company_id, binding_id, roadmap_item_id,
-                dispatch_lease_id, request_sha256, evidence_id, effect, effect_sha256
+                dispatch_lease_id, request_sha256, evidence_id, effect, recorded_at
               ) VALUES (
                 ${applicationId}, ${scopedFixture.actionId}, ${foreignCompanyId},
                 ${bindingId}, ${scopedFixture.effect.roadmapItemId},
                 ${scopedFixture.leaseId}, ${scopedFixture.requestSha256},
                 ${scopedFixture.sourceEvidenceId}, ${transaction.json(scopedFixture.effect)},
-                ${canonicalSha256(scopedFixture.effect)}
+                ${new Date()}
               )
             `;
         }),
@@ -772,12 +803,11 @@ if (!databaseUrl) {
           async (transaction) => transaction`
             INSERT INTO github_issue_receipts (
               application_id, action_id, company_id, binding_id, roadmap_item_id,
-              dispatch_lease_id, request_sha256, evidence_id, effect, effect_sha256,
-              recorded_at
+              dispatch_lease_id, request_sha256, evidence_id, effect, recorded_at
             ) VALUES (
               ${applicationId}, ${actionId}, ${companyId}, ${bindingId},
               ${roadmapItemId}, ${randomUUID()}, ${requestSha256}, ${stored!.evidence_id},
-              ${transaction.json(effect)}, ${canonicalSha256(effect)}, ${stored!.recorded_at}
+              ${transaction.json(effect)}, ${stored!.recorded_at}
             )
           `,
         ),
@@ -785,7 +815,7 @@ if (!databaseUrl) {
       await expect(
         sql.begin(
           async (transaction) => transaction`
-        UPDATE github_issue_receipts SET effect_sha256 = ${canonicalSha256({ changed: true })}
+        UPDATE github_issue_receipts SET dispatch_lease_id = ${randomUUID()}
          WHERE application_id = ${applicationId} AND action_id = ${actionId}
       `,
         ),
@@ -833,6 +863,97 @@ if (!databaseUrl) {
       primary: await countArtifacts(applicationId),
       foreign: await countArtifacts(foreignApplicationId),
     };
+  }
+
+  async function insertDirectReceipt(
+    fixture: Awaited<ReturnType<typeof createReceiptFixture>>,
+    options: {
+      readonly evidenceId: string;
+      readonly observedAt: string;
+      readonly alterActionMarker?: boolean;
+    },
+  ) {
+    const recordedAt = new Date();
+    const evidenceContent = {
+      schemaVersion: "1.0.0",
+      kind: "github_issue_confirmed_effect",
+      actionId: fixture.actionId,
+      dispatchLeaseId: fixture.leaseId,
+      effect: fixture.effect,
+    };
+    const provenance = [
+      {
+        kind: "tool",
+        source: "github",
+        observedAt: options.observedAt,
+        contentSha256: fixture.requestSha256,
+        revision: "github-issue-create.v1",
+      },
+    ];
+
+    await sql.begin(async (transaction) => {
+      await transaction`
+        INSERT INTO evidence_records (
+          application_id, id, company_id, source, observed_at, content,
+          content_sha256, confidence, sensitivity, artifact_id, expires_at,
+          provenance, trace_id, causation_id, correlation_id, created_by_kind,
+          created_by_id, created_at
+        ) VALUES (
+          ${applicationId}, ${options.evidenceId}, ${companyId},
+          'github:issue_confirmed_effect', ${recordedAt},
+          ${transaction.json(evidenceContent)}, ${canonicalSha256(evidenceContent)},
+          1, 'internal', NULL, NULL, ${transaction.json(provenance)},
+          ${fixture.traceId}, ${fixture.actionId}, NULL, 'service',
+          'github-issue-receipt-store', ${recordedAt}
+        )
+      `;
+      if (options.alterActionMarker) {
+        await transaction`
+          UPDATE external_actions
+             SET request = jsonb_set(
+               request, '{content,marker}',
+               ${transaction.json("<!-- mismatched Lantern marker -->")}
+             )
+           WHERE application_id = ${applicationId} AND id = ${fixture.actionId}
+        `;
+      }
+      await transaction`
+        INSERT INTO github_issue_receipts (
+          application_id, action_id, company_id, binding_id, roadmap_item_id,
+          dispatch_lease_id, request_sha256, evidence_id, effect, recorded_at
+        ) VALUES (
+          ${applicationId}, ${fixture.actionId}, ${companyId}, ${bindingId},
+          ${fixture.effect.roadmapItemId}, ${fixture.leaseId},
+          ${fixture.requestSha256}, ${options.evidenceId},
+          ${transaction.json(fixture.effect)}, ${recordedAt}
+        )
+      `;
+    });
+    return options.evidenceId;
+  }
+
+  async function expectNoDirectReceiptArtifacts(
+    fixture: Awaited<ReturnType<typeof createReceiptFixture>>,
+    evidenceId: string,
+    expectedRequest: unknown,
+  ) {
+    const [receipts, evidence, action] = await Promise.all([
+      sql<Array<{ count: number }>>`
+        SELECT count(*)::integer AS count FROM github_issue_receipts
+         WHERE application_id = ${applicationId} AND action_id = ${fixture.actionId}
+      `,
+      sql<Array<{ count: number }>>`
+        SELECT count(*)::integer AS count FROM evidence_records
+         WHERE application_id = ${applicationId} AND id = ${evidenceId}
+      `,
+      sql<Array<{ request: unknown }>>`
+        SELECT request FROM external_actions
+         WHERE application_id = ${applicationId} AND id = ${fixture.actionId}
+      `,
+    ]);
+    expect(receipts[0]?.count).toBe(0);
+    expect(evidence[0]?.count).toBe(0);
+    expect(action[0]?.request).toEqual(expectedRequest);
   }
 
   async function readActionFenceApprovalState() {
