@@ -101,6 +101,12 @@ function emptyLedger(root, now) {
   };
 }
 
+function isoDate(value) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value)))
+    return false;
+  return new Date(value).toISOString() === value;
+}
+
 function readLedger(path, root, now) {
   if (!existsSync(path)) return emptyLedger(root, now);
   if (!lstatSync(path).isFile())
@@ -113,7 +119,55 @@ function readLedger(path, root, now) {
     !/^[0-9a-f]{40}$/i.test(ledger.baseline ?? "") ||
     !Array.isArray(ledger.tasks) ||
     !["open", "blocked"].includes(ledger.status) ||
-    !Array.isArray(ledger.history)
+    !Array.isArray(ledger.history) ||
+    ledger.history.length > HISTORY_LIMIT ||
+    !(ledger.startedAt === null || isoDate(ledger.startedAt)) ||
+    !isoDate(ledger.updatedAt) ||
+    Date.parse(ledger.updatedAt) > now.getTime() ||
+    (ledger.startedAt !== null &&
+      (Date.parse(ledger.startedAt) > now.getTime() ||
+        Date.parse(ledger.startedAt) > Date.parse(ledger.updatedAt))) ||
+    !(
+      ledger.validation === null ||
+      (ledger.validation &&
+        ["passed", "failed", "stale", "invalid-evidence"].includes(
+          ledger.validation.status,
+        ) &&
+        typeof ledger.validation.acceptance === "boolean" &&
+        (ledger.validation.completedAt === undefined ||
+          isoDate(ledger.validation.completedAt)))
+    ) ||
+    (ledger.tasks.length === 0) !== (ledger.startedAt === null) ||
+    ledger.tasks.some(
+      (task) =>
+        !task ||
+        typeof task.taskId !== "string" ||
+        !task.taskId.trim() ||
+        !/^[0-9a-f]{40}$/i.test(task.base ?? "") ||
+        !/^[0-9a-f]{40}$/i.test(task.head ?? "") ||
+        !["routine", "high"].includes(task.risk) ||
+        typeof task.receiptPath !== "string" ||
+        !isAbsolute(task.receiptPath) ||
+        !/^[0-9a-f]{64}$/i.test(task.receiptSha256 ?? ""),
+    ) ||
+    new Set(ledger.tasks.map((task) => task.taskId)).size !==
+      ledger.tasks.length ||
+    new Set(ledger.tasks.map((task) => task.head)).size !==
+      ledger.tasks.length ||
+    ledger.history.some(
+      (entry) =>
+        !entry ||
+        !/^[0-9a-f]{40}$/i.test(entry.baseline ?? "") ||
+        !/^[0-9a-f]{40}$/i.test(entry.head ?? "") ||
+        !Number.isInteger(entry.taskCount) ||
+        entry.taskCount < 0 ||
+        !Array.isArray(entry.taskIds) ||
+        entry.taskIds.length !== entry.taskCount ||
+        entry.taskIds.some((taskId) => typeof taskId !== "string") ||
+        entry.validation?.status !== "passed" ||
+        entry.validation?.acceptance !== true ||
+        !/^[0-9a-f]{64}$/i.test(entry.validation?.reportSha256 ?? ""),
+    )
   )
     throw new Error(
       "Batch ledger is malformed or belongs to another repository",
@@ -181,7 +235,18 @@ function due(
 function requireCommit(root, commit) {
   if (!/^[0-9a-f]{40}$/i.test(commit ?? ""))
     throw new Error("Receipt range must contain full commit IDs");
-  const resolved = git(root, ["rev-parse", "--verify", `${commit}^{commit}`]);
+  let resolved;
+  try {
+    resolved = execFileSync(
+      "git",
+      ["rev-parse", "--verify", `${commit}^{commit}`],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trimEnd();
+  } catch (error) {
+    throw new Error("Commit does not resolve in this repository", {
+      cause: error,
+    });
+  }
   if (resolved !== commit)
     throw new Error("Receipt commit does not resolve exactly");
   return resolved;
@@ -398,14 +463,36 @@ export async function validateBatch({
   const paths = statePaths(root, state);
   return withLedgerLock(paths.lockPath, async () => {
     const now = clock();
+    const ledgerExists = existsSync(paths.statePath);
     const ledger = readLedger(paths.statePath, root, now);
-    if (from !== ledger.baseline)
+    if (!ledgerExists) {
+      let requestedBase;
+      try {
+        requestedBase = requireCommit(root, from);
+      } catch (error) {
+        throw new Error(
+          "Initial validation --from must name an existing full commit",
+          { cause: error },
+        );
+      }
+      const currentHead = git(root, ["rev-parse", "HEAD"]);
+      if (!isAncestor(root, requestedBase, currentHead))
+        throw new Error(
+          "Initial validation --from must be an ancestor of current HEAD",
+        );
+      ledger.baseline = requestedBase;
+    } else if (from !== ledger.baseline)
       throw new Error(
         "Validation --from must equal the current batch baseline",
       );
     const head = git(root, ["rev-parse", "HEAD"]);
-    if (ledger.tasks.length && ledger.tasks.at(-1).head !== head)
-      throw new Error("Current HEAD is not the last admitted task receipt");
+    if (!isAncestor(root, ledger.baseline, head))
+      throw new Error("Current HEAD diverges from the batch baseline");
+    const lastTask = ledger.tasks.at(-1);
+    if (lastTask && !isAncestor(root, lastTask.head, head))
+      throw new Error(
+        "Current HEAD diverges from the last admitted task receipt",
+      );
     const { parseValidationOptions, validateDevelopment } = injectedRunner
       ? {}
       : await import("./development-validation.mjs");
