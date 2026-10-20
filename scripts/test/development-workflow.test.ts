@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { noNativeReviewSlotForAllowanceTests } from "../../skills/opencodereview/scripts/native-review-slot.mjs";
 import {
   classifyReview,
   parseReviewOptions,
@@ -51,6 +52,7 @@ const reviewSlice = (
     versionProbe: async () =>
       "open-code-review v1.13.1+lantern.1 (8eb8334+reasoning-replay) darwin/arm64",
     ...dependencies,
+    nativeReviewSlot: noNativeReviewSlotForAllowanceTests,
     graphProbe: async () => ({ status: "ready" }),
     runner: async (
       name: string,

@@ -23,6 +23,7 @@ import {
   parseReviewPreview,
   reviewSlice,
 } from "../scripts/review-slice.mjs";
+import { noNativeReviewSlotForAllowanceTests } from "../scripts/native-review-slot.mjs";
 import {
   minimumPacketBackgroundLength,
   packetBackground,
@@ -34,16 +35,37 @@ const groupScript = fileURLToPath(
 const script = fileURLToPath(
   new URL("../scripts/review-slice.mjs", import.meta.url),
 );
+const portableFixtureRoot = join(
+  fileURLToPath(new URL("../../../", import.meta.url)),
+  ".lantern-dev",
+  "portable-tests",
+);
+
+function privatePortableFixture() {
+  mkdirSync(portableFixtureRoot, { recursive: true, mode: 0o700 });
+  chmodSync(portableFixtureRoot, 0o700);
+  return realpathSync(mkdtempSync(join(portableFixtureRoot, "ocr-portable-")));
+}
 
 test("portable CLI preserves exact evidence and resumes without repeating preview", () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "ocr-portable-")));
+  const fixture = privatePortableFixture();
   const root = join(fixture, "project"),
     bin = join(fixture, "bin"),
+    slotHome = join(fixture, "slot-home"),
+    slotCache = join(fixture, "slot-home", ".cache"),
+    slotPreload = join(fixture, "slot-home-preload.mjs"),
     calls = join(fixture, "calls.jsonl"),
     outputs = join(fixture, "outputs.jsonl"),
     brief = join(fixture, "brief.md");
   mkdirSync(root);
   mkdirSync(bin);
+  writeFileSync(join(bin, "package.json"), '{"type":"commonjs"}\n');
+  mkdirSync(slotHome, { mode: 0o700 });
+  mkdirSync(slotCache, { mode: 0o700 });
+  writeFileSync(
+    slotPreload,
+    `import os from 'node:os';\nimport { syncBuiltinESMExports } from 'node:module';\nconst original = os.userInfo;\nos.userInfo = (...args) => ({ ...original(...args), homedir: process.env.OCR_TEST_SLOT_HOME });\nsyncBuiltinESMExports();\n`,
+  );
   writeFileSync(
     brief,
     "Preserve this complete review requirement. ".repeat(80),
@@ -69,6 +91,9 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
         OCR_TEST_MODE: mode,
         OCR_TEST_CALLS: calls,
         OCR_TEST_OUTPUTS: outputs,
+        OCR_TEST_SLOT_HOME: slotHome,
+        NODE_OPTIONS:
+          `${process.env.NODE_OPTIONS ?? ""} --import=${slotPreload}`.trim(),
         ...extraEnv,
       },
       ...(timeoutMs ? { timeout: timeoutMs } : {}),
@@ -210,7 +235,11 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
     );
     assert.equal(noSourceCli.status, 1, noSourceCli.stderr);
     const noSourceCliReport = JSON.parse(noSourceCli.stdout);
-    assert.equal(noSourceCliReport.result.status, "not_reviewed");
+    assert.equal(
+      noSourceCliReport.result.status,
+      "not_reviewed",
+      `${noSourceCli.stdout}\n${noSourceCli.stderr}\n${readFileSync(noSourceCliReport.phases[0].log, "utf8")}`,
+    );
     assert.match(noSourceCliReport.result.reason, /No source files selected/);
     assert.deepEqual(
       readCalls().map((args) => args.includes("--preview")),
@@ -1657,9 +1686,14 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
         },
         {
           root,
-          runner: async (name, _command, args) => {
+          nativeReviewSlot: noNativeReviewSlotForAllowanceTests,
+          runner: async (name, _command, args, phaseOptions) => {
             calls.push(name);
             if (name === "preview") writeValidPreview(args);
+            if (name === "review") {
+              phaseOptions.onSpawn({ pid: 12345, processGroupId: 12345 });
+              phaseOptions.onCleanupConfirmed({ processGroupId: 12345 });
+            }
             if (name === stage) changeCheckout();
             if (stage === "preview-timeout" && name === "preview")
               return {
@@ -1693,7 +1727,11 @@ test("reviewSlice retains failed evidence and skips paid review after preview or
       let expectedCalls = ["preview"];
       if (stage === "output-absent") expectedCalls = ["preview", "review"];
       else if (resumePath) expectedCalls = [];
-      assert.deepEqual(calls, expectedCalls, `${stage} ${mutation}`);
+      assert.deepEqual(
+        calls,
+        expectedCalls,
+        `${stage} ${mutation}: ${JSON.stringify(report.result)}`,
+      );
       assert.equal(report.result.status, "failed", `${stage} ${mutation}`);
       let expectedReason = /changed before OCR review dispatch/;
       if (stage === "resume-corrupt") {

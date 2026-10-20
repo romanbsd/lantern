@@ -11,7 +11,8 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { artifactBase, git } from "./review-lib.mjs";
+import { artifactBase, checkoutChanged, git } from "./review-lib.mjs";
+import { withNativeReviewSlot } from "./native-review-slot.mjs";
 
 export const DEFAULT_TASK_BUDGET = 5_000_000;
 export const DEFAULT_TASK_MINUTES = 20;
@@ -304,23 +305,28 @@ function lock(file) {
   return () => rmSync(lockPath, { recursive: true, force: false });
 }
 
-export async function dispatchWithAllowance({
+function validateDispatchArguments({
   root,
   requestedPath,
-  limits,
   report,
-  identity,
-  previousCoverage = 0,
-  selectedCount,
   budget,
   args,
-  runner,
-  name = "review",
-  directory,
-  now = Date.now,
-  monotonicNow = () => performance.now(),
-  fileOps,
 }) {
+  if (typeof root !== "string" || !root)
+    throw new Error("Review dispatch root is required");
+  if (
+    !report ||
+    typeof report !== "object" ||
+    typeof report.inputSha256 !== "string" ||
+    !report.inputSha256.trim() ||
+    typeof report.range?.base !== "string" ||
+    !report.range.base.trim() ||
+    typeof report.range?.head !== "string" ||
+    !report.range.head.trim()
+  )
+    throw new Error(
+      "Review dispatch requires a source fingerprint and base/head range",
+    );
   if (!Number.isSafeInteger(budget) || budget <= 0)
     throw new Error("Review dispatch budget must be a positive integer");
   const flagIndex = (flag) => {
@@ -350,6 +356,34 @@ export async function dispatchWithAllowance({
     output.startsWith(`${file}.lock${sep}`)
   )
     throw new Error("Native OCR output cannot overwrite allowance bookkeeping");
+  return { budgetIndex, outputIndex, output, file };
+}
+
+async function dispatchWithAllowanceReserved({
+  root,
+  requestedPath,
+  limits,
+  report,
+  identity,
+  previousCoverage = 0,
+  selectedCount,
+  budget,
+  args,
+  runner,
+  name = "review",
+  directory,
+  now = Date.now,
+  monotonicNow = () => performance.now(),
+  fileOps,
+  lifecycle,
+}) {
+  const { budgetIndex, outputIndex, output, file } = validateDispatchArguments({
+    root,
+    requestedPath,
+    report,
+    budget,
+    args,
+  });
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const release = lock(file);
   try {
@@ -402,6 +436,12 @@ export async function dispatchWithAllowance({
         root,
         directory,
         timeoutMs: remainingMs,
+        ...(lifecycle
+          ? {
+              onSpawn: lifecycle.onSpawn,
+              onCleanupConfirmed: lifecycle.onCleanupConfirmed,
+            }
+          : {}),
       },
     );
     let raw;
@@ -453,4 +493,27 @@ export async function dispatchWithAllowance({
   } finally {
     release();
   }
+}
+
+export async function dispatchWithAllowance(options) {
+  if (!options || typeof options !== "object")
+    throw new Error("Review dispatch options are required");
+  const nativeSlot =
+    options.nativeReviewSlot ??
+    ((slotOptions) =>
+      withNativeReviewSlot(slotOptions, options.nativeReviewSlotDependencies));
+  if (typeof nativeSlot !== "function")
+    throw new Error("Review dispatch native slot dependency is invalid");
+  const { root, report } = options;
+  // Fail cheap, source-independent configuration errors before queueing. The
+  // same checks run again under the slot before shared allowance state changes.
+  validateDispatchArguments(options);
+  return nativeSlot({
+    root,
+    report,
+    sourceCheck: () =>
+      !checkoutChanged(root, report?.inputSha256, report?.range?.head),
+    run: (lifecycle) =>
+      dispatchWithAllowanceReserved({ ...options, lifecycle }),
+  });
 }

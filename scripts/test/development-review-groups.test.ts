@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { fingerprint } from "../development-lib.mjs";
 import { createReviewContext } from "../review-slice.mjs";
 import { createPacketReviewContext } from "../../skills/opencodereview/scripts/review-slice.mjs";
+import { noNativeReviewSlotForAllowanceTests } from "../../skills/opencodereview/scripts/native-review-slot.mjs";
 import {
   combineReviewGroups,
   expectedGroupItems,
@@ -30,6 +31,7 @@ const reviewGroupStep: typeof reviewGroupStepWithGraph = (
       "open-code-review v1.13.1+lantern.1 (8eb8334+reasoning-replay) darwin/arm64",
     graphProbe: async () => ({ status: "ready" }),
     ...dependencies,
+    nativeReviewSlot: noNativeReviewSlotForAllowanceTests,
   });
 
 const range = { base: "base", head: "head" },

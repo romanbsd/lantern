@@ -15,10 +15,18 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { execFileSync, spawn } from "node:child_process";
-import { dispatchWithAllowance } from "../scripts/review-allowance.mjs";
+import { dispatchWithAllowance as dispatchWithAllowanceCore } from "../scripts/review-allowance.mjs";
+import { noNativeReviewSlotForAllowanceTests } from "../scripts/native-review-slot.mjs";
 import { validatedCoverageCount } from "../scripts/review-allowance.mjs";
 import { runPhase } from "../scripts/review-lib.mjs";
 import { parseReviewOptions } from "../scripts/review-slice.mjs";
+
+const dispatchWithAllowance = (options) =>
+  dispatchWithAllowanceCore({
+    ...options,
+    nativeReviewSlot:
+      options.nativeReviewSlot ?? noNativeReviewSlotForAllowanceTests,
+  });
 
 function repository() {
   const base = mkdtempSync(join(tmpdir(), "ocr-allowance-"));
@@ -70,6 +78,116 @@ function report() {
     reviewContext: { sha256: "context" },
   };
 }
+
+test("allowance tests preserve an explicit trusted slot dependency", async () => {
+  const f = repository();
+  try {
+    const requestedPath = join(f.root, ".lantern-dev", "review-allowance.json");
+    let slotCalls = 0;
+    let runnerCalls = 0;
+    await assert.rejects(
+      dispatchWithAllowance({
+        root: f.root,
+        requestedPath,
+        limits: { tokens: 100 },
+        report: report(),
+        identity: "full",
+        selectedCount: 1,
+        budget: 100,
+        args: [
+          "review",
+          "--max-tokens-budget",
+          "100",
+          "--output",
+          join(f.root, ".lantern-dev", "native.json"),
+        ],
+        runner: async () => {
+          runnerCalls += 1;
+        },
+        nativeReviewSlot: async (options) => {
+          slotCalls += 1;
+          assert.equal(typeof options.sourceCheck, "function");
+          assert.equal(typeof options.run, "function");
+          throw new Error("trusted slot refused before dispatch");
+        },
+      }),
+      /trusted slot refused before dispatch/,
+    );
+    assert.equal(slotCalls, 1);
+    assert.equal(runnerCalls, 0);
+    assert.equal(existsSync(requestedPath), false);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("invalid dispatch configuration refuses before queueing for the native slot", async () => {
+  const f = repository();
+  const requestedPath = join(
+    f.root,
+    ".lantern-dev",
+    "preflight-allowance.json",
+  );
+  let slotCalls = 0;
+  let runnerCalls = 0;
+  const common = {
+    root: f.root,
+    requestedPath,
+    limits: { tokens: 100 },
+    report: report(),
+    identity: "preflight",
+    selectedCount: 1,
+    budget: 10,
+    args: nativeArgs(f.root),
+    runner: async () => {
+      runnerCalls += 1;
+    },
+    nativeReviewSlot: async () => {
+      slotCalls += 1;
+      throw new Error("slot must not be acquired for invalid arguments");
+    },
+  };
+  try {
+    for (const [invalid, expectedError] of [
+      [{ report: undefined }, /source fingerprint and base\/head range/],
+      [
+        { report: { ...report(), range: { base: "base" } } },
+        /source fingerprint and base\/head range/,
+      ],
+      [
+        { budget: Number.NaN },
+        /Review dispatch budget must be a positive integer/,
+      ],
+      [
+        { args: [...nativeArgs(f.root), "--output", "duplicate.json"] },
+        /exactly one --output/,
+      ],
+      [
+        {
+          args: [
+            "review",
+            "--max-tokens-budget",
+            "10",
+            "--output",
+            join(f.root, ".lantern-dev", "preflight-allowance.json"),
+          ],
+        },
+        /cannot overwrite allowance bookkeeping/,
+      ],
+    ]) {
+      await assert.rejects(
+        dispatchWithAllowance({ ...common, ...invalid }),
+        expectedError,
+      );
+    }
+    assert.equal(slotCalls, 0);
+    assert.equal(runnerCalls, 0);
+    assert.equal(existsSync(requestedPath), false);
+    assert.equal(existsSync(`${requestedPath}.lock`), false);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
 
 test("review options reject duplicate valued flags with otherwise valid values", () => {
   const duplicateCases = [
@@ -703,7 +821,7 @@ test(
       "../scripts/review-allowance.mjs",
       import.meta.url,
     ).href;
-    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "double-failure-native.json"))};let calls=0,ownedPid,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('double-failure',process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{...options,signalProcessTree:(child,signal)=>{ownedPid=child.pid;fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid));throw Object.assign(new Error('injected '+signal+' failure'),{code:'EPERM'})}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned child failed to become ready');process.emit('SIGTERM');const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,ownedPid,errorText,retryText,rejectionElapsedMs,pending:state.pending}));`;
+    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "double-failure-native.json"))};let calls=0,ownedPid,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory,nativeReviewSlot:(options)=>options.run({onSpawn(){},onCleanupConfirmed(){}})};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('double-failure',process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{...options,signalProcessTree:(child,signal)=>{ownedPid=child.pid;fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid));throw Object.assign(new Error('injected '+signal+' failure'),{code:'EPERM'})}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned child failed to become ready');process.emit('SIGTERM');const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,ownedPid,errorText,retryText,rejectionElapsedMs,pending:state.pending}));`;
     let wrapper;
     try {
       wrapper = spawn(process.execPath, ["--input-type=module", "-e", source], {
@@ -758,7 +876,7 @@ test(
       "../scripts/review-allowance.mjs",
       import.meta.url,
     ).href;
-    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "noop-native.json"))};let calls=0,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('noop',process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{...options,signalProcessTree:(child,_signal)=>{fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid))}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned child failed to become ready');process.emit('SIGTERM');setTimeout(()=>process.emit('SIGTERM'),300);setTimeout(()=>process.emit('SIGINT'),600);const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,errorText,retryText,rejectionElapsedMs,pending:state.pending}));`;
+    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "noop-native.json"))};let calls=0,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory,nativeReviewSlot:(options)=>options.run({onSpawn(){},onCleanupConfirmed(){}})};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('noop',process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{...options,signalProcessTree:(child,_signal)=>{fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid))}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned child failed to become ready');process.emit('SIGTERM');setTimeout(()=>process.emit('SIGTERM'),300);setTimeout(()=>process.emit('SIGINT'),600);const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,errorText,retryText,rejectionElapsedMs,pending:state.pending}));`;
     let wrapper;
     try {
       wrapper = spawn(process.execPath, ["--input-type=module", "-e", source], {
@@ -816,7 +934,7 @@ test(
       import.meta.url,
     ).href;
     const parentSource = `process.on('SIGTERM',()=>process.exit(143));require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(heartbeatSource(ready, heartbeat))}],{stdio:'ignore'});setInterval(()=>{},1000);`;
-    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "descendant-native.json"))};let calls=0,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('descendant',process.execPath,['-e',${JSON.stringify(parentSource)}],{...options,signalProcessTree:(child,signal)=>{fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid));if(signal==='SIGKILL'){fs.writeFileSync(${JSON.stringify(exitFile)},String(child.exitCode));return}process.kill(-child.pid,signal)}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned descendant failed to become ready');process.emit('SIGTERM');const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,errorText,retryText,rejectionElapsedMs,directChildExitCode:fs.readFileSync(${JSON.stringify(exitFile)},'utf8'),pending:state.pending}));`;
+    const source = `import fs from 'node:fs';import {runPhase} from ${JSON.stringify(libUrl)};import {dispatchWithAllowance} from ${JSON.stringify(allowanceUrl)};const root=${JSON.stringify(f.root)},directory=${JSON.stringify(join(f.root, ".lantern-dev"))},allowance=${JSON.stringify(allowance)},output=${JSON.stringify(join(f.root, ".lantern-dev", "descendant-native.json"))};let calls=0,errorText,retryText,rejectionElapsedMs;const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:10000},report:{inputSha256:'source',range:{base:'base',head:'head'},reviewContext:{sha256:'context'}},identity:'full',selectedCount:1,budget:100,args:['review','--max-tokens-budget','100','--output',output],directory,nativeReviewSlot:(options)=>options.run({onSpawn(){},onCleanupConfirmed(){}})};const runner=async (_name,_command,args,options)=>{calls++;const phase=runPhase('descendant',process.execPath,['-e',${JSON.stringify(parentSource)}],{...options,signalProcessTree:(child,signal)=>{fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid));if(signal==='SIGKILL'){fs.writeFileSync(${JSON.stringify(exitFile)},String(child.exitCode));return}process.kill(-child.pid,signal)}});for(let attempt=0;attempt<200&&!fs.existsSync(${JSON.stringify(ready)});attempt++)await new Promise(resolve=>setTimeout(resolve,10));if(!fs.existsSync(${JSON.stringify(ready)}))throw new Error('owned descendant failed to become ready');process.emit('SIGTERM');const started=Date.now();try{return await phase}catch(error){rejectionElapsedMs=Date.now()-started;throw error}};try{await dispatchWithAllowance({...request,runner})}catch(error){errorText=error.message}try{await dispatchWithAllowance({...request,runner:async()=>{calls++;throw new Error('must not redispatch')}})}catch(error){retryText=error.message}const state=JSON.parse(fs.readFileSync(allowance,'utf8'));fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({calls,errorText,retryText,rejectionElapsedMs,directChildExitCode:fs.readFileSync(${JSON.stringify(exitFile)},'utf8'),pending:state.pending}));`;
     let wrapper;
     try {
       wrapper = spawn(process.execPath, ["--input-type=module", "-e", source], {
@@ -876,6 +994,42 @@ test("runPhase reports spawn failures instead of recording a successful phase", 
         directory: join(f.root, ".lantern-dev"),
       }),
       { code: "ENOENT" },
+    );
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test("runPhase reports confirmed process absence when cleanup observation throws", async () => {
+  const f = repository();
+  try {
+    await assert.rejects(
+      runPhase(
+        "cleanup-observer-error",
+        process.execPath,
+        ["-e", "process.exit(0)"],
+        {
+          root: f.root,
+          directory: join(f.root, ".lantern-dev"),
+          timeoutMs: 5_000,
+          onSpawn(event) {
+            assert.equal(event.processGroupId, event.pid);
+          },
+          onCleanupConfirmed() {
+            throw new Error("injected cleanup observer persistence failure");
+          },
+        },
+      ),
+      (error) => {
+        assert.match(error.message, /process lifecycle could not be recorded/);
+        assert.match(
+          error.message,
+          /injected cleanup observer persistence failure/,
+        );
+        assert.match(error.message, /owned process group .* confirmed absent/);
+        assert.doesNotMatch(error.message, /lifetime is unknown/);
+        return true;
+      },
     );
   } finally {
     rmSync(f.base, { recursive: true, force: true });
