@@ -151,6 +151,7 @@ import {
   EveFleetAgentKeySchema,
   EveFleetAgentPatchSchema,
 } from "./eve-fleet.js";
+import { GitHubIssueCreateProposalInputSchema } from "./github-issue-publication.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
@@ -562,6 +563,13 @@ export const ApprovalResolutionSchema = z
   .strict();
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("github_issue_create.propose"),
+      applicationId: ApplicationIdSchema,
+      input: GitHubIssueCreateProposalInputSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("apptweak.credits.reconcile"),
