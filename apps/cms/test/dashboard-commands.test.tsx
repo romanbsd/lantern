@@ -1422,6 +1422,11 @@ describe("DashboardCommands", () => {
           publicHost: null,
           locale: "en",
           productSummary: "Gamma summary",
+          supportAutomation: {
+            enabled: false,
+            endpointIds: [],
+            maxAcknowledgementsPerDay: 20,
+          },
           analytics: {
             ga4PropertyId: null,
             searchConsoleSiteUrl: null,
