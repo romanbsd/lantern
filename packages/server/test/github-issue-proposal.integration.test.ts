@@ -20,7 +20,11 @@ import {
   PostgresAuditStore,
   PostgresCapabilityAutonomyStore,
   PostgresExternalActionStore,
+  PostgresGitHubIssueIntentStore,
+  PostgresGitHubIssueReceiptStore,
   PostgresProductRoadmapDecisionStore,
+  GitHubIssueDispatchStateError,
+  GitHubIssueReceiptConflictError,
   canonicalSha256,
   type DatabaseClient,
 } from "@lantern/db";
@@ -351,7 +355,7 @@ if (!databaseUrl) {
   }
 
   describe("authoritative GitHub issue server consumers", () => {
-    it("relays one authoritative proposal, replays history after revocation, and refuses conflicts without extra writes", async () => {
+    it("relays and approves one proposal, records its local dispatch receipt, replays history, and refuses conflicts", async () => {
       const proposal = input(roadmapItemId, "github-proposal-request-001");
       const first = await relay(applicationId.toUpperCase(), proposal);
       expect(first.status).toBe(200);
@@ -559,6 +563,482 @@ if (!databaseUrl) {
         approved_events: 1,
       });
 
+      // Compose the actual stores after authenticated proposal and trusted-origin
+      // approval. This normalized effect is a deterministic receipt fixture, not
+      // a provider response or proof that an issue exists remotely.
+      const claimed = await externalActions.claimNextApproved(
+        [githubIssueCreateCapability],
+        10 * 60 * 1000,
+      );
+      expect(claimed?.action.id).toBe(action.id);
+      expect(claimed?.action.request).toEqual(expectedRequest);
+      expect(claimed?.action.requestSha256).toBe(action.requestSha256);
+      if (!claimed)
+        throw new Error("The approved fixture action was not claimed");
+
+      const [activePolicy] = await sql<
+        { id: string; status: string; expires_at: Date }[]
+      >`
+        SELECT id::text, status, expires_at
+          FROM capability_autonomy_policy_revisions
+         WHERE application_id = ${applicationId}
+           AND capability = ${githubIssueCreateCapability}
+           AND action_type = ${githubIssueCreateActionKind}
+           AND status = 'active'
+      `;
+      expect(activePolicy).toBeDefined();
+      expect(activePolicy?.expires_at.getTime()).toBeGreaterThan(Date.now());
+      const [enabledControls] = await sql<
+        { external_actions_enabled: boolean; publishing_enabled: boolean }[]
+      >`
+        SELECT external_actions_enabled, publishing_enabled
+          FROM application_controls WHERE application_id = ${applicationId}
+      `;
+      expect(enabledControls).toEqual({
+        external_actions_enabled: true,
+        publishing_enabled: true,
+      });
+
+      const intentStore = new PostgresGitHubIssueIntentStore(sql);
+      const dispatchSignal = AbortSignal.timeout(30_000);
+      const dispatch = await intentStore.beginDispatch({
+        applicationId,
+        actionId: action.id,
+        requestSha256: action.requestSha256,
+        dispatchLeaseId: claimed.leaseId,
+        attempt: claimed.attempt,
+        preparedWriteSecretRef: "GITHUB_WRITE_TOKEN",
+        beforeDispatch: dispatchSignal,
+      });
+      expect(dispatch).toMatchObject({
+        applicationId,
+        actionId: action.id,
+        requestSha256: action.requestSha256,
+        dispatchLeaseId: claimed.leaseId,
+        attempt: claimed.attempt,
+      });
+      expect(Date.parse(dispatch.dispatchStartedAt)).toBeGreaterThan(0);
+
+      const [dispatchState] = await sql<
+        {
+          company_id: string;
+          action_status: string;
+          action_lease_id: string;
+          lease_expires_at: Date;
+          attempt: number;
+          approved_request_sha256: string;
+          approval_status: string;
+          approval_request_sha256: string;
+          fence_at: Date;
+          fence_action_id: string;
+          fence_lease_id: string;
+          fence_request_sha256: string;
+          dispatch_events: number;
+          dispatch_payload: unknown;
+          dispatch_event_company_id: string;
+          dispatch_event_application_id: string;
+          dispatch_event_type: string;
+          dispatch_aggregate_type: string;
+          dispatch_aggregate_id: string;
+          dispatch_idempotency_key: string;
+          dispatch_occurred_at: Date;
+        }[]
+      >`
+        SELECT action.company_id::text AS company_id,
+               action.status AS action_status,
+               action.execution_lease_id::text AS action_lease_id,
+               action.execution_lease_expires_at AS lease_expires_at,
+               action.execution_attempt_count AS attempt,
+               action.approved_request_sha256,
+               approval.status AS approval_status,
+               approval.request_sha256 AS approval_request_sha256,
+               intent.dispatch_started_at AS fence_at,
+               intent.dispatch_action_id::text AS fence_action_id,
+               intent.dispatch_lease_id::text AS fence_lease_id,
+               intent.dispatch_request_sha256 AS fence_request_sha256,
+               (SELECT count(*)::int FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_events,
+               (SELECT payload FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_payload,
+               (SELECT company_id::text FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_event_company_id,
+               (SELECT application_id::text FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_event_application_id,
+               (SELECT event_type FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_event_type,
+               (SELECT aggregate_type FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_aggregate_type,
+               (SELECT aggregate_id::text FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_aggregate_id,
+               (SELECT idempotency_key FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_idempotency_key,
+               (SELECT occurred_at FROM company_events event
+                 WHERE event.application_id = ${applicationId}
+                   AND event.aggregate_id = action.id
+                   AND event.event_type = 'github_issue.dispatch_started') AS dispatch_occurred_at
+          FROM external_actions action
+          JOIN external_action_approvals approval
+            ON approval.application_id = action.application_id
+           AND approval.external_action_id = action.id
+          JOIN github_issue_intents intent
+            ON intent.application_id = action.application_id
+           AND intent.active_action_id = action.id
+         WHERE action.application_id = ${applicationId}
+           AND action.id = ${action.id}
+      `;
+      expect(dispatchState).toMatchObject({
+        company_id: companyId,
+        action_status: "executing",
+        action_lease_id: claimed.leaseId,
+        attempt: claimed.attempt,
+        approved_request_sha256: action.requestSha256,
+        approval_status: "approved",
+        approval_request_sha256: action.requestSha256,
+        fence_action_id: action.id,
+        fence_lease_id: claimed.leaseId,
+        fence_request_sha256: action.requestSha256,
+        dispatch_events: 1,
+        dispatch_event_company_id: companyId,
+        dispatch_event_application_id: applicationId,
+        dispatch_event_type: "github_issue.dispatch_started",
+        dispatch_aggregate_type: "external_action",
+        dispatch_aggregate_id: action.id,
+        dispatch_idempotency_key: `${action.id}:github-issue:dispatch-started`,
+      });
+      expect(dispatchState?.lease_expires_at.getTime()).toBeGreaterThan(
+        Date.now(),
+      );
+      expect(dispatchState?.fence_at.toISOString()).toBe(
+        dispatch.dispatchStartedAt,
+      );
+      expect(dispatchState?.dispatch_occurred_at.toISOString()).toBe(
+        dispatch.dispatchStartedAt,
+      );
+      expect(dispatchState?.dispatch_payload).toEqual({
+        actionId: action.id,
+        requestSha256: action.requestSha256,
+        dispatchLeaseId: claimed.leaseId,
+        attempt: claimed.attempt,
+        traceId: action.traceId,
+        causationId: action.id,
+        correlationId: action.correlationId,
+        policyRevisionId: activePolicy!.id,
+        evidenceIds: [evidenceId],
+      });
+
+      expect(dispatchSignal.aborted).toBe(false);
+      await expect(
+        intentStore.beginDispatch({
+          applicationId,
+          actionId: action.id,
+          requestSha256: action.requestSha256,
+          dispatchLeaseId: claimed.leaseId,
+          attempt: claimed.attempt,
+          preparedWriteSecretRef: "GITHUB_WRITE_TOKEN",
+          beforeDispatch: dispatchSignal,
+        }),
+      ).rejects.toBeInstanceOf(GitHubIssueDispatchStateError);
+      const [policyAfterFenceReplay] = await sql<
+        { id: string; status: string; expires_at: Date }[]
+      >`
+        SELECT id::text, status, expires_at
+          FROM capability_autonomy_policy_revisions
+         WHERE application_id = ${applicationId}
+           AND capability = ${githubIssueCreateCapability}
+           AND action_type = ${githubIssueCreateActionKind}
+           AND status = 'active'
+      `;
+      expect(policyAfterFenceReplay).toEqual(activePolicy);
+      expect(dispatchSignal.aborted).toBe(false);
+
+      const effect = {
+        schemaVersion: "1.0.0" as const,
+        applicationId,
+        bindingId,
+        roadmapItemId,
+        repositoryIdentity: expectedRequest.repository.repositoryIdentity,
+        requestSha256: action.requestSha256,
+        contentSha256: expectedRequest.content.contentSha256,
+        issueId: "990001",
+        issueNumber: 990001,
+      };
+      const receiptStore = new PostgresGitHubIssueReceiptStore(sql);
+      const receipt = await receiptStore.recordConfirmedEffect({
+        applicationId,
+        actionId: action.id,
+        dispatchLeaseId: claimed.leaseId,
+        effect,
+      });
+      expect(receipt).toMatchObject({
+        applicationId,
+        actionId: action.id,
+        dispatchLeaseId: claimed.leaseId,
+        requestSha256: action.requestSha256,
+        effect,
+      });
+      expect(Date.parse(receipt.recordedAt)).toBeGreaterThan(0);
+      expect(await receiptStore.get(applicationId, action.id)).toEqual(receipt);
+      expect(
+        await receiptStore.get(foreignApplicationId, action.id),
+      ).toBeNull();
+
+      const expectedEvidenceContent = {
+        schemaVersion: "1.0.0",
+        kind: "github_issue_confirmed_effect",
+        actionId: action.id,
+        dispatchLeaseId: claimed.leaseId,
+        effect,
+      };
+      const [receiptRow] = await sql<
+        {
+          company_id: string;
+          binding_id: string;
+          roadmap_item_id: string;
+          dispatch_lease_id: string;
+          request_sha256: string;
+          evidence_id: string;
+          effect: unknown;
+          recorded_at: Date;
+        }[]
+      >`
+        SELECT company_id::text, binding_id::text, roadmap_item_id::text,
+               dispatch_lease_id::text, request_sha256, evidence_id::text,
+               effect, recorded_at
+          FROM github_issue_receipts
+         WHERE application_id = ${applicationId} AND action_id = ${action.id}
+      `;
+      expect(receiptRow).toEqual({
+        company_id: companyId,
+        binding_id: bindingId,
+        roadmap_item_id: roadmapItemId,
+        dispatch_lease_id: claimed.leaseId,
+        request_sha256: action.requestSha256,
+        evidence_id: receipt.evidenceId,
+        effect,
+        recorded_at: new Date(receipt.recordedAt),
+      });
+      const [receiptEvidence] = await sql<
+        {
+          company_id: string;
+          source: string;
+          content: unknown;
+          content_sha256: string;
+          confidence: number;
+          sensitivity: string;
+          artifact_id: string | null;
+          expires_at: Date | null;
+          provenance: unknown;
+          trace_id: string;
+          causation_id: string;
+          correlation_id: string | null;
+          created_by_kind: string;
+          created_by_id: string;
+          created_at: Date;
+          observed_at: Date;
+        }[]
+      >`
+        SELECT company_id::text, source, content, content_sha256, confidence,
+               sensitivity, artifact_id::text, expires_at, provenance,
+               trace_id::text, causation_id::text, correlation_id,
+               created_by_kind, created_by_id, created_at, observed_at
+          FROM evidence_records
+         WHERE application_id = ${applicationId} AND id = ${receipt.evidenceId}
+      `;
+      expect(receiptEvidence).toMatchObject({
+        company_id: companyId,
+        source: "github:issue_confirmed_effect",
+        content: expectedEvidenceContent,
+        content_sha256: canonicalSha256(expectedEvidenceContent),
+        confidence: 1,
+        sensitivity: "internal",
+        artifact_id: null,
+        expires_at: null,
+        provenance: [
+          {
+            kind: "tool",
+            source: "github",
+            observedAt: receipt.recordedAt,
+            contentSha256: action.requestSha256,
+            revision: "github-issue-create.v1",
+          },
+        ],
+        trace_id: action.traceId,
+        causation_id: action.id,
+        correlation_id: action.correlationId,
+        created_by_kind: "service",
+        created_by_id: "github-issue-receipt-store",
+        created_at: new Date(receipt.recordedAt),
+        observed_at: new Date(receipt.recordedAt),
+      });
+
+      const [receiptEvent] = await sql<
+        {
+          company_id: string;
+          application_id: string;
+          run_id: string | null;
+          event_type: string;
+          aggregate_type: string;
+          aggregate_id: string;
+          idempotency_key: string;
+          payload: unknown;
+          occurred_at: Date;
+        }[]
+      >`
+        SELECT company_id::text, application_id::text, run_id::text,
+               event_type, aggregate_type, aggregate_id::text, idempotency_key,
+               payload, occurred_at
+          FROM company_events
+         WHERE application_id = ${applicationId}
+           AND aggregate_id = ${action.id}
+           AND event_type = 'github_issue.confirmed_effect_recorded'
+      `;
+      expect(receiptEvent).toEqual({
+        company_id: companyId,
+        application_id: applicationId,
+        run_id: null,
+        event_type: "github_issue.confirmed_effect_recorded",
+        aggregate_type: "external_action",
+        aggregate_id: action.id,
+        idempotency_key: action.id,
+        payload: {
+          actionId: action.id,
+          dispatchLeaseId: claimed.leaseId,
+          requestSha256: action.requestSha256,
+          effectSha256: canonicalSha256(effect),
+          evidenceId: receipt.evidenceId,
+        },
+        occurred_at: new Date(receipt.recordedAt),
+      });
+
+      const receiptCounts = async () => {
+        const [rows] = await sql<
+          {
+            actions: number;
+            receipts: number;
+            receipt_evidence: number;
+            dispatch_events: number;
+            receipt_events: number;
+            foreign_receipts: number;
+            foreign_receipt_evidence: number;
+            foreign_dispatch_events: number;
+            foreign_receipt_events: number;
+          }[]
+        >`
+          SELECT
+            (SELECT count(*)::int FROM external_actions WHERE application_id = ${applicationId}) AS actions,
+            (SELECT count(*)::int FROM github_issue_receipts WHERE application_id = ${applicationId}) AS receipts,
+            (SELECT count(*)::int FROM evidence_records WHERE application_id = ${applicationId} AND source = 'github:issue_confirmed_effect') AS receipt_evidence,
+            (SELECT count(*)::int FROM company_events WHERE application_id = ${applicationId} AND event_type = 'github_issue.dispatch_started') AS dispatch_events,
+            (SELECT count(*)::int FROM company_events WHERE application_id = ${applicationId} AND event_type = 'github_issue.confirmed_effect_recorded') AS receipt_events,
+            (SELECT count(*)::int FROM github_issue_receipts WHERE application_id = ${foreignApplicationId}) AS foreign_receipts,
+            (SELECT count(*)::int FROM evidence_records WHERE application_id = ${foreignApplicationId} AND source = 'github:issue_confirmed_effect') AS foreign_receipt_evidence,
+            (SELECT count(*)::int FROM company_events WHERE application_id = ${foreignApplicationId} AND event_type = 'github_issue.dispatch_started') AS foreign_dispatch_events,
+            (SELECT count(*)::int FROM company_events WHERE application_id = ${foreignApplicationId} AND event_type = 'github_issue.confirmed_effect_recorded') AS foreign_receipt_events
+        `;
+        return rows;
+      };
+      const expectedReceiptCounts = {
+        actions: 1,
+        receipts: 1,
+        receipt_evidence: 1,
+        dispatch_events: 1,
+        receipt_events: 1,
+        foreign_receipts: 0,
+        foreign_receipt_evidence: 0,
+        foreign_dispatch_events: 0,
+        foreign_receipt_events: 0,
+      };
+      expect(await receiptCounts()).toEqual(expectedReceiptCounts);
+      await expect(
+        receiptStore.recordConfirmedEffect({
+          applicationId,
+          actionId: action.id,
+          dispatchLeaseId: claimed.leaseId,
+          effect: { ...effect, issueId: "990002" },
+        }),
+      ).rejects.toBeInstanceOf(GitHubIssueReceiptConflictError);
+      expect(await receiptStore.get(applicationId, action.id)).toEqual(receipt);
+      const [evidenceAfterConflict] = await sql<
+        {
+          id: string;
+          content: unknown;
+          content_sha256: string;
+          provenance: unknown;
+        }[]
+      >`
+        SELECT id::text, content, content_sha256, provenance
+          FROM evidence_records
+         WHERE application_id = ${applicationId} AND id = ${receipt.evidenceId}
+      `;
+      expect(evidenceAfterConflict).toEqual({
+        id: receipt.evidenceId,
+        content: expectedEvidenceContent,
+        content_sha256: canonicalSha256(expectedEvidenceContent),
+        provenance: receiptEvidence?.provenance,
+      });
+      expect(await receiptCounts()).toEqual(expectedReceiptCounts);
+      expect(
+        await receiptStore.recordConfirmedEffect({
+          applicationId,
+          actionId: action.id,
+          dispatchLeaseId: claimed.leaseId,
+          effect,
+        }),
+      ).toEqual(receipt);
+      expect(await receiptCounts()).toEqual(expectedReceiptCounts);
+
+      const [actionAfterReceipt] = await sql<
+        {
+          status: string;
+          request: unknown;
+          approval_id: string;
+          execution_lease_id: string;
+          execution_attempt_count: number;
+          request_sha256: string;
+          approved_request_sha256: string;
+          approval_status: string;
+          approval_request_sha256: string;
+        }[]
+      >`
+        SELECT action.status, action.request, action.approval_id::text,
+               action.execution_lease_id::text,
+               action.execution_attempt_count, action.request_sha256,
+               action.approved_request_sha256, approval.status AS approval_status,
+               approval.request_sha256 AS approval_request_sha256
+          FROM external_actions action
+          JOIN external_action_approvals approval
+            ON approval.application_id = action.application_id
+           AND approval.external_action_id = action.id
+         WHERE action.application_id = ${applicationId} AND action.id = ${action.id}
+      `;
+      expect(actionAfterReceipt).toEqual({
+        status: "executing",
+        request: expectedRequest,
+        approval_id: action.approvalId,
+        execution_lease_id: claimed.leaseId,
+        execution_attempt_count: claimed.attempt,
+        request_sha256: action.requestSha256,
+        approved_request_sha256: action.requestSha256,
+        approval_status: "approved",
+        approval_request_sha256: action.requestSha256,
+      });
+
       await sql`
         UPDATE application_controls SET external_actions_enabled = false
          WHERE application_id = ${applicationId}
@@ -567,7 +1047,7 @@ if (!databaseUrl) {
       expect(replay.status).toBe(200);
       expect(replay.body.result.id).toBe(action.id);
       expect(replay.body.result.requestSha256).toBe(action.requestSha256);
-      expect(replay.body.result.status).toBe("approved");
+      expect(replay.body.result.status).toBe("executing");
       expect(await counts()).toEqual({
         actions: 1,
         approvals: 1,
