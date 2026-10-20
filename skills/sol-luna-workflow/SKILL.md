@@ -22,9 +22,12 @@ ceremony proportional: an easy change needs a short estimate, not speculative
 instrumentation.
 
 Use the project's canonical acceptance entrypoint and recipes from its workflow
-profile. Lantern's profile delegates to serialized build, PostgreSQL and quality
-validation; the repository's `docs/development-validation.md` describes its
-disposable test database and current clean OCR requirements.
+profile. Lantern's `docs/development-fast-path.md` selects exact task scope,
+focused checks and one primary review lane, with full batch validation at ten
+tasks/24 hours or immediately for risk/release. Its canonical build, PostgreSQL
+and quality phases still define complete batch acceptance. Focused receipts
+always have `acceptance:false`. Follow a project's explicit batching/primary-lane
+policy instead of repeating child and parent full gates.
 
 The user authorizes Sol to delegate implementation to **GPT-6-Luna** through this
 workflow. Spawn with fresh context (`fork_turns="none"`), `agent_type="default"`,
@@ -61,7 +64,9 @@ never become permission to skip checks. No confidence value proves correctness.
 fix range.** Run the project's fixed-range wrapper, inspect exact coverage and
 findings, verify findings against source, fix and test, then review the committed
 fixes. Resume incomplete reviews on unchanged input before editing when practical.
-Native configured OCR is the default. Never waive failures or substitute
+Use the project's chosen primary lane; explicit `reviewMode:primary` authority
+permits direct independent host-selected Luna review without a paid native first
+attempt. Native remains the default for projects without that policy. Never waive failures or substitute
 Jev/Sol approval for review evidence. For an incomplete native review, prefer
 unchanged-input resume to reuse completed native items; use bounded native groups
 when they are likely to progress. Sol may use the separately user-authorized Luna

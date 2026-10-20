@@ -28,7 +28,17 @@ After upgrading the installed OCR CLI, smoke-test the structured preview contrac
 
 ## User-authorized Luna delegate lane
 
-Use native configured OCR by default. Prefer unchanged-input resume when it can
+An explicit project policy may select Luna as the **primary** lane. The separate
+range-bound authorization must then set `reviewMode:"primary"`; prepare and verify
+the same official source/rules/context and exact coverage, without requiring a
+paid native attempt. Empty native evidence/dispositions are honest only when no
+native evidence exists. Preserve and verify any supplied native evidence. Missing
+mode means legacy recovery and still requires actual native wrapper/raw reports.
+Optional `reviewLimits` are frozen planning bounds, not measured host compliance.
+Preparation never invokes Luna; the host must actually select an independent
+GPT-6-Luna reviewer. All existing findings/source/evidence checks remain required.
+
+For projects without explicit primary-lane policy, use native configured OCR by default. Prefer unchanged-input resume when it can
 reuse completed native items. A new grouped pass reviews the whole selected set;
 grouped resume preserves completed groups from that group report. Use bounded
 groups when they are likely to make progress. Sol may use the delegate lane when
