@@ -15,6 +15,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   GitHubIssueDispatchStateError,
+  GitHubIssueIntentAdmissionError,
   PostgresCapabilityAutonomyStore,
   PostgresExternalActionStore,
   PostgresGitHubIssueIntentStore,
@@ -432,7 +433,13 @@ if (!databaseUrl) {
 
   it("commits one exact fence and metadata event while preserving the claimed action", async () => {
     const { action, claim, marker } = await prepareClaim();
-    const result = await intentStore.beginDispatch(dispatchInput(claim));
+    const rawInput = dispatchInput(claim);
+    const result = await intentStore.beginDispatch({
+      ...rawInput,
+      applicationId: rawInput.applicationId.toUpperCase(),
+      actionId: rawInput.actionId.toUpperCase(),
+      dispatchLeaseId: rawInput.dispatchLeaseId.toUpperCase(),
+    });
     expect(result).toMatchObject({
       applicationId,
       actionId: action.id,
@@ -815,9 +822,18 @@ if (!databaseUrl) {
       const { action, claim, marker } = await prepareClaim();
       await scenario.revoke();
       try {
-        await expect(
-          intentStore.beginDispatch(dispatchInput(claim)),
-        ).rejects.toBeInstanceOf(GitHubIssueDispatchStateError);
+        const pending = intentStore.beginDispatch(dispatchInput(claim));
+        if (scenario.label === "capability kill") {
+          await expect(pending).rejects.toMatchObject({
+            name: "GitHubIssueDispatchStateError",
+            message: "GitHub issue dispatch is not currently authorized",
+            cause: expect.any(GitHubIssueIntentAdmissionError),
+          });
+        } else {
+          await expect(pending).rejects.toBeInstanceOf(
+            GitHubIssueDispatchStateError,
+          );
+        }
       } finally {
         await scenario.restore();
       }
@@ -1020,6 +1036,59 @@ if (!databaseUrl) {
       action_status: "executing",
       action_lease_id: claim.leaseId,
       approval_status: "approved",
+      fence_at: null,
+      dispatch_events: 0,
+    });
+  }, 15_000);
+
+  it("rechecks and locks approval after waiting on the exact approval row", async () => {
+    const { action, claim, marker } = await prepareClaim();
+    let releaseBlocker!: () => void;
+    const blockerReleased = new Promise<void>((resolve) => {
+      releaseBlocker = resolve;
+    });
+    let blockerPid = 0;
+    const hold = blocker.begin(async (transaction) => {
+      const [pid] = await transaction<{ pid: number }[]>`
+        SELECT pg_backend_pid() AS pid
+      `;
+      blockerPid = pid?.pid ?? 0;
+      await transaction`
+        SELECT id FROM external_action_approvals
+         WHERE application_id = ${applicationId}
+           AND external_action_id = ${action.id}
+         FOR UPDATE
+      `;
+      await blockerReleased;
+      await transaction`
+        UPDATE external_action_approvals
+           SET status = 'rejected', resolved_at = clock_timestamp(),
+               resolved_by = 'fixture-approval-race'
+         WHERE application_id = ${applicationId}
+           AND external_action_id = ${action.id}
+      `;
+    });
+    try {
+      for (let attempt = 0; !blockerPid && attempt < 100; attempt += 1)
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      const pending = intentStore.beginDispatch(dispatchInput(claim));
+      await waitUntilBlockedBy(blockerPid);
+      releaseBlocker();
+      await hold;
+      await expect(pending).rejects.toBeInstanceOf(
+        GitHubIssueDispatchStateError,
+      );
+    } finally {
+      releaseBlocker();
+      await hold.catch(() => undefined);
+    }
+    expect(await stateFor(action.id, marker)).toMatchObject({
+      action_status: "executing",
+      action_lease_id: claim.leaseId,
+      attempt: claim.attempt,
+      approval_status: "rejected",
+      approval_digest: action.requestSha256,
+      approved_digest: action.requestSha256,
       fence_at: null,
       dispatch_events: 0,
     });

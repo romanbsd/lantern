@@ -32,6 +32,7 @@ import {
   repositoryBindingConnectionRejection,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { z } from "zod";
 import { insertCompanyEvent } from "./company-event-store.js";
 import {
   ExternalActionApprovalStateError,
@@ -55,6 +56,8 @@ import {
   readRepositoryBindingForShareInTransaction,
   RepositoryBindingNotFoundError,
 } from "./repository-ci-evidence-store.js";
+
+const githubIssueCreateRiskClass = 3;
 
 export type GitHubIssueIntentBuildContext = {
   readonly companyId: string;
@@ -104,8 +107,8 @@ export interface GitHubIssueDispatchStore {
 export class GitHubIssueDispatchStateError extends Error {
   override readonly name = "GitHubIssueDispatchStateError";
 
-  constructor() {
-    super("GitHub issue dispatch is not currently authorized");
+  constructor(options?: ErrorOptions) {
+    super("GitHub issue dispatch is not currently authorized", options);
   }
 }
 
@@ -311,7 +314,7 @@ export class PostgresGitHubIssueIntentStore
       if (
         initial.application_id !== input.applicationId ||
         initial.action_type !== githubIssueCreateCapability ||
-        initial.risk_class !== 3 ||
+        initial.risk_class !== githubIssueCreateRiskClass ||
         initial.approval_id === null ||
         initial.request_sha256 !== input.requestSha256 ||
         request.applicationId !== input.applicationId ||
@@ -362,7 +365,7 @@ export class PostgresGitHubIssueIntentStore
           error instanceof RoadmapItemNotFoundError ||
           error instanceof RepositoryBindingNotFoundError
         )
-          throw new GitHubIssueDispatchStateError();
+          throw new GitHubIssueDispatchStateError({ cause: error });
         throw error;
       }
       assertDispatchNotAborted(input.beforeDispatch);
@@ -397,6 +400,9 @@ export class PostgresGitHubIssueIntentStore
          WHERE application_id = ${input.applicationId}
            AND id = ${lockedAction.approval_id}
            AND external_action_id = ${input.actionId}
+           AND status = 'approved'
+           AND request_sha256 = ${input.requestSha256}
+         FOR SHARE
       `;
       assertDispatchNotAborted(input.beforeDispatch);
       const approval = approvals[0];
@@ -432,7 +438,7 @@ export class PostgresGitHubIssueIntentStore
               WHERE action.application_id = intent.application_id
                 AND action.id = intent.active_action_id
                 AND action.action_type = ${githubIssueCreateCapability}
-                AND action.risk_class = 3
+                AND action.risk_class = ${githubIssueCreateRiskClass}
                 AND action.approval_id = ${lockedAction.approval_id}
                 AND action.request_sha256 = ${input.requestSha256}
                 AND action.approved_request_sha256 = ${input.requestSha256}
@@ -440,6 +446,14 @@ export class PostgresGitHubIssueIntentStore
                 AND action.execution_lease_id = ${input.dispatchLeaseId}
                 AND action.execution_attempt_count = ${input.attempt}
                 AND action.execution_lease_expires_at > dispatch_clock.now
+           )
+           AND EXISTS (
+             SELECT 1 FROM external_action_approvals approval
+              WHERE approval.application_id = intent.application_id
+                AND approval.id = ${lockedAction.approval_id}
+                AND approval.external_action_id = ${input.actionId}
+                AND approval.status = 'approved'
+                AND approval.request_sha256 = ${input.requestSha256}
            )
         RETURNING dispatch_started_at
       `;
@@ -498,7 +512,7 @@ export async function guardApprovalInTransaction(
     request = parseGitHubIssueCreateActionRequest(action.request);
     if (
       action.applicationId !== request.applicationId ||
-      action.riskClass !== 3 ||
+      action.riskClass !== githubIssueCreateRiskClass ||
       action.approvalId === null ||
       gitHubIssueCreateRequestSha256(request) !== action.requestSha256
     )
@@ -619,7 +633,7 @@ function validateBuiltAction(
     action.companyId !== context.companyId ||
     action.applicationId !== request.applicationId ||
     action.capability !== githubIssueCreateCapability ||
-    action.riskClass !== 3 ||
+    action.riskClass !== githubIssueCreateRiskClass ||
     action.status !== "pending_approval" ||
     action.approvalId === null ||
     action.idempotencyKey !== context.idempotencyKey ||
@@ -887,7 +901,7 @@ async function readCurrentAdmission(
     capability: githubIssueCreateCapability,
     actionType: githubIssueCreateActionKind,
     impactClass: "external_mutation",
-    riskClass: 3,
+    riskClass: githubIssueCreateRiskClass,
     reversible: false,
     proposedSpendMicros: "0",
     audienceClass: "public",
@@ -1044,7 +1058,7 @@ function validateDispatchInput(rawInput: unknown): GitHubIssueDispatchInput {
 }
 
 function isUuid(value: string): boolean {
-  return ApplicationIdSchema.safeParse(value.toLowerCase()).success;
+  return z.uuid().safeParse(value).success;
 }
 
 function isSha256(value: string): boolean {
