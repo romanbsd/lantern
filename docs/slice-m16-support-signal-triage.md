@@ -69,6 +69,14 @@ Regression tests must show a declared bracketed route cannot claim a lookalike
 path. This prerequisite was added before its edits; high-risk full validation
 now applies to the combined slice. No broader workflow redesign is authorized.
 
+Full acceptance also exposed a shared acknowledgement-fixture collision: its
+default inbox ID retained only12random bits even though active account/inbox
+bindings are unique across applications. Sol owns a narrow fixture correction
+and deterministic entropy/safe-integer regression in
+`packages/db/test/support-acknowledgement-fixture.ts` and its `.test.ts` sibling.
+Keep the failed acceptance report and old-range review immutable; re-review the
+new committed range and rerun full acceptance, without relaxing product policy.
+
 ## Adverse cases and evidence
 
 Component/page tests exercise production components and page auth/read wiring:

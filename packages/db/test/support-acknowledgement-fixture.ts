@@ -40,6 +40,12 @@ export type SupportAcknowledgementFixture = {
   context: WebsiteAcknowledgementContext;
 };
 
+// Endpoint account/inbox uniqueness spans applications. Keep all48random bits
+// from the fixture suffix while remaining below JavaScript's safe integer limit.
+export function supportAcknowledgementFixtureInboxId(suffix: string): string {
+  return String(100 + Number.parseInt(suffix, 16));
+}
+
 /** Creates a real opt-in application and retained confidential evidence through the webhook producer. */
 export async function seedSupportAcknowledgementFixture(
   sql: Sql,
@@ -50,7 +56,7 @@ export async function seedSupportAcknowledgementFixture(
   const applicationId = randomUUID();
   const connectionId = randomUUID();
   const inboxId =
-    options.inboxId ?? String(100 + Number.parseInt(suffix.slice(0, 3), 16));
+    options.inboxId ?? supportAcknowledgementFixtureInboxId(suffix);
   const conversationId =
     options.conversationId ??
     String(200 + Number.parseInt(suffix.slice(3, 6), 16));
