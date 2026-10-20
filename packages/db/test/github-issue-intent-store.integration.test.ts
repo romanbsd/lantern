@@ -15,7 +15,11 @@ import {
   repositoryCiEvidenceCollectionCapability,
   type CapabilityAutonomyPolicyBody,
 } from "@lantern/contracts";
-import { buildGitHubIssueContent, canonicalSha256 } from "@lantern/core";
+import {
+  buildGitHubIssueContent,
+  canonicalSha256,
+  parseGitHubIssueCreateActionRequest,
+} from "@lantern/core";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import postgres, { type TransactionSql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -65,7 +69,7 @@ if (!databaseUrl) {
   const concurrentRoadmapItemId = randomUUID();
   const builderMutationRoadmapItemId = randomUUID();
   const repositoryIdentity = "github://installations/71/repositories/1801";
-  let setup: ReturnType<typeof postgres>;
+  let setup: ReturnType<typeof postgres> | undefined;
   let sql: ReturnType<typeof postgres>;
   let blocker: ReturnType<typeof postgres>;
   let store: PostgresGitHubIssueIntentStore;
@@ -92,10 +96,11 @@ if (!databaseUrl) {
     });
 
   beforeAll(async () => {
-    setup = postgres(databaseUrl, { max: 1, prepare: false });
-    await setup.unsafe(`CREATE SCHEMA ${quote(schema)}`);
-    await setup.unsafe(`SET search_path TO ${quote(schema)}, public`);
-    await setup.unsafe("SELECT pg_advisory_lock(724651990)");
+    const setupClient = postgres(databaseUrl, { max: 1, prepare: false });
+    setup = setupClient;
+    await setupClient.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await setupClient.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await setupClient.unsafe("SELECT pg_advisory_lock(724651990)");
     try {
       const directory = new URL("../migrations/", import.meta.url);
       const migrations = readdirSync(directory)
@@ -103,11 +108,11 @@ if (!databaseUrl) {
         .sort()
         .map((name) => readFileSync(new URL(name, directory), "utf8"))
         .join("\n");
-      await setup.unsafe(migrations);
+      await setupClient.unsafe(migrations);
     } finally {
-      await setup.unsafe("SELECT pg_advisory_unlock(724651990)");
+      await setupClient.unsafe("SELECT pg_advisory_unlock(724651990)");
     }
-    await setup.unsafe(`
+    await setupClient.unsafe(`
       CREATE TABLE github_issue_intent_test_gate (
         application_id uuid PRIMARY KEY,
         enabled boolean NOT NULL DEFAULT false
@@ -129,74 +134,74 @@ if (!databaseUrl) {
       BEFORE INSERT ON external_actions
       FOR EACH ROW EXECUTE FUNCTION delay_github_issue_test_insert();
     `);
-    await setup`
+    await setupClient`
       INSERT INTO companies (id, slug, name, status)
       VALUES (${companyId}, 'github-intent', 'GitHub Intent', 'active')
     `;
-    await setup`
+    await setupClient`
       INSERT INTO applications
         (id, company_id, slug, name, status, default_monthly_budget_micros)
       VALUES
         (${applicationId}, ${companyId}, 'github-intent', 'GitHub Intent', 'active', 1000000)
     `;
-    await setup`
+    await setupClient`
       INSERT INTO applications
         (id, company_id, slug, name, status, default_monthly_budget_micros)
       VALUES
         (${foreignApplicationId}, ${companyId}, 'github-intent-foreign', 'Foreign GitHub Intent', 'active', 1000000)
     `;
-    await setup`
+    await setupClient`
       INSERT INTO application_controls
         (application_id, external_actions_enabled, publishing_enabled)
       VALUES (${applicationId}, true, true), (${foreignApplicationId}, true, true)
     `;
     const evidence = { kind: "product_metric", metric: "activation", value: 1 };
-    await setup`
+    await setupClient`
       INSERT INTO evidence_records (
         application_id, id, company_id, source, observed_at, content,
         content_sha256, confidence, sensitivity, trace_id,
         created_by_kind, created_by_id
       ) VALUES (
         ${applicationId}, ${evidenceId}, ${companyId}, 'metric',
-        clock_timestamp(), ${setup.json(evidence)}, ${canonicalSha256(evidence)},
+        clock_timestamp(), ${setupClient.json(evidence)}, ${canonicalSha256(evidence)},
         0.9, 'public', ${randomUUID()}, 'service', 'github-intent-fixture'
       )
     `;
-    await setup`
+    await setupClient`
       INSERT INTO evidence_records (
         application_id, id, company_id, source, observed_at, content,
         content_sha256, confidence, sensitivity, trace_id,
         created_by_kind, created_by_id
       ) VALUES (
         ${foreignApplicationId}, ${foreignEvidenceId}, ${companyId}, 'metric',
-        clock_timestamp(), ${setup.json(evidence)}, ${canonicalSha256(evidence)},
+        clock_timestamp(), ${setupClient.json(evidence)}, ${canonicalSha256(evidence)},
         0.9, 'public', ${randomUUID()}, 'service', 'github-intent-fixture'
       )
     `;
-    await setup`
+    await setupClient`
       INSERT INTO integration_connections (
         id, company_id, application_id, scope, provider, display_name,
         capabilities, secret_ref, granted_scopes, account_identity,
         manifest_revision, enabled, created_by
       ) VALUES
         (${readConnectionId}, ${companyId}, ${applicationId}, 'application',
-         'github', 'GitHub read', ${setup.json([repositoryCiEvidenceCollectionCapability])},
-         'GITHUB_READ_TOKEN', ${setup.json(["repo:read"])}, ${repositoryIdentity},
+         'github', 'GitHub read', ${setupClient.json([repositoryCiEvidenceCollectionCapability])},
+         'GITHUB_READ_TOKEN', ${setupClient.json(["repo:read"])}, ${repositoryIdentity},
          'github@1.0.0', true, 'fixture'),
         (${writeConnectionId}, ${companyId}, ${applicationId}, 'application',
-         'github_issue_write', 'GitHub issue write', ${setup.json([githubIssueCreateCapability])},
-         'GITHUB_WRITE_TOKEN', ${setup.json(["issues:write"])}, ${repositoryIdentity},
+         'github_issue_write', 'GitHub issue write', ${setupClient.json([githubIssueCreateCapability])},
+         'GITHUB_WRITE_TOKEN', ${setupClient.json(["issues:write"])}, ${repositoryIdentity},
          'github-issue-write.v1', true, 'fixture'),
         (${foreignReadConnectionId}, ${companyId}, ${foreignApplicationId}, 'application',
-         'github', 'Foreign GitHub read', ${setup.json([repositoryCiEvidenceCollectionCapability])},
-         'GITHUB_READ_TOKEN', ${setup.json(["repo:read"])}, ${foreignRepositoryIdentity},
+         'github', 'Foreign GitHub read', ${setupClient.json([repositoryCiEvidenceCollectionCapability])},
+         'GITHUB_READ_TOKEN', ${setupClient.json(["repo:read"])}, ${foreignRepositoryIdentity},
          'github@1.0.0', true, 'fixture'),
         (${foreignWriteConnectionId}, ${companyId}, ${foreignApplicationId}, 'application',
-         'github_issue_write', 'Foreign GitHub issue write', ${setup.json([githubIssueCreateCapability])},
-         'GITHUB_WRITE_TOKEN', ${setup.json(["issues:write"])}, ${foreignRepositoryIdentity},
+         'github_issue_write', 'Foreign GitHub issue write', ${setupClient.json([githubIssueCreateCapability])},
+         'GITHUB_WRITE_TOKEN', ${setupClient.json(["issues:write"])}, ${foreignRepositoryIdentity},
          'github-issue-write.v1', true, 'fixture')
     `;
-    await setup`
+    await setupClient`
       INSERT INTO repository_bindings (
         id, company_id, application_id, provider, connection_id,
         repository_id, owner, name, allowed_base_branches, allowed_workflows,
@@ -204,12 +209,12 @@ if (!databaseUrl) {
         created_by, updated_by
       ) VALUES (
         ${bindingId}, ${companyId}, ${applicationId}, 'github', ${readConnectionId},
-        '1801', 'lantern-test', 'issue-intent', ${setup.json(["main"])},
-        ${setup.json([])}, NULL, ${setup.json([repositoryCiEvidenceCollectionCapability])},
+        '1801', 'lantern-test', 'issue-intent', ${setupClient.json(["main"])},
+        ${setupClient.json([])}, NULL, ${setupClient.json([repositoryCiEvidenceCollectionCapability])},
         true, ${repositoryIdentity}, 'fixture', 'fixture'
       )
     `;
-    await setup`
+    await setupClient`
       INSERT INTO repository_bindings (
         id, company_id, application_id, provider, connection_id,
         repository_id, owner, name, allowed_base_branches, allowed_workflows,
@@ -217,8 +222,8 @@ if (!databaseUrl) {
         created_by, updated_by
       ) VALUES (
         ${foreignBindingId}, ${companyId}, ${foreignApplicationId}, 'github', ${foreignReadConnectionId},
-        '1802', 'lantern-test', 'foreign-issue-intent', ${setup.json(["main"])},
-        ${setup.json([])}, NULL, ${setup.json([repositoryCiEvidenceCollectionCapability])},
+        '1802', 'lantern-test', 'foreign-issue-intent', ${setupClient.json(["main"])},
+        ${setupClient.json([])}, NULL, ${setupClient.json([repositoryCiEvidenceCollectionCapability])},
         true, ${foreignRepositoryIdentity}, 'fixture', 'fixture'
       )
     `;
@@ -248,13 +253,20 @@ if (!databaseUrl) {
   });
 
   afterAll(async () => {
-    if (blocker) await blocker.end();
-    if (sql) await sql.end();
-    if (setup) {
-      await setup.unsafe(`DROP SCHEMA IF EXISTS ${quote(schema)} CASCADE`);
-      await setup.end();
+    await endPostgresIfStarted(blocker);
+    await endPostgresIfStarted(sql);
+    try {
+      await setup?.unsafe(`DROP SCHEMA IF EXISTS ${quote(schema)} CASCADE`);
+    } finally {
+      await setup?.end();
     }
   });
+
+  async function endPostgresIfStarted(
+    client: ReturnType<typeof postgres> | undefined,
+  ) {
+    await client?.end();
+  }
 
   async function createCurrentRoadmapItem(
     itemId = roadmapItemId,
@@ -553,7 +565,7 @@ if (!databaseUrl) {
     const blockerPid = await writerReady;
     const builder = vi.fn(buildAction);
     const proposal = store.propose(applicationId, input, builder);
-    let queued = false;
+    let queued: boolean;
     try {
       queued = await waitUntilBlockedBy(blockerPid);
     } finally {
@@ -1082,7 +1094,8 @@ if (!databaseUrl) {
       { ...proposalInput(), roadmapItemId: secondItemId },
       buildAction,
     );
-    const firstMarker = first.request.content.marker;
+    const firstMarker = parseGitHubIssueCreateActionRequest(first.request)
+      .content.marker;
     await sql`UPDATE external_actions SET status = 'rejected'
       WHERE application_id = ${applicationId} AND id = ${first.id}`;
     await sql`UPDATE github_issue_intents SET active_action_id = ${second.id}
@@ -1657,7 +1670,7 @@ if (!databaseUrl) {
         WHERE application_id = ${applicationId}`;
     });
     await revokerPidCaptured;
-    const proposalLockKey = `external-action:${applicationId}:${githubIssueCreateCapability}:${`github-issue:${canonicalSha256({ requestId: input.requestId })}`}`;
+    const proposalLockKey = `external-action:${applicationId}:${githubIssueCreateCapability}:github-issue:${canonicalSha256({ requestId: input.requestId })}`;
     const revokerWaiters = await waitForAdvisoryWaiters(proposalLockKey, 1);
     const revokerQueued = revokerWaiters.some(
       (waiter) => waiter.pid === revokerPid,
