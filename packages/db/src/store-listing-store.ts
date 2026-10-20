@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 import type { Evidence } from "@lantern/company-model";
+import { parseCompanyDefinition } from "@lantern/company-model";
 import {
+  GooglePlayListingCollectionInputSchema,
   StoreListingProposalInputSchema,
   StoreListingProposalSchema,
   StoreListingSnapshotInputSchema,
@@ -11,18 +13,29 @@ import {
   type StoreListingSnapshot,
   type StoreListingSnapshotInput,
   type StorePlatform,
+  googlePlayListingCollectionCapability,
+  googlePlayMcpProvider,
+  googlePlayPublisherScope,
 } from "@lantern/contracts";
 import {
   diffStoreListingContent,
   storeListingContentSha256,
   storeListingRevisionSha256,
 } from "@lantern/core";
+import { createLogger, normalizeError } from "@lantern/observability";
 import { canonicalSha256 } from "./canonical-json.js";
+import { readOwnedReviewCapture } from "./owned-review-read.js";
+import {
+  recordOwnedReviewRatingObservation,
+  loadSnapshotRatingObservations,
+} from "./owned-review-snapshot.js";
 import {
   MODEL_EVIDENCE_BATCH_LIMIT,
   PostgresEvidenceStore,
   recordEvidenceInTransaction,
 } from "./evidence-store.js";
+
+const logger = createLogger({ service: "lantern-db" });
 
 export class StoreListingNotFoundError extends Error {
   override readonly name = "StoreListingNotFoundError";
@@ -163,7 +176,7 @@ export class PostgresStoreListingStore implements StoreListingStore {
        ORDER BY snapshot.collected_at DESC, snapshot.version DESC, snapshot.id
        LIMIT 500
     `;
-    return rows.map(mapSnapshot);
+    return hydrateSnapshots(this.sql, rows);
   }
 
   async latestSnapshot(
@@ -184,7 +197,9 @@ export class PostgresStoreListingStore implements StoreListingStore {
        ORDER BY snapshot.version DESC
        LIMIT 1
     `;
-    return rows[0] ? mapSnapshot(rows[0]) : null;
+    return rows[0]
+      ? ((await hydrateSnapshots(this.sql, rows))[0] ?? null)
+      : null;
   }
 
   async recordSnapshot(
@@ -201,25 +216,119 @@ export class PostgresStoreListingStore implements StoreListingStore {
     input: StoreListingSnapshotInput,
     actorId: string,
   ): Promise<StoreListingSnapshot> {
+    const parsedEvidence = parseCompanyDefinition<Evidence>(
+      "Evidence",
+      evidence,
+    );
+    const parsedInput = normalizeSnapshotInput(input);
     if (
-      evidence.applicationId !== applicationId ||
-      input.evidenceIds.length !== 1 ||
-      input.evidenceIds[0] !== evidence.id
+      parsedEvidence.applicationId !== applicationId ||
+      parsedInput.evidenceIds.length !== 1 ||
+      parsedInput.evidenceIds[0] !== parsedEvidence.id
     ) {
       throw new StoreListingConflictError(
         "Collected store listing evidence must match the application and snapshot",
       );
     }
-    return this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as Sql;
-      await recordEvidenceInTransaction(transaction, evidence);
-      return this.recordSnapshotInternal(
-        applicationId,
-        input,
-        actorId,
-        transaction,
+    const requestSha256 = canonicalSha256(parsedInput);
+    try {
+      return await this.sql.begin(
+        "isolation level repeatable read",
+        async (rawTransaction) => {
+          const transaction = rawTransaction as unknown as Sql;
+          await lockApplication(transaction, applicationId);
+          const existing = await findRequest(
+            transaction,
+            applicationId,
+            parsedInput.requestId,
+          );
+          if (existing) {
+            if (existing.request_sha256 !== requestSha256)
+              throw new StoreListingConflictError(
+                "Store listing snapshot request was reused with different input",
+              );
+            return requireSnapshot(transaction, applicationId, existing.id);
+          }
+
+          const sampledRows = await transaction<Array<{ sampled_at: string }>>`
+            SELECT to_char(date_trunc('milliseconds', transaction_timestamp()) AT TIME ZONE 'UTC',
+              'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS sampled_at
+          `;
+          const sampledAtValue = sampledRows[0]?.sampled_at;
+          if (!sampledAtValue)
+            throw new StoreListingConflictError(
+              "Collected snapshot sampling time could not be established",
+            );
+          const sampledAt = new Date(sampledAtValue);
+          const { capture } =
+            parsedInput.platform === "google_play"
+              ? await readOwnedReviewCapture(
+                  transaction,
+                  applicationId,
+                  sampledAt,
+                  { lockForCapture: true },
+                )
+              : { capture: null };
+          let trustedListingCompanyId: string | null = null;
+          if (parsedInput.platform === "google_play" && capture) {
+            if (capture.externalAppId !== parsedInput.externalAppId)
+              throw new StoreListingConflictError(
+                "Owned review source package does not match the collected listing",
+              );
+            trustedListingCompanyId =
+              await assertTrustedGooglePlayListingEvidence(
+                transaction,
+                applicationId,
+                parsedEvidence,
+                parsedInput,
+              );
+          }
+          const observationCompanyId = trustedListingCompanyId;
+          await recordEvidenceInTransaction(transaction, parsedEvidence);
+          return this.recordSnapshotInternal(
+            applicationId,
+            parsedInput,
+            actorId,
+            transaction,
+            capture && observationCompanyId
+              ? async (tx, snapshotId, revisionSha256) =>
+                  recordOwnedReviewRatingObservation(tx, {
+                    applicationId,
+                    companyId: observationCompanyId,
+                    snapshotId,
+                    revisionSha256,
+                    listingEvidence: parsedEvidence,
+                    capture,
+                  })
+              : undefined,
+          );
+        },
       );
-    });
+    } catch (error) {
+      if (!isKnownSnapshotAbort(error)) throw error;
+      const winner = await findRequest(
+        this.sql,
+        applicationId,
+        parsedInput.requestId,
+      );
+      if (!winner) throw error;
+      if (winner.request_sha256 !== requestSha256)
+        throw new StoreListingConflictError(
+          "Store listing snapshot request was reused with different input",
+        );
+      logger.warn(
+        {
+          eventType: "store_listing.snapshot_abort_recovered",
+          applicationId,
+          actor: { kind: "service", id: actorId },
+          requestId: parsedInput.requestId,
+          snapshotId: winner.id,
+          err: normalizeError(error),
+        },
+        "Collected store listing snapshot resolved to the committed request winner after an aborted transaction",
+      );
+      return requireSnapshot(this.sql, applicationId, winner.id);
+    }
   }
 
   private async recordSnapshotInternal(
@@ -227,12 +336,13 @@ export class PostgresStoreListingStore implements StoreListingStore {
     rawInput: StoreListingSnapshotInput,
     actorId: string,
     transaction?: Sql,
+    captureObservation?: (
+      tx: Sql,
+      snapshotId: string,
+      revisionSha256: string,
+    ) => Promise<string>,
   ): Promise<StoreListingSnapshot> {
-    const parsed = StoreListingSnapshotInputSchema.parse(rawInput);
-    const input = {
-      ...parsed,
-      evidenceIds: [...parsed.evidenceIds].sort(),
-    };
+    const input = normalizeSnapshotInput(rawInput);
     const revisionSha256 = storeListingRevisionSha256(input);
     const requestSha256 = canonicalSha256(input);
     const execute = async (
@@ -284,13 +394,16 @@ export class PostgresStoreListingStore implements StoreListingStore {
           ${requestSha256}, ${input.requestId}, ${actorId}
         )
       `;
+      const additionalEvidenceIds = captureObservation
+        ? [await captureObservation(tx, id, revisionSha256)]
+        : [];
       await insertEvidenceLinks(
         tx,
         "store_listing_snapshot_evidence",
         "snapshot_id",
         applicationId,
         id,
-        input.evidenceIds,
+        [...input.evidenceIds, ...additionalEvidenceIds],
       );
       return requireSnapshot(tx, applicationId, id);
     };
@@ -567,7 +680,208 @@ async function requireSnapshot(
   `;
   if (!rows[0])
     throw new StoreListingNotFoundError("Store listing snapshot was not found");
-  return mapSnapshot(rows[0]);
+  const snapshot = (await hydrateSnapshots(sql, rows))[0];
+  if (!snapshot)
+    throw new StoreListingNotFoundError("Store listing snapshot was not found");
+  return snapshot;
+}
+
+async function hydrateSnapshots(
+  sql: Sql,
+  rows: readonly SnapshotRow[],
+): Promise<readonly StoreListingSnapshot[]> {
+  if (rows.length === 0) return [];
+  const mapped = rows.map(mapSnapshot);
+  const observations = await loadSnapshotRatingObservations(sql, mapped);
+  return mapped.map((snapshot) =>
+    StoreListingSnapshotSchema.parse({
+      ...snapshot,
+      ownedReviewRatingObservation: observations.get(snapshot.id) ?? null,
+    }),
+  );
+}
+
+function normalizeSnapshotInput(
+  rawInput: StoreListingSnapshotInput,
+): StoreListingSnapshotInput {
+  const parsed = StoreListingSnapshotInputSchema.parse(rawInput);
+  return { ...parsed, evidenceIds: [...parsed.evidenceIds].sort() };
+}
+
+async function findRequest(
+  sql: Sql,
+  applicationId: string,
+  requestId: string,
+): Promise<{ id: string; request_sha256: string } | null> {
+  const rows = await sql<Array<{ id: string; request_sha256: string }>>`
+    SELECT id::text, request_sha256 FROM store_listing_snapshots
+     WHERE application_id = ${applicationId} AND request_id = ${requestId}
+  `;
+  return rows[0] ?? null;
+}
+
+function isKnownSnapshotAbort(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as {
+    code?: unknown;
+    constraint?: unknown;
+    constraint_name?: unknown;
+  };
+  const constraint = candidate.constraint ?? candidate.constraint_name;
+  return (
+    candidate.code === "40001" ||
+    (candidate.code === "23505" &&
+      (constraint === "store_listing_snapshots_request_unique" ||
+        constraint === "store_listing_snapshots_version_unique"))
+  );
+}
+
+async function assertTrustedGooglePlayListingEvidence(
+  sql: Sql,
+  applicationId: string,
+  evidence: Evidence,
+  input: StoreListingSnapshotInput,
+): Promise<string> {
+  const [application] = await sql<Array<{ company_id: string }>>`
+    SELECT company_id::text FROM applications WHERE id = ${applicationId}
+  `;
+  const [run] = evidence.causationId
+    ? await sql<
+        Array<{
+          id: string;
+          company_id: string;
+          application_id: string;
+          capability: string;
+          input: unknown;
+          trace_id: string;
+          correlation_id: string | null;
+        }>
+      >`
+        SELECT id::text, company_id::text, application_id::text, capability,
+          input, trace_id::text, correlation_id::text
+        FROM agent_runs WHERE id = ${evidence.causationId}
+      `
+    : [];
+  if (!application || !run || evidence.companyId !== application.company_id)
+    throw new StoreListingConflictError(
+      "Collected listing evidence must have a scoped Google Play collection run",
+    );
+  const parsedRunInput = GooglePlayListingCollectionInputSchema.safeParse(
+    run.input,
+  );
+  const [listingConnection] = parsedRunInput.success
+    ? await sql<
+        Array<{
+          id: string;
+          company_id: string;
+          application_id: string;
+          provider: string;
+          scope: string;
+          account_identity: string;
+          manifest_revision: string;
+          enabled: boolean;
+          health_status: string;
+          secret_ref: string | null;
+          capabilities: unknown;
+          granted_scopes: unknown;
+        }>
+      >`
+          SELECT id::text, company_id::text, application_id::text, provider, scope,
+            account_identity, manifest_revision, enabled, health_status, secret_ref,
+            capabilities, granted_scopes
+          FROM integration_connections
+          WHERE id = ${parsedRunInput.data.connectionId}
+            AND application_id = ${applicationId}
+            AND company_id = ${application.company_id}
+        `
+    : [];
+  const content = evidence.content as Record<string, unknown>;
+  const contentSha256 = canonicalSha256(input.content);
+  const selectedManifestRevision = listingConnection?.manifest_revision ?? null;
+  const providerDigest =
+    selectedManifestRevision &&
+    input.sourceRevision.startsWith(`${selectedManifestRevision}:`)
+      ? input.sourceRevision.slice(selectedManifestRevision.length + 1)
+      : null;
+  const provenanceMatches = evidence.provenance.some(
+    (item) =>
+      item.kind === "tool" &&
+      item.source === googlePlayMcpProvider &&
+      item.contentSha256 === providerDigest &&
+      item.revision === selectedManifestRevision,
+  );
+  const listingConnectionMatches = matchesTrustedListingConnection(
+    listingConnection,
+    input.externalAppId,
+  );
+  if (
+    run.application_id !== applicationId ||
+    run.company_id !== application.company_id ||
+    run.capability !== googlePlayListingCollectionCapability ||
+    run.trace_id !== evidence.traceId ||
+    evidence.createdBy.kind !== "service" ||
+    evidence.createdBy.id !== "google-play-mcp-collector" ||
+    evidence.source !== `${googlePlayMcpProvider}:store-listing` ||
+    evidence.causationId !== run.id ||
+    evidence.correlationId !== (run.correlation_id ?? run.id) ||
+    !parsedRunInput.success ||
+    !listingConnectionMatches ||
+    parsedRunInput.data.expectedAccountIdentity !==
+      `applications/${input.externalAppId}` ||
+    input.platform !== "google_play" ||
+    input.externalAppId.length === 0 ||
+    providerDigest === null ||
+    !/^[a-f0-9]{64}$/.test(providerDigest) ||
+    !provenanceMatches ||
+    evidence.observedAt !== input.collectedAt ||
+    content.kind !== "store_listing_snapshot" ||
+    content.platform !== "google_play" ||
+    content.externalAppId !== input.externalAppId ||
+    content.sourceRevision !== input.sourceRevision ||
+    content.contentSha256 !== contentSha256 ||
+    evidence.contentSha256 !== canonicalSha256(evidence.content)
+  ) {
+    throw new StoreListingConflictError(
+      "Collected listing evidence does not match its trusted Google Play run and snapshot",
+    );
+  }
+  return application.company_id;
+}
+
+function matchesTrustedListingConnection(
+  connection:
+    | {
+        provider: string;
+        scope: string;
+        account_identity: string;
+        enabled: boolean;
+        health_status: string;
+        secret_ref: string | null;
+        capabilities: unknown;
+        granted_scopes: unknown;
+      }
+    | undefined,
+  externalAppId: string,
+): boolean {
+  if (!connection) return false;
+  if (connection.provider !== googlePlayMcpProvider) return false;
+  if (connection.scope !== "application") return false;
+  if (connection.account_identity !== `applications/${externalAppId}`)
+    return false;
+  if (!connection.enabled || connection.health_status !== "healthy")
+    return false;
+  if (!connection.secret_ref) return false;
+  if (
+    !Array.isArray(connection.capabilities) ||
+    !connection.capabilities.includes(googlePlayListingCollectionCapability)
+  )
+    return false;
+  if (
+    !Array.isArray(connection.granted_scopes) ||
+    !connection.granted_scopes.includes(googlePlayPublisherScope)
+  )
+    return false;
+  return true;
 }
 
 async function listProposals(

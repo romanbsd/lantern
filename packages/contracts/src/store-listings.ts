@@ -14,6 +14,7 @@ import {
   AppleAppAccountIdentitySchema,
   GooglePlayAccountIdentitySchema,
 } from "./store-reports.js";
+import { OwnedReviewRatingObservationEvidenceContentSchema } from "./owned-review-snapshot.js";
 
 export const MAX_STORE_LISTING_SCREENSHOT_DIMENSION = 100_000;
 
@@ -229,6 +230,19 @@ export type StoreListingSnapshotInput = z.infer<
   typeof StoreListingSnapshotInputSchema
 >;
 
+const OwnedReviewRatingObservationSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("available"),
+      evidenceId: EvidenceIdSchema,
+      content: OwnedReviewRatingObservationEvidenceContentSchema,
+    })
+    .strict(),
+  z
+    .object({ status: z.literal("unavailable"), evidenceId: EvidenceIdSchema })
+    .strict(),
+]);
+
 export const StoreListingSnapshotSchema =
   StoreListingSnapshotDataSchema.safeExtend({
     id: StoreListingSnapshotIdSchema,
@@ -237,6 +251,33 @@ export const StoreListingSnapshotSchema =
     revisionSha256: Sha256Schema,
     createdBy: z.string().min(1).max(200),
     createdAt: IsoDateTimeSchema,
+    ownedReviewRatingObservation:
+      OwnedReviewRatingObservationSchema.nullable().default(null),
+  }).superRefine((value, context) => {
+    const observation = value.ownedReviewRatingObservation;
+    if (!observation) return;
+    if (!value.evidenceIds.includes(observation.evidenceId)) {
+      context.addIssue({
+        code: "custom",
+        path: ["ownedReviewRatingObservation", "evidenceId"],
+        message: "Rating observation Evidence must be linked to the snapshot",
+      });
+    }
+    if (observation.status !== "available") return;
+    const content = observation.content;
+    if (
+      content.applicationId !== value.applicationId ||
+      content.listingSnapshotId !== value.id ||
+      content.listingRevisionSha256 !== value.revisionSha256 ||
+      content.platform !== value.platform ||
+      content.externalAppId !== value.externalAppId
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["ownedReviewRatingObservation", "content"],
+        message: "Rating Evidence must describe the enclosing listing snapshot",
+      });
+    }
   });
 export type StoreListingSnapshot = z.infer<typeof StoreListingSnapshotSchema>;
 

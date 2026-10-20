@@ -1,6 +1,8 @@
 import type { Sql } from "postgres";
 import {
   customerVoiceEvidenceSourcePrefix,
+  ownedReviewRatingObservationKind,
+  ownedReviewRatingObservationSource,
   socialListeningEvidenceSourcePrefix,
 } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -70,6 +72,8 @@ describe("canonical evidence hydration bound", () => {
       ids.slice(0, 200),
       customerVoiceEvidenceSourcePrefix,
       socialListeningEvidenceSourcePrefix,
+      ownedReviewRatingObservationSource,
+      ownedReviewRatingObservationKind,
       ids.slice(0, 200),
     ]);
   });
