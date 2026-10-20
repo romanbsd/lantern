@@ -1,5 +1,11 @@
 # Run stable, serialized slice validation
 
+The [fast development pilot](development-fast-path.md) decides **when** full
+validation is due. This runner still defines **what** complete acceptance means:
+all three phases and exact current review proof. Focused task receipts do not
+grant that acceptance. Use `dev:batch validate` to run this gate and settle the
+shared batch ledger together.
+
 Use only a **disposable PostgreSQL database** whose name contains a standalone
 `test` segment. Suites create/drop schemas; the lock regression also creates and
 drops its own uniquely named database, and Mnemon tests create restricted roles.

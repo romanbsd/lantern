@@ -1,5 +1,10 @@
 # Faster development without weaker acceptance
 
+Current task/review cadence is the [fast development pilot](development-fast-path.md):
+focused task verification, one chosen primary review lane, and ten-task/24-hour
+or risk-triggered full batch acceptance. The recipes below remain useful; their
+older per-slice full-validation/native-first wording does not override the pilot.
+
 Cheap iteration checks are **not** slice acceptance. Full coverage, production
 builds, relevant real-PostgreSQL suites, and completed OCR remain required.
 Operational memory and graph results are advisory, not execution authority.
