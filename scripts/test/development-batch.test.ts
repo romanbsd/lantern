@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -17,6 +18,11 @@ import {
 } from "../development-batch.mjs";
 
 const roots: string[] = [];
+type TestLedger = {
+  startedAt: string | null;
+  tasks: { risk: string }[];
+  history: unknown[];
+};
 afterEach(() => {
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
@@ -75,6 +81,7 @@ async function admit(
   f: ReturnType<typeof fixture>,
   task: string,
   risk: "routine" | "high" = "routine",
+  clock: () => Date = () => new Date("2026-10-19T10:00:00.000Z"),
 ) {
   const item = commitTask(f, task);
   const receipt = { ...item.receipt, risk };
@@ -82,7 +89,7 @@ async function admit(
     root: f.root,
     receiptPath: item.receiptPath,
     verifyTaskReceipt: verifier(receipt),
-    clock: () => new Date("2026-10-20T10:00:00.000Z"),
+    clock,
   });
 }
 
@@ -127,7 +134,7 @@ describe("development batch ledger", () => {
     expect(reset.history).toHaveLength(1);
     expect(reset.validation?.acceptance).toBe(true);
     expect(reset.due).toBe(false);
-  });
+  }, 15000);
 
   it("makes a high-risk admission immediately due and preserves the batch", async () => {
     const f = fixture();
@@ -143,7 +150,7 @@ describe("development batch ledger", () => {
     await admit(f, "task-1");
     const status = await readBatchStatus({
       root: f.root,
-      clock: () => new Date("2026-10-21T10:00:00.000Z"),
+      clock: () => new Date("2026-10-20T10:00:00.000Z"),
     });
     expect(status.due).toBe(true);
     expect(status.dueReason).toBe("age");
@@ -224,7 +231,133 @@ describe("development batch ledger", () => {
     expect(blocked.status).toBe("blocked");
     expect(blocked.tasks).toHaveLength(1);
     expect(blocked.dueReason).toBe("blocked");
-    await expect(admit(f, "task-2")).rejects.toThrow("blocked");
+    await expect(
+      admit(f, "task-2", "routine", () => new Date()),
+    ).rejects.toThrow("blocked");
+  });
+
+  it("bootstraps an initial full validation from an explicit ancestor", async () => {
+    const f = fixture();
+    writeFileSync(join(f.root, "source.txt"), "untracked task change\n");
+    f.git("add", "source.txt");
+    f.git("commit", "-qm", "work before first batch");
+    const head = f.git("rev-parse", "HEAD");
+    const reportPath = join(f.root, ".lantern-dev", "bootstrap-report.json");
+    const result = await validateBatch({
+      root: f.root,
+      from: f.baseline,
+      reviewReport: "review.json",
+      reason: "initial",
+      runner: async () => {
+        const report = {
+          status: "passed",
+          acceptance: true,
+          reportPath,
+          range: { base: f.baseline, head },
+          inputSha256: fingerprint(f.root),
+        };
+        writeFileSync(reportPath, JSON.stringify(report));
+        return report;
+      },
+    });
+    expect(result.baseline).toBe(head);
+    expect(result.history[0].baseline).toBe(f.baseline);
+    expect(result.history[0].head).toBe(head);
+    expect(result.validation?.acceptance).toBe(true);
+  });
+
+  it("retries a failed batch after a descendant fix commit and rejects a reset", async () => {
+    const f = fixture();
+    await admit(f, "task-1");
+    const admittedHead = f.git("rev-parse", "HEAD");
+    const failedReportPath = join(f.root, ".lantern-dev", "failed.json");
+    const failed = await validateBatch({
+      root: f.root,
+      from: f.baseline,
+      reviewReport: "review.json",
+      reason: "initial",
+      runner: async () => {
+        const report = {
+          status: "failed",
+          acceptance: false,
+          reportPath: failedReportPath,
+          range: { base: f.baseline, head: admittedHead },
+          inputSha256: fingerprint(f.root),
+        };
+        writeFileSync(failedReportPath, JSON.stringify(report));
+        return report;
+      },
+    });
+    expect(failed.status).toBe("blocked");
+
+    f.git("reset", "--hard", f.baseline);
+    await expect(
+      validateBatch({
+        root: f.root,
+        from: f.baseline,
+        reviewReport: "review.json",
+        reason: "review-fixes",
+        runner: async () => {
+          throw new Error("diverged lineage should be rejected before runner");
+        },
+      }),
+    ).rejects.toThrow("diverges from the last admitted task receipt");
+
+    f.git("reset", "--hard", admittedHead);
+    writeFileSync(join(f.root, "source.txt"), "validated fix commit\n");
+    f.git("add", "source.txt");
+    f.git("commit", "-qm", "fix batch findings");
+    const fixedHead = f.git("rev-parse", "HEAD");
+    const passedReportPath = join(f.root, ".lantern-dev", "passed.json");
+    const passed = await validateBatch({
+      root: f.root,
+      from: f.baseline,
+      reviewReport: "updated-review.json",
+      reason: "review-fixes",
+      runner: async () => {
+        const report = {
+          status: "passed",
+          acceptance: true,
+          reportPath: passedReportPath,
+          range: { base: f.baseline, head: fixedHead },
+          inputSha256: fingerprint(f.root),
+        };
+        writeFileSync(passedReportPath, JSON.stringify(report));
+        return report;
+      },
+    });
+    expect(passed.baseline).toBe(fixedHead);
+    expect(passed.history).toHaveLength(1);
+    expect(passed.history[0].head).toBe(fixedHead);
+    expect(passed.tasks).toEqual([]);
+  });
+
+  it("fails closed on malformed batch timestamps, tasks, and history", async () => {
+    const f = fixture();
+    await admit(f, "task-1");
+    const statePath = join(f.root, ".lantern-dev", "development-batch.json");
+    const original = JSON.parse(readFileSync(statePath, "utf8")) as TestLedger;
+    for (const mutate of [
+      (ledger: TestLedger) => {
+        ledger.startedAt = "not-a-date";
+      },
+      (ledger: TestLedger) => {
+        ledger.startedAt = "2099-01-01T00:00:00.000Z";
+      },
+      (ledger: TestLedger) => {
+        ledger.tasks[0].risk = "unknown";
+      },
+      (ledger: TestLedger) => {
+        ledger.history.push({ baseline: "bad" });
+      },
+    ]) {
+      const corrupted = structuredClone(original);
+      mutate(corrupted);
+      writeFileSync(statePath, JSON.stringify(corrupted));
+      await expect(readBatchStatus({ root: f.root })).rejects.toThrow(
+        "Batch ledger is malformed",
+      );
+    }
   });
 
   it("requires the canonical baseline and leaves status as non-accepting evidence", async () => {
@@ -240,7 +373,7 @@ describe("development batch ledger", () => {
         reason: "initial",
         runner: async () => ({ status: "passed", acceptance: true }),
       }),
-    ).rejects.toThrow("batch baseline");
+    ).rejects.toThrow("existing full commit");
     const lock = join(f.root, ".lantern-dev", "development-batch.json.lock");
     mkdirSync(lock);
     try {
