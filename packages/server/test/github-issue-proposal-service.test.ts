@@ -16,6 +16,11 @@ const input = {
 
 describe("GitHubIssueProposalService", () => {
   it("builds from the store's trusted context and audits metadata after success", async () => {
+    const uppercaseInput = {
+      ...input,
+      bindingId: input.bindingId.toUpperCase(),
+      roadmapItemId: input.roadmapItemId.toUpperCase(),
+    };
     const auditEvents: Array<Record<string, unknown>> = [];
     const audit: AuditRecorder = async (event) => {
       auditEvents.push(event);
@@ -35,14 +40,14 @@ describe("GitHubIssueProposalService", () => {
 
     const action = await service.propose(
       applicationId.toUpperCase(),
-      input,
+      uppercaseInput,
       "operator:17",
     );
 
     expect(propose).toHaveBeenCalledTimes(1);
     expect(propose).toHaveBeenCalledWith(
       applicationId,
-      input,
+      uppercaseInput,
       expect.any(Function),
     );
     expect(action).toMatchObject({
