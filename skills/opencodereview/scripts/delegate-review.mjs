@@ -151,6 +151,13 @@ function validateAuthorization(value, root, range, inputSha256) {
   return { reviewMode, reviewLimits };
 }
 
+function verifiedReviewMode(value, label) {
+  const mode = value.reviewMode === undefined ? "recovery" : value.reviewMode;
+  if (!REVIEW_MODES.has(mode))
+    fail(`${label} reviewMode must be primary or recovery`);
+  return mode;
+}
+
 function exactRange(root, range) {
   if (
     !isRecord(range) ||
@@ -1034,11 +1041,10 @@ export function writeDelegateAggregate({
   const request = jsonBytes(requestFile.bytes, "Delegate request");
   if (request.schemaVersion !== 1 || request.kind !== REQUEST_KIND)
     fail("Expected a version 1 delegate request");
-  if (!REVIEW_MODES.has(request.reviewMode))
-    fail("Delegate request reviewMode is missing or invalid");
+  const reviewMode = verifiedReviewMode(request, "Delegate request");
   if (!Array.isArray(nativeEvidence))
     fail("Native evidence references must be an array");
-  if (request.reviewMode === "recovery" && nativeEvidence.length === 0)
+  if (reviewMode === "recovery" && nativeEvidence.length === 0)
     fail("Native wrapper and raw OCR references are required as provenance");
   const invocationId = randomUUID();
   const groupRefs = groups.map((path) => {
@@ -1071,7 +1077,9 @@ export function writeDelegateAggregate({
   const report = {
     schemaVersion: 1,
     kind: REVIEW_KIND,
-    reviewMode: request.reviewMode,
+    ...(request.reviewMode === undefined
+      ? {}
+      : { reviewMode: request.reviewMode }),
     ...(request.reviewLimits ? { reviewLimits: request.reviewLimits } : {}),
     request: {
       path: relative(artifactRoot, requestFile.path),
@@ -1114,6 +1122,7 @@ export function verifyDelegateReview({
     value: jsonBytes(proofFile.bytes, "Delegate aggregate"),
   };
   const report = reportFile.value;
+  const reportMode = verifiedReviewMode(report, "Delegate aggregate");
   if (
     report.schemaVersion !== 1 ||
     report.kind !== REVIEW_KIND ||
@@ -1121,19 +1130,18 @@ export function verifyDelegateReview({
     report.nativeAcceptance !== false ||
     !Array.isArray(report.groups) ||
     report.groups.length === 0 ||
-    !Array.isArray(report.nativeEvidence) ||
-    !REVIEW_MODES.has(report.reviewMode)
+    !Array.isArray(report.nativeEvidence)
   )
     fail("Delegate aggregate is not a clean separate-review proof");
   const collected = collectProofDependencies(root, out, report);
   const request = collected.request;
+  const requestMode = verifiedReviewMode(request, "Delegate request");
   if (
     request.schemaVersion !== 1 ||
     request.kind !== REQUEST_KIND ||
     request.root !== root ||
     request.reviewerModel !== REVIEWER_MODEL ||
-    !REVIEW_MODES.has(request.reviewMode) ||
-    report.reviewMode !== request.reviewMode ||
+    reportMode !== requestMode ||
     JSON.stringify(report.reviewLimits) !==
       JSON.stringify(request.reviewLimits) ||
     request.sourceHead !== range.head ||
@@ -1172,7 +1180,7 @@ export function verifyDelegateReview({
     inputSha256,
   );
   if (
-    authorization.reviewMode !== request.reviewMode ||
+    authorization.reviewMode !== requestMode ||
     JSON.stringify(authorization.reviewLimits) !==
       JSON.stringify(request.reviewLimits)
   )
@@ -1305,7 +1313,7 @@ export function verifyDelegateReview({
     report.nativeEvidence,
     range,
   );
-  if (request.reviewMode === "recovery" && nativeEvidence.length === 0)
+  if (requestMode === "recovery" && nativeEvidence.length === 0)
     fail("Native wrapper and raw OCR references are required as provenance");
   if (JSON.stringify(nativeEvidence) !== JSON.stringify(report.nativeEvidence))
     fail(
