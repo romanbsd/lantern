@@ -84,6 +84,28 @@ function primaryAggregate(f, result) {
   });
 }
 
+function legacyRecoveryProof(f) {
+  const { result } = prepareDelegateFixture(f);
+  const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+  delete request.reviewMode;
+  delete request.reviewLimits;
+  const requestBytes = Buffer.from(JSON.stringify(request));
+  writeFileSync(result.requestPath, requestBytes, { mode: 0o600 });
+  result.requestSha256 = createHash("sha256")
+    .update(requestBytes)
+    .digest("hex");
+  const groupPath = join(result.artifactRoot, "group-legacy.json");
+  writeFileSync(groupPath, JSON.stringify(groupReport(result)), {
+    mode: 0o600,
+  });
+  const aggregate = writeDelegateAggregate({
+    requestPath: result.requestPath,
+    groups: [groupPath],
+    nativeEvidence: nativeReports(f),
+  });
+  return { result, aggregate };
+}
+
 describe("provider-free explicit OCR delegate proof", () => {
   it("accepts explicitly authorized primary Luna review without native attempts", () => {
     const f = fixture();
@@ -225,6 +247,65 @@ describe("provider-free explicit OCR delegate proof", () => {
         }),
       /Native wrapper and raw OCR references are required as provenance/,
     );
+  });
+
+  it("accepts legacy request and aggregate artifacts with no mode or limits", () => {
+    const f = fixture();
+    const { result, aggregate } = legacyRecoveryProof(f);
+    const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+    const report = JSON.parse(readFileSync(aggregate.reportPath, "utf8"));
+    assert.equal("reviewMode" in request, false);
+    assert.equal("reviewLimits" in request, false);
+    assert.equal("reviewMode" in report, false);
+    assert.equal("reviewLimits" in report, false);
+    assert.equal(verifyFixtureProof(f, result, aggregate).status, "clean");
+  });
+
+  it("rejects primary proofs when an explicit request or aggregate mode is removed", () => {
+    for (const target of ["request", "aggregate"]) {
+      const f = fixture();
+      authorizePrimary(f);
+      const result = prepareDelegateReview({
+        root: f.root,
+        from: f.base,
+        to: f.head,
+        authorizationPath: f.authorizationPath,
+        contextPath: f.contextPath,
+        ocrBinary: f.ocrBinary,
+      });
+      const aggregate = primaryAggregate(f, result);
+      if (target === "aggregate") {
+        const report = JSON.parse(readFileSync(aggregate.reportPath, "utf8"));
+        delete report.reviewMode;
+        writeFileSync(aggregate.reportPath, JSON.stringify(report), {
+          mode: 0o600,
+        });
+      } else {
+        const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+        delete request.reviewMode;
+        const bytes = Buffer.from(JSON.stringify(request));
+        writeFileSync(result.requestPath, bytes, { mode: 0o600 });
+        const report = JSON.parse(readFileSync(aggregate.reportPath, "utf8"));
+        report.request.sha256 = createHash("sha256")
+          .update(bytes)
+          .digest("hex");
+        const groupPath = join(aggregate.artifactRoot, report.groups[0].path);
+        const group = JSON.parse(readFileSync(groupPath, "utf8"));
+        group.requestSha256 = report.request.sha256;
+        const groupBytes = Buffer.from(JSON.stringify(group));
+        writeFileSync(groupPath, groupBytes, { mode: 0o600 });
+        report.groups[0].sha256 = createHash("sha256")
+          .update(groupBytes)
+          .digest("hex");
+        writeFileSync(aggregate.reportPath, JSON.stringify(report), {
+          mode: 0o600,
+        });
+      }
+      assert.throws(
+        () => verifyFixtureProof(f, result, aggregate),
+        /reviewMode|mode and reviewLimits|source and committed range/,
+      );
+    }
   });
 
   it("uses the reusable .ocr-review default outside Lantern", () => {
