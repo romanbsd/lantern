@@ -35,7 +35,7 @@ const safePath = z
   .refine(
     (path) =>
       !isAbsolute(path) &&
-      !/[\\\0\r\n*?[\]]/.test(path) &&
+      !/[\\\0\r\n*?]/.test(path) &&
       path.split("/").every((part) => part && part !== "." && part !== "..") &&
       !/(?:^|\/)(?:\.git|node_modules|vendor|\.lantern-dev)(?:\/|$)|(?:^|\/)\.env(?:\.|$)/.test(
         path,

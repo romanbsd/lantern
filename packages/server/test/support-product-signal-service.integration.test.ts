@@ -41,6 +41,7 @@ import { SupportProductSignalService } from "../src/support-product-signal-servi
 import { hydrateSupportSources } from "../../db/src/support-product-signal-store.js";
 import { readSupportRoadmapLineage } from "../../db/src/support-roadmap-lineage-read.js";
 import { createApp } from "../src/app.js";
+import { createLanternCommandHandler } from "../../../apps/cms/src/lantern-command-endpoint.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -493,6 +494,194 @@ if (!databaseUrl) {
     } finally {
       await Promise.all([secondSql.end(), thirdSql.end()]);
     }
+  });
+
+  it("composes the Payload command relay with Express and PostgreSQL disposition state", async () => {
+    const evidenceId = await recordSupportEvidence(
+      applicationId,
+      connectionId,
+      "Calendar export fails after the latest update",
+    );
+    const proposed = await service.proposeSignal(
+      applicationId,
+      {
+        ...proposeInput(evidenceId),
+        signalKind: "bug",
+        statement: "Calendar export fails after the latest update",
+      },
+      "agent:triage",
+    );
+    const secret = "disposable-support-disposition-command-secret";
+    const origin = "https://operator.example";
+    const app = createApp({
+      database: {
+        sql,
+        db: {} as never,
+        close: async () => {},
+      } as DatabaseClient,
+      trustedOrigins: [origin],
+      sessionResolver: async (incoming) =>
+        incoming.header("authorization") === "Bearer fixture-session"
+          ? {
+              session: { id: "fixture-session", userId: "operator-1" },
+              user: {
+                id: "operator-1",
+                email: "operator@example.test",
+                name: "Operator",
+              },
+            }
+          : null,
+      payloadCommandSecrets: [secret],
+      payloadServiceId: "payload-cms",
+      audit: new PostgresAuditStore(sql),
+      logger: createLogger({
+        service: "support-disposition-test",
+        level: "silent",
+      }),
+    });
+    const handler = createLanternCommandHandler({
+      lanternUrl: "http://lantern.test",
+      secret,
+      serviceId: "payload-cms",
+      payloadOrigin: origin,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const result = await request(app)
+          .post("/internal/payload/commands")
+          .set(Object.fromEntries(headers.entries()))
+          .send(JSON.parse(String(init?.body)) as unknown);
+        return Response.json(result.body, { status: result.status });
+      },
+    });
+    const relay = async (
+      status: "validated" | "rejected",
+      expectedVersion: number,
+      scopedApplicationId = applicationId,
+      signalId = proposed.id,
+      userId: string | null = "operator-1",
+    ) => {
+      const payloadRequest = {
+        headers: new Headers({ origin }),
+        user: userId ? { id: userId } : null,
+        json: async () => ({
+          type: "support_product_signal.disposition",
+          applicationId: scopedApplicationId,
+          signalId,
+          input: {
+            requestId: randomUUID(),
+            expectedVersion,
+            status,
+            reason: "Reviewed by the application operator",
+          },
+        }),
+        payload: { logger: { warn: () => {} } },
+      } as never;
+      return handler(payloadRequest);
+    };
+
+    const unauthenticated = await relay(
+      "validated",
+      1,
+      applicationId,
+      proposed.id,
+      null,
+    );
+    expect(unauthenticated.status).toBe(401);
+    const initial = await new PostgresSupportProductSignalStore(sql).getSignal(
+      applicationId,
+      proposed.id,
+    );
+    expect(initial).toMatchObject({ status: "proposed", version: 1 });
+
+    const foreignScope = await relay("validated", 1, otherApplicationId);
+    expect(foreignScope.status).toBe(404);
+    const afterForeign = await new PostgresSupportProductSignalStore(
+      sql,
+    ).getSignal(applicationId, proposed.id);
+    expect(afterForeign).toMatchObject({ status: "proposed", version: 1 });
+
+    const rejected = await relay("validated", 2);
+    expect(rejected.status).toBe(409);
+    const unchanged = await new PostgresSupportProductSignalStore(
+      sql,
+    ).getSignal(applicationId, proposed.id);
+    expect(unchanged).toMatchObject({ status: "proposed", version: 1 });
+    const unchangedEvents = await new PostgresSupportProductSignalStore(
+      sql,
+    ).signalHistory(applicationId, proposed.id);
+    expect(unchangedEvents).toHaveLength(1);
+
+    await sql`INSERT INTO customer_voice_privacy_requests (
+      request_id, company_id, application_id, provider, stream,
+      external_key_sha256, target_evidence_id, tombstone_evidence_id,
+      action, reason, requested_by, requested_at
+    ) VALUES (
+      ${randomUUID()}, ${companyId}, ${applicationId}, 'chatwoot', 'support',
+      ${"e".repeat(64)}, ${evidenceId}, ${evidenceId},
+      'delete', 'Fixture privacy invalidation', 'operator-1', clock_timestamp()
+    )`;
+    const invalidated = await relay("validated", 1);
+    expect(invalidated.status).toBe(409);
+    expect(
+      await new PostgresSupportProductSignalStore(sql).getSignal(
+        applicationId,
+        proposed.id,
+      ),
+    ).toMatchObject({ status: "proposed", version: 1 });
+    expect(
+      await new PostgresSupportProductSignalStore(sql).signalHistory(
+        applicationId,
+        proposed.id,
+      ),
+    ).toHaveLength(1);
+
+    const freshEvidenceId = await recordSupportEvidence(
+      applicationId,
+      connectionId,
+      "Calendar export uses the wrong time zone",
+    );
+    const freshProposal = await service.proposeSignal(
+      applicationId,
+      {
+        ...proposeInput(freshEvidenceId),
+        signalKind: "bug",
+        statement: "Calendar export uses the wrong time zone",
+      },
+      "agent:triage",
+    );
+    const response = await relay(
+      "rejected",
+      1,
+      applicationId,
+      freshProposal.id,
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { result: unknown };
+    expect(SupportProductSignalSchema.parse(body.result)).toMatchObject({
+      id: freshProposal.id,
+      applicationId,
+      status: "rejected",
+      version: 2,
+    });
+    const history = await new PostgresSupportProductSignalStore(
+      sql,
+    ).signalHistory(applicationId, freshProposal.id);
+    expect(history.map((event) => event.status)).toEqual([
+      "proposed",
+      "rejected",
+    ]);
+    expect(history[1]?.actorId).toBe("payload-user:operator-1");
+    const audit = await sql<Array<{ actor_kind: string; actor_id: string }>>`
+      SELECT actor_kind, actor_id FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND event_type = 'support_product_signal.dispositioned'
+         AND metadata->>'signalId' = ${freshProposal.id}
+    `;
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toEqual({
+      actor_kind: "human",
+      actor_id: "payload-user:operator-1",
+    });
   });
 
   it("refuses stale snapshots and changed bindings before replay", async () => {

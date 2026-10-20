@@ -25,6 +25,7 @@ const workspaceTabs = [
   ["Roadmap", "roadmap"],
   ["Campaigns", "campaigns"],
   ["Social listening", "social-listening"],
+  ["Support signals", "support-signals"],
   ["Content actions", "content-actions"],
   ["Paid media", "paid-media"],
   ["Reliability", "reliability"],
