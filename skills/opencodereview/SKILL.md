@@ -94,6 +94,12 @@ node <skill-directory>/scripts/native-review-slot.mjs recover --expected-invocat
 Recovery preserves the old marker as private history and does not reset or replay
 the task allowance. A live, unknown or unrecorded native process group requires
 manual process and evidence diagnosis; recovery refuses it.
+The lock helper is selected only from absolute system PATH entries and must
+resolve to a root-owned executable and a root-owned parent chain that is not
+writable by group or others;
+macOS uses `/usr/bin/lockf`. This validates the cooperative helper used by the
+protocol. It does not prevent the same OS user from invoking OCR outside Lantern
+or provide a security boundary against that user.
 The status command's `no_pending` result means only that it found no pending
 marker; status does not probe the advisory OS lock and does not claim that no
 other process is between lock acquisition and marker creation.

@@ -232,13 +232,13 @@ export async function runPhase(
           Boolean(cancelledBy) ||
           normalExitWithDescendants ||
           Boolean(lifecycleObserverError);
+        const observerFailureAfterCleanup =
+          Boolean(lifecycleObserverError) && childExited && processGroupAbsent;
         const cleanupConfirmed =
           cleanupStarted &&
           childExited &&
-          forcedSignalAttemptSucceeded &&
-          processGroupAbsent;
-        const observerFailureAfterCleanup =
-          Boolean(lifecycleObserverError) && childExited && processGroupAbsent;
+          processGroupAbsent &&
+          (forcedSignalAttemptSucceeded || observerFailureAfterCleanup);
         const normalExitConfirmed =
           lifecycleObserved &&
           childExited &&
@@ -263,12 +263,12 @@ export async function runPhase(
         if (
           cleanupError ||
           processGroupProbeError ||
-          (cleanupStarted && !cleanupConfirmed) ||
-          lifecycleObserverError
+          (cleanupStarted && !cleanupConfirmed)
         ) {
-          const processTreeState = cleanupConfirmed
-            ? `owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
-            : `child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
+          const processTreeState =
+            childExited && processGroupAbsent
+              ? `owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
+              : `child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
           let reason;
           if (cleanupError) {
             reason = `signal failure: ${errorMessage(cleanupError)}`;
@@ -276,9 +276,6 @@ export async function runPhase(
             reason = `process-group probe failed: ${errorMessage(processGroupProbeError)}`;
           } else if (lifecycleObserverError) {
             reason = `lifecycle observer failed: ${errorMessage(lifecycleObserverError)}`;
-          } else if (normalExitWithDescendants && cleanupConfirmed) {
-            reason =
-              "native process left a descendant after its direct child exited";
           } else if (!childExited) {
             reason =
               "no direct-child exit was observed before the cleanup grace expired";
@@ -304,9 +301,13 @@ export async function runPhase(
         }
         if (cleanupStarted && cleanupConfirmed) confirmCleanup();
         if (lifecycleObserverError) {
+          const observerProcessState =
+            childExited && processGroupAbsent
+              ? `; owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
+              : `; child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
           reject(
             new Error(
-              `Review process lifecycle could not be recorded: ${errorMessage(lifecycleObserverError)}`,
+              `Review process lifecycle could not be recorded: ${errorMessage(lifecycleObserverError)}${observerProcessState}`,
               { cause: lifecycleObserverError },
             ),
           );

@@ -35,9 +35,20 @@ const groupScript = fileURLToPath(
 const script = fileURLToPath(
   new URL("../scripts/review-slice.mjs", import.meta.url),
 );
+const portableFixtureRoot = join(
+  fileURLToPath(new URL("../../../", import.meta.url)),
+  ".lantern-dev",
+  "portable-tests",
+);
+
+function privatePortableFixture() {
+  mkdirSync(portableFixtureRoot, { recursive: true, mode: 0o700 });
+  chmodSync(portableFixtureRoot, 0o700);
+  return realpathSync(mkdtempSync(join(portableFixtureRoot, "ocr-portable-")));
+}
 
 test("portable CLI preserves exact evidence and resumes without repeating preview", () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "ocr-portable-")));
+  const fixture = privatePortableFixture();
   const root = join(fixture, "project"),
     bin = join(fixture, "bin"),
     slotHome = join(fixture, "slot-home"),
@@ -48,6 +59,7 @@ test("portable CLI preserves exact evidence and resumes without repeating previe
     brief = join(fixture, "brief.md");
   mkdirSync(root);
   mkdirSync(bin);
+  writeFileSync(join(bin, "package.json"), '{"type":"commonjs"}\n');
   mkdirSync(slotHome, { mode: 0o700 });
   mkdirSync(slotCache, { mode: 0o700 });
   writeFileSync(
@@ -223,7 +235,11 @@ if (process.env.OCR_TEST_MODE === 'raw-nonzero') process.exit(7);
     );
     assert.equal(noSourceCli.status, 1, noSourceCli.stderr);
     const noSourceCliReport = JSON.parse(noSourceCli.stdout);
-    assert.equal(noSourceCliReport.result.status, "not_reviewed");
+    assert.equal(
+      noSourceCliReport.result.status,
+      "not_reviewed",
+      `${noSourceCli.stdout}\n${noSourceCli.stderr}\n${readFileSync(noSourceCliReport.phases[0].log, "utf8")}`,
+    );
     assert.match(noSourceCliReport.result.reason, /No source files selected/);
     assert.deepEqual(
       readCalls().map((args) => args.includes("--preview")),

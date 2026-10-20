@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./review-lib.mjs";
 
 const VERSION = 1;
 export const DEFAULT_NATIVE_SLOT_WAIT_MS = 600_000;
@@ -171,20 +172,45 @@ function getUser(dependencies) {
 }
 
 function resolveExecutable(platform, pathEnv, dependencies) {
-  if (dependencies.lockExecutableResolver)
-    return dependencies.lockExecutableResolver(platform, pathEnv);
-  if (platform === "darwin")
-    return existsSync("/usr/bin/lockf") ? "/usr/bin/lockf" : null;
+  // This injection is a private in-process seam for protocol tests. The CLI
+  // never reads a resolver or utility override from its environment.
+  if (dependencies.lockExecutableResolver) {
+    const executable = dependencies.lockExecutableResolver(platform, pathEnv);
+    return executable && isAbsolute(executable) ? executable : null;
+  }
+  const trustedExecutable = (candidate) => {
+    try {
+      if (!isAbsolute(candidate)) return null;
+      const canonical = realpathSync(candidate);
+      const executable = statSync(canonical);
+      if (
+        !executable.isFile() ||
+        executable.uid !== 0 ||
+        !(executable.mode & 0o111) ||
+        (executable.mode & 0o022) !== 0
+      )
+        return null;
+      for (let parent = dirname(canonical); ; parent = dirname(parent)) {
+        const directory = statSync(parent);
+        if (
+          !directory.isDirectory() ||
+          directory.uid !== 0 ||
+          (directory.mode & 0o022) !== 0
+        )
+          return null;
+        if (parent === dirname(parent)) break;
+      }
+      return canonical;
+    } catch {
+      return null;
+    }
+  };
+  if (platform === "darwin") return trustedExecutable("/usr/bin/lockf");
   if (platform !== "linux") return null;
   for (const directory of pathEnv.split(":")) {
-    if (!directory) continue;
-    const candidate = join(directory, "flock");
-    try {
-      const stats = statSync(candidate);
-      if (stats.isFile() && stats.mode & 0o111) return candidate;
-    } catch {
-      // Continue through the inherited PATH, as the workflow helper does.
-    }
+    if (!directory || !isAbsolute(directory)) continue;
+    const candidate = trustedExecutable(join(directory, "flock"));
+    if (candidate) return candidate;
   }
   return null;
 }
@@ -445,6 +471,7 @@ async function startHolder(paths, lockIdentity, dependencies, signal) {
     stdio: ["pipe", "pipe", "pipe"],
     detached: platform !== "win32",
   });
+  child.stderr?.resume();
   child.__slotNonce = nonce;
   child.__slotIdentity = lockIdentity;
   child.__slotReadyCallback = dependencies.onHolderReadyForTests
@@ -475,7 +502,7 @@ async function startHolder(paths, lockIdentity, dependencies, signal) {
   return child;
 }
 
-function syncState(paths, uid, state) {
+function syncState(paths, uid, state, fileOperations) {
   const contents = `${JSON.stringify(state, null, 2)}\n`;
   if (assertPrivateRegularFile(paths.pending, uid, { missing: true })) {
     const current = validatePendingState(paths, readJson(paths.pending, uid));
@@ -484,7 +511,7 @@ function syncState(paths, uid, state) {
     atomicReplace(paths.pending, contents, uid);
   } else {
     writeExclusive(paths.pending, contents);
-    fsyncDirectory(paths.helper);
+    (fileOperations?.fsyncDirectory ?? fsyncDirectory)(paths.helper);
   }
 }
 
@@ -513,7 +540,6 @@ function createPending(
     nativeStartedAt: null,
     cleanupConfirmedAt: null,
   };
-  syncState(paths, uid, state);
   return state;
 }
 
@@ -576,6 +602,8 @@ export async function withNativeReviewSlot(options, dependencies = {}) {
   let markerCreated = false;
   let lockIdentity;
   let executionError;
+  let completedResult;
+  let holderCloseError;
   const assertHolderAndLock = () => {
     if (!holder || holderLost || holder.exitCode !== null || holder.signalCode)
       fail("Native OCR slot holder was lost; pending marker retained");
@@ -645,7 +673,10 @@ export async function withNativeReviewSlot(options, dependencies = {}) {
       slotReport?.acquiredAt ?? isoNow(now),
       lockIdentity,
     );
+    // Record the exact ownership before persistence so a trailing directory
+    // fsync failure can safely remove only this fully written no-native marker.
     markerCreated = true;
+    syncState(paths, paths.user.uid, state, dependencies.fileOperations);
     const onHolderExit = () => {
       holderLost = true;
       if (nativeStarted && !cleanupConfirmed) holderLostDuringNative = true;
@@ -728,15 +759,14 @@ export async function withNativeReviewSlot(options, dependencies = {}) {
       );
     removeOwnedPending(paths, paths.user.uid, state.invocationId, process.pid);
     markerCreated = false;
-    return result;
+    completedResult = result;
   } catch (error) {
     executionError = error;
-    if (slotReport)
-      slotReport.status = cleanupConfirmed
-        ? "failed"
-        : nativeStarted
-          ? "indeterminate"
-          : "refused";
+    if (slotReport) {
+      if (cleanupConfirmed) slotReport.status = "failed";
+      else if (nativeStarted) slotReport.status = "indeterminate";
+      else slotReport.status = "refused";
+    }
     if (
       markerCreated &&
       (!nativeStarted || cleanupConfirmed) &&
@@ -760,7 +790,6 @@ export async function withNativeReviewSlot(options, dependencies = {}) {
         );
       }
     }
-    throw executionError;
   } finally {
     removeSignalListeners();
     try {
@@ -784,7 +813,12 @@ export async function withNativeReviewSlot(options, dependencies = {}) {
             // The earlier failure path reports cleanup faults; preserve the marker here.
           }
         }
-        await closeHolder(holder);
+        try {
+          await (dependencies.closeHolderForTests ?? closeHolder)(holder);
+        } catch (error) {
+          holderCloseError = error;
+          executionError ??= error;
+        }
       }
     } finally {
       if (slotReport) {
@@ -804,11 +838,26 @@ export async function withNativeReviewSlot(options, dependencies = {}) {
             : Math.max(0, Math.round(finishedTick - acquiredTick));
         if (slotReport.status === "running")
           slotReport.status = executionError ? "indeterminate" : "completed";
+        if (holderCloseError && slotReport.status === "completed")
+          slotReport.status = "indeterminate";
+        if (holderCloseError && slotReport.status === "refused")
+          slotReport.status = "failed";
         if (slotReport.status === "queued" || slotReport.status === "acquired")
           slotReport.status = "refused";
       }
     }
   }
+  if (holderCloseError) {
+    if (executionError && executionError !== holderCloseError)
+      throw new AggregateError(
+        [executionError, holderCloseError],
+        "Native OCR dispatch and holder teardown failed",
+        { cause: executionError },
+      );
+    throw holderCloseError;
+  }
+  if (executionError) throw executionError;
+  return completedResult;
 }
 
 export function noNativeReviewSlotForAllowanceTests(options) {
@@ -936,23 +985,30 @@ function validatePendingState(paths, state) {
 
 export function nativeReviewSlotStatus(dependencies = {}) {
   const paths = slotPaths(dependencies);
-  assertDirectoryChain(paths.home, paths.user.uid, paths.home);
-  const cache = lstatIfPresent(paths.cache);
-  if (!cache) return { status: "no_pending" };
-  assertDirectoryChain(paths.cache, paths.user.uid, paths.home);
-  const helper = lstatIfPresent(paths.helper);
-  if (!helper) return { status: "no_pending" };
-  assertSafeDirectory(paths.helper, paths.user.uid, { privateMode: true });
-  assertPrivateRegularFile(paths.lock, paths.user.uid);
-  const pending = assertPrivateRegularFile(paths.pending, paths.user.uid, {
-    missing: true,
-  });
-  if (!pending) return { status: "no_pending" };
-  const state = validatePendingState(
-    paths,
-    readJson(paths.pending, paths.user.uid),
-  );
-  return { status: "pending", ...state };
+  try {
+    assertDirectoryChain(paths.home, paths.user.uid, paths.home);
+    const cache = lstatIfPresent(paths.cache);
+    if (!cache) return { status: "no_pending" };
+    assertDirectoryChain(paths.cache, paths.user.uid, paths.home);
+    const helper = lstatIfPresent(paths.helper);
+    if (!helper) return { status: "no_pending" };
+    assertSafeDirectory(paths.helper, paths.user.uid, { privateMode: true });
+    assertPrivateRegularFile(paths.lock, paths.user.uid);
+    const pending = assertPrivateRegularFile(paths.pending, paths.user.uid, {
+      missing: true,
+    });
+    if (!pending) return { status: "no_pending" };
+    const state = validatePendingState(
+      paths,
+      readJson(paths.pending, paths.user.uid),
+    );
+    return { status: "pending", ...state };
+  } catch (error) {
+    throw new Error(
+      `Native OCR slot status could not inspect ${paths.helper}: ${error.message}`,
+      { cause: error },
+    );
+  }
 }
 
 export async function recoverNativeReviewSlot(
@@ -1085,10 +1141,7 @@ function cli(argv) {
   );
 }
 
-if (
-  process.argv[1] &&
-  realpathSync(resolve(process.argv[1])) === realpathSync(MODULE_PATH)
-) {
+if (isMain(import.meta.url)) {
   try {
     cli(process.argv.slice(2));
   } catch (error) {
