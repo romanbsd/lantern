@@ -5,6 +5,7 @@ import {
   StoreListingContentSchema,
   StoreListingProposalInputSchema,
   StoreListingSnapshotInputSchema,
+  StoreListingSnapshotSchema,
   MAX_STORE_LISTING_SCREENSHOT_DIMENSION,
 } from "../src/store-listings.js";
 
@@ -27,6 +28,46 @@ const content = {
   rating: null,
   reviews: [],
 };
+const observationEvidenceId = "44444444-4444-4444-8444-444444444444";
+const compactObservation = {
+  schemaVersion: "1.0.0" as const,
+  kind: "owned_review_rating_observation" as const,
+  applicationId: "55555555-5555-4555-8555-555555555555",
+  listingSnapshotId: "66666666-6666-4666-8666-666666666666",
+  listingRevisionSha256: "a".repeat(64),
+  observationSha256: "b".repeat(64),
+  platform: "google_play" as const,
+  externalAppId: "com.example.spore",
+  sampledAt: "2026-10-20T10:00:00.000Z",
+  windowStart: "2026-09-20T10:00:00.000Z",
+  windowEnd: "2026-10-20T10:00:00.000Z",
+  coverageState: "observed" as const,
+  sampleLimitReached: false,
+  reviewCount: 1,
+  ratedReviewCount: 1,
+  unratedReviewCount: 0,
+  invalidReviewCount: 0,
+  averageRating: 5,
+  ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 1 },
+};
+
+function outputSnapshot() {
+  return {
+    id: compactObservation.listingSnapshotId,
+    applicationId: compactObservation.applicationId,
+    platform: "google_play" as const,
+    externalAppId: compactObservation.externalAppId,
+    version: 1,
+    sourceRevision: "manifest:sha256",
+    revisionSha256: compactObservation.listingRevisionSha256,
+    sourceUpdatedAt: null,
+    collectedAt: compactObservation.sampledAt,
+    evidenceIds: [evidenceId, observationEvidenceId],
+    content,
+    createdBy: "collector",
+    createdAt: compactObservation.sampledAt,
+  };
+}
 
 describe("store listing contracts", () => {
   it("uses one inclusive upper bound for screenshot dimensions", () => {
@@ -167,6 +208,61 @@ describe("store listing contracts", () => {
         content,
       }),
     ).toMatchObject({ platform: "apple_app_store", content });
+  });
+
+  it("keeps rating aggregates output-only and binds compact evidence to its snapshot", () => {
+    expect(
+      StoreListingSnapshotSchema.parse({
+        ...outputSnapshot(),
+        ownedReviewRatingObservation: {
+          status: "available",
+          evidenceId: observationEvidenceId,
+          content: compactObservation,
+        },
+      }).ownedReviewRatingObservation,
+    ).toMatchObject({ status: "available", evidenceId: observationEvidenceId });
+
+    expect(() =>
+      StoreListingSnapshotInputSchema.parse({
+        requestId: "snapshot-request-001",
+        platform: "google_play",
+        externalAppId: "com.example.spore",
+        sourceRevision: "manifest:sha256",
+        sourceUpdatedAt: null,
+        collectedAt: compactObservation.sampledAt,
+        evidenceIds: [evidenceId],
+        content,
+        ownedReviewRatingObservation: {
+          status: "available",
+          evidenceId: observationEvidenceId,
+          content: compactObservation,
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      StoreListingSnapshotSchema.parse({
+        ...outputSnapshot(),
+        ownedReviewRatingObservation: {
+          status: "unavailable",
+          evidenceId: "55555555-5555-4555-8555-555555555555",
+        },
+      }),
+    ).toThrow(/must be linked/);
+
+    expect(() =>
+      StoreListingSnapshotSchema.parse({
+        ...outputSnapshot(),
+        ownedReviewRatingObservation: {
+          status: "available",
+          evidenceId: observationEvidenceId,
+          content: {
+            ...compactObservation,
+            listingRevisionSha256: "c".repeat(64),
+          },
+        },
+      }),
+    ).toThrow(/enclosing listing snapshot/);
   });
 
   it("rejects missing default localization and duplicate citations", () => {

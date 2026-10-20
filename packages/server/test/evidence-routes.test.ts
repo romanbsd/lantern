@@ -77,6 +77,7 @@ describe("evidence routes", () => {
       "lifecycle:measurement_result",
       "lifecycle:measurement_provider_export",
       "lifecycle:measurement_normalized_readout",
+      "lantern:owned-review-rating-observation",
     ]) {
       const inserted: unknown[][] = [];
       const audit = vi.fn(async () => undefined);

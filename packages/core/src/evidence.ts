@@ -8,6 +8,7 @@ import {
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
   LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
+  ownedReviewRatingObservationSource,
   PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
   type EvidenceReference,
 } from "@lantern/contracts";
@@ -42,6 +43,7 @@ export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
  * generic write rather than what makes them unreadable.
  */
 export const RESERVED_EVIDENCE_SOURCES: readonly string[] = [
+  ownedReviewRatingObservationSource,
   SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
   mastodonRecoveryAttributionSource,
   mastodonRecoveryAcceptanceSource,
