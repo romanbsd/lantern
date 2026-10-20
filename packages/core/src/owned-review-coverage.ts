@@ -1,5 +1,6 @@
 import {
   OwnedReviewCoverageSchema,
+  expectedOwnedReviewCoverageState,
   ownedReviewSampleLimit,
   ownedReviewWindowMilliseconds,
   ownedReviewCrashMentionsRuleId,
@@ -170,15 +171,13 @@ export function summarizeOwnedReviewCoverage(input: {
     }));
   const sampleLimitReached =
     usable && input.reviews.length > ownedReviewSampleLimit;
-  let state: OwnedReviewCoverage["state"] = "unavailable";
-  if (usable) {
-    if (invalidReviewCount > 0 || source.state === "failed") state = "degraded";
-    else if (sampleLimitReached || source.partial === true) state = "partial";
-    else if (source.state === "stale") state = "stale";
-    else if (evidenceIds.length === 0) state = "no_data";
-    else if (source.state === "never") state = "partial";
-    else state = "observed";
-  }
+  const state = expectedOwnedReviewCoverageState({
+    sourceState: source?.state ?? "unavailable",
+    sourcePartial: source?.partial ?? null,
+    invalidReviewCount,
+    sampleLimitReached,
+    hasRows: evidenceIds.length > 0,
+  });
   return OwnedReviewCoverageSchema.parse({
     schemaVersion: "1.0.0",
     applicationId: input.applicationId,

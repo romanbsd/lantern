@@ -9,6 +9,7 @@ import {
 } from "./identifiers.js";
 import { GooglePlayAccountIdentitySchema } from "./store-reports.js";
 import {
+  expectedOwnedReviewCoverageState,
   ownedReviewSampleLimit,
   ownedReviewWindowMilliseconds,
 } from "./owned-review-coverage.js";
@@ -219,20 +220,26 @@ export const OwnedReviewRatingObservationContentSchema = z
         message:
           "Overflow witness must be present only for a full truncated sample and be distinct",
       });
-    let expectedCoverageState: typeof value.coverageState;
-    if (value.invalidReviewCount > 0 || value.source.state === "failed") {
-      expectedCoverageState = "degraded";
-    } else if (value.sampleLimitReached || value.source.partial === true) {
-      expectedCoverageState = "partial";
-    } else if (value.source.state === "stale") {
-      expectedCoverageState = "stale";
-    } else if (value.reviewCount === 0) {
-      expectedCoverageState = "no_data";
-    } else if (value.source.state === "never") {
-      expectedCoverageState = "partial";
-    } else {
-      expectedCoverageState = "observed";
-    }
+    if (
+      value.source.state === "healthy" &&
+      (value.source.partial === null ||
+        value.source.lastSuccessAt === null ||
+        value.source.freshUntil === null ||
+        Date.parse(value.source.freshUntil) <= Date.parse(value.sampledAt))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["source"],
+        message:
+          "Healthy source requires known completeness and freshness beyond sampledAt",
+      });
+    const expectedCoverageState = expectedOwnedReviewCoverageState({
+      sourceState: value.source.state,
+      sourcePartial: value.source.partial,
+      invalidReviewCount: value.invalidReviewCount,
+      sampleLimitReached: value.sampleLimitReached,
+      hasRows: value.reviewCount > 0,
+    });
     if (value.coverageState !== expectedCoverageState)
       context.addIssue({
         code: "custom",
