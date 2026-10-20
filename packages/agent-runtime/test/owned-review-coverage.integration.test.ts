@@ -23,6 +23,7 @@ import {
   PostgresDashboardStore,
   PostgresEvidenceStore,
   PostgresStoreListingStore,
+  StoreListingConflictError,
   canonicalJson,
   canonicalSha256,
   customerVoiceCheckpointStream,
@@ -961,6 +962,41 @@ if (!databaseUrl) {
         evidenceIds: [output.evidenceId],
         content: result.content,
       };
+      const contentWithoutSourceRevision = Object.fromEntries(
+        Object.entries(listingEvidence.content).filter(
+          ([key]) => key !== "sourceRevision",
+        ),
+      );
+      for (const [label, malformedContent] of [
+        ["null", null],
+        ["string", "malformed listing content"],
+        ["array", []],
+        ["missing-source-revision", contentWithoutSourceRevision],
+      ] as const) {
+        const malformedEvidenceId = randomUUID();
+        await expect(
+          listingStore.recordCollectedSnapshot(
+            f.applicationId,
+            {
+              ...listingEvidence,
+              id: malformedEvidenceId,
+              content: malformedContent as typeof listingEvidence.content,
+              contentSha256: canonicalSha256(malformedContent),
+            },
+            {
+              ...originalInput,
+              requestId: `malformed-evidence-${label}:${runId}`,
+              evidenceIds: [malformedEvidenceId],
+            },
+            "google-play-mcp-collector",
+          ),
+        ).rejects.toBeInstanceOf(StoreListingConflictError);
+        const [malformedEvidence] = await sql<Array<{ count: number }>>`
+          SELECT count(*)::int AS count FROM evidence_records
+          WHERE application_id = ${f.applicationId} AND id = ${malformedEvidenceId}
+        `;
+        expect(malformedEvidence?.count).toBe(0);
+      }
       const wrongCorrelationEvidenceId = randomUUID();
       await expect(
         listingStore.recordCollectedSnapshot(

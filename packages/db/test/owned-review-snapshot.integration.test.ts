@@ -11,7 +11,7 @@ import {
 import {
   verifiedOwnedReviewRatingEvidenceContent,
   type OwnedReviewObservationBatchRow,
-} from "../src/owned-review-snapshot.js";
+} from "../src/owned-review-snapshot-read.js";
 import { canonicalSha256 } from "../src/canonical-json.js";
 
 const sampledAt = "2026-10-20T12:00:00.000Z";

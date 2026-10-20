@@ -8,7 +8,7 @@ import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
 import { currentOwnedReviewRatingEvidenceSource } from "./owned-review-snapshot-policy.js";
-import { filterCurrentOwnedReviewRatingEvidence } from "./owned-review-snapshot.js";
+import { filterCurrentOwnedReviewRatingEvidence } from "./owned-review-snapshot-read.js";
 import { requireTransactionHandle } from "./transaction-handle.js";
 import {
   lockReleaseObjectEvidence,

@@ -25,10 +25,8 @@ import {
 import { createLogger, normalizeError } from "@lantern/observability";
 import { canonicalSha256 } from "./canonical-json.js";
 import { readOwnedReviewCapture } from "./owned-review-read.js";
-import {
-  recordOwnedReviewRatingObservation,
-  loadSnapshotRatingObservations,
-} from "./owned-review-snapshot.js";
+import { recordOwnedReviewRatingObservation } from "./owned-review-snapshot.js";
+import { loadSnapshotRatingObservations } from "./owned-review-snapshot-read.js";
 import {
   MODEL_EVIDENCE_BATCH_LIMIT,
   PostgresEvidenceStore,
@@ -297,6 +295,7 @@ export class PostgresStoreListingStore implements StoreListingStore {
                     companyId: observationCompanyId,
                     snapshotId,
                     revisionSha256,
+                    sourceRevision: parsedInput.sourceRevision,
                     listingEvidence: parsedEvidence,
                     capture,
                   })
@@ -795,7 +794,24 @@ async function assertTrustedGooglePlayListingEvidence(
             AND company_id = ${application.company_id}
         `
     : [];
+  if (
+    typeof evidence.content !== "object" ||
+    evidence.content === null ||
+    Array.isArray(evidence.content)
+  ) {
+    throw new StoreListingConflictError(
+      "Collected listing evidence content must be an object",
+    );
+  }
   const content = evidence.content as Record<string, unknown>;
+  if (
+    typeof content.sourceRevision !== "string" ||
+    content.sourceRevision !== input.sourceRevision
+  ) {
+    throw new StoreListingConflictError(
+      "Collected listing evidence source revision does not match the snapshot",
+    );
+  }
   const contentSha256 = canonicalSha256(input.content);
   const selectedManifestRevision = listingConnection?.manifest_revision ?? null;
   const providerDigest =
