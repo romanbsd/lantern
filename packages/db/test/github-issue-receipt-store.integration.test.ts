@@ -13,7 +13,7 @@ import {
   gitHubIssueCreateRequestSha256,
 } from "@lantern/core";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import postgres from "postgres";
+import postgres, { type TransactionSql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   GitHubIssueReceiptConflictError,
@@ -722,13 +722,104 @@ if (!databaseUrl) {
 
     it("rejects malformed provenance timestamps and request markers with otherwise valid receipt links", async () => {
       const before = await countsForBothApplications();
+      const positiveControlFixture = await createReceiptFixture();
+      const positiveControlEvidenceId = randomUUID();
+      const [eventCountBefore] = await sql<Array<{ count: number }>>`
+        SELECT count(*)::integer AS count FROM company_events
+         WHERE application_id = ${applicationId}
+      `;
+      const intentionalRollback = new Error(
+        "rollback direct receipt SQL positive control",
+      );
+      await expect(
+        sql.begin(async (transaction) => {
+          const expected = await insertDirectReceipt(
+            transaction,
+            positiveControlFixture,
+            {
+              evidenceId: positiveControlEvidenceId,
+            },
+          );
+          const [receiptRows, evidenceRows, eventRows] = await Promise.all([
+            transaction<Array<Record<string, unknown>>>`
+              SELECT application_id::text, action_id::text, company_id::text,
+                     binding_id::text, roadmap_item_id::text, dispatch_lease_id::text,
+                     request_sha256, evidence_id::text, effect, recorded_at
+                FROM github_issue_receipts
+               WHERE application_id = ${applicationId}
+                 AND action_id = ${positiveControlFixture.actionId}
+            `,
+            transaction<Array<Record<string, unknown>>>`
+              SELECT application_id::text, id::text, company_id::text, source,
+                     observed_at, content, content_sha256, confidence, sensitivity,
+                     artifact_id, expires_at, provenance, trace_id::text,
+                     causation_id::text, correlation_id::text, created_by_kind,
+                     created_by_id, created_at
+                FROM evidence_records
+               WHERE application_id = ${applicationId}
+                 AND id = ${positiveControlEvidenceId}
+            `,
+            transaction<Array<{ count: number }>>`
+              SELECT count(*)::integer AS count FROM company_events
+               WHERE application_id = ${applicationId}
+            `,
+          ]);
+          expect(receiptRows).toEqual([
+            {
+              application_id: applicationId,
+              action_id: positiveControlFixture.actionId,
+              company_id: companyId,
+              binding_id: bindingId,
+              roadmap_item_id: positiveControlFixture.effect.roadmapItemId,
+              dispatch_lease_id: positiveControlFixture.leaseId,
+              request_sha256: positiveControlFixture.requestSha256,
+              evidence_id: positiveControlEvidenceId,
+              effect: positiveControlFixture.effect,
+              recorded_at: expected.recordedAt,
+            },
+          ]);
+          expect(evidenceRows).toEqual([
+            {
+              application_id: applicationId,
+              id: positiveControlEvidenceId,
+              company_id: companyId,
+              source: "github:issue_confirmed_effect",
+              observed_at: expected.recordedAt,
+              content: expected.evidenceContent,
+              content_sha256: canonicalSha256(expected.evidenceContent),
+              confidence: 1,
+              sensitivity: "internal",
+              artifact_id: null,
+              expires_at: null,
+              provenance: expected.provenance,
+              trace_id: positiveControlFixture.traceId,
+              causation_id: positiveControlFixture.actionId,
+              correlation_id: null,
+              created_by_kind: "service",
+              created_by_id: "github-issue-receipt-store",
+              created_at: expected.recordedAt,
+            },
+          ]);
+          expect(eventRows[0]?.count).toBe(eventCountBefore?.count);
+          throw intentionalRollback;
+        }),
+      ).rejects.toBe(intentionalRollback);
+      await expectNoDirectReceiptArtifacts(
+        positiveControlFixture,
+        positiveControlEvidenceId,
+        positiveControlFixture.request,
+      );
+      expect(await countsForBothApplications()).toEqual(before);
+
       const malformedProvenanceFixture = await createReceiptFixture();
       const malformedProvenanceEvidenceId = randomUUID();
       await expect(
-        insertDirectReceipt(malformedProvenanceFixture, {
-          evidenceId: malformedProvenanceEvidenceId,
-          observedAt: "not-a-timestamp",
-        }),
+        sql.begin((transaction) =>
+          insertDirectReceipt(transaction, malformedProvenanceFixture, {
+            evidenceId: malformedProvenanceEvidenceId,
+            observedAt: "not-a-timestamp",
+          }),
+        ),
       ).rejects.toMatchObject({ code: "23514" });
       await expectNoDirectReceiptArtifacts(
         malformedProvenanceFixture,
@@ -740,11 +831,12 @@ if (!databaseUrl) {
       const alteredMarkerFixture = await createReceiptFixture();
       const alteredMarkerEvidenceId = randomUUID();
       await expect(
-        insertDirectReceipt(alteredMarkerFixture, {
-          evidenceId: alteredMarkerEvidenceId,
-          observedAt: new Date().toISOString(),
-          alterActionMarker: true,
-        }),
+        sql.begin((transaction) =>
+          insertDirectReceipt(transaction, alteredMarkerFixture, {
+            evidenceId: alteredMarkerEvidenceId,
+            alterActionMarker: true,
+          }),
+        ),
       ).rejects.toMatchObject({ code: "23514" });
       await expectNoDirectReceiptArtifacts(
         alteredMarkerFixture,
@@ -866,10 +958,11 @@ if (!databaseUrl) {
   }
 
   async function insertDirectReceipt(
+    transaction: TransactionSql,
     fixture: Awaited<ReturnType<typeof createReceiptFixture>>,
     options: {
       readonly evidenceId: string;
-      readonly observedAt: string;
+      readonly observedAt?: string;
       readonly alterActionMarker?: boolean;
     },
   ) {
@@ -885,14 +978,13 @@ if (!databaseUrl) {
       {
         kind: "tool",
         source: "github",
-        observedAt: options.observedAt,
+        observedAt: options.observedAt ?? recordedAt.toISOString(),
         contentSha256: fixture.requestSha256,
         revision: "github-issue-create.v1",
       },
     ];
 
-    await sql.begin(async (transaction) => {
-      await transaction`
+    await transaction`
         INSERT INTO evidence_records (
           application_id, id, company_id, source, observed_at, content,
           content_sha256, confidence, sensitivity, artifact_id, expires_at,
@@ -907,17 +999,17 @@ if (!databaseUrl) {
           'github-issue-receipt-store', ${recordedAt}
         )
       `;
-      if (options.alterActionMarker) {
-        await transaction`
+    if (options.alterActionMarker) {
+      await transaction`
           UPDATE external_actions
              SET request = jsonb_set(
                request, '{content,marker}',
                ${transaction.json("<!-- mismatched Lantern marker -->")}
              )
            WHERE application_id = ${applicationId} AND id = ${fixture.actionId}
-        `;
-      }
-      await transaction`
+      `;
+    }
+    await transaction`
         INSERT INTO github_issue_receipts (
           application_id, action_id, company_id, binding_id, roadmap_item_id,
           dispatch_lease_id, request_sha256, evidence_id, effect, recorded_at
@@ -928,8 +1020,12 @@ if (!databaseUrl) {
           ${transaction.json(fixture.effect)}, ${recordedAt}
         )
       `;
-    });
-    return options.evidenceId;
+    return {
+      evidenceId: options.evidenceId,
+      recordedAt,
+      evidenceContent,
+      provenance,
+    };
   }
 
   async function expectNoDirectReceiptArtifacts(
