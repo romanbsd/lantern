@@ -1,0 +1,405 @@
+import { randomUUID } from "node:crypto";
+import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
+import {
+  ApplicationIdSchema,
+  GitHubIssueConfirmedEffectSchema,
+  githubIssueCreateAdapterRevision,
+  githubIssueCreateCapability,
+  type GitHubIssueConfirmedEffect,
+} from "@lantern/contracts";
+import {
+  canonicalJson,
+  canonicalSha256,
+  gitHubIssueCreateRequestSha256,
+  parseGitHubIssueCreateActionRequest,
+} from "@lantern/core";
+import type { Sql, TransactionSql } from "postgres";
+import { insertCompanyEvent } from "./company-event-store.js";
+import { recordEvidenceInTransaction } from "./evidence-store.js";
+import { requireTransactionHandle } from "./transaction-handle.js";
+
+export type GitHubIssueReceipt = {
+  readonly applicationId: string;
+  readonly actionId: string;
+  readonly dispatchLeaseId: string;
+  readonly requestSha256: string;
+  readonly effect: GitHubIssueConfirmedEffect;
+  readonly evidenceId: string;
+  readonly recordedAt: string;
+};
+
+export interface GitHubIssueReceiptStore {
+  recordConfirmedEffect(input: {
+    readonly applicationId: string;
+    readonly actionId: string;
+    readonly dispatchLeaseId: string;
+    readonly effect: unknown;
+  }): Promise<GitHubIssueReceipt>;
+  get(
+    applicationId: string,
+    actionId: string,
+  ): Promise<GitHubIssueReceipt | null>;
+}
+
+export class GitHubIssueReceiptConflictError extends Error {
+  override readonly name = "GitHubIssueReceiptConflictError";
+}
+
+export class GitHubIssueReceiptStateError extends Error {
+  override readonly name = "GitHubIssueReceiptStateError";
+}
+
+type ReceiptRow = {
+  application_id: string;
+  action_id: string;
+  dispatch_lease_id: string;
+  request_sha256: string;
+  effect: unknown;
+  evidence_id: string;
+  recorded_at: Date;
+};
+
+type ApplicationRow = { company_id: string };
+type IntentRow = {
+  binding_id: string;
+  roadmap_item_id: string;
+  active_action_id: string;
+  dispatch_started_at: Date | null;
+  dispatch_action_id: string | null;
+  dispatch_lease_id: string | null;
+  dispatch_request_sha256: string | null;
+};
+type ActionRow = {
+  application_id: string;
+  company_id: string;
+  id: string;
+  action_type: string;
+  risk_class: number;
+  run_id: string | null;
+  trace_id: string;
+  causation_id: string | null;
+  correlation_id: string | null;
+  request: unknown;
+  request_sha256: string;
+  approved_request_sha256: string | null;
+  approval_id: string | null;
+};
+
+export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore {
+  constructor(private readonly sql: Sql) {}
+
+  async recordConfirmedEffect(input: {
+    readonly applicationId: string;
+    readonly actionId: string;
+    readonly dispatchLeaseId: string;
+    readonly effect: unknown;
+  }): Promise<GitHubIssueReceipt> {
+    if (
+      Object.keys(input).some(
+        (key) =>
+          !["applicationId", "actionId", "dispatchLeaseId", "effect"].includes(
+            key,
+          ),
+      )
+    )
+      throw new GitHubIssueReceiptStateError(
+        "Receipt input contains unsupported fields",
+      );
+    const applicationId = parseLowerUuid(input.applicationId, "applicationId");
+    const actionId = parseLowerUuid(input.actionId, "actionId");
+    const dispatchLeaseId = parseLowerUuid(
+      input.dispatchLeaseId,
+      "dispatchLeaseId",
+    );
+    let effect: GitHubIssueConfirmedEffect;
+    try {
+      effect = GitHubIssueConfirmedEffectSchema.parse(input.effect);
+    } catch {
+      throw new GitHubIssueReceiptStateError("Confirmed effect is invalid");
+    }
+
+    return this.sql.begin(async (transaction) => {
+      requireTransactionHandle(transaction, "recordConfirmedGitHubIssueEffect");
+      await transaction`
+        SELECT pg_advisory_xact_lock(
+          hashtextextended(${`github-issue-receipt:${applicationId}:${actionId}`}, 0)
+        )
+      `;
+
+      const prior = await readReceipt(transaction, applicationId, actionId);
+      if (prior) return replay(prior, dispatchLeaseId, effect);
+
+      const [application] = await transaction<ApplicationRow[]>`
+        SELECT company_id::text
+          FROM applications
+         WHERE id = ${applicationId}
+      `;
+      if (!application)
+        throw new GitHubIssueReceiptStateError("Application was not found");
+
+      // Follow intent-before-action lock order used by the dispatch fence.
+      const [intent] = await transaction<IntentRow[]>`
+        SELECT binding_id::text, roadmap_item_id::text, active_action_id::text,
+               dispatch_started_at, dispatch_action_id::text,
+               dispatch_lease_id::text, dispatch_request_sha256
+          FROM github_issue_intents
+         WHERE application_id = ${applicationId}
+           AND active_action_id = ${actionId}
+         FOR SHARE
+      `;
+      const [action] = await transaction<ActionRow[]>`
+        SELECT application_id::text, company_id::text, id::text, action_type,
+               risk_class, run_id::text, trace_id::text,
+               causation_id::text, correlation_id::text, request,
+               request_sha256, approved_request_sha256, approval_id::text
+          FROM external_actions
+         WHERE application_id = ${applicationId} AND id = ${actionId}
+         FOR SHARE
+      `;
+      if (!intent || !action)
+        throw new GitHubIssueReceiptStateError(
+          "Confirmed GitHub issue fence was not found",
+        );
+
+      const request = parseRequest(action.request);
+      const requestSha256 = gitHubIssueCreateRequestSha256(request);
+      if (
+        action.company_id !== application.company_id ||
+        action.action_type !== githubIssueCreateCapability ||
+        action.risk_class !== 3 ||
+        request.applicationId !== applicationId ||
+        requestSha256 !== action.request_sha256 ||
+        action.approved_request_sha256 !== requestSha256 ||
+        action.approval_id === null
+      )
+        throw new GitHubIssueReceiptStateError(
+          "Action approval or request identity is invalid",
+        );
+
+      const [approval] = await transaction<
+        Array<{ status: string; request_sha256: string }>
+      >`
+        SELECT status::text, request_sha256
+          FROM external_action_approvals
+         WHERE application_id = ${applicationId}
+           AND id = ${action.approval_id}
+           AND external_action_id = ${actionId}
+      `;
+      if (
+        approval?.status !== "approved" ||
+        approval.request_sha256 !== requestSha256
+      )
+        throw new GitHubIssueReceiptStateError("Action approval is invalid");
+
+      if (
+        intent.active_action_id !== actionId ||
+        intent.dispatch_action_id !== actionId ||
+        intent.dispatch_lease_id !== dispatchLeaseId ||
+        intent.dispatch_request_sha256 !== requestSha256 ||
+        intent.dispatch_started_at === null ||
+        intent.binding_id !== request.content.bindingId ||
+        intent.roadmap_item_id !== request.content.roadmapItemId
+      )
+        throw new GitHubIssueReceiptStateError(
+          "Dispatch fence identity is invalid",
+        );
+
+      assertEffectMatchesRequest(effect, request);
+      const nowRows = await transaction<
+        Array<{ now: Date }>
+      >`SELECT clock_timestamp() AS now`;
+      const now = nowRows[0];
+      if (!now)
+        throw new GitHubIssueReceiptStateError("Database clock is unavailable");
+      const recordedAt = now.now;
+      const evidenceId = randomUUID();
+      const evidenceContent = {
+        schemaVersion: "1.0.0",
+        kind: "github_issue_confirmed_effect",
+        actionId,
+        dispatchLeaseId,
+        effect,
+      };
+      const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+        id: evidenceId,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId: application.company_id,
+        applicationId,
+        createdAt: recordedAt.toISOString(),
+        createdBy: { kind: "service", id: "github-issue-receipt-store" },
+        traceId: action.trace_id,
+        causationId: action.id,
+        correlationId: action.correlation_id,
+        provenance: [
+          {
+            kind: "tool",
+            source: "github",
+            observedAt: recordedAt.toISOString(),
+            contentSha256: requestSha256,
+            revision: githubIssueCreateAdapterRevision,
+          },
+        ],
+        source: "github:issue_confirmed_effect",
+        observedAt: recordedAt.toISOString(),
+        content: evidenceContent,
+        contentSha256: canonicalSha256(evidenceContent),
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+      });
+      await recordEvidenceInTransaction(transaction, evidence);
+      const effectSha256 = canonicalSha256(effect);
+      const rows = await transaction<ReceiptRow[]>`
+        INSERT INTO github_issue_receipts (
+          application_id, action_id, company_id, binding_id, roadmap_item_id,
+          dispatch_lease_id, request_sha256, evidence_id, effect, effect_sha256,
+          recorded_at
+        ) VALUES (
+          ${applicationId}, ${actionId}, ${application.company_id},
+          ${intent.binding_id}, ${intent.roadmap_item_id}, ${dispatchLeaseId},
+          ${requestSha256}, ${evidenceId}, ${transaction.json(effect)},
+          ${effectSha256}, ${recordedAt}
+        )
+        RETURNING application_id::text, action_id::text, dispatch_lease_id::text,
+                  request_sha256, effect, evidence_id::text, recorded_at
+      `;
+      await insertCompanyEvent(transaction, {
+        companyId: application.company_id,
+        applicationId,
+        runId: await validRunId(
+          transaction,
+          applicationId,
+          application.company_id,
+          action.run_id,
+        ),
+        eventType: "github_issue.confirmed_effect_recorded",
+        aggregateType: "external_action",
+        aggregateId: actionId,
+        idempotencyKey: actionId,
+        payload: {
+          actionId,
+          dispatchLeaseId,
+          requestSha256,
+          effectSha256,
+          evidenceId,
+        },
+        occurredAt: recordedAt.toISOString(),
+      });
+      const stored = rows[0];
+      if (!stored)
+        throw new GitHubIssueReceiptStateError(
+          "Receipt insert returned no record",
+        );
+      return mapReceipt(stored);
+    });
+  }
+
+  async get(
+    rawApplicationId: string,
+    rawActionId: string,
+  ): Promise<GitHubIssueReceipt | null> {
+    const applicationId = parseLowerUuid(rawApplicationId, "applicationId");
+    const actionId = parseLowerUuid(rawActionId, "actionId");
+    const row = await readReceipt(this.sql, applicationId, actionId);
+    return row ? mapReceipt(row) : null;
+  }
+}
+
+function parseLowerUuid(value: string, field: string): string {
+  let parsed: string;
+  try {
+    parsed = ApplicationIdSchema.parse(value);
+  } catch {
+    throw new GitHubIssueReceiptStateError(`${field} is invalid`);
+  }
+  if (parsed !== parsed.toLowerCase())
+    throw new GitHubIssueReceiptStateError(`${field} must be lowercase`);
+  return parsed;
+}
+
+function parseRequest(raw: unknown) {
+  try {
+    return parseGitHubIssueCreateActionRequest(raw);
+  } catch {
+    throw new GitHubIssueReceiptStateError("Action request is invalid");
+  }
+}
+
+function assertEffectMatchesRequest(
+  effect: GitHubIssueConfirmedEffect,
+  request: ReturnType<typeof parseGitHubIssueCreateActionRequest>,
+): void {
+  if (
+    effect.applicationId !== request.applicationId ||
+    effect.bindingId !== request.content.bindingId ||
+    effect.roadmapItemId !== request.content.roadmapItemId ||
+    canonicalJson(effect.repositoryIdentity) !==
+      canonicalJson(request.repository.repositoryIdentity) ||
+    effect.requestSha256 !== gitHubIssueCreateRequestSha256(request) ||
+    effect.contentSha256 !== request.content.contentSha256
+  )
+    throw new GitHubIssueReceiptStateError(
+      "Confirmed effect does not match the approved request",
+    );
+}
+
+async function validRunId(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  companyId: string,
+  runId: string | null,
+): Promise<string | null> {
+  if (!runId) return null;
+  const rows = await sql<Array<{ id: string }>>`
+    SELECT id::text
+      FROM agent_runs
+     WHERE application_id = ${applicationId}
+       AND company_id = ${companyId}
+       AND id = ${runId}
+  `;
+  return rows[0]?.id ?? null;
+}
+
+async function readReceipt(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  actionId: string,
+): Promise<ReceiptRow | null> {
+  const rows = await sql<ReceiptRow[]>`
+    SELECT application_id::text, action_id::text, dispatch_lease_id::text,
+           request_sha256, effect, evidence_id::text, recorded_at
+      FROM github_issue_receipts
+     WHERE application_id = ${applicationId} AND action_id = ${actionId}
+  `;
+  return rows[0] ?? null;
+}
+
+function replay(
+  row: ReceiptRow,
+  dispatchLeaseId: string,
+  effect: GitHubIssueConfirmedEffect,
+): GitHubIssueReceipt {
+  if (
+    row.dispatch_lease_id !== dispatchLeaseId ||
+    canonicalJson(GitHubIssueConfirmedEffectSchema.parse(row.effect)) !==
+      canonicalJson(effect)
+  )
+    throw new GitHubIssueReceiptConflictError(
+      "A different confirmed effect is already recorded",
+    );
+  return mapReceipt(row);
+}
+
+function mapReceipt(row: ReceiptRow): GitHubIssueReceipt {
+  return {
+    applicationId: row.application_id,
+    actionId: row.action_id,
+    dispatchLeaseId: row.dispatch_lease_id,
+    requestSha256: row.request_sha256,
+    effect: GitHubIssueConfirmedEffectSchema.parse(row.effect),
+    evidenceId: row.evidence_id,
+    recordedAt: row.recorded_at.toISOString(),
+  };
+}
