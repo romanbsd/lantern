@@ -93,6 +93,11 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    artifacts when required. Commit only owned paths after validation; follow the
    user's commit policy. Without authorization to commit, hand off for that step
    and leave the slice open because committed-range OCR cannot be completed.
+   If serialized acceptance stops at a cheap static failure, fix related findings
+   together and finish the remaining configured static checks (such as formatting,
+   lint, types and unused exports) before starting a fresh paid review or repeating
+   expensive build/SQL checks. This preflight diagnoses the batch; it does not
+   replace the full canonical gates after review.
 3. Capture full base/head SHAs once before preview, replacing the profile
    placeholders with those same values for both commands. Use a clean isolated
    coordinator; never recalculate a mutable HEAD between preview and execution.

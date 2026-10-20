@@ -1,7 +1,7 @@
-export type GitHubIssueHttpBodyErrorCode =
+type GitHubIssueHttpBodyErrorCode =
   "aborted" | "timeout" | "invalid_provider_response";
 
-export type GitHubIssueHttpErrorFactory = (
+type GitHubIssueHttpErrorFactory = (
   code: GitHubIssueHttpBodyErrorCode,
   statusCode: number | null,
 ) => Error;
