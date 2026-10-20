@@ -100,6 +100,7 @@ import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-rele
 import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
 import { registerChatwootSupportActionAdapter } from "./chatwoot-support-actions.js";
 import { registerGrowthBookExperimentActionAdapter } from "./growthbook-experiment-actions.js";
+import { registerGitHubIssueCreateActionAdapter } from "./github-issue-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { registerLearningPromotionReevaluationCapability } from "./learning-promotion-reevaluation.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
@@ -350,6 +351,12 @@ async function main(): Promise<void> {
       timeoutMs: config.growthBookWriteTimeoutMs,
     },
     logger.child({ component: "growthbook-experiment-actions" }),
+  );
+  registerGitHubIssueCreateActionAdapter(
+    actionRegistry,
+    database,
+    environment,
+    logger.child({ component: "github-issue-actions" }),
   );
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),

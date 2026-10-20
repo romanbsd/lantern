@@ -2,6 +2,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import type { ExternalActionClaim } from "@lantern/db";
+import {
+  githubIssueCreateAutonomyProfile,
+  githubIssueCreateCapability,
+} from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
 import {
   ExternalActionAdapterRegistry,
@@ -61,6 +65,42 @@ describe("ExternalActionRuntime", () => {
     expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([
       "safe.idempotent",
     ]);
+  });
+
+  it("requires GitHub issue profile coverage and forbids lease replay or shutdown dispatch", () => {
+    const registry = new ExternalActionAdapterRegistry();
+    const adapter = { execute: vi.fn() };
+    expect(() =>
+      registry.register(githubIssueCreateCapability, adapter, {
+        policyAdmission: "approval_only",
+      }),
+    ).toThrow(/Explicit, supported policy admission coverage/);
+    expect(() =>
+      registry.register(githubIssueCreateCapability, adapter, {
+        policyAdmission: githubIssueCreateAutonomyProfile,
+        retryAfterExpiredLease: true,
+      }),
+    ).toThrow(/cannot retry expired leases/);
+    expect(() =>
+      registry.register(githubIssueCreateCapability, adapter, {
+        policyAdmission: githubIssueCreateAutonomyProfile,
+        shutdownSafe: true,
+      }),
+    ).toThrow(/cannot retry expired leases/);
+
+    registry.register(githubIssueCreateCapability, adapter, {
+      policyAdmission: githubIssueCreateAutonomyProfile,
+      retryAfterExpiredLease: false,
+      shutdownSafe: false,
+    });
+    expect(registry.admissionCoverage()).toEqual([
+      {
+        capability: githubIssueCreateCapability,
+        policyAdmission: githubIssueCreateAutonomyProfile,
+      },
+    ]);
+    expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([]);
+    expect(registry.shutdownSafeCapabilities()).toEqual([]);
   });
 
   it("recovers expired leases before polling and stops its timer", async () => {
