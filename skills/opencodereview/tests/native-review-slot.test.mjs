@@ -15,7 +15,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { setTimeout } from "node:timers";
 import { execFileSync } from "node:child_process";
 import {
@@ -33,9 +33,10 @@ const testRoot = join(
   ".lantern-dev",
   "native-review-slot-tests",
 );
-mkdirSync(testRoot, { recursive: true, mode: 0o700 });
 
 function fixture() {
+  mkdirSync(testRoot, { recursive: true, mode: 0o700 });
+  chmodSync(testRoot, 0o700);
   const base = mkdtempSync(join(testRoot, "ocr-native-slot-"));
   const root = join(base, "project");
   const home = join(base, "home");
@@ -186,7 +187,7 @@ const nativeSource=${JSON.stringify(`
     fs.writeFileSync(output,JSON.stringify({status:'complete',session_id:'fixture-session',comments:[],manifest:{terminal_state:'complete',input:{resolved_base:value('--from'),resolved_head:value('--to')},coverage:{selected:[item],completed:[item],reused:[],failed:[],waived:[]}},tool_calls:{failure:0},summary:{total_tokens:5,input_tokens:4,output_tokens:1,cache_read_tokens:0}}));
   },1200);
 `)};
-const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:60000},report,identity:${JSON.stringify(identity)},selectedCount:1,budget:100,args,directory:${JSON.stringify(join(root, ".lantern-dev"))},nativeReviewSlotDependencies:{user:{uid:${uid},homedir:${JSON.stringify(home)}},directory:${JSON.stringify(slotDirectory)},platform:${JSON.stringify(process.platform)},pathEnv:process.env.PATH,waitTimeoutMs:${waitTimeoutMs},${holderPidFile ? `onHolderSpawnForTests:pid=>fs.writeFileSync(${JSON.stringify(holderPidFile)},String(pid))` : ""}${readyRaceFile ? `,onHolderReadyForTests:abort=>{fs.writeFileSync(${JSON.stringify(readyRaceFile)},'ready');abort()}` : ""}},runner:(_name,_command,argv,options)=>{if(mode==='spawn-observer-failure')process.kill(-Number(fs.readFileSync(${JSON.stringify(holderPidFile)},'utf8')),'SIGKILL');const phaseOptions={...options,root,directory:${JSON.stringify(join(root, ".lantern-dev"))}};if(mode==='spawn-observer-failure'){const onSpawn=options.onSpawn;phaseOptions.onSpawn=event=>{fs.writeFileSync(${JSON.stringify(ownedPidFile)},String(event.pid));return onSpawn(event)}}return runPhase('native-${identity}',process.execPath,['-e',nativeSource,'--','--active',active,'--from',report.range.base,'--to',head,'--output',output],phaseOptions)}};
+const request={root,requestedPath:allowance,limits:{tokens:100,activeMs:60000},report,identity:${JSON.stringify(identity)},selectedCount:1,budget:100,args,directory:${JSON.stringify(join(root, ".lantern-dev"))},nativeReviewSlotDependencies:{user:{uid:${uid},homedir:${JSON.stringify(home)}},directory:${JSON.stringify(slotDirectory)},platform:${JSON.stringify(process.platform)},pathEnv:process.env.PATH,waitTimeoutMs:${waitTimeoutMs},${holderPidFile ? `onHolderSpawnForTests:pid=>fs.writeFileSync(${JSON.stringify(holderPidFile)},String(pid))` : ""}${readyRaceFile ? `,onHolderReadyForTests:abort=>{fs.writeFileSync(${JSON.stringify(readyRaceFile)},'ready');abort()}` : ""}},runner:(_name,_command,argv,options)=>{const phaseOptions={...options,root,directory:${JSON.stringify(join(root, ".lantern-dev"))}};if(mode==='spawn-observer-failure'){const onSpawn=options.onSpawn;phaseOptions.onSpawn=event=>{fs.writeFileSync(${JSON.stringify(ownedPidFile)},String(event.pid));return onSpawn({...event,processGroupId:event.processGroupId+1})}}return runPhase('native-${identity}',process.execPath,['-e',nativeSource,'--','--active',active,'--from',report.range.base,'--to',head,'--output',output],phaseOptions)}};
 if(mode==='signal-after-source-check')request.nativeReviewSlot=slotOptions=>withNativeReviewSlot({...slotOptions,sourceCheck:()=>{process.emit('SIGTERM');return true}},request.nativeReviewSlotDependencies);
 if(mode==='exhausted') {
   fs.mkdirSync(join(root,'.lantern-dev'),{recursive:true,mode:0o700});
@@ -423,6 +424,254 @@ test(
 );
 
 test(
+  "post-write directory sync failure removes only the owned no-native marker and permits retry",
+  { skip: !supported },
+  async () => {
+    const f = fixture();
+    const report = {};
+    const marker = join(f.slotDependencies.directory, "pending.json");
+    const allowance = join(f.root, ".lantern-dev", "review-allowance.json");
+    let failFirstMarkerSync = true;
+    let nativeCalls = 0;
+    const dependencies = {
+      ...f.slotDependencies,
+      fileOperations: {
+        fsyncDirectory(directory) {
+          if (
+            failFirstMarkerSync &&
+            directory === f.slotDependencies.directory
+          ) {
+            failFirstMarkerSync = false;
+            throw new Error(
+              "injected post-write marker directory sync failure",
+            );
+          }
+        },
+      },
+    };
+    try {
+      await assert.rejects(
+        withNativeReviewSlot(
+          {
+            report,
+            run: async () => {
+              nativeCalls += 1;
+            },
+          },
+          dependencies,
+        ),
+        /injected post-write marker directory sync failure/,
+      );
+      assert.equal(nativeCalls, 0);
+      assert.equal(existsSync(allowance), false);
+      assert.equal(existsSync(marker), false);
+      assert.equal(
+        nativeReviewSlotStatus(f.slotDependencies).status,
+        "no_pending",
+      );
+
+      await withNativeReviewSlot(
+        {
+          report,
+          run: async ({ onSpawn, onCleanupConfirmed }) => {
+            nativeCalls += 1;
+            onSpawn({ pid: process.pid, processGroupId: process.pid });
+            onCleanupConfirmed({ processGroupId: process.pid });
+          },
+        },
+        dependencies,
+      );
+      assert.equal(nativeCalls, 1);
+      assert.equal(existsSync(marker), false);
+      assert.equal(
+        nativeReviewSlotStatus(f.slotDependencies).status,
+        "no_pending",
+      );
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "holder teardown failure rejects without replacing prior work or leaking the holder",
+  { skip: !supported },
+  async () => {
+    const f = fixture();
+    const report = {};
+    let holder;
+    try {
+      await assert.rejects(
+        withNativeReviewSlot(
+          {
+            report,
+            run: async ({ onSpawn, onCleanupConfirmed }) => {
+              onSpawn({ pid: process.pid, processGroupId: process.pid });
+              onCleanupConfirmed({ processGroupId: process.pid });
+              return "native result";
+            },
+          },
+          {
+            ...f.slotDependencies,
+            closeHolderForTests: async (child) => {
+              holder = child;
+              const exit = exited(child);
+              child.stdin.end();
+              await exit;
+              throw new Error("injected holder teardown reporting failure");
+            },
+          },
+        ),
+        /injected holder teardown reporting failure/,
+      );
+      assert.ok(holder);
+      assert.notEqual(holder.exitCode, null);
+      assert.equal(report.nativeSlot.status, "indeterminate");
+      assert.equal(
+        nativeReviewSlotStatus(f.slotDependencies).status,
+        "no_pending",
+      );
+
+      const priorDispatchError = new Error(
+        "injected dispatch failure before spawn",
+      );
+      const teardownError = new Error(
+        "injected holder teardown after dispatch failure",
+      );
+      const failedReport = {};
+      await assert.rejects(
+        withNativeReviewSlot(
+          {
+            report: failedReport,
+            run: async () => {
+              throw priorDispatchError;
+            },
+          },
+          {
+            ...f.slotDependencies,
+            closeHolderForTests: async (child) => {
+              holder = child;
+              const exit = exited(child);
+              child.stdin.end();
+              await exit;
+              throw teardownError;
+            },
+          },
+        ),
+        (error) =>
+          error instanceof AggregateError &&
+          error.errors.includes(priorDispatchError) &&
+          error.errors.includes(teardownError),
+      );
+      assert.ok(holder);
+      assert.notEqual(holder.exitCode, null);
+      assert.equal(failedReport.nativeSlot.status, "failed");
+      assert.equal(
+        nativeReviewSlotStatus(f.slotDependencies).status,
+        "no_pending",
+      );
+    } finally {
+      if (holder && holder.exitCode === null && !holder.signalCode) {
+        holder.kill("SIGKILL");
+        await exited(holder);
+      }
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "holder stderr is drained while a trusted test lock utility writes beyond pipe capacity",
+  { skip: !supported },
+  async () => {
+    const f = fixture();
+    const utility = join(f.base, "noisy-lock-utility");
+    const systemUtility =
+      process.platform === "darwin" ? "/usr/bin/lockf" : "/usr/bin/flock";
+    if (!existsSync(systemUtility)) {
+      rmSync(f.base, { recursive: true, force: true });
+      return;
+    }
+    writeFileSync(
+      utility,
+      `#!/bin/sh\nhead -c 262144 /dev/zero >&2\nexec ${systemUtility} "$@"\n`,
+      { mode: 0o700 },
+    );
+    chmodSync(utility, 0o700);
+    try {
+      let calls = 0;
+      await withNativeReviewSlot(
+        {
+          run: async ({ onSpawn, onCleanupConfirmed }) => {
+            calls += 1;
+            onSpawn({ pid: process.pid, processGroupId: process.pid });
+            onCleanupConfirmed({ processGroupId: process.pid });
+          },
+        },
+        {
+          ...f.slotDependencies,
+          waitTimeoutMs: 8_000,
+          lockExecutableResolver: () => utility,
+        },
+      );
+      assert.equal(calls, 1);
+      assert.equal(
+        nativeReviewSlotStatus(f.slotDependencies).status,
+        "no_pending",
+      );
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "Linux rejects a user-writable PATH lock utility before execution and uses the trusted system utility",
+  { skip: !supported || process.platform !== "linux" || uid === 0 },
+  async () => {
+    const f = fixture();
+    const maliciousBin = join(f.base, "malicious-bin");
+    const fakeUtility = join(maliciousBin, "flock");
+    const sentinel = join(f.base, "malicious-utility-ran");
+    mkdirSync(maliciousBin, { mode: 0o700 });
+    writeFileSync(
+      fakeUtility,
+      `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nconst args=process.argv.slice(2);\nwriteFileSync(${JSON.stringify(sentinel)},'ran');\nprocess.stdout.write(JSON.stringify({type:'ready',version:1,nonce:args.at(-1),device:args[7],inode:args[8]})+'\\n');\nprocess.stdin.resume();process.stdin.once('end',()=>process.exit(0));\n`,
+      { mode: 0o700 },
+    );
+    chmodSync(fakeUtility, 0o700);
+    const pathEnv = `${maliciousBin}:${process.env.PATH ?? ""}`;
+    let active = 0;
+    let maximumActive = 0;
+    try {
+      await Promise.all(
+        [0, 1].map(() =>
+          withNativeReviewSlot(
+            {
+              run: async ({ onSpawn, onCleanupConfirmed }) => {
+                active += 1;
+                maximumActive = Math.max(maximumActive, active);
+                onSpawn({ pid: process.pid, processGroupId: process.pid });
+                await new Promise((resolvePromise) =>
+                  setTimeout(resolvePromise, 60),
+                );
+                onCleanupConfirmed({ processGroupId: process.pid });
+                active -= 1;
+              },
+            },
+            { ...f.slotDependencies, pathEnv, waitTimeoutMs: 8_000 },
+          ),
+        ),
+      );
+      assert.equal(existsSync(sentinel), false);
+      assert.equal(maximumActive, 1);
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "exhaustion and no-progress refusals happen before reservation or native dispatch",
   { skip: !supported },
   async () => {
@@ -496,6 +745,7 @@ test(
     const firstReady = join(f.base, "wait-first.ready");
     const firstResult = join(f.base, "wait-first.result");
     const cancelledReady = join(f.base, "cancelled.ready");
+    const cancelledHolderPid = join(f.base, "cancelled-holder.pid");
     const cancelledResult = join(f.base, "cancelled.result");
     const timedReady = join(f.base, "timed.ready");
     const timedResult = join(f.base, "timed.result");
@@ -527,18 +777,19 @@ test(
           active,
           ready: cancelledReady,
           result: cancelledResult,
+          holderPidFile: cancelledHolderPid,
         }),
         f.root,
       );
       await waitFor(
-        () => existsSync(cancelledReady),
-        "cancellable dispatcher did not queue",
+        () => existsSync(cancelledHolderPid),
+        "cancellable dispatcher did not start its queued holder",
       );
       await new Promise((resolve) => setTimeout(resolve, 40));
       cancelled.kill("SIGTERM");
       await waitFor(
         () => existsSync(cancelledResult),
-        "cancelled waiter did not report bounded cleanup",
+        `cancelled waiter did not report bounded cleanup: ${cancelled.output}`,
       );
       const cancelledValue = JSON.parse(readFileSync(cancelledResult, "utf8"));
       assert.equal(cancelledValue.ok, false);
@@ -953,7 +1204,7 @@ test(
 );
 
 test(
-  "a holder loss at actual spawn keeps an unknown cleanup barrier and blocks the next dispatcher",
+  "an actual spawn observer failure keeps an unknown cleanup barrier and blocks the next dispatcher",
   { skip: !supported },
   async () => {
     const f = fixture();
@@ -994,6 +1245,9 @@ test(
       );
       const pending = nativeReviewSlotStatus(f.slotDependencies);
       assert.equal(pending.status, "pending");
+      // The trusted runner deliberately gives the real spawn observer a bad
+      // process-group identity. It throws before native_running persistence,
+      // so this proves the earlier nativeStarted flag keeps the barrier.
       assert.equal(pending.state, "native_starting");
       const blockedResult = join(f.base, "spawn-observer-blocked.result");
       const blocked = spawnWorker(
@@ -1179,6 +1433,50 @@ test(
     }
   },
 );
+
+test(
+  "status adds helper-path context to missing lock diagnostics without returning a fabricated state",
+  { skip: !supported },
+  async () => {
+    const f = fixture();
+    mkdirSync(f.slotDependencies.directory, { mode: 0o700 });
+    try {
+      assert.throws(
+        () => nativeReviewSlotStatus(f.slotDependencies),
+        (error) => {
+          assert.match(error.message, /status could not inspect/);
+          assert.match(error.message, /opencodereview-helper/);
+          assert.match(error.message, /ENOENT/);
+          assert.doesNotMatch(error.message, /invocationId/);
+          return true;
+        },
+      );
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  },
+);
+
+test("native slot module imports from node -e with a nonexistent argv entrypoint", () => {
+  const moduleUrl = new URL(
+    "../scripts/native-review-slot.mjs",
+    import.meta.url,
+  );
+  const child = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `import(${JSON.stringify(moduleUrl.href)}).then(()=>process.stdout.write('imported'))`,
+      "nonexistent-entrypoint.js",
+    ],
+    {
+      cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+      encoding: "utf8",
+    },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, "imported");
+});
 
 test(
   "pending marker symlinks and malformed records fail closed",
