@@ -352,8 +352,10 @@ async function loadWriteConnection(
       githubIssueWriteConnectionManifestRevision ||
     !connection.enabled ||
     connection.accountIdentity !== request.repository.repositoryIdentity ||
-    !connection.capabilities.includes(githubIssueCreateCapability) ||
-    !connection.grantedScopes.includes(githubIssueWriteScope) ||
+    connection.capabilities.length !== 1 ||
+    connection.capabilities[0] !== githubIssueCreateCapability ||
+    connection.grantedScopes.length !== 1 ||
+    connection.grantedScopes[0] !== githubIssueWriteScope ||
     !connection.secretRef
   )
     throw safeExecutionFailure({
