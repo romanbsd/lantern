@@ -198,3 +198,14 @@ export function expectedOwnedReviewCoverageState(input: {
   if (input.sourceState === "never") return "partial";
   return "observed";
 }
+
+export function hasOwnedReviewFreshnessProof(
+  source: Pick<OwnedReviewSource, "partial" | "lastSuccessAt" | "freshUntil">,
+  sampledAt: Date | string,
+): boolean {
+  if (source.partial === null || !source.lastSuccessAt || !source.freshUntil)
+    return false;
+  const sampledAtMilliseconds =
+    sampledAt instanceof Date ? sampledAt.getTime() : Date.parse(sampledAt);
+  return !(Date.parse(source.freshUntil) <= sampledAtMilliseconds);
+}

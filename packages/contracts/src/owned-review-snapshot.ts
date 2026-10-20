@@ -10,6 +10,7 @@ import {
 import { GooglePlayAccountIdentitySchema } from "./store-reports.js";
 import {
   expectedOwnedReviewCoverageState,
+  hasOwnedReviewFreshnessProof,
   ownedReviewSampleLimit,
   ownedReviewWindowMilliseconds,
 } from "./owned-review-coverage.js";
@@ -222,10 +223,7 @@ export const OwnedReviewRatingObservationContentSchema = z
       });
     if (
       value.source.state === "healthy" &&
-      (value.source.partial === null ||
-        value.source.lastSuccessAt === null ||
-        value.source.freshUntil === null ||
-        Date.parse(value.source.freshUntil) <= Date.parse(value.sampledAt))
+      !hasOwnedReviewFreshnessProof(value.source, value.sampledAt)
     )
       context.addIssue({
         code: "custom",

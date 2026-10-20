@@ -159,6 +159,51 @@ describe("retained official owned-review projection", () => {
     expect(result.source?.state).toBe(sourceState);
     expect(JSON.stringify(result)).not.toContain("opaque-token");
   });
+  it("preserves freshness checks and their cursor-state precedence", () => {
+    expect(summary({ ...source, lastSuccessAt: null }).source?.state).toBe(
+      "stale",
+    );
+    expect(summary({ ...source, freshUntil: null }).source?.state).toBe(
+      "stale",
+    );
+    expect(() => summary({ ...source, freshUntil: "not-a-date" })).toThrow();
+
+    expect(
+      summary({
+        ...source,
+        cursorStatus: "never",
+        checkpoint: {},
+        lastSuccessAt: null,
+        freshUntil: null,
+      }),
+    ).toMatchObject({ state: "partial", source: { state: "never" } });
+    expect(
+      summary({
+        ...source,
+        cursorStatus: "stale",
+        checkpoint: {},
+        lastSuccessAt: null,
+        freshUntil: null,
+      }),
+    ).toMatchObject({ state: "stale", source: { state: "stale" } });
+    expect(
+      summary({
+        ...source,
+        cursorStatus: "failed",
+        checkpoint: {},
+        lastSuccessAt: null,
+        freshUntil: null,
+      }),
+    ).toMatchObject({ state: "degraded", source: { state: "failed" } });
+    expect(
+      summary({
+        ...source,
+        checkpoint: {},
+        lastSuccessAt: null,
+        freshUntil: null,
+      }),
+    ).toMatchObject({ state: "degraded", source: { state: "failed" } });
+  });
   it("excludes malformed ratings and separates unrated observations", () => {
     const result = summary(source, [null, "5", 6, 0, 2.5, Number.NaN, {}, 4]);
     expect(result).toMatchObject({
