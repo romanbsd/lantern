@@ -10,6 +10,8 @@ import {
   SupportProductSignalSchema,
   SupportProductSignalProposeInputSchema,
   SupportProductSignalExtractLabelInputSchema,
+  SupportProductSignalExtractLabelsInputSchema,
+  supportProductSignalExtractLabelsCapability,
   productFeedbackProvider,
   productFeedbackStream,
   type ProductFeedbackCategory,
@@ -37,6 +39,7 @@ import {
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
+import { lockKill } from "./capability-autonomy-store.js";
 import { recordCustomerVoiceItemInTransaction } from "./customer-voice-store.js";
 
 export class SupportProductSignalNotFoundError extends Error {
@@ -68,6 +71,95 @@ type SignalRow = {
   updated_at: Date;
 };
 
+export type SupportProductSignalLabelCandidate = {
+  sourceEvidenceId: string;
+  signalKind: "bug" | "feature_request" | "pain";
+};
+
+export type SupportProductSignalAutomationContext = {
+  runId: string;
+  companyId: string;
+};
+
+const supportLabelSourceEligibilitySql = String.raw`
+  receipt.provider = 'chatwoot'
+  AND receipt.lifecycle = 'recorded'
+  AND receipt.normalized_kind = 'conversation_updated'
+  AND receipt.content_state = 'not_applicable'
+  AND receipt.provider_conversation_id IS NOT NULL
+  AND receipt.retention_deadline > clock_timestamp()
+  AND receipt.received_at <= clock_timestamp()
+  AND (receipt.occurred_at IS NULL OR receipt.occurred_at <= clock_timestamp())
+  AND receipt.provider_updated_at IS NOT NULL
+  AND receipt.provider_updated_at <= clock_timestamp()
+  AND app.status = 'active' AND company.status = 'active'
+  AND app.company_id = receipt.company_id
+  AND company.id = receipt.company_id
+  AND connection.company_id = receipt.company_id
+  AND endpoint.enabled AND endpoint.revision = receipt.endpoint_revision
+  AND endpoint.connection_id = receipt.connection_id
+  AND endpoint.company_id = receipt.company_id
+  AND endpoint.external_account_id = receipt.external_account_id
+  AND endpoint.external_endpoint_id = receipt.external_endpoint_id
+  AND split_part(regexp_replace(connection.account_identity, '/+$', ''), '/', -1) = receipt.external_account_id
+  AND connection.enabled AND connection.health_status = 'healthy'
+  AND connection.provider = 'chatwoot' AND connection.scope = 'application'
+  AND connection.capabilities @> '["support.webhooks.receive"]'::jsonb
+  AND connection.granted_scopes @> '["chatwoot.webhooks.read"]'::jsonb
+  AND evidence.source = 'customer_voice:chatwoot_webhook'
+  AND evidence.sensitivity <> 'restricted'
+  AND evidence.expires_at > clock_timestamp()
+  AND evidence.observed_at <= clock_timestamp()
+  AND evidence.observed_at >= clock_timestamp() - interval '30 days'
+  AND evidence.content->>'provider' = 'chatwoot'
+  AND evidence.content->>'endpointId' = endpoint.id::text
+  AND evidence.content->>'endpointRevision' = receipt.endpoint_revision::text
+  AND evidence.content->>'providerConversationId' = receipt.provider_conversation_id
+  AND evidence.content->>'providerMessageId' IS NULL
+  AND evidence.content->>'eventKind' = 'conversation_updated'
+  AND evidence.content->>'direction' = 'unknown'
+  AND jsonb_typeof(evidence.content->'isPrivate') = 'boolean'
+  AND evidence.content->>'isPrivate' = 'false'
+  AND evidence.content->>'contentState' = 'not_applicable'
+  AND evidence.content->'text' = 'null'::jsonb
+  AND evidence.content->'attachmentCount' = '0'::jsonb
+  AND evidence.content->'attachmentTypes' = '[]'::jsonb
+  AND evidence.content->'attachmentBytes' = '0'::jsonb
+  AND receipt.provider_updated_at >= clock_timestamp() - interval '30 days'
+  AND evidence.content->>'providerUpdatedAt' ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$'
+  AND evidence.content->>'providerUpdatedAt' >= to_char(clock_timestamp() - interval '30 days', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  AND evidence.content->>'providerUpdatedAt' <= to_char(clock_timestamp(), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  AND NOT EXISTS (
+    SELECT 1 FROM support_event_receipts newer
+     WHERE newer.application_id = receipt.application_id
+       AND newer.connection_id = receipt.connection_id
+       AND newer.endpoint_id = receipt.endpoint_id
+       AND newer.provider_conversation_id = receipt.provider_conversation_id
+       AND newer.id <> receipt.id
+       AND newer.lifecycle = 'recorded'
+       AND newer.normalized_kind = 'conversation_updated'
+       AND newer.retention_deadline > clock_timestamp()
+       AND (newer.received_at >= receipt.received_at
+         OR (newer.provider_updated_at IS NOT NULL
+           AND (receipt.provider_updated_at IS NULL
+             OR newer.provider_updated_at >= receipt.provider_updated_at)))
+  )`;
+
+const supportLabelPrivacyEligibilitySql = String.raw`
+  COALESCE(evidence.content->>'lifecycle', '') NOT IN ('deleted', 'redacted')
+  AND NOT EXISTS (
+    SELECT 1 FROM customer_voice_privacy_requests privacy
+     WHERE privacy.application_id = evidence.application_id
+       AND privacy.target_evidence_id = evidence.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM customer_voice_items item
+     WHERE item.application_id = evidence.application_id
+       AND item.provider = evidence.content->>'provider'
+       AND item.external_key_sha256 = evidence.content->>'externalKeySha256'
+       AND (item.lifecycle <> 'active' OR item.current_evidence_id <> evidence.id)
+  )`;
+
 export class PostgresSupportProductSignalStore {
   constructor(private readonly sql: Sql) {}
 
@@ -91,14 +183,89 @@ export class PostgresSupportProductSignalStore {
     });
   }
 
+  async listLabelCandidates(
+    applicationId: string,
+    endpointId: string,
+    limit: number,
+    automation?: SupportProductSignalAutomationContext,
+  ): Promise<SupportProductSignalLabelCandidate[]> {
+    const input = SupportProductSignalExtractLabelsInputSchema.parse({
+      endpointId,
+      limit,
+    });
+    return this.sql.begin(async (tx) => {
+      const sql = tx as unknown as Sql;
+      if (automation) {
+        await assertSupportLabelAutomation(sql, applicationId, automation);
+      }
+      const rows = await sql<SupportProductSignalLabelCandidate[]>`
+        WITH eligible AS (
+          SELECT receipt.evidence_id::text AS "sourceEvidenceId",
+                 mapping.signal_kind AS "signalKind",
+                 receipt.provider_conversation_id AS conversation_id,
+                 evidence.observed_at,
+                 receipt.evidence_id
+            FROM support_event_receipts receipt
+            JOIN applications app ON app.id = receipt.application_id
+            JOIN companies company ON company.id = app.company_id
+            JOIN evidence_records evidence
+              ON evidence.application_id = receipt.application_id
+             AND evidence.id = receipt.evidence_id
+            JOIN integration_connection_endpoints endpoint
+              ON endpoint.application_id = receipt.application_id
+             AND endpoint.id = receipt.endpoint_id
+            JOIN integration_connections connection
+              ON connection.application_id = endpoint.application_id
+             AND connection.id = receipt.connection_id
+            CROSS JOIN (VALUES
+              ('bug', 'chatwoot:product-bug'),
+              ('feature_request', 'chatwoot:product-feature-request'),
+              ('pain', 'chatwoot:product-pain')
+            ) AS mapping(signal_kind, label)
+           WHERE receipt.application_id = ${applicationId}
+             AND endpoint.id = ${input.endpointId}
+          AND ${sql.unsafe(supportLabelSourceEligibilitySql)}
+          AND ${sql.unsafe(supportLabelPrivacyEligibilitySql)}
+          AND evidence.content->'labels' @> jsonb_build_array(mapping.label)
+             AND NOT EXISTS (
+               SELECT 1
+                 FROM support_product_signal_evidence represented_link
+                 JOIN support_product_signals represented
+                   ON represented.application_id = represented_link.application_id
+                  AND represented.id = represented_link.signal_id
+                 JOIN evidence_records represented_source
+                   ON represented_source.application_id = represented_link.application_id
+                  AND represented_source.id = represented_link.evidence_id
+                WHERE represented.application_id = receipt.application_id
+                  AND represented.signal_kind = mapping.signal_kind
+                  AND represented_source.content->>'endpointId' = endpoint.id::text
+                  AND represented_source.content->>'providerConversationId' = receipt.provider_conversation_id
+             )
+        ), first_per_case AS (
+          SELECT DISTINCT ON (conversation_id, "signalKind") *
+            FROM eligible
+           ORDER BY conversation_id, "signalKind", observed_at, evidence_id
+        )
+        SELECT "sourceEvidenceId", "signalKind" FROM first_per_case
+         ORDER BY observed_at, evidence_id, "signalKind"
+         LIMIT ${input.limit}
+      `;
+      return rows;
+    });
+  }
+
   async extractLabel(
     applicationId: string,
     rawInput: SupportProductSignalExtractLabelInput,
     actorId: string,
+    automation?: SupportProductSignalAutomationContext,
   ): Promise<SupportProductSignal> {
     const input = SupportProductSignalExtractLabelInputSchema.parse(rawInput);
     return this.sql.begin(async (tx) => {
       const sql = tx as unknown as Sql;
+      if (automation) {
+        await assertSupportLabelAutomation(sql, applicationId, automation);
+      }
       const company = await sql<Array<{ id: string }>>`
         SELECT company.id::text
           FROM applications app
@@ -137,54 +304,8 @@ export class PostgresSupportProductSignalStore {
            AND connection.id = receipt.connection_id
          WHERE receipt.application_id = ${applicationId}
            AND receipt.evidence_id = ${input.sourceEvidenceId}::uuid
-           AND receipt.provider = 'chatwoot'
-           AND receipt.lifecycle = 'recorded'
-           AND receipt.normalized_kind = 'conversation_updated'
-           AND receipt.content_state = 'not_applicable'
-           AND receipt.provider_conversation_id IS NOT NULL
-           AND receipt.retention_deadline > clock_timestamp()
-           AND receipt.received_at <= clock_timestamp()
-           AND (receipt.occurred_at IS NULL OR receipt.occurred_at <= clock_timestamp())
-           AND receipt.provider_updated_at IS NOT NULL
-           AND receipt.provider_updated_at <= clock_timestamp()
-           AND app.status = 'active' AND company.status = 'active'
-           AND app.company_id = receipt.company_id
+           AND ${sql.unsafe(supportLabelSourceEligibilitySql)}
            AND company.id = ${company[0].id}::uuid
-           AND connection.company_id = receipt.company_id
-           AND endpoint.enabled AND endpoint.revision = receipt.endpoint_revision
-           AND endpoint.connection_id = receipt.connection_id
-           AND endpoint.company_id = receipt.company_id
-           AND endpoint.external_account_id = receipt.external_account_id
-           AND endpoint.external_endpoint_id = receipt.external_endpoint_id
-           AND connection.enabled AND connection.health_status = 'healthy'
-           AND connection.provider = 'chatwoot' AND connection.scope = 'application'
-           AND connection.capabilities @> '["support.webhooks.receive"]'::jsonb
-           AND connection.granted_scopes @> '["chatwoot.webhooks.read"]'::jsonb
-           AND evidence.source = 'customer_voice:chatwoot_webhook'
-           AND evidence.sensitivity <> 'restricted'
-           AND evidence.expires_at > clock_timestamp()
-           AND evidence.observed_at <= clock_timestamp()
-           AND evidence.observed_at >= clock_timestamp() - interval '30 days'
-           AND evidence.content->>'provider' = 'chatwoot'
-           AND evidence.content->>'endpointId' = endpoint.id::text
-           AND evidence.content->>'endpointRevision' = receipt.endpoint_revision::text
-           AND evidence.content->>'providerConversationId' = receipt.provider_conversation_id
-           AND evidence.content->>'providerMessageId' IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM support_event_receipts newer
-              WHERE newer.application_id = receipt.application_id
-                AND newer.connection_id = receipt.connection_id
-                AND newer.endpoint_id = receipt.endpoint_id
-                AND newer.provider_conversation_id = receipt.provider_conversation_id
-                AND newer.id <> receipt.id
-                AND newer.lifecycle = 'recorded'
-                AND newer.normalized_kind = 'conversation_updated'
-                AND newer.retention_deadline > clock_timestamp()
-                AND (newer.received_at >= receipt.received_at
-                  OR (newer.provider_updated_at IS NOT NULL
-                    AND (receipt.provider_updated_at IS NULL
-                      OR newer.provider_updated_at >= receipt.provider_updated_at)))
-           )
          FOR UPDATE OF receipt, endpoint, connection, evidence
       `;
       const receipt = receipts[0];
@@ -1048,6 +1169,70 @@ type ClusterRow = {
 };
 
 type MemberRow = SignalRow & { evidenceIds: string[] };
+
+async function assertSupportLabelAutomation(
+  sql: Sql,
+  applicationId: string,
+  automation: SupportProductSignalAutomationContext,
+): Promise<void> {
+  const capability = supportProductSignalExtractLabelsCapability;
+  await lockKill(sql as unknown as TransactionSql, applicationId, capability);
+  const [stop] = await sql<Array<{ stopped: boolean }>>`
+    SELECT stopped FROM platform_emergency_stop WHERE singleton FOR SHARE
+  `;
+  if (!stop || stop.stopped) {
+    throw new SupportProductSignalPolicyError(
+      "support_label_platform_stopped",
+      "Automated support extraction is stopped",
+    );
+  }
+  const [company] = await sql<Array<{ status: string }>>`
+    SELECT status FROM companies WHERE id = ${automation.companyId} FOR SHARE
+  `;
+  const [application] = await sql<
+    Array<{ company_id: string; status: string }>
+  >`
+    SELECT company_id::text, status FROM applications
+     WHERE id = ${applicationId} FOR UPDATE
+  `;
+  if (
+    company?.status !== "active" ||
+    application?.company_id !== automation.companyId ||
+    application.status !== "active"
+  ) {
+    throw new SupportProductSignalPolicyError(
+      "support_label_run_scope_invalid",
+      "Automated support extraction scope is no longer active",
+    );
+  }
+  const [run] = await sql<Array<{ id: string }>>`
+    SELECT id::text FROM agent_runs
+     WHERE id = ${automation.runId}
+       AND application_id = ${applicationId}
+       AND company_id = ${automation.companyId}
+       AND capability = ${capability}
+       AND status = 'running'
+       AND cancel_requested_at IS NULL
+     FOR SHARE
+  `;
+  if (!run) {
+    throw new SupportProductSignalPolicyError(
+      "support_label_run_inactive",
+      "Automated support extraction run is no longer active",
+    );
+  }
+  const [kill] = await sql<Array<{ killed: boolean }>>`
+    SELECT killed FROM capability_autonomy_kill_controls
+     WHERE application_id = ${applicationId} AND capability = ${capability}
+     FOR SHARE
+  `;
+  if (kill?.killed) {
+    throw new SupportProductSignalPolicyError(
+      "support_label_capability_killed",
+      "Automated support extraction is disabled",
+    );
+  }
+}
 
 async function lockApplication(sql: Sql, applicationId: string): Promise<void> {
   const rows = await sql<Array<{ id: string }>>`

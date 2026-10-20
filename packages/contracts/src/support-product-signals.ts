@@ -8,6 +8,28 @@ export const SupportProductSignalExtractLabelInputSchema = z
     signalKind: z.enum(["bug", "feature_request", "pain"]),
   })
   .strict();
+export const supportProductSignalExtractLabelsCapability =
+  "support.product_signals.extract_labels" as const;
+export const SupportProductSignalExtractLabelsInputSchema = z
+  .object({
+    endpointId: z.uuid(),
+    limit: z.number().int().min(1).max(25).default(10),
+  })
+  .strict();
+export type SupportProductSignalExtractLabelsInput = z.infer<
+  typeof SupportProductSignalExtractLabelsInputSchema
+>;
+export const SupportProductSignalExtractLabelsOutputSchema = z
+  .object({
+    signalIds: z.array(z.uuid()).max(25),
+    candidateCount: z.number().int().nonnegative(),
+    processedCount: z.number().int().nonnegative(),
+    refusedCount: z.number().int().nonnegative(),
+    stoppedReason: z
+      .enum(["cancelled", "platform_stopped", "capability_killed"])
+      .nullable(),
+  })
+  .strict();
 export type SupportProductSignalExtractLabelInput = z.infer<
   typeof SupportProductSignalExtractLabelInputSchema
 >;

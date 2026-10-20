@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  knownCapabilities,
   marketingCapabilities,
   modelClassForMarketingCapability,
 } from "../src/model-routing.js";
@@ -25,5 +26,11 @@ describe("marketing model routing", () => {
       "marketing.lifecycle": "default",
       "marketing.analytics": "default",
     });
+  });
+
+  it("recognizes queued support label extraction without a model route", () => {
+    expect(knownCapabilities).toContain(
+      "support.product_signals.extract_labels",
+    );
   });
 });

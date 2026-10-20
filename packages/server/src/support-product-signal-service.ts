@@ -1,5 +1,4 @@
 import {
-  SupportProductSignalExtractLabelInputSchema,
   ApplicationIdSchema,
   SupportProductClusterDispositionInputSchema,
   SupportProductClusterProposeInputSchema,
@@ -25,6 +24,7 @@ import type {
   PostgresSupportProductSignalStore,
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
+import { extractSupportProductLabel } from "@lantern/agent-runtime";
 import { missingApplication } from "./operator-command-helpers.js";
 
 export class SupportProductSignalService {
@@ -67,28 +67,16 @@ export class SupportProductSignalService {
     rawInput: SupportProductSignalExtractLabelInput,
     actorId: string,
   ): Promise<SupportProductSignal> {
-    const input = SupportProductSignalExtractLabelInputSchema.parse(rawInput);
-    const companyId = await this.companyId(applicationId);
-    const signal = await this.signals.extractLabel(
-      applicationId,
-      input,
-      actorId,
-    );
-    await this.auditMutation(
-      companyId,
-      applicationId,
-      actorId,
-      "support_product_signal.label_extracted",
+    return extractSupportProductLabel(
       {
-        signalId: signal.id,
-        canonicalSha256: signal.canonicalSha256,
-        evidenceCount: signal.sourceEvidenceIds.length,
-        signalKind: signal.signalKind,
-        extractorId: signal.extractor.id,
-        extractorRevision: signal.extractor.revision,
+        applications: this.applications,
+        signals: this.signals,
+        audit: this.audit,
       },
+      applicationId,
+      rawInput,
+      { kind: "human", id: actorId },
     );
-    return signal;
   }
 
   async dispositionSignal(

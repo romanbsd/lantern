@@ -6,6 +6,7 @@ import {
   posthogCollectionCapability,
   mastodonRecoveryReadCapability,
   experimentEvaluationCapability,
+  supportProductSignalExtractLabelsCapability,
 } from "@lantern/contracts";
 
 export const marketingCapabilities = [
@@ -40,6 +41,9 @@ export const evidenceCollectionCapabilities = [
   lifecycleMeasurementCollectionCapability,
   paidMediaCollectionCapability,
 ] as const;
+export const supportProductSignalCapabilities = [
+  supportProductSignalExtractLabelsCapability,
+] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;
 export const memoryMaintenanceCapabilities = [
@@ -53,6 +57,7 @@ export const knownCapabilities = [
   ...evidenceCollectionCapabilities,
   ...integrationCapabilities,
   ...memoryMaintenanceCapabilities,
+  ...supportProductSignalCapabilities,
 ] as const;
 
 const largeModelCapabilities = new Set<MarketingCapability>([
