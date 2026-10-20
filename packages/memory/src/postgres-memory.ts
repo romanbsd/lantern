@@ -59,11 +59,18 @@ export class PostgresCompanyMemory implements CompanyMemory {
     );
     await this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
+      await assertDerivedEvidenceCurrent(transaction, parsed);
       const inserted = await insertMemory(transaction, parsed);
       if (inserted) {
         await linkEvidence(transaction, parsed);
         await enqueueMemoryOperation(transaction, parsed.id, "retain", {});
         await insertMemoryEvent(transaction, parsed, "memory.retained");
+      } else {
+        await assertStoredDerivedEvidenceCurrent(
+          transaction,
+          parsed.id,
+          parsed,
+        );
       }
     });
     return parsed;
@@ -100,6 +107,7 @@ export class PostgresCompanyMemory implements CompanyMemory {
            SELECT 1 FROM memory_records newer
             WHERE newer.supersedes_id = m.id
          )
+         ${derivedSourceVisibilityPredicate(this.sql)}
        ORDER BY m.confidence DESC, m.valid_from DESC, m.id
        LIMIT ${limit}
     `;
@@ -146,6 +154,7 @@ export class PostgresCompanyMemory implements CompanyMemory {
          AND m.valid_from <= ${temporal}
          AND (m.valid_until IS NULL OR m.valid_until > ${temporal})
          AND NOT EXISTS (SELECT 1 FROM memory_records newer WHERE newer.supersedes_id = m.id)
+         ${derivedSourceVisibilityPredicate(this.sql)}
        ORDER BY array_position(${this.sql.array([...ids])}::uuid[], m.id)
        LIMIT ${limit}
     `;
@@ -182,6 +191,7 @@ export class PostgresCompanyMemory implements CompanyMemory {
     );
     await this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
+      await assertDerivedEvidenceCurrent(transaction, parsed);
       const previous = await transaction<
         Array<{ company_id: string; application_id: string | null }>
       >`
@@ -207,6 +217,12 @@ export class PostgresCompanyMemory implements CompanyMemory {
           previousId,
         });
         await insertMemoryEvent(transaction, parsed, "memory.superseded");
+      } else {
+        await assertStoredDerivedEvidenceCurrent(
+          transaction,
+          parsed.id,
+          parsed,
+        );
       }
     });
     return parsed;
@@ -281,6 +297,144 @@ export class PostgresCompanyMemory implements CompanyMemory {
     `;
     return { queued: rows[0]?.count ?? 0, scope };
   }
+}
+
+function derivedSourceVisibilityPredicate(sql: Sql) {
+  return sql`
+    AND NOT EXISTS (
+      SELECT 1
+        FROM unnest(m.evidence_ids) AS cited(evidence_id)
+        LEFT JOIN evidence_records evidence
+          ON evidence.id = cited.evidence_id
+         AND evidence.company_id = m.company_id
+         AND (m.application_id IS NULL
+           OR evidence.application_id = m.application_id)
+        LEFT JOIN store_listing_owned_review_observations observation
+          ON observation.evidence_id = cited.evidence_id
+         AND observation.application_id = evidence.application_id
+         AND observation.company_id = evidence.company_id
+       WHERE evidence.id IS NULL
+          OR (
+            (
+              evidence.source = 'lantern:owned-review-rating-observation'
+              OR evidence.content->>'kind' = 'owned_review_rating_observation'
+              OR observation.evidence_id IS NOT NULL
+            )
+            AND (
+              m.application_id IS NULL
+              OR observation.evidence_id IS NULL
+              OR NOT COALESCE(
+                owned_review_rating_observation_is_current(
+                  m.application_id, cited.evidence_id
+                ), false
+              )
+            )
+          )
+    )
+  `;
+}
+
+type DerivedCitationScope = Pick<
+  MemoryRecord,
+  "companyId" | "applicationId" | "evidenceIds"
+>;
+
+async function assertDerivedEvidenceCurrent(
+  sql: Sql,
+  record: DerivedCitationScope,
+): Promise<void> {
+  if (record.evidenceIds.length === 0) return;
+  const rows = await sql<
+    Array<{
+      evidence_id: string;
+      evidence_company_id: string | null;
+      evidence_application_id: string | null;
+      observation_application_id: string | null;
+      observation_company_id: string | null;
+      is_derived: boolean;
+      is_current: boolean | null;
+    }>
+  >`
+    SELECT cited.evidence_id::text,
+           evidence.company_id::text AS evidence_company_id,
+           evidence.application_id::text AS evidence_application_id,
+           observation.application_id::text AS observation_application_id,
+           observation.company_id::text AS observation_company_id,
+           (evidence.source = 'lantern:owned-review-rating-observation'
+             OR evidence.content->>'kind' = 'owned_review_rating_observation'
+             OR observation.evidence_id IS NOT NULL) AS is_derived,
+           CASE WHEN ${record.applicationId}::uuid IS NULL THEN false
+             ELSE COALESCE(owned_review_rating_observation_is_current(
+               ${record.applicationId}::uuid, cited.evidence_id
+             ), false)
+           END AS is_current
+      FROM unnest(${sql.array([...record.evidenceIds])}::uuid[])
+           AS cited(evidence_id)
+      LEFT JOIN evidence_records evidence
+        ON evidence.id = cited.evidence_id
+       AND evidence.company_id = ${record.companyId}::uuid
+       AND (${record.applicationId}::uuid IS NULL
+         OR evidence.application_id = ${record.applicationId}::uuid)
+      LEFT JOIN store_listing_owned_review_observations observation
+        ON observation.evidence_id = cited.evidence_id
+       AND observation.application_id = evidence.application_id
+       AND observation.company_id = evidence.company_id
+     WHERE evidence.id IS NULL
+        OR evidence.source = 'lantern:owned-review-rating-observation'
+        OR evidence.content->>'kind' = 'owned_review_rating_observation'
+        OR observation.evidence_id IS NOT NULL
+  `;
+  for (const row of rows) {
+    if (!row.evidence_company_id) {
+      throw new MemoryPolicyError(
+        `Memory evidence is missing or outside company scope: ${row.evidence_id}`,
+      );
+    }
+    if (!row.is_derived) continue;
+    if (
+      record.applicationId === null ||
+      row.evidence_company_id !== record.companyId ||
+      row.evidence_application_id !== record.applicationId ||
+      row.observation_application_id !== record.applicationId ||
+      row.observation_company_id !== record.companyId ||
+      row.is_current !== true
+    ) {
+      throw new MemoryPolicyError(
+        `Derived memory evidence is not current in application scope: ${row.evidence_id}`,
+      );
+    }
+  }
+}
+
+async function assertStoredDerivedEvidenceCurrent(
+  sql: Sql,
+  memoryId: string,
+  expected: DerivedCitationScope,
+): Promise<void> {
+  const rows = await sql<
+    Array<{
+      company_id: string;
+      application_id: string | null;
+      evidence_ids: string[];
+    }>
+  >`
+    SELECT company_id::text, application_id::text, evidence_ids
+      FROM memory_records
+     WHERE id = ${memoryId}
+       AND company_id = ${expected.companyId}
+       AND application_id IS NOT DISTINCT FROM ${expected.applicationId}::uuid
+     FOR UPDATE
+  `;
+  const stored = rows[0];
+  if (!stored)
+    throw new MemoryPolicyError(
+      `Memory ${memoryId} already exists outside the requested scope`,
+    );
+  await assertDerivedEvidenceCurrent(sql, {
+    companyId: stored.company_id,
+    applicationId: stored.application_id,
+    evidenceIds: stored.evidence_ids,
+  });
 }
 
 async function insertMemory(sql: Sql, record: MemoryRecord): Promise<boolean> {
