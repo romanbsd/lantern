@@ -23,6 +23,7 @@ import {
   AssetReviewConflictError,
   type AssetReviewStore,
   type LifecycleDeliveryStore,
+  guardApprovalInTransaction,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -33,6 +34,7 @@ import {
 } from "@lantern/product-policies";
 import { z } from "zod";
 import type { TransactionSql } from "postgres";
+import { githubIssueCreateCapability } from "@lantern/contracts";
 import { missingApplication } from "./operator-command-helpers.js";
 import type { ExternalActionCommandStore } from "./operator-command-types.js";
 import type { RunControl } from "./routes/runs.js";
@@ -115,6 +117,16 @@ export class ApprovalCommandService {
           status: "approved" | "rejected",
         ) => Promise<void>)
       | undefined;
+    let beforeResolve:
+      | ((
+          transaction: TransactionSql,
+          action: Readonly<ExternalAction>,
+          status: "approved" | "rejected",
+        ) => Promise<void>)
+      | undefined;
+    if (existing?.capability === githubIssueCreateCapability) {
+      beforeResolve = guardApprovalInTransaction;
+    }
     if (
       existing?.status === "pending_approval" &&
       (existing.capability === lifecycleDeliveryCapability ||
@@ -148,6 +160,7 @@ export class ApprovalCommandService {
       actorId,
       resolution.reason ?? null,
       onResolved,
+      beforeResolve,
     );
     await this.audit({
       eventType: `external_action.${resolution.status}`,

@@ -42,6 +42,7 @@ import type { MastodonRecoveryReadService } from "./mastodon-recovery-read-servi
 import type { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
 import type { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
 import type { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
+import type { GitHubIssueProposalService } from "./github-issue-proposal-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
@@ -79,6 +80,7 @@ export type OperatorCommandServices = {
   audit: AuditRecorder;
   collectionQueues?: CollectionQueueService;
   externalActionProposals?: ExternalActionProposalService;
+  githubIssueProposals?: Pick<GitHubIssueProposalService, "propose">;
   memoryProjections?: MemoryProjectionCommands;
   eveFleet?: EveFleetService;
   productRoadmap?: Pick<ProductRoadmapDecisionService, "createItem" | "decide">;
@@ -446,6 +448,11 @@ function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "github_issue_create.propose": (command, actorId) =>
+      requireService(
+        services.githubIssueProposals,
+        "GitHub issue proposal service is unavailable",
+      ).propose(command.applicationId, command.input, actorId),
     "social_publication.propose": (command, actorId) =>
       proposals().proposeSocialPublication(
         command.applicationId,

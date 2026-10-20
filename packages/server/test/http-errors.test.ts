@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BudgetExceededError } from "@lantern/core";
 import { CapabilityAutonomySimulationConflictError } from "@lantern/agent-runtime";
 import {
+  GitHubIssueIntentAdmissionError,
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyRequestConflictError,
   CapabilityAutonomyStaleRevisionError,
@@ -21,6 +22,19 @@ import {
 import { classifyHttpError } from "../src/http-errors.js";
 
 describe("classifyHttpError", () => {
+  it("maps GitHub issue admission refusals to a static policy response", () => {
+    const classified = classifyHttpError(
+      new GitHubIssueIntentAdmissionError(
+        "private connection and parser details must stay internal",
+      ),
+    );
+    expect(classified).toEqual({
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "GitHub issue intent admission refused",
+      body: { error: "GitHubIssueIntentAdmissionRefused" },
+    });
+  });
   it.each(["draft_digest_mismatch", "ambiguous_active_policy"] as const)(
     "distinguishes simulation %s conflicts from request-id reuse",
     (reason) => {
