@@ -263,6 +263,7 @@ export async function reviewGroupStep(
   options,
   {
     runner = runPhase,
+    nativeReviewSlot,
     graphProbe = async ({ root: _root }) => {
       void _root;
       return { status: "not_required" };
@@ -600,6 +601,7 @@ export async function reviewGroupStep(
         args: dispatchArgs,
         runner,
         directory: groupDirectory,
+        nativeReviewSlot,
       });
       const groupPhase = allowanceDispatch.phase;
       group.allowancePath = allowanceDispatch.allowancePath;
