@@ -67,6 +67,7 @@ describe("ExternalActionRuntime", () => {
     expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([
       "safe.idempotent",
     ]);
+    expect(registry.shutdownSafeCapabilities()).toEqual([]);
   });
 
   it("requires GitHub issue profile coverage and forbids lease replay or shutdown dispatch", () => {
