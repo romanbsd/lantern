@@ -67,6 +67,8 @@ export default defineConfig({
               "packages/db/src/eve-fleet-store.ts",
               "packages/db/src/customer-voice-store.ts",
               "packages/db/src/support-event-store.ts",
+              // Covered by guarded real-PG grant/dispatch suites, not unit fakes.
+              "packages/db/src/support-acknowledgement-store.ts",
               "packages/db/src/support-investigation-store.ts",
               "packages/db/src/store-listing-store.ts",
               "packages/db/src/product-feedback-store.ts",
