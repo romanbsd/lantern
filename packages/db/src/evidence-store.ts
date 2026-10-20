@@ -7,6 +7,8 @@ import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import { currentModelEvidenceSource } from "./current-model-evidence-source.js";
+import { currentOwnedReviewRatingEvidenceSource } from "./owned-review-snapshot-policy.js";
+import { filterCurrentOwnedReviewRatingEvidence } from "./owned-review-snapshot-read.js";
 import { requireTransactionHandle } from "./transaction-handle.js";
 import {
   lockReleaseObjectEvidence,
@@ -112,17 +114,24 @@ export class PostgresEvidenceStore {
 
   async list(applicationId: string, limit = 100): Promise<readonly Evidence[]> {
     const rows = await this.sql<EvidenceRow[]>`
-      SELECT id, company_id, application_id, source, observed_at, content,
-             content_sha256, confidence, sensitivity, artifact_id, expires_at,
-             provenance, trace_id, causation_id, correlation_id,
-             created_by_kind, created_by_id, created_at
-      FROM evidence_records
-      WHERE application_id = ${applicationId}
-        AND (expires_at IS NULL OR expires_at > clock_timestamp())
-       ORDER BY observed_at DESC, id
+      SELECT evidence.id, evidence.company_id, evidence.application_id,
+             evidence.source, evidence.observed_at, evidence.content,
+             evidence.content_sha256, evidence.confidence, evidence.sensitivity,
+             evidence.artifact_id, evidence.expires_at, evidence.provenance,
+             evidence.trace_id, evidence.causation_id, evidence.correlation_id,
+             evidence.created_by_kind, evidence.created_by_id, evidence.created_at
+      FROM evidence_records evidence
+      WHERE evidence.application_id = ${applicationId}
+        AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
+        AND ${currentOwnedReviewRatingEvidenceSource(this.sql)}
+       ORDER BY evidence.observed_at DESC, evidence.id
        LIMIT ${Math.min(Math.max(limit, 1), 500)}
     `;
-    return rows.map(mapEvidence);
+    return filterCurrentOwnedReviewRatingEvidence(
+      this.sql,
+      applicationId,
+      rows.map(mapEvidence),
+    );
   }
 
   async listForModel(
@@ -145,7 +154,11 @@ export class PostgresEvidenceStore {
        ORDER BY evidence.observed_at DESC, evidence.id
        LIMIT ${Math.min(Math.max(limit, 1), 500)}
     `;
-    return rows.map(mapEvidence);
+    return filterCurrentOwnedReviewRatingEvidence(
+      this.sql,
+      applicationId,
+      rows.map(mapEvidence),
+    );
   }
 
   async getManyForModel(
@@ -173,7 +186,11 @@ export class PostgresEvidenceStore {
         AND ${currentModelEvidenceSource(this.sql)}
        ORDER BY array_position(${uniqueIds}::uuid[], evidence.id)
     `;
-    return rows.map(mapEvidence);
+    return filterCurrentOwnedReviewRatingEvidence(
+      this.sql,
+      applicationId,
+      rows.map(mapEvidence),
+    );
   }
 
   async get(applicationId: string, id: string): Promise<Evidence | null> {

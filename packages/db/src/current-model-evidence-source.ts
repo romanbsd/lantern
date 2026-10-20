@@ -3,6 +3,7 @@ import {
   customerVoiceEvidenceSourcePrefix,
   socialListeningEvidenceSourcePrefix,
 } from "@lantern/contracts";
+import { currentOwnedReviewRatingEvidenceSource } from "./owned-review-snapshot-policy.js";
 
 // Returns one fully parenthesized boolean condition, safe to negate as a unit.
 // Queries must alias evidence_records as evidence. This fragment owns only
@@ -25,5 +26,5 @@ export function currentModelEvidenceSource(sql: Sql | TransactionSql) {
         AND item.current_evidence_id = evidence.id
         AND item.lifecycle = 'active'
     )
-  ))`;
+  ) AND ${currentOwnedReviewRatingEvidenceSource(sql)})`;
 }
