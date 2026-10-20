@@ -63,6 +63,7 @@ type ApplicationRow = { company_id: string };
 type IntentRow = {
   binding_id: string;
   roadmap_item_id: string;
+  marker: string;
   active_action_id: string;
   dispatch_started_at: Date | null;
   dispatch_action_id: string | null;
@@ -139,7 +140,8 @@ export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore 
 
       // Follow intent-before-action lock order used by the dispatch fence.
       const [intent] = await transaction<IntentRow[]>`
-        SELECT binding_id::text, roadmap_item_id::text, active_action_id::text,
+        SELECT binding_id::text, roadmap_item_id::text, marker,
+               active_action_id::text,
                dispatch_started_at, dispatch_action_id::text,
                dispatch_lease_id::text, dispatch_request_sha256
           FROM github_issue_intents
@@ -198,7 +200,8 @@ export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore 
         intent.dispatch_request_sha256 !== requestSha256 ||
         intent.dispatch_started_at === null ||
         intent.binding_id !== request.content.bindingId ||
-        intent.roadmap_item_id !== request.content.roadmapItemId
+        intent.roadmap_item_id !== request.content.roadmapItemId ||
+        intent.marker !== request.content.marker
       )
         throw new GitHubIssueReceiptStateError(
           "Dispatch fence identity is invalid",
@@ -254,13 +257,11 @@ export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore 
       const rows = await transaction<ReceiptRow[]>`
         INSERT INTO github_issue_receipts (
           application_id, action_id, company_id, binding_id, roadmap_item_id,
-          dispatch_lease_id, request_sha256, evidence_id, effect, effect_sha256,
-          recorded_at
+          dispatch_lease_id, request_sha256, evidence_id, effect, recorded_at
         ) VALUES (
           ${applicationId}, ${actionId}, ${application.company_id},
           ${intent.binding_id}, ${intent.roadmap_item_id}, ${dispatchLeaseId},
-          ${requestSha256}, ${evidenceId}, ${transaction.json(effect)},
-          ${effectSha256}, ${recordedAt}
+          ${requestSha256}, ${evidenceId}, ${transaction.json(effect)}, ${recordedAt}
         )
         RETURNING application_id::text, action_id::text, dispatch_lease_id::text,
                   request_sha256, effect, evidence_id::text, recorded_at

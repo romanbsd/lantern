@@ -8,8 +8,10 @@ CREATE TABLE github_issue_receipts (
   request_sha256 text NOT NULL CHECK (request_sha256 ~ '^[a-f0-9]{64}$'),
   evidence_id uuid NOT NULL,
   effect jsonb NOT NULL CHECK (jsonb_typeof(effect) = 'object'),
-  effect_sha256 text NOT NULL CHECK (effect_sha256 ~ '^[a-f0-9]{64}$'),
-  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  recorded_at timestamptz NOT NULL CHECK (
+    isfinite(recorded_at) AND
+    date_trunc('milliseconds', recorded_at) = recorded_at
+  ),
   PRIMARY KEY (application_id, action_id),
   CONSTRAINT github_issue_receipts_application_fk
     FOREIGN KEY (company_id, application_id)
@@ -119,6 +121,7 @@ BEGIN
        AND intent.dispatch_action_id = NEW.action_id
        AND intent.dispatch_lease_id = NEW.dispatch_lease_id
        AND intent.dispatch_request_sha256 = NEW.request_sha256
+       AND intent.marker = action.request->'content'->>'marker'
        AND binding.company_id = NEW.company_id
        AND binding.repository_identity = NEW.effect->>'repositoryIdentity'
        AND evidence.company_id = NEW.company_id
@@ -144,7 +147,10 @@ BEGIN
        AND jsonb_array_length(evidence.provenance) = 1
        AND evidence.provenance->0->>'kind' = 'tool'
        AND evidence.provenance->0->>'source' = 'github'
-       AND (evidence.provenance->0->>'observedAt')::timestamptz = NEW.recorded_at
+       AND evidence.provenance->0->>'observedAt' = to_char(
+         NEW.recorded_at AT TIME ZONE 'UTC',
+         'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+       )
        AND evidence.provenance->0->>'contentSha256' = NEW.request_sha256
        AND evidence.provenance->0->>'revision' = 'github-issue-create.v1'
   ) THEN
