@@ -15,6 +15,7 @@ import {
   lifecycleDeliveryCapability,
   lifecycleDeliveryOperationKey,
   lifecycleDeliveryPauseCapability,
+  githubIssueCreateCapability,
 } from "@lantern/contracts";
 import {
   type ApplicationStore,
@@ -34,7 +35,6 @@ import {
 } from "@lantern/product-policies";
 import { z } from "zod";
 import type { TransactionSql } from "postgres";
-import { githubIssueCreateCapability } from "@lantern/contracts";
 import { missingApplication } from "./operator-command-helpers.js";
 import type { ExternalActionCommandStore } from "./operator-command-types.js";
 import type { RunControl } from "./routes/runs.js";

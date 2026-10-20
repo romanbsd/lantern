@@ -68,10 +68,10 @@ export class GitHubIssueProposalService {
       metadata: {
         actionId: action.id,
         approvalId: action.approvalId,
-        bindingId: input.bindingId,
+        bindingId: input.bindingId.toLowerCase(),
         capability: githubIssueCreateCapability,
         idempotencyKey: action.idempotencyKey,
-        itemId: input.roadmapItemId,
+        itemId: input.roadmapItemId.toLowerCase(),
         requestSha256: action.requestSha256,
         requestId: input.requestId,
       },
