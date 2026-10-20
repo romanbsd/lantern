@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   githubIssueCreateActionKind,
+  githubIssueCreateAdapterRevision,
   githubIssueCreateCapability,
   repositoryCiEvidenceCollectionCapability,
 } from "@lantern/contracts";
@@ -370,6 +371,7 @@ if (!databaseUrl) {
 
   describe("GitHub issue receipt PostgreSQL integration", () => {
     it("records after current control and connection revocation under the permanent fence, then replays the first observation", async () => {
+      const guardStateBefore = await readActionFenceApprovalState();
       const concurrent = await Promise.all(
         Array.from({ length: 6 }, () =>
           store.recordConfirmedEffect({
@@ -399,6 +401,44 @@ if (!databaseUrl) {
         evidence: 1,
         receipt_events: 1,
       });
+
+      const receiptRows = await sql<
+        Array<{
+          application_id: string;
+          action_id: string;
+          company_id: string;
+          binding_id: string;
+          roadmap_item_id: string;
+          dispatch_lease_id: string;
+          request_sha256: string;
+          evidence_id: string;
+          effect: unknown;
+          effect_sha256: string;
+          recorded_at: Date;
+        }>
+      >`
+        SELECT application_id::text, action_id::text, company_id::text,
+               binding_id::text, roadmap_item_id::text, dispatch_lease_id::text,
+               request_sha256, evidence_id::text, effect, effect_sha256,
+               recorded_at
+          FROM github_issue_receipts
+         WHERE application_id = ${applicationId} AND action_id = ${actionId}
+      `;
+      expect(receiptRows).toEqual([
+        {
+          application_id: applicationId,
+          action_id: actionId,
+          company_id: companyId,
+          binding_id: bindingId,
+          roadmap_item_id: roadmapItemId,
+          dispatch_lease_id: leaseId,
+          request_sha256: requestSha256,
+          evidence_id: first.evidenceId,
+          effect,
+          effect_sha256: canonicalSha256(effect),
+          recorded_at: new Date(first.recordedAt),
+        },
+      ]);
 
       const evidence = await sql<Array<Record<string, unknown>>>`
         SELECT company_id::text, application_id::text, source, content,
@@ -436,6 +476,57 @@ if (!databaseUrl) {
         created_by_kind: "service",
         created_by_id: "github-issue-receipt-store",
       });
+      expect(evidence[0]?.provenance).toEqual([
+        {
+          kind: "tool",
+          source: "github",
+          observedAt: first.recordedAt,
+          contentSha256: requestSha256,
+          revision: githubIssueCreateAdapterRevision,
+        },
+      ]);
+
+      const receiptEvents = await sql<
+        Array<{
+          company_id: string;
+          application_id: string;
+          run_id: string | null;
+          event_type: string;
+          aggregate_type: string;
+          aggregate_id: string;
+          idempotency_key: string;
+          payload: unknown;
+          occurred_at: Date;
+        }>
+      >`
+        SELECT company_id::text, application_id::text, run_id::text,
+               event_type, aggregate_type, aggregate_id, idempotency_key,
+               payload, occurred_at
+          FROM company_events
+         WHERE company_id = ${companyId}
+           AND application_id = ${applicationId}
+           AND event_type = 'github_issue.confirmed_effect_recorded'
+           AND idempotency_key = ${actionId}
+      `;
+      expect(receiptEvents).toEqual([
+        {
+          company_id: companyId,
+          application_id: applicationId,
+          run_id: null,
+          event_type: "github_issue.confirmed_effect_recorded",
+          aggregate_type: "external_action",
+          aggregate_id: actionId,
+          idempotency_key: actionId,
+          payload: {
+            actionId,
+            dispatchLeaseId: leaseId,
+            requestSha256,
+            effectSha256: canonicalSha256(effect),
+            evidenceId: first.evidenceId,
+          },
+          occurred_at: new Date(first.recordedAt),
+        },
+      ]);
       expect(
         await store.recordConfirmedEffect({
           applicationId,
@@ -470,6 +561,7 @@ if (!databaseUrl) {
          WHERE application_id = ${applicationId} AND id = ${actionId}
       `;
       expect(action[0]).toEqual({ status: "failed", execution_lease_id: null });
+      expect(await readActionFenceApprovalState()).toEqual(guardStateBefore);
     });
 
     it("rejects a conflicting issue identity or lease without writing duplicate artifacts", async () => {
@@ -740,6 +832,38 @@ if (!databaseUrl) {
     return {
       primary: await countArtifacts(applicationId),
       foreign: await countArtifacts(foreignApplicationId),
+    };
+  }
+
+  async function readActionFenceApprovalState() {
+    const [actionRows, intentRows, approvalRows] = await Promise.all([
+      sql<Array<Record<string, unknown>>>`
+        SELECT id::text, company_id::text, action_type, idempotency_key,
+               request_sha256, approved_request_sha256, status,
+               approval_id::text, execution_lease_id::text, request
+          FROM external_actions
+         WHERE application_id = ${applicationId} AND id = ${actionId}
+      `,
+      sql<Array<Record<string, unknown>>>`
+        SELECT binding_id::text, roadmap_item_id::text, marker,
+               active_action_id::text, dispatch_started_at,
+               dispatch_action_id::text, dispatch_lease_id::text,
+               dispatch_request_sha256
+          FROM github_issue_intents
+         WHERE application_id = ${applicationId} AND active_action_id = ${actionId}
+      `,
+      sql<Array<Record<string, unknown>>>`
+        SELECT id::text, external_action_id::text, request_sha256, status,
+               resolved_at, resolved_by
+          FROM external_action_approvals
+         WHERE application_id = ${applicationId}
+           AND external_action_id = ${actionId}
+      `,
+    ]);
+    return {
+      action: actionRows,
+      intent: intentRows,
+      approval: approvalRows,
     };
   }
 }
