@@ -119,6 +119,8 @@ export async function runPhase(
     directory,
     env = process.env,
     timeoutMs,
+    onSpawn,
+    onCleanupConfirmed,
     signalProcessTree = (child, signal) => {
       if (process.platform !== "win32" && child.pid)
         process.kill(-child.pid, signal);
@@ -136,6 +138,23 @@ export async function runPhase(
   try {
     const exitCode = await new Promise((accept, reject) => {
       const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+      const lifecycleObserved =
+        typeof onSpawn === "function" &&
+        typeof onCleanupConfirmed === "function";
+      if ((onSpawn || onCleanupConfirmed) && !lifecycleObserved) {
+        reject(
+          new Error("Review lifecycle observers must be supplied as a pair"),
+        );
+        return;
+      }
+      if (lifecycleObserved && (!bounded || process.platform === "win32")) {
+        reject(
+          new Error(
+            "Observed native reviews require a bounded POSIX process group",
+          ),
+        );
+        return;
+      }
       const child = spawn(command, args, {
         cwd: root,
         env,
@@ -150,6 +169,9 @@ export async function runPhase(
       let cleanupGraceExpired = false;
       let cleanupGraceStarted = false;
       let processGroupAbsent = false;
+      let lifecycleObserverError;
+      let cleanupObserverCalled = false;
+      let normalExitWithDescendants = false;
       let childExitCode = 1;
       let cleanupError;
       let processGroupProbeError;
@@ -194,16 +216,43 @@ export async function runPhase(
         }, CLEANUP_GRACE_MS);
         pollOwnedProcessGroup();
       };
+      const confirmCleanup = () => {
+        if (!lifecycleObserved || cleanupObserverCalled) return;
+        cleanupObserverCalled = true;
+        try {
+          onCleanupConfirmed({ processGroupId: ownedProcessGroupId });
+        } catch (error) {
+          lifecycleObserverError ??= error;
+        }
+      };
       const settleExit = () => {
         if (settled) return;
-        const cleanupStarted = timedOut || Boolean(cancelledBy);
+        const cleanupStarted =
+          timedOut ||
+          Boolean(cancelledBy) ||
+          normalExitWithDescendants ||
+          Boolean(lifecycleObserverError);
+        const observerFailureAfterCleanup =
+          Boolean(lifecycleObserverError) && childExited && processGroupAbsent;
         const cleanupConfirmed =
           cleanupStarted &&
           childExited &&
-          forcedSignalAttemptSucceeded &&
+          processGroupAbsent &&
+          (forcedSignalAttemptSucceeded || observerFailureAfterCleanup);
+        const normalExitConfirmed =
+          lifecycleObserved &&
+          childExited &&
+          !cleanupStarted &&
           processGroupAbsent;
         if (!cleanupStarted && !childExited) return;
-        if (cleanupStarted && !cleanupConfirmed && !cleanupGraceExpired) return;
+        if (normalExitConfirmed) confirmCleanup();
+        if (
+          cleanupStarted &&
+          !cleanupConfirmed &&
+          !cleanupGraceExpired &&
+          !observerFailureAfterCleanup
+        )
+          return;
         settled = true;
         clearTimeout(deadline);
         clearTimeout(killTimer);
@@ -216,14 +265,17 @@ export async function runPhase(
           processGroupProbeError ||
           (cleanupStarted && !cleanupConfirmed)
         ) {
-          const processTreeState = cleanupConfirmed
-            ? `owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
-            : `child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
+          const processTreeState =
+            childExited && processGroupAbsent
+              ? `owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
+              : `child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
           let reason;
           if (cleanupError) {
             reason = `signal failure: ${errorMessage(cleanupError)}`;
           } else if (processGroupProbeError) {
             reason = `process-group probe failed: ${errorMessage(processGroupProbeError)}`;
+          } else if (lifecycleObserverError) {
+            reason = `lifecycle observer failed: ${errorMessage(lifecycleObserverError)}`;
           } else if (!childExited) {
             reason =
               "no direct-child exit was observed before the cleanup grace expired";
@@ -245,6 +297,28 @@ export async function runPhase(
           );
           if (!childExited) child.unref();
           reject(failure);
+          return;
+        }
+        if (cleanupStarted && cleanupConfirmed) confirmCleanup();
+        if (lifecycleObserverError) {
+          const observerProcessState =
+            childExited && processGroupAbsent
+              ? `; owned process group ${ownedProcessGroupId} was confirmed absent after child exit`
+              : `; child/process-tree lifetime is unknown (owned process group ${ownedProcessGroupId ?? "unsupported"})`;
+          reject(
+            new Error(
+              `Review process lifecycle could not be recorded: ${errorMessage(lifecycleObserverError)}${observerProcessState}`,
+              { cause: lifecycleObserverError },
+            ),
+          );
+          return;
+        }
+        if (normalExitWithDescendants) {
+          reject(
+            new Error(
+              "Review process exited while owned descendants remained; descendants were stopped and the review result is not accepted",
+            ),
+          );
           return;
         }
         accept(phaseExitCode(timedOut, cancelledBy, childExitCode));
@@ -308,8 +382,30 @@ export async function runPhase(
         childExited = true;
         childExitCode = code ?? 1;
         clearTimeout(deadline);
+        if (lifecycleObserved && !timedOut && !cancelledBy) {
+          probeOwnedProcessGroup();
+          if (processGroupAbsent) {
+            confirmCleanup();
+          } else {
+            normalExitWithDescendants = true;
+            startCleanupGrace();
+            stopTree("SIGTERM");
+            scheduleKill();
+          }
+        }
         settleExit();
       };
+      child.once("spawn", () => {
+        if (!lifecycleObserved) return;
+        try {
+          onSpawn({ pid: child.pid, processGroupId: ownedProcessGroupId });
+        } catch (error) {
+          lifecycleObserverError ??= error;
+          startCleanupGrace();
+          stopTree("SIGTERM");
+          scheduleKill();
+        }
+      });
       child.once("error", (error) => {
         if (!settled) {
           settled = true;
