@@ -58,6 +58,7 @@ export function OperatorSupportClusters({
   const [message, setMessage] = useState("");
   const [conflictVersion, setConflictVersion] = useState<number | null>(null);
   const [unresolved, setUnresolved] = useState(false);
+  const [proposalNeedsReview, setProposalNeedsReview] = useState(false);
   const [selectedKind, setSelectedKind] = useState<"bug" | "feature_request">(
     "bug",
   );
@@ -77,6 +78,71 @@ export function OperatorSupportClusters({
   }, [detail?.version, conflictVersion]);
 
   const appMatches = (candidate: string) => candidate === applicationId;
+  function acknowledgementMatches(raw: unknown, expected: Pending["expected"]) {
+    if (expected.kind === "materialization") {
+      const parsed = SupportProductMaterializationSchema.safeParse(raw);
+      return (
+        !!parsed.success &&
+        appMatches(parsed.data.applicationId) &&
+        parsed.data.clusterId === expected.id &&
+        parsed.data.clusterVersion === expected.version
+      );
+    }
+    const parsed = SupportProductClusterSchema.safeParse(raw);
+    if (!parsed.success || !appMatches(parsed.data.applicationId)) return false;
+    if (expected.kind === "cluster") {
+      return (
+        parsed.data.id === expected.id &&
+        parsed.data.version === expected.version &&
+        (!expected.status || parsed.data.status === expected.status)
+      );
+    }
+    return (
+      parsed.data.signalKind === expected.signalKind &&
+      parsed.data.title === expected.title &&
+      parsed.data.summary === expected.summary &&
+      JSON.stringify([...parsed.data.memberSignalIds].sort()) ===
+        JSON.stringify([...expected.memberSignalIds].sort()) &&
+      parsed.data.version === 1 &&
+      parsed.data.status === "proposed"
+    );
+  }
+  function handleRejectedResponse(
+    response: Response,
+    body: unknown,
+    expected: Pending["expected"],
+  ) {
+    const error =
+      body && typeof body === "object" && "error" in body
+        ? String(body.error).toLowerCase()
+        : "";
+    const conflict =
+      !response.ok &&
+      (response.status === 409 || /version|stale|conflict/.test(error));
+    if (!conflict) {
+      setMessage(
+        "The command outcome was not confirmed. Retry the same intent to reconcile it.",
+      );
+      return;
+    }
+    if (expected.kind === "proposal") {
+      pending.current = null;
+      setUnresolved(false);
+      setProposalNeedsReview(true);
+      router.refresh();
+      setMessage(
+        "Proposal conflicted with current signal state. Review current signals before proposing again.",
+      );
+      return;
+    }
+    setConflictVersion(
+      expected.kind === "cluster" ? expected.version - 1 : expected.version,
+    );
+    router.refresh();
+    setMessage(
+      "Cluster version conflict. Refresh the current cluster, review it, then submit a new command.",
+    );
+  }
   async function dispatch(
     event: SubmitEvent<HTMLFormElement>,
     signature: string,
@@ -118,65 +184,17 @@ export function OperatorSupportClusters({
         body && typeof body === "object" && "result" in body
           ? body.result
           : null;
-      let valid = false;
-      if (expected.kind === "cluster") {
-        const parsed = SupportProductClusterSchema.safeParse(raw);
-        valid =
-          !!parsed.success &&
-          appMatches(parsed.data.applicationId) &&
-          parsed.data.id === expected.id &&
-          parsed.data.version === expected.version &&
-          (!expected.status || parsed.data.status === expected.status);
-      } else if (expected.kind === "proposal") {
-        const parsed = SupportProductClusterSchema.safeParse(raw);
-        valid =
-          !!parsed.success &&
-          appMatches(parsed.data.applicationId) &&
-          parsed.data.signalKind === expected.signalKind &&
-          parsed.data.title === expected.title &&
-          parsed.data.summary === expected.summary &&
-          JSON.stringify([...parsed.data.memberSignalIds].sort()) ===
-            JSON.stringify([...expected.memberSignalIds].sort()) &&
-          parsed.data.version === 1 &&
-          parsed.data.status === "proposed";
-      } else {
-        const parsed = SupportProductMaterializationSchema.safeParse(raw);
-        valid =
-          !!parsed.success &&
-          appMatches(parsed.data.applicationId) &&
-          parsed.data.clusterId === expected.id &&
-          parsed.data.clusterVersion === expected.version;
-      }
-      if (!response.ok || !valid) {
-        const error =
-          body && typeof body === "object" && "error" in body
-            ? String(body.error)
-            : "";
-        if (
-          response.status === 409 ||
-          error.includes("version") ||
-          error.includes("stale")
-        ) {
-          if (expected.kind === "proposal") {
-            pending.current = null;
-            setUnresolved(false);
-            router.refresh();
-          } else {
-            setConflictVersion(detail?.version ?? null);
-          }
-          setMessage(
-            "This cluster changed. Refresh, inspect its latest version, then review the command again.",
-          );
-        } else {
-          setMessage(
-            "The command outcome was not confirmed. Retry the same intent to reconcile it.",
-          );
-        }
+      if (
+        !response.ok ||
+        !acknowledgementMatches(raw, commandPending.expected)
+      ) {
+        handleRejectedResponse(response, body, commandPending.expected);
         return;
       }
       pending.current = null;
       setUnresolved(false);
       setConflictVersion(null);
+      setProposalNeedsReview(false);
       router.refresh();
       if (expected.kind === "materialization") {
         const parsed = SupportProductMaterializationSchema.parse(raw);
@@ -197,66 +215,15 @@ export function OperatorSupportClusters({
   async function retryPending() {
     const saved = pending.current;
     if (!saved || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    setMessage("");
-    try {
-      const response = await submitLanternCommand(
-        saved.command,
-        saved.idempotencyKey,
-      );
-      const body: unknown = await response.json().catch(() => null);
-      const raw =
-        body && typeof body === "object" && "result" in body
-          ? body.result
-          : null;
-      let valid = false;
-      if (saved.expected.kind === "cluster") {
-        const parsed = SupportProductClusterSchema.safeParse(raw);
-        valid =
-          !!parsed.success &&
-          appMatches(parsed.data.applicationId) &&
-          parsed.data.id === saved.expected.id &&
-          parsed.data.version === saved.expected.version &&
-          (!saved.expected.status ||
-            parsed.data.status === saved.expected.status);
-      } else if (saved.expected.kind === "proposal") {
-        const parsed = SupportProductClusterSchema.safeParse(raw);
-        valid =
-          !!parsed.success &&
-          appMatches(parsed.data.applicationId) &&
-          parsed.data.signalKind === saved.expected.signalKind &&
-          parsed.data.title === saved.expected.title &&
-          parsed.data.summary === saved.expected.summary &&
-          JSON.stringify([...parsed.data.memberSignalIds].sort()) ===
-            JSON.stringify([...saved.expected.memberSignalIds].sort()) &&
-          parsed.data.version === 1 &&
-          parsed.data.status === "proposed";
-      } else {
-        const parsed = SupportProductMaterializationSchema.safeParse(raw);
-        valid =
-          !!parsed.success &&
-          appMatches(parsed.data.applicationId) &&
-          parsed.data.clusterId === saved.expected.id &&
-          parsed.data.clusterVersion === saved.expected.version;
-      }
-      if (!response.ok || !valid) {
-        setMessage(
-          "The command outcome was not confirmed. Retry this same intent to reconcile it.",
-        );
-        return;
-      }
-      pending.current = null;
-      setUnresolved(false);
-      router.refresh();
-    } catch {
-      setMessage(
-        "The command outcome was not confirmed. Retry this same intent to reconcile it.",
-      );
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
+    const retryEvent = {
+      preventDefault: () => {},
+    } as SubmitEvent<HTMLFormElement>;
+    await dispatch(
+      retryEvent,
+      saved.signature,
+      () => saved.command,
+      saved.expected,
+    );
   }
 
   const eligible = signals.filter(
@@ -531,7 +498,7 @@ export function OperatorSupportClusters({
             </form>
           ) : null}
           {message ? <p role="status">{message}</p> : null}
-          {pending.current ? (
+          {pending.current && conflictVersion === null ? (
             <button
               type="button"
               disabled={busy}
@@ -602,7 +569,7 @@ export function OperatorSupportClusters({
                   event.currentTarget.value as "bug" | "feature_request",
                 )
               }
-              disabled={unresolved}
+              disabled={unresolved || proposalNeedsReview}
               className="mt-1 block rounded border p-2"
             >
               <option value="bug">Bug</option>
@@ -615,7 +582,7 @@ export function OperatorSupportClusters({
               name="title"
               required
               maxLength={120}
-              disabled={unresolved}
+              disabled={unresolved || proposalNeedsReview}
               className="mt-1 block w-full rounded border p-2"
             />
           </label>
@@ -629,7 +596,10 @@ export function OperatorSupportClusters({
               className="mt-1 block w-full rounded border p-2"
             />
           </label>
-          <fieldset disabled={unresolved} className="space-y-2">
+          <fieldset
+            disabled={unresolved || proposalNeedsReview}
+            className="space-y-2"
+          >
             <legend>Validated signals ({eligible.length} available)</legend>
             {eligible.map((signal) => (
               <label key={signal.id} className="flex gap-2">
@@ -646,14 +616,25 @@ export function OperatorSupportClusters({
             ) : null}
           </fieldset>
           <button
-            disabled={busy || unresolved || eligible.length === 0}
+            disabled={
+              busy || unresolved || proposalNeedsReview || eligible.length === 0
+            }
             className="rounded bg-lantern-ink px-3 py-2 text-white"
           >
             Propose cluster
           </button>
         </form>
+        {proposalNeedsReview ? (
+          <button
+            type="button"
+            onClick={() => setProposalNeedsReview(false)}
+            className="underline"
+          >
+            Review current signals to propose again
+          </button>
+        ) : null}
         {message ? <p role="status">{message}</p> : null}
-        {pending.current ? (
+        {pending.current && !proposalNeedsReview ? (
           <button
             type="button"
             disabled={busy}

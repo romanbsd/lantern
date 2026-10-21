@@ -218,6 +218,163 @@ describe("operator support clusters", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it("requires signal review after an ambiguous proposal retry gets a conflict", async () => {
+    submitLanternCommand.mockRejectedValueOnce(new Error("network ambiguity"));
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: "version_conflict" }),
+    });
+    submitLanternCommand.mockImplementationOnce(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: SupportProductClusterSchema.parse({
+          ...cluster,
+          title: command.input.title,
+          summary: command.input.summary,
+          memberSignalIds: command.input.memberSignalIds,
+        }),
+      }),
+    }));
+    const t = await mount({ signals: [signal] });
+    const form = t.container.querySelector("form")!;
+    const title = form.querySelector('input[name="title"]') as HTMLInputElement;
+    title.value = "Export failure";
+    (
+      form.querySelector('textarea[name="summary"]') as HTMLTextAreaElement
+    ).value = "The export fails";
+    (form.querySelector('input[type="checkbox"]') as HTMLInputElement).checked =
+      true;
+    await t.submit(form);
+    const original = submitLanternCommand.mock.calls[0]!;
+    await act(async () => {
+      Array.from(t.container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Retry same command")!
+        .click();
+    });
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(original[0]);
+    expect(submitLanternCommand.mock.calls[1]![1]).toEqual(original[1]);
+    expect(title.disabled).toBe(true);
+    await act(async () => {
+      Array.from(t.container.querySelectorAll("button"))
+        .find(
+          (button) =>
+            button.textContent === "Review current signals to propose again",
+        )!
+        .click();
+    });
+    title.value = "Reviewed export failure";
+    await t.submit(form);
+    expect(submitLanternCommand).toHaveBeenCalledTimes(3);
+    expect(submitLanternCommand.mock.calls[2]![0].input.title).toBe(
+      "Reviewed export failure",
+    );
+    expect(submitLanternCommand.mock.calls[2]![0].input.requestId).not.toBe(
+      original[0].input.requestId,
+    );
+  });
+
+  it("allows a newly reviewed disposition after a stale retry conflict", async () => {
+    submitLanternCommand.mockRejectedValueOnce(new Error("network ambiguity"));
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: "version_conflict" }),
+    });
+    submitLanternCommand.mockImplementationOnce(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: SupportProductClusterSchema.parse({
+          ...cluster,
+          version: command.input.expectedVersion + 1,
+          status: "validated",
+        }),
+      }),
+    }));
+    const t = await mount({ detail: cluster });
+    const form = t.container.querySelector("form")!;
+    (form.querySelector("textarea") as HTMLTextAreaElement).value =
+      "Reviewed once";
+    await t.submit(form);
+    const original = submitLanternCommand.mock.calls[0]!;
+    await act(async () => {
+      Array.from(t.container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Retry same command")!
+        .click();
+    });
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(original[0]);
+    expect(submitLanternCommand.mock.calls[1]![1]).toEqual(original[1]);
+    await t.render({
+      detail: SupportProductClusterSchema.parse({ ...cluster, version: 2 }),
+    });
+    const freshForm = t.container.querySelector("form")!;
+    (freshForm.querySelector("textarea") as HTMLTextAreaElement).value =
+      "Reviewed refreshed version";
+    await t.submit(freshForm);
+    expect(submitLanternCommand).toHaveBeenCalledTimes(3);
+    expect(submitLanternCommand.mock.calls[2]![0].input.expectedVersion).toBe(
+      2,
+    );
+    expect(submitLanternCommand.mock.calls[2]![0].input.requestId).not.toBe(
+      original[0].input.requestId,
+    );
+  });
+
+  it("allows a newly reviewed materialization after a stale retry conflict", async () => {
+    const validated = SupportProductClusterSchema.parse({
+      ...cluster,
+      status: "validated",
+      version: 2,
+    });
+    submitLanternCommand.mockRejectedValueOnce(new Error("network ambiguity"));
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: "version_conflict" }),
+    });
+    submitLanternCommand.mockImplementationOnce(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: SupportProductMaterializationSchema.parse({
+          id: "55555555-5555-4555-8555-555555555555",
+          applicationId,
+          clusterId,
+          clusterVersion: command.input.expectedVersion,
+          clusterSha256: validated.canonicalSha256,
+          feedbackId: "66666666-6666-4666-8666-666666666666",
+          evidenceId: "77777777-7777-4777-8777-777777777777",
+          category: "bug_report",
+          createdAt: "2026-10-20T00:00:00Z",
+        }),
+      }),
+    }));
+    const t = await mount({ detail: validated });
+    await t.submit(t.container.querySelector("form")!);
+    const original = submitLanternCommand.mock.calls[0]!;
+    await act(async () => {
+      Array.from(t.container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Retry same command")!
+        .click();
+    });
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(original[0]);
+    expect(submitLanternCommand.mock.calls[1]![1]).toEqual(original[1]);
+    await t.render({
+      detail: SupportProductClusterSchema.parse({ ...validated, version: 3 }),
+    });
+    await t.submit(t.container.querySelector("form")!);
+    expect(submitLanternCommand).toHaveBeenCalledTimes(3);
+    expect(submitLanternCommand.mock.calls[2]![0].input.expectedVersion).toBe(
+      3,
+    );
+    expect(submitLanternCommand.mock.calls[2]![0].input.requestId).not.toBe(
+      original[0].input.requestId,
+    );
+    expect(t.container.textContent).toContain("Feedback recorded");
+  });
+
   it("suppresses repeated materialization only for the current validated revision", async () => {
     const current = SupportProductMaterializationSchema.parse({
       id: "55555555-5555-4555-8555-555555555555",
