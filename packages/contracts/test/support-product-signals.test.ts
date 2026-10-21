@@ -31,6 +31,27 @@ function proposal(overrides: Record<string, unknown> = {}) {
 }
 
 describe("support product signal contracts", () => {
+  it("requires a scoped application, UUID retry identity, and strict bounded queue input", () => {
+    const command = {
+      type: "support_product_signal.extraction.queue",
+      applicationId: "51515151-5151-4151-8151-515151515151",
+      requestId,
+      input: { endpointId: evidenceId },
+    };
+    expect(PayloadOperatorCommandSchema.parse(command)).toMatchObject({
+      ...command,
+      input: { endpointId: evidenceId, limit: 10 },
+    });
+    for (const invalid of [
+      { ...command, requestId: "not-a-uuid" },
+      { ...command, input: { endpointId: evidenceId, actorId: "forged" } },
+      { ...command, input: { endpointId: evidenceId, limit: 26 } },
+    ])
+      expect(PayloadOperatorCommandSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+  });
+
   it("strictly bounds queued endpoint label extraction", () => {
     const endpointId = "51515151-5151-4151-8151-515151515151";
     expect(

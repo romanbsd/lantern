@@ -6,15 +6,21 @@ import {
 } from "@lantern/contracts";
 import SupportSignalsPage from "../src/app/(operator)/applications/[applicationId]/support-signals/page.js";
 
-const { applicationExists, listSignals, requireOperatorUser, notFound } =
-  vi.hoisted(() => ({
-    applicationExists: vi.fn(),
-    listSignals: vi.fn(),
-    requireOperatorUser: vi.fn(),
-    notFound: vi.fn(() => {
-      throw new Error("NEXT_NOT_FOUND");
-    }),
-  }));
+const {
+  applicationExists,
+  listSignals,
+  listEligibleExtractionEndpoints,
+  requireOperatorUser,
+  notFound,
+} = vi.hoisted(() => ({
+  applicationExists: vi.fn(),
+  listSignals: vi.fn(),
+  listEligibleExtractionEndpoints: vi.fn(),
+  requireOperatorUser: vi.fn(),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+}));
 vi.mock("next/navigation", () => ({
   notFound,
   useRouter: () => ({ refresh: vi.fn() }),
@@ -23,6 +29,7 @@ vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternDashboardStore: () => ({ applicationExists }),
   getLanternSupportProductSignalStore: () => ({ listSignals }),
+  getLanternSupportEventStore: () => ({ listEligibleExtractionEndpoints }),
 }));
 
 const applicationId = ApplicationIdSchema.parse(
@@ -60,6 +67,7 @@ beforeEach(() => {
   requireOperatorUser.mockResolvedValue({ id: "operator" });
   applicationExists.mockResolvedValue(true);
   listSignals.mockResolvedValue([record]);
+  listEligibleExtractionEndpoints.mockResolvedValue([]);
 });
 
 describe("support signals page", () => {
@@ -74,6 +82,8 @@ describe("support signals page", () => {
       listSignals.mock.invocationCallOrder[0]!,
     );
     expect(listSignals).toHaveBeenCalledWith(applicationId);
+    expect(listEligibleExtractionEndpoints).toHaveBeenCalledWith(applicationId);
+    expect(markup).toContain("No eligible Chatwoot inbox is available");
   });
 
   it("does not read when unauthenticated or when the application is absent", async () => {
@@ -81,9 +91,11 @@ describe("support signals page", () => {
     await expect(page()).rejects.toThrow("unauthorized");
     expect(applicationExists).not.toHaveBeenCalled();
     expect(listSignals).not.toHaveBeenCalled();
+    expect(listEligibleExtractionEndpoints).not.toHaveBeenCalled();
 
     applicationExists.mockResolvedValueOnce(false);
     await expect(page()).rejects.toThrow("NEXT_NOT_FOUND");
     expect(listSignals).not.toHaveBeenCalled();
+    expect(listEligibleExtractionEndpoints).not.toHaveBeenCalled();
   });
 });

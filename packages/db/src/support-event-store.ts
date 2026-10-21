@@ -163,6 +163,48 @@ export class PostgresSupportEventStore implements SupportEventStore {
     return rows.map(mapEndpointView);
   }
 
+  async listEligibleExtractionEndpoints(
+    applicationId: string,
+  ): Promise<readonly IntegrationConnectionEndpointView[]> {
+    const rows = await this.sql<EndpointRow[]>`
+      SELECT endpoint.*
+        FROM integration_connection_endpoints endpoint
+        JOIN applications app
+          ON app.id = endpoint.application_id
+         AND app.company_id = endpoint.company_id
+        JOIN companies company ON company.id = app.company_id
+        JOIN integration_connections connection
+          ON connection.id = endpoint.connection_id
+         AND connection.application_id = endpoint.application_id
+         AND connection.company_id = endpoint.company_id
+       WHERE endpoint.application_id = ${applicationId}
+         AND app.status = 'active'
+         AND company.status = 'active'
+         AND endpoint.provider = ${chatwootProvider}
+         AND endpoint.endpoint_kind = 'support_inbox'
+         AND endpoint.enabled
+         AND connection.provider = ${chatwootProvider}
+         AND connection.scope = 'application'
+         AND connection.enabled
+         AND connection.health_status = 'healthy'
+         AND connection.capabilities @> ${this.sql.json([
+           chatwootWebhookSigningCapability,
+         ])}
+         AND connection.granted_scopes @> ${this.sql.json([
+           chatwootWebhookReadScope,
+         ])}
+         AND right(
+           connection.account_identity,
+           length(endpoint.external_account_id) + 10
+         ) = ('/accounts/' || endpoint.external_account_id)
+         AND connection.account_identity ~ '^https://[^/?#@]+/api/v1/accounts/[1-9][0-9]*$'
+       ORDER BY endpoint.external_account_id, endpoint.external_endpoint_id,
+                endpoint.id
+       LIMIT 50
+    `;
+    return rows.map(mapEndpointView);
+  }
+
   async createEndpoint(
     applicationId: string,
     connectionId: string,

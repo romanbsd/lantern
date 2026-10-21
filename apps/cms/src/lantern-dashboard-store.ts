@@ -15,6 +15,7 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresSocialListeningStore,
   PostgresSupportProductSignalStore,
+  PostgresSupportEventStore,
   type DatabaseClient,
 } from "@lantern/db";
 import { resolveSecret } from "@lantern/config";
@@ -49,6 +50,9 @@ export function getLanternSupportProductSignalStore() {
   return new PostgresSupportProductSignalStore(
     getDashboardResources().database.sql,
   );
+}
+export function getLanternSupportEventStore() {
+  return new PostgresSupportEventStore(getDashboardResources().database.sql);
 }
 
 export function getLanternExternalActionStore() {

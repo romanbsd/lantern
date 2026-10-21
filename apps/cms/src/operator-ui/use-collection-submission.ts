@@ -10,6 +10,8 @@ import {
   googlePlayListingCollectionCapability,
   AppleStoreListingCollectionInputSchema,
   appleStoreListingCollectionCapability,
+  SupportProductSignalExtractLabelsInputSchema,
+  supportProductSignalExtractLabelsCapability,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
@@ -21,7 +23,8 @@ type QueueCommand = Extract<
       | "ga4_collection.queue"
       | "search_console_collection.queue"
       | "google_play_listing_collection.queue"
-      | "apple_store_listing_collection.queue";
+      | "apple_store_listing_collection.queue"
+      | "support_product_signal.extraction.queue";
   }
 >;
 const capabilities = {
@@ -29,6 +32,8 @@ const capabilities = {
   "search_console_collection.queue": searchConsoleCollectionCapability,
   "google_play_listing_collection.queue": googlePlayListingCollectionCapability,
   "apple_store_listing_collection.queue": appleStoreListingCollectionCapability,
+  "support_product_signal.extraction.queue":
+    supportProductSignalExtractLabelsCapability,
 } as const;
 
 function normalizeIntent(intent: {
@@ -62,6 +67,12 @@ function normalizeIntent(intent: {
         type: intent.type,
         input: AppleStoreListingCollectionInputSchema.parse(intent.input),
       };
+    case "support_product_signal.extraction.queue":
+      return {
+        ...base,
+        type: intent.type,
+        input: SupportProductSignalExtractLabelsInputSchema.parse(intent.input),
+      };
   }
 }
 type Status =
@@ -92,7 +103,7 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
         setStatus({
           kind: "error",
           message:
-            "An earlier collection is unresolved. Restore its original settings and retry the same request; do not queue a replacement.",
+            "An earlier capability request is unresolved. Restore its original settings and retry the same request; do not queue a replacement.",
         });
         return false;
       }
@@ -120,7 +131,7 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       retained.current = null;
       setStatus({
         kind: "success",
-        message: `Collection request acknowledged: run ${result.id}. Queuing is not a completed measurement or listing capture.`,
+        message: `Capability run queued: run ${result.id}. Queuing is not completed extraction or validation.`,
       });
       return true;
     } catch {
@@ -128,8 +139,8 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       setStatus({
         kind: "error",
         message: retained.current
-          ? `Collection outcome not confirmed (request ${retained.current.command.requestId}).${rejectedStatus === null ? "" : ` Server returned HTTP ${String(rejectedStatus)}; inspect the binding and Runs.`} Retry with the same settings to recover the same request; do not reload or queue a replacement.`
-          : "Invalid collection settings; no request sent.",
+          ? `Request outcome not confirmed (request ${retained.current.command.requestId}).${rejectedStatus === null ? "" : ` Server returned HTTP ${String(rejectedStatus)}; inspect the binding and Runs.`} Retry with the same settings to recover the same request; do not reload or queue a replacement.`
+          : "Invalid request settings; no request sent.",
       });
       return false;
     } finally {

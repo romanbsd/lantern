@@ -598,6 +598,7 @@ export function createApp(options: {
         options.runControl,
         recordAudit,
         repositoryCiEvidenceStore,
+        supportEventStore,
       )
     : undefined;
   const paidMedia = new PaidMediaReconciliationService(

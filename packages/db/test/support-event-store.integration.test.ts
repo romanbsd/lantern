@@ -77,13 +77,13 @@ if (!databaseUrl) {
       INSERT INTO integration_connections (
         id, company_id, application_id, scope, provider, display_name,
         capabilities, secret_ref, granted_scopes, account_identity,
-        manifest_revision, created_by
+        manifest_revision, created_by, health_status
       ) VALUES (
         ${connectionId}, ${companyId}, ${applicationId}, 'application',
         'chatwoot', 'Chatwoot', ${sql.json([chatwootWebhookSigningCapability])},
         'CHATWOOT_API_TOKEN',
         ${sql.json([chatwootWebhookReadScope])}, ${accountIdentity},
-        'v1', 'operator-1'
+        'v1', 'operator-1', 'healthy'
       )`;
   }
 
@@ -202,6 +202,11 @@ if (!databaseUrl) {
     expect(await store.listEndpoints(sporeId, sporeConnectionId)).toHaveLength(
       1,
     );
+    const eligible = await store.listEligibleExtractionEndpoints(sporeId);
+    expect(eligible).toHaveLength(1);
+    expect(eligible[0]).not.toHaveProperty("authenticationSecretRef");
+    expect(eligible[0]).not.toHaveProperty("secretRef");
+    expect(await store.listEligibleExtractionEndpoints(thirdId)).toEqual([]);
   });
 
   it("lets one connection own multiple inboxes without ambiguity", async () => {
