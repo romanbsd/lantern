@@ -4,6 +4,7 @@ import type { Run } from "@lantern/company-model";
 import {
   ApplicationIdSchema,
   AppleStoreListingCollectionInputSchema,
+  ChatwootAccountIdentitySchema,
   AppMarketCollectionInputSchema,
   AppTweakKeywordMetricsCollectionInputSchema,
   AsoConnectInspectionInputSchema,
@@ -16,6 +17,8 @@ import {
   RepositoryCiEvidenceCollectionInputSchema,
   SearchConsoleSiteUrlSchema,
   StoreReportCollectionInputSchema,
+  SupportProductSignalExtractLabelsInputSchema,
+  supportProductSignalExtractLabelsCapability,
   GooglePlayListingCollectionInputSchema,
   appleAnalyticsReadScope,
   appleAppMetadataReadScope,
@@ -37,6 +40,8 @@ import {
   asoConnectValidationScope,
   chatwootConversationsReadScope,
   chatwootProvider,
+  chatwootWebhookReadScope,
+  chatwootWebhookSigningCapability,
   customerVoiceCollectionCapability,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
@@ -70,6 +75,7 @@ import {
   type RepositoryCiCollectionQueueRequest,
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
+  type SupportProductSignalExtractLabelsInput,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -78,6 +84,8 @@ import {
   RepositoryBindingConflictError,
   RepositoryBindingNotFoundError,
   type RepositoryCiEvidenceStore,
+  type SupportEventStore,
+  IntegrationConnectionStateError,
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
 import {
@@ -109,6 +117,10 @@ export class CollectionQueueService {
     private readonly repositoryBindings?: Pick<
       RepositoryCiEvidenceStore,
       "getBinding"
+    >,
+    private readonly supportEndpoints?: Pick<
+      SupportEventStore,
+      "resolveEndpoint"
     >,
   ) {}
 
@@ -419,6 +431,80 @@ export class CollectionQueueService {
       auditMetadata: (connection) => ({
         connectionId: connection.id,
         provider: input.provider,
+      }),
+    });
+    return run;
+  }
+
+  async queueSupportProductSignalExtraction(
+    rawApplicationId: string,
+    rawInput: SupportProductSignalExtractLabelsInput,
+    actorId: string,
+    requestId: string,
+  ): Promise<Run> {
+    const applicationId =
+      ApplicationIdSchema.parse(rawApplicationId).toLowerCase();
+    const input = SupportProductSignalExtractLabelsInputSchema.parse(rawInput);
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const idempotencyKey = collectionQueueKey(actorId, requestId);
+    if (!this.supportEndpoints) {
+      throw new IntegrationConnectionStateError(
+        "Support endpoint authorization is unavailable",
+      );
+    }
+    const endpoint = await this.supportEndpoints.resolveEndpoint(
+      input.endpointId,
+    );
+    const accountId = (identity: string) => {
+      const parsed = ChatwootAccountIdentitySchema.safeParse(identity);
+      return parsed.success
+        ? new URL(parsed.data).pathname.split("/").at(-1)
+        : null;
+    };
+    if (
+      endpoint?.applicationId !== applicationId ||
+      endpoint.companyId !== companyId ||
+      !endpoint.enabled ||
+      endpoint.provider !== chatwootProvider
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Support endpoint is unavailable for this application",
+      );
+    }
+    const { run } = await queueCapabilityRunFromConnection({
+      runControl: this.runControl,
+      connections: this.connections,
+      audit: this.audit,
+      applicationId,
+      connectionId: endpoint.connectionId,
+      actorId,
+      assertConnection: (connection) =>
+        connection.provider !== chatwootProvider ||
+        connection.scope !== "application" ||
+        connection.applicationId !== applicationId ||
+        connection.companyId !== companyId ||
+        !connection.enabled ||
+        connection.health.status !== "healthy" ||
+        !connection.capabilities.includes(chatwootWebhookSigningCapability) ||
+        !connection.grantedScopes.includes(chatwootWebhookReadScope) ||
+        accountId(connection.accountIdentity) !== endpoint.externalAccountId ||
+        endpoint.id !== input.endpointId
+          ? "Connection cannot authorize support label extraction"
+          : null,
+      role: "support-label-extractor",
+      capability: supportProductSignalExtractLabelsCapability,
+      input,
+      idempotencyKey,
+      auditEventType: "support_product_signal.extraction.queued",
+      auditMessage: "Support product signal label extraction queued",
+      auditMetadata: (connection) => ({
+        requestId: requestId.toLowerCase(),
+        connectionId: connection.id,
+        endpointId: endpoint.id,
+        limit: input.limit,
       }),
     });
     return run;

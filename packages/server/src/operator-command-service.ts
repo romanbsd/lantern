@@ -387,6 +387,19 @@ function buildOperatorCommandHandlers(
         actorId,
         command.requestId,
       ),
+    "support_product_signal.extraction.queue": (
+      command: Extract<
+        PayloadOperatorCommand,
+        { type: "support_product_signal.extraction.queue" }
+      >,
+      actorId: string,
+    ) =>
+      collectionQueues().queueSupportProductSignalExtraction(
+        command.applicationId,
+        command.input,
+        actorId,
+        command.requestId,
+      ),
     "customer_voice_collection.queue": (command, actorId) =>
       collectionQueues().queueCustomerVoiceCollection(
         command.applicationId,

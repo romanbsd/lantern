@@ -31,8 +31,10 @@ import {
   PgBossAgentTransport,
   registerSupportLabelExtractionCapability,
   schemaHash,
-} from "../src/index.js";
+} from "@lantern/agent-runtime";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { createApp } from "../../server/src/app.js";
+import { createLanternCommandHandler } from "../../../apps/cms/src/lantern-command-relay.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -49,7 +51,7 @@ if (!databaseUrl) {
   const connectionId = "61616161-6161-4161-8161-616161616161";
   let sql: ReturnType<typeof postgres>;
   let transport: PgBossAgentTransport;
-  let runtime: AgentWorkerRuntime;
+  let runtime: AgentWorkerRuntime | undefined;
   let coordinator: AgentRunCoordinator;
 
   beforeAll(async () => {
@@ -280,7 +282,7 @@ if (!databaseUrl) {
 
   afterAll(async () => {
     try {
-      await runtime.stop();
+      await runtime?.stop();
     } finally {
       await sql.unsafe(`DROP SCHEMA IF EXISTS "${queueSchema}" CASCADE`);
       await sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
@@ -327,18 +329,70 @@ if (!databaseUrl) {
     `;
     const endpointId = endpoint[0]?.id;
     if (!endpointId) throw new Error("Endpoint fixture missing");
-    const run = await coordinator.create({
-      companyId,
+    const command = {
+      type: "support_product_signal.extraction.queue" as const,
       applicationId,
-      role: "support-label-extractor",
-      capability: supportProductSignalExtractLabelsCapability,
+      requestId: randomUUID(),
       input: { endpointId, limit: 10 },
-      requestedBy: { kind: "human", id: "integration-test" },
-      recipient: "worker",
-      idempotencyKey: randomUUID(),
-      schemaRef: CompanySchemaId,
-      schemaHash: schemaHash(companySchemaDocument()),
+    };
+    const api = createApp({
+      database: { sql } as never,
+      trustedOrigins: ["https://dashboard.example.test"],
+      sessionResolver: async () => null,
+      runControl: coordinator,
+      payloadCommandSecrets: ["test-relay-secret"],
+      payloadServiceId: "payload-cms",
+      audit: new PostgresAuditStore(sql),
+      logger: createLogger({
+        service: "support-label-queue-api-test",
+        level: "silent",
+      }),
     });
+    const httpServer = api.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => httpServer.once("listening", resolve));
+    const address = httpServer.address();
+    if (!address || typeof address === "string")
+      throw new Error("Relay listener did not bind");
+    const relay = createLanternCommandHandler({
+      lanternUrl: `http://127.0.0.1:${String(address.port)}`,
+      secret: "test-relay-secret",
+      serviceId: "payload-cms",
+      payloadOrigin: "https://dashboard.example.test",
+    });
+    const relayRequest = (payload = command) =>
+      relay({
+        headers: new Headers({ origin: "https://dashboard.example.test" }),
+        json: async () => payload,
+        user: { id: "integration-test" },
+        payload: { logger: { warn: () => undefined } },
+      });
+    let run: Awaited<ReturnType<typeof coordinator.create>>;
+    try {
+      const firstResponse = await relayRequest();
+      const firstResponseBody = await firstResponse.text();
+      expect(firstResponse.status, firstResponseBody).toBe(200);
+      const firstBody = JSON.parse(firstResponseBody) as {
+        result: { id: string };
+      };
+      run = { id: firstBody.result.id } as Awaited<
+        ReturnType<typeof coordinator.create>
+      >;
+      const replayResponse = await relayRequest();
+      expect(replayResponse.status).toBe(200);
+      const replayBody = (await replayResponse.json()) as {
+        result: { id: string };
+      };
+      expect(replayBody.result.id).toBe(run.id);
+      const conflictResponse = await relayRequest({
+        ...command,
+        input: { endpointId, limit: 9 },
+      });
+      expect(conflictResponse.status).toBe(409);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        httpServer.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
     let completed = false;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const [current] = await sql<Array<{ status: string; output: unknown }>>`

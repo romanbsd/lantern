@@ -103,6 +103,7 @@ import {
   SupportProductSignalDispositionInputSchema,
   SupportProductSignalProposeInputSchema,
   SupportProductSignalExtractLabelInputSchema,
+  SupportProductSignalExtractLabelsInputSchema,
   SupportProductSignalSupersedeInputSchema,
 } from "./support-product-signals.js";
 import { GooglePlayPublicationProposalInputSchema } from "./google-play-publication.js";
@@ -1233,6 +1234,14 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("support_product_signal.extract_label"),
       applicationId: ApplicationIdSchema,
       input: SupportProductSignalExtractLabelInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_signal.extraction.queue"),
+      applicationId: ApplicationIdSchema,
+      requestId: z.uuid(),
+      input: SupportProductSignalExtractLabelsInputSchema,
     })
     .strict(),
   z
