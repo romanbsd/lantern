@@ -158,7 +158,7 @@ describe("logical measurement queue submission", () => {
     await settle();
     expect(submitLanternCommand).not.toHaveBeenCalled();
     expect(container.textContent).toContain(
-      "Invalid collection settings; no request sent",
+      "Invalid request settings; no request sent",
     );
     vi.mocked(submitLanternCommand).mockImplementation(async (command) =>
       ack(command),
@@ -195,7 +195,9 @@ describe("logical measurement queue submission", () => {
       click();
       await settle();
       expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(first);
-      expect(container.textContent).toContain("not a completed measurement");
+      expect(container.textContent).toContain(
+        "Queuing does not confirm completed execution or results",
+      );
       click();
       await settle();
       expect(
