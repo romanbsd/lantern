@@ -34,6 +34,17 @@ describe("AccountAccessService", () => {
     expect(store.provisionWorkspace).not.toHaveBeenCalled();
   });
 
+  it("returns null for an unprovisioned account without provisioning it", async () => {
+    const { service, store } = harness();
+    store.getWorkspace.mockResolvedValue(null);
+
+    await expect(
+      service.getWorkspace("provider|unprovisioned"),
+    ).resolves.toBeNull();
+    expect(store.getWorkspace).toHaveBeenCalledWith("provider|unprovisioned");
+    expect(store.provisionWorkspace).not.toHaveBeenCalled();
+  });
+
   it("validates opaque account IDs without UUID parsing and logs success only after store success", async () => {
     const { service, store, logger } = harness();
     store.provisionWorkspace.mockResolvedValue({
@@ -55,6 +66,26 @@ describe("AccountAccessService", () => {
       }),
       expect.any(String),
     );
+  });
+
+  it("does not emit a creation log for an idempotent provision", async () => {
+    const { service, store, logger } = harness();
+    store.provisionWorkspace.mockResolvedValue({
+      created: false,
+      workspace: {
+        companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        name: "Private workspace",
+        createdAt: "2026-10-21T00:00:00.000Z",
+      },
+    });
+
+    await expect(
+      service.provisionWorkspace("provider|opaque-id"),
+    ).resolves.toMatchObject({
+      created: false,
+      workspace: { companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+    });
+    expect(logger.info).not.toHaveBeenCalled();
   });
 
   it("logs normalized failures and propagates them", async () => {
@@ -112,5 +143,55 @@ describe("AccountAccessService", () => {
       }),
     ).rejects.toThrow();
     expect(store.setPlatformOperatorGrant).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards only validated opaque IDs when checking the current grant", async () => {
+    const { service, store } = harness();
+    store.hasPlatformOperatorGrant
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    await expect(
+      service.hasPlatformOperatorGrant("provider|opaque-id"),
+    ).resolves.toBe(true);
+    await expect(
+      service.hasPlatformOperatorGrant("another-provider|id"),
+    ).resolves.toBe(false);
+    expect(store.hasPlatformOperatorGrant).toHaveBeenNthCalledWith(
+      1,
+      "provider|opaque-id",
+    );
+    expect(store.hasPlatformOperatorGrant).toHaveBeenNthCalledWith(
+      2,
+      "another-provider|id",
+    );
+    await expect(service.hasPlatformOperatorGrant(" ")).rejects.toThrow(
+      "InvalidAccountUserId",
+    );
+    expect(store.hasPlatformOperatorGrant).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs normalized grant persistence errors and does not log success", async () => {
+    const { service, store, logger } = harness();
+    const failure = new Error("audit persistence unavailable");
+    store.setPlatformOperatorGrant.mockRejectedValue(failure);
+
+    await expect(
+      service.setPlatformOperatorGrant({
+        userId: "opaque-id",
+        grant: true,
+        reason: "initial_admin",
+      }),
+    ).rejects.toBe(failure);
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "account.platform_operator_grant_failed",
+        err: expect.objectContaining({
+          message: "audit persistence unavailable",
+        }),
+      }),
+      expect.any(String),
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });
