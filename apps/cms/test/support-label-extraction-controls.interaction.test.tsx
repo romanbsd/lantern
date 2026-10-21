@@ -95,6 +95,9 @@ describe("support label extraction controls", () => {
       applicationId,
       input: { endpointId: endpoint.id, limit: 10 },
     });
+    expect(t.container.textContent).toContain(
+      "Maximum label candidates (1–25)",
+    );
     expect(command.requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(t.container.textContent).toContain("not completed extraction");
     expect(

@@ -9,12 +9,14 @@ import SupportSignalsPage from "../src/app/(operator)/applications/[applicationI
 const {
   applicationExists,
   listSignals,
+  listClusters,
   listEligibleExtractionEndpoints,
   requireOperatorUser,
   notFound,
 } = vi.hoisted(() => ({
   applicationExists: vi.fn(),
   listSignals: vi.fn(),
+  listClusters: vi.fn(),
   listEligibleExtractionEndpoints: vi.fn(),
   requireOperatorUser: vi.fn(),
   notFound: vi.fn(() => {
@@ -28,7 +30,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternDashboardStore: () => ({ applicationExists }),
-  getLanternSupportProductSignalStore: () => ({ listSignals }),
+  getLanternSupportProductSignalStore: () => ({ listSignals, listClusters }),
   getLanternSupportEventStore: () => ({ listEligibleExtractionEndpoints }),
 }));
 
@@ -67,6 +69,7 @@ beforeEach(() => {
   requireOperatorUser.mockResolvedValue({ id: "operator" });
   applicationExists.mockResolvedValue(true);
   listSignals.mockResolvedValue([record]);
+  listClusters.mockResolvedValue([]);
   listEligibleExtractionEndpoints.mockResolvedValue([]);
 });
 
@@ -82,6 +85,10 @@ describe("support signals page", () => {
       listSignals.mock.invocationCallOrder[0]!,
     );
     expect(listSignals).toHaveBeenCalledWith(applicationId);
+    expect(listClusters).toHaveBeenCalledWith(applicationId);
+    expect(applicationExists.mock.invocationCallOrder[0]!).toBeLessThan(
+      listClusters.mock.invocationCallOrder[0]!,
+    );
     expect(listEligibleExtractionEndpoints).toHaveBeenCalledWith(applicationId);
     expect(markup).toContain("No eligible Chatwoot inbox is available");
   });
@@ -91,6 +98,7 @@ describe("support signals page", () => {
     await expect(page()).rejects.toThrow("unauthorized");
     expect(applicationExists).not.toHaveBeenCalled();
     expect(listSignals).not.toHaveBeenCalled();
+    expect(listClusters).not.toHaveBeenCalled();
     expect(listEligibleExtractionEndpoints).not.toHaveBeenCalled();
 
     applicationExists.mockResolvedValueOnce(false);
