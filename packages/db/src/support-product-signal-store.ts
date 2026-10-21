@@ -811,16 +811,28 @@ export class PostgresSupportProductSignalStore {
         Array<{
           id: string;
           cluster_id: string;
+          request_id_matches: boolean;
           request_sha256: string;
           cluster_version: number;
         }>
       >`
-        SELECT id::text, cluster_id::text, request_sha256, cluster_version
+        SELECT id::text, cluster_id::text,
+               request_id = ${input.requestId} AS request_id_matches,
+               request_sha256, cluster_version
           FROM support_product_materializations
          WHERE application_id = ${applicationId}
            AND (request_id = ${input.requestId} OR (cluster_id = ${clusterId} AND cluster_version = ${input.expectedVersion}))
          FOR UPDATE
       `;
+      const sameRequestId = existing.find((row) => row.request_id_matches);
+      if (
+        sameRequestId &&
+        (sameRequestId.cluster_id !== clusterId ||
+          sameRequestId.request_sha256 !== requestSha256)
+      )
+        throw new SupportProductSignalConflictError(
+          "Support materialization request was reused with different input",
+        );
       const sameDigest = existing.find(
         (row) =>
           row.cluster_id === clusterId && row.request_sha256 === requestSha256,
