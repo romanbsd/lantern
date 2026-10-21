@@ -98,7 +98,7 @@ export function SupportLabelExtractionControls({
               ))}
             </select>
             <label className="block" htmlFor={`${id}-limit`}>
-              Maximum conversations (1–25)
+              Maximum label candidates (1–25)
             </label>
             <input
               id={`${id}-limit`}

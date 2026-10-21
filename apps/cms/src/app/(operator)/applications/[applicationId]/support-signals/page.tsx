@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { ApplicationIdSchema } from "@lantern/contracts";
 import { OperatorSupportSignals } from "../../../../../components/OperatorSupportSignals";
 import { SupportLabelExtractionControls } from "../../../../../components/SupportLabelExtractionControls";
+import { OperatorSupportClusters } from "../../../../../components/OperatorSupportClusters";
 import { requireOperatorUser } from "../../../../../operator-auth";
 import {
   getLanternDashboardStore,
@@ -29,6 +30,10 @@ export default async function SupportSignalsPage({
     await getLanternSupportProductSignalStore().listSignals(
       scopedApplicationId,
     );
+  const clusters =
+    await getLanternSupportProductSignalStore().listClusters(
+      scopedApplicationId,
+    );
   const endpoints =
     await getLanternSupportEventStore().listEligibleExtractionEndpoints(
       scopedApplicationId,
@@ -42,6 +47,11 @@ export default async function SupportSignalsPage({
       <OperatorSupportSignals
         applicationId={scopedApplicationId}
         signals={signals}
+      />
+      <OperatorSupportClusters
+        applicationId={scopedApplicationId}
+        signals={signals}
+        clusters={clusters}
       />
     </>
   );

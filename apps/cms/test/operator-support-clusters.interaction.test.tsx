@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+/// <reference lib="dom" />
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ApplicationIdSchema,
+  SupportProductClusterSchema,
+  SupportProductSignalSchema,
+  SupportProductMaterializationSchema,
+} from "@lantern/contracts";
+import { OperatorSupportClusters } from "../src/components/OperatorSupportClusters.js";
+
+const { submitLanternCommand, refresh } = vi.hoisted(() => ({
+  submitLanternCommand: vi.fn(),
+  refresh: vi.fn(),
+}));
+vi.mock("../src/lantern-command-endpoint.js", () => ({ submitLanternCommand }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const signalId = "22222222-2222-4222-8222-222222222222";
+const clusterId = "33333333-3333-4333-8333-333333333333";
+const signal = SupportProductSignalSchema.parse({
+  id: signalId,
+  applicationId,
+  signalKind: "bug",
+  statement: "The export fails",
+  sourceEvidenceIds: ["44444444-4444-4444-8444-444444444444"],
+  confidence: 0.8,
+  extractor: { kind: "human", id: "operator-1", revision: "1" },
+  locale: null,
+  appVersion: null,
+  occurredAt: { start: "2026-10-20T00:00:00Z", end: "2026-10-20T00:00:00Z" },
+  releaseId: null,
+  releaseLinked: false,
+  status: "validated",
+  version: 2,
+  canonicalSha256: "a".repeat(64),
+  supersedesSignalId: null,
+  recallBlocked: false,
+  createdAt: "2026-10-20T00:00:00Z",
+  updatedAt: "2026-10-20T00:00:00Z",
+});
+const cluster = SupportProductClusterSchema.parse({
+  id: clusterId,
+  applicationId,
+  signalKind: "bug",
+  title: "Export failure",
+  summary: "The export fails",
+  memberSignalIds: [signalId],
+  sourceEvidenceIds: signal.sourceEvidenceIds,
+  version: 1,
+  status: "proposed",
+  firstSeenAt: "2026-10-20T00:00:00Z",
+  lastSeenAt: "2026-10-20T00:00:00Z",
+  distinctSourceCount: 1,
+  locale: null,
+  appVersion: null,
+  canonicalSha256: "b".repeat(64),
+  extractor: { kind: "human", id: "operator-1", revision: "1" },
+  recallBlocked: false,
+  createdAt: "2026-10-20T00:00:00Z",
+  validatedAt: null,
+});
+let dispose: (() => Promise<void>) | undefined;
+afterEach(async () => {
+  await dispose?.();
+  dispose = undefined;
+  vi.clearAllMocks();
+});
+
+async function mount(
+  props: {
+    signals?: (typeof signal)[];
+    detail?: typeof cluster;
+    receipt?: ReturnType<typeof SupportProductMaterializationSchema.parse>;
+  } = {},
+) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <OperatorSupportClusters
+        applicationId={applicationId}
+        clusters={[]}
+        signals={props.signals ?? []}
+        {...(props.detail ? { detail: props.detail } : {})}
+        {...("receipt" in props ? { receipt: props.receipt } : {})}
+      />,
+    ),
+  );
+  dispose = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  return {
+    container,
+    render: async (next: typeof props) =>
+      act(async () =>
+        root.render(
+          <OperatorSupportClusters
+            applicationId={applicationId}
+            clusters={[]}
+            signals={next.signals ?? []}
+            {...(next.detail ? { detail: next.detail } : {})}
+            {...("receipt" in next ? { receipt: next.receipt } : {})}
+          />,
+        ),
+      ),
+    submit: async (form: HTMLFormElement) =>
+      act(async () =>
+        form.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+      ),
+  };
+}
+
+describe("operator support clusters", () => {
+  it("only offers validated scoped supported signals and sends an explicit human proposal", async () => {
+    expect(signal).toMatchObject({
+      applicationId,
+      status: "validated",
+      signalKind: "bug",
+      recallBlocked: false,
+    });
+    const t = await mount({ signals: [signal] });
+    expect(t.container.textContent).toContain("The export fails");
+    expect(t.container.textContent).toContain("currently validated");
+    submitLanternCommand.mockImplementationOnce(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: SupportProductClusterSchema.parse({
+          ...cluster,
+          title: command.input.title,
+          summary: command.input.summary,
+          memberSignalIds: command.input.memberSignalIds,
+        }),
+      }),
+    }));
+    const form = t.container.querySelector("form")!;
+    (form.querySelector('input[name="title"]') as HTMLInputElement).value =
+      "Export failure";
+    (
+      form.querySelector('textarea[name="summary"]') as HTMLTextAreaElement
+    ).value = "The export fails";
+    (form.querySelector('input[type="checkbox"]') as HTMLInputElement).checked =
+      true;
+    await t.submit(form);
+    expect(submitLanternCommand.mock.calls[0]![0]).toMatchObject({
+      type: "support_product_cluster.propose",
+      applicationId,
+      input: {
+        signalKind: "bug",
+        title: "Export failure",
+        memberSignalIds: [signalId],
+        extractor: {
+          kind: "human",
+          id: "payload-support-cluster",
+          revision: "v1",
+        },
+      },
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("retries the frozen proposal after an ambiguous acknowledgement and props drift", async () => {
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ result: { malformed: true } }),
+    });
+    submitLanternCommand.mockImplementationOnce(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: SupportProductClusterSchema.parse({
+          ...cluster,
+          title: command.input.title,
+          summary: command.input.summary,
+          memberSignalIds: command.input.memberSignalIds,
+        }),
+      }),
+    }));
+    const t = await mount({ signals: [signal] });
+    const form = t.container.querySelector("form")!;
+    (form.querySelector('input[name="title"]') as HTMLInputElement).value =
+      "Export failure";
+    (
+      form.querySelector('textarea[name="summary"]') as HTMLTextAreaElement
+    ).value = "The export fails";
+    (form.querySelector('input[type="checkbox"]') as HTMLInputElement).checked =
+      true;
+    await t.submit(form);
+    const originalCommand = submitLanternCommand.mock.calls[0]![0];
+    const originalKey = submitLanternCommand.mock.calls[0]![1];
+    expect(t.container.textContent).toContain("outcome was not confirmed");
+    expect(
+      (form.querySelector('input[name="title"]') as HTMLInputElement).disabled,
+    ).toBe(true);
+    const changedSignal = SupportProductSignalSchema.parse({
+      ...signal,
+      id: "88888888-8888-4888-8888-888888888888",
+    });
+    await t.render({ signals: [changedSignal] });
+    const retry = Array.from(t.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Retry same command",
+    )!;
+    await act(async () => retry.click());
+    expect(submitLanternCommand).toHaveBeenCalledTimes(2);
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(originalCommand);
+    expect(submitLanternCommand.mock.calls[1]![1]).toEqual(originalKey);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("suppresses repeated materialization only for the current validated revision", async () => {
+    const current = SupportProductMaterializationSchema.parse({
+      id: "55555555-5555-4555-8555-555555555555",
+      applicationId,
+      clusterId,
+      clusterVersion: 1,
+      clusterSha256: cluster.canonicalSha256,
+      feedbackId: "66666666-6666-4666-8666-666666666666",
+      evidenceId: "77777777-7777-4777-8777-777777777777",
+      category: "bug_report",
+      createdAt: "2026-10-20T00:00:00Z",
+    });
+    const validated = SupportProductClusterSchema.parse({
+      ...cluster,
+      status: "validated",
+      version: 2,
+    });
+    const t = await mount({ detail: validated, receipt: current });
+    expect(t.container.textContent).toContain(current.feedbackId);
+    expect(t.container.textContent).toContain("Current feedback receipt");
+    expect(t.container.textContent).not.toContain("Materialize feedback");
+    await dispose?.();
+    dispose = undefined;
+    const stale = SupportProductMaterializationSchema.parse({
+      ...current,
+      clusterSha256: "c".repeat(64),
+    });
+    const historical = await mount({ detail: validated, receipt: stale });
+    expect(historical.container.textContent).toContain("historical");
+    expect(historical.container.textContent).toContain("Materialize feedback");
+  });
+});

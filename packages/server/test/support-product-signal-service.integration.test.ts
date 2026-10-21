@@ -16,6 +16,8 @@ import {
   GoalCommitmentSchema,
   RoadmapItemSchema,
   SupportProductSignalSchema,
+  SupportProductClusterSchema,
+  SupportProductMaterializationSchema,
   type NormalizedSupportEvent,
 } from "@lantern/contracts";
 import {
@@ -58,6 +60,7 @@ if (!databaseUrl) {
   const otherApplicationId = "52525252-5252-4252-8252-525252525252";
   const connectionId = "61616161-6161-4161-8161-616161616161";
   const otherConnectionId = "62626262-6262-4262-8262-626262626262";
+  let supportEndpointSequence = 1000;
   let sql: ReturnType<typeof postgres>;
   let service: SupportProductSignalService;
 
@@ -131,7 +134,7 @@ if (!databaseUrl) {
         provider: "chatwoot",
         endpointKind: "support_inbox",
         externalAccountId: appId === applicationId ? "42" : "43",
-        externalEndpointId: String(1000 + Math.floor(Math.random() * 8000)),
+        externalEndpointId: String(supportEndpointSequence++),
         authenticationScheme: chatwootWebhookSignatureScheme,
         authenticationSecretRef: "CHATWOOT_WEBHOOK_SECRET",
       },
@@ -164,7 +167,7 @@ if (!databaseUrl) {
             provider: "chatwoot",
             endpointKind: "support_inbox",
             externalAccountId: accountId,
-            externalEndpointId: String(1000 + Math.floor(Math.random() * 8000)),
+            externalEndpointId: String(supportEndpointSequence++),
             authenticationScheme: chatwootWebhookSignatureScheme,
             authenticationSecretRef: "CHATWOOT_WEBHOOK_SECRET",
           },
@@ -682,6 +685,258 @@ if (!databaseUrl) {
       actor_kind: "human",
       actor_id: "payload-user:operator-1",
     });
+  });
+
+  it("relays explicit cluster proposal, validation, and feedback materialization into PostgreSQL", async () => {
+    const first = await validatedSignal(
+      "bug",
+      "Calendar export fails on Monday",
+    );
+    const second = await validatedSignal(
+      "bug",
+      "Calendar export fails on Tuesday",
+    );
+    const origin = "https://operator.example";
+    const secret = "disposable-support-cluster-command-secret";
+    const app = createApp({
+      database: {
+        sql,
+        db: {} as never,
+        close: async () => {},
+      } as DatabaseClient,
+      trustedOrigins: [origin],
+      sessionResolver: async (incoming) =>
+        incoming.header("authorization") === "Bearer fixture-session"
+          ? {
+              session: { id: "fixture-session", userId: "operator-1" },
+              user: {
+                id: "operator-1",
+                email: "operator@example.test",
+                name: "Operator",
+              },
+            }
+          : null,
+      payloadCommandSecrets: [secret],
+      payloadServiceId: "payload-cms",
+      audit: new PostgresAuditStore(sql),
+      logger: createLogger({
+        service: "support-cluster-command-test",
+        level: "silent",
+      }),
+    });
+    const relay = createLanternCommandHandler({
+      lanternUrl: "http://lantern.test",
+      secret,
+      serviceId: "payload-cms",
+      payloadOrigin: origin,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const response = await request(app)
+          .post("/internal/payload/commands")
+          .set(Object.fromEntries(headers.entries()))
+          .send(JSON.parse(String(init?.body)) as unknown);
+        return Response.json(response.body, { status: response.status });
+      },
+    });
+    const send = (command: unknown) =>
+      relay({
+        headers: new Headers({ origin }),
+        user: { id: "operator-1" },
+        json: async () => command,
+        payload: { logger: { warn: () => {} } },
+      } as never);
+    const proposalRequestId = randomUUID();
+    const proposalInput = {
+      requestId: proposalRequestId,
+      signalKind: "bug" as const,
+      title: "Calendar export failure",
+      summary: "Calendar export fails on multiple weekdays",
+      memberSignalIds: [first.signal.id, second.signal.id],
+      extractor: {
+        kind: "human" as const,
+        id: "payload-support-cluster",
+        revision: "v1",
+      },
+    };
+    const proposedResponse = await send({
+      type: "support_product_cluster.propose",
+      applicationId,
+      input: proposalInput,
+    });
+    expect(proposedResponse.status).toBe(200);
+    const proposed = SupportProductClusterSchema.parse(
+      ((await proposedResponse.json()) as { result: unknown }).result,
+    );
+    expect(proposed).toMatchObject({
+      applicationId,
+      status: "proposed",
+      version: 1,
+    });
+    expect(proposed.memberSignalIds).toEqual(
+      expect.arrayContaining([first.signal.id, second.signal.id]),
+    );
+    expect(proposed.memberSignalIds).toHaveLength(2);
+    const changedProposal = await send({
+      type: "support_product_cluster.propose",
+      applicationId,
+      input: {
+        ...proposalInput,
+        summary: "Different intent for the same request",
+      },
+    });
+    expect(changedProposal.status).toBe(409);
+    const validatedResponse = await send({
+      type: "support_product_cluster.disposition",
+      applicationId,
+      clusterId: proposed.id,
+      input: {
+        requestId: randomUUID(),
+        expectedVersion: proposed.version,
+        status: "validated",
+        reason: "Operator reviewed both retained signals",
+      },
+    });
+    expect(validatedResponse.status).toBe(200);
+    const validated = SupportProductClusterSchema.parse(
+      ((await validatedResponse.json()) as { result: unknown }).result,
+    );
+    expect(validated).toMatchObject({
+      id: proposed.id,
+      status: "validated",
+      version: 2,
+    });
+    const materializeRequestId = randomUUID();
+    const materializeInput = {
+      requestId: materializeRequestId,
+      expectedVersion: validated.version,
+    };
+    const materializedCommand = {
+      type: "support_product_cluster.materialize_feedback",
+      applicationId,
+      clusterId: validated.id,
+      input: materializeInput,
+    };
+    const materializedResponse = await send(materializedCommand);
+    expect(materializedResponse.status).toBe(200);
+    const receipt = SupportProductMaterializationSchema.parse(
+      ((await materializedResponse.json()) as { result: unknown }).result,
+    );
+    expect(receipt).toMatchObject({
+      applicationId,
+      clusterId: validated.id,
+      clusterVersion: validated.version,
+    });
+    const replayResponse = await send(materializedCommand);
+    expect(replayResponse.status).toBe(200);
+    expect(
+      SupportProductMaterializationSchema.parse(
+        ((await replayResponse.json()) as { result: unknown }).result,
+      ).id,
+    ).toBe(receipt.id);
+    const changedExpectedVersion = await send({
+      ...materializedCommand,
+      input: { ...materializeInput, expectedVersion: validated.version + 1 },
+    });
+    expect(changedExpectedVersion.status).toBe(409);
+    const foreignScope = await send({
+      ...materializedCommand,
+      applicationId: otherApplicationId,
+      input: { ...materializeInput, requestId: randomUUID() },
+    });
+    expect(foreignScope.status).toBe(404);
+    const stored = await new PostgresSupportProductSignalStore(sql).getCluster(
+      applicationId,
+      validated.id,
+    );
+    expect(stored).toMatchObject({
+      status: "validated",
+      version: validated.version + 1,
+      canonicalSha256: receipt.clusterSha256,
+    });
+    expect(stored.version).toBe(receipt.clusterVersion + 1);
+    const feedbackCount = await sql<
+      Array<{ count: number }>
+    >`SELECT count(*)::int AS count FROM product_feedback_submissions WHERE application_id = ${applicationId} AND id = ${receipt.feedbackId}`;
+    const evidenceCount = await sql<
+      Array<{ count: number }>
+    >`SELECT count(*)::int AS count FROM evidence_records WHERE application_id = ${applicationId} AND id = ${receipt.evidenceId}`;
+    const receiptCount = await sql<
+      Array<{ count: number }>
+    >`SELECT count(*)::int AS count FROM support_product_materializations WHERE application_id = ${applicationId} AND cluster_id = ${validated.id}`;
+    expect(feedbackCount[0]?.count).toBe(1);
+    expect(evidenceCount[0]?.count).toBe(1);
+    expect(receiptCount[0]?.count).toBe(1);
+    const history = await new PostgresSupportProductSignalStore(
+      sql,
+    ).clusterHistory(applicationId, validated.id);
+    expect(history.map((event) => event.kind)).toEqual([
+      "proposed",
+      "validated",
+      "materialized",
+    ]);
+    const audits = await sql<
+      Array<{ count: number }>
+    >`SELECT count(*)::int AS count FROM audit_events WHERE application_id = ${applicationId} AND event_type LIKE 'support_product_cluster.%'`;
+    expect(audits[0]?.count).toBeGreaterThanOrEqual(3);
+    const revokedMember = await validatedSignal(
+      "bug",
+      "Export loses its filename",
+    );
+    const otherMember = await validatedSignal(
+      "bug",
+      "Export omits the extension",
+    );
+    const revokedClusterResponse = await send({
+      type: "support_product_cluster.propose",
+      applicationId,
+      input: {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "Export filename issue",
+        summary: "Export filename metadata is missing",
+        memberSignalIds: [revokedMember.signal.id, otherMember.signal.id],
+        extractor: {
+          kind: "human",
+          id: "payload-support-cluster",
+          revision: "v1",
+        },
+      },
+    });
+    const revokedCluster = SupportProductClusterSchema.parse(
+      ((await revokedClusterResponse.json()) as { result: unknown }).result,
+    );
+    const reviewedRevokedCluster = await send({
+      type: "support_product_cluster.disposition",
+      applicationId,
+      clusterId: revokedCluster.id,
+      input: {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Reviewed before source revocation",
+      },
+    });
+    expect(reviewedRevokedCluster.status).toBe(200);
+    await sql`INSERT INTO customer_voice_privacy_requests (
+request_id, company_id, application_id, provider, stream,
+external_key_sha256, target_evidence_id, tombstone_evidence_id,
+action, reason, requested_by, requested_at
+) VALUES (
+${randomUUID()}, ${companyId}, ${applicationId}, 'chatwoot', 'support',
+${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
+'delete', 'Fixture privacy invalidation', 'operator-1', clock_timestamp()
+)`;
+    const revokedMaterialization = await send({
+      type: "support_product_cluster.materialize_feedback",
+      applicationId,
+      clusterId: revokedCluster.id,
+      input: { requestId: randomUUID(), expectedVersion: 2 },
+    });
+    expect(revokedMaterialization.status).toBe(409);
+    const deniedMaterializationCount = await sql<
+      Array<{ count: number }>
+    >`SELECT count(*)::int AS count FROM support_product_materializations WHERE application_id = ${applicationId} AND cluster_id = ${revokedCluster.id}`;
+    expect(deniedMaterializationCount[0]?.count).toBe(0);
   });
 
   it("refuses stale snapshots and changed bindings before replay", async () => {
