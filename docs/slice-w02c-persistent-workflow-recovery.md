@@ -39,7 +39,7 @@ cleanup without awaiting the Workflow world. With the PostgreSQL world, interrup
 and graceful fixture stops left active queue leases; changing the HTTP launch
 wrapper alone did not establish recovery.
 
-`patches/eve@0.77.0.patch` makes the existing bounded handler await the asynchronous
+`patches/eve@0.81.1.patch` makes the existing bounded handler await the asynchronous
 world accessor and `world.close()` as well as sandbox cleanup. Concurrent signal
 and close hooks share one cleanup promise, preventing double pool closure. Closure failures
 are logged by resource type and error name without exposing credential-bearing
@@ -59,7 +59,7 @@ The fixture pins the current official PostgreSQL world at `5.0.3`; it is selecte
 by Eve's runtime package-name loader, which is why Knip has an exact fixture-only
 dependency exception. Optional `cbor-extract` native install scripts are disabled;
 the exercised JavaScript encoding path works without them. Runtime packages
-remain on Eve 0.77.0 with the pinned patch; production world selection is unchanged.
+remain on Eve 0.81.1 with the pinned patch; production world selection is unchanged.
 
 ## Adverse cases and next acceptance
 

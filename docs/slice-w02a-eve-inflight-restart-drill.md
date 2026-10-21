@@ -67,7 +67,7 @@ budget settlement. Only that integrated outcome may close W02.
 controls. That mode also shows bounded restart non-completion; it does not
 justify switching the production launcher or bypassing authentication.
 
-Eve is aligned at `^0.77.0` in the three runtime workspace packages and the root
+Eve is aligned at `^0.81.1` in the three runtime workspace packages and the root
 development-tool dependency. The release-age
 exception names only that exact new version. Drain existing sessions before
 changing deployed Eve versions; this drill never attempts cross-version replay.

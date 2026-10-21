@@ -24,6 +24,7 @@ minimumReleaseAgeExclude:
   - eve@0.74.0
   - eve@0.76.3
   - eve@0.77.0
+  - eve@0.81.1
   - "@ai-sdk/openai@4.0.59"
   - "@daytona/analytics-api-client@0.217.0"
   - "@daytona/api-client@0.217.0"
@@ -32,5 +33,5 @@ minimumReleaseAgeExclude:
 
 patchedDependencies:
   "@workflow/world-postgres@5.0.3": patches/@workflow__world-postgres@5.0.3.patch
-  eve@0.77.0: patches/eve@0.77.0.patch
+  eve@0.81.1: patches/eve@0.81.1.patch
   supertest@7.3.1: patches/supertest@7.3.1.patch
