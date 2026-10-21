@@ -123,7 +123,7 @@ this pin.
 
 ### Eve 0.76.3 upgrade review (2026-10-11)
 
-Lantern now pins `eve@0.76.3` in the host fixture, marketing role app, and
+Lantern pinned `eve@0.76.3` in the host fixture, marketing role app, and
 agent runtime. The compatibility review covered the
 [0.75.0](https://github.com/vercel/eve/releases/tag/eve@0.75.0),
 [0.75.1](https://github.com/vercel/eve/releases/tag/eve@0.75.1),
@@ -140,6 +140,16 @@ and rejects it as unexpected. Session task tools are now `eve__task_wait` and
 `<role-root>/.eve/.workflow-data`. A 0.75 checkpoint cannot hand off to a
 0.74 deployment, so the existing drain still applies before the role bundles
 are replaced together.
+
+### Eve 0.81.1 upgrade review (2026-10-21)
+
+Lantern now pins `eve@0.81.1` in the host fixture, marketing role app, agent
+runtime, and the root development dependency. The 0.78.0–0.81.1 notes contain
+no breaking rename of `defineAgent`, `defineTool`, `disableTool`, or
+`eve/client`. The published sandbox shutdown file is unchanged from 0.77.0, so
+the Workflow-world close patch moved to `patches/eve@0.81.1.patch`. Drain
+active sessions before replacing role bundles; a session still resumes by its
+existing session ID.
 
 ## RunWisp
 

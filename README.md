@@ -542,7 +542,7 @@ documented in [the OpenSoul adapter guide](docs/opensoul-organizational-adapter.
 New organizational agents will use the maintained lowercase
 [`eve`](https://github.com/vercel/eve) framework. Resolve the current release at
 implementation time and pin the reviewed artifact. The current foundation
-declares `eve` `^0.77.0` and locks the resolved `0.77.0`; its npm artifact is
+declares `eve` `^0.81.1` and locks the resolved `0.81.1`; its npm artifact is
 locked by integrity because the published package does not include a
 `gitHead`. It supports Lantern's Node 26
 runtime. Eve supplies agent instructions, skills, typed tools,
