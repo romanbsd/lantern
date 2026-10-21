@@ -9,6 +9,7 @@ import {
   PostgresExternalActionStore,
   PostgresAssetReviewStore,
   PostgresLifecycleStore,
+  PostgresEveRunBindingStore,
   type DatabaseClient,
 } from "@lantern/db";
 import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
@@ -24,7 +25,12 @@ import { marketingRolePacks } from "./marketing-role-packs.js";
 import { RoleDelegationService } from "./role-delegation.js";
 import { type EveAgentRegistration, type EveHost } from "./eve-host.js";
 import { ContentReviewCritiqueProcessor } from "./content-review-critique.js";
-import { citedIds, projectPromptContent } from "./marketing-prompt.js";
+import {
+  citedIds,
+  prepareMarketingProductContext,
+  projectPromptContent,
+} from "./marketing-prompt.js";
+import { loadApplicationExecutionState } from "./application-execution-state.js";
 
 const readOnlyActionCapabilities = new Set(["analytics.read"]);
 
@@ -104,6 +110,7 @@ export function registerMarketingCapabilities(
 ): void {
   const evidenceStore = new PostgresEvidenceStore(database.sql);
   const lifecycle = new PostgresLifecycleStore(database.sql);
+  const eveBindings = new PostgresEveRunBindingStore(database.sql);
   const resultProcessor = new AgentResultProcessor(
     new PostgresExternalActionStore(database.sql),
     evidenceStore,
@@ -126,6 +133,34 @@ export function registerMarketingCapabilities(
             capability === "marketing.quality"
               ? AssetQualityReviewTaskSchema.parse(run.input)
               : null;
+          const existingBinding = await eveBindings.get(
+            run.applicationId,
+            run.id,
+          );
+          let productContext:
+            | ReturnType<typeof prepareMarketingProductContext>["context"]
+            | undefined;
+          let preparedProductContextSha256: string | undefined;
+          if (!existingBinding) {
+            const applicationState = await loadApplicationExecutionState(
+              database,
+              run.applicationId,
+            );
+            if (!applicationState) {
+              throw new Error(
+                "Marketing application configuration is unavailable",
+              );
+            }
+            const preparedContext = prepareMarketingProductContext(
+              applicationState,
+              {
+                applicationId: run.applicationId,
+                companyId: run.companyId,
+              },
+            );
+            productContext = preparedContext.context;
+            preparedProductContextSha256 = preparedContext.sha256;
+          }
           const [listedEvidence, citedObservations] = await Promise.all([
             (qualityTask
               ? evidenceStore.getManyForModel(
@@ -179,6 +214,10 @@ export function registerMarketingCapabilities(
           });
           const promptInput = JSON.stringify({
             task: run.input,
+            ...(productContext === undefined ? {} : { productContext }),
+            ...(preparedProductContextSha256 === undefined
+              ? {}
+              : { preparedProductContextSha256 }),
             citedObservations: citedObservations.map((observation) => ({
               id: observation.id,
               statement: observation.statement,
