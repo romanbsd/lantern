@@ -9,6 +9,14 @@ did not distinguish code from an operationally proven loop. Do not reuse it.
 
 ## Read this before deciding to run autonomously
 
+The 2026-10-21 SaaS scope adds a separate release track:
+[private customer workspaces and accounted managed-model usage](saas-mvp-plan.md).
+The existing multi-application operator platform is not proof of multi-customer
+authorization. Public registration, customer execution, token attribution and
+aggregate workspace spending limits require that track's explicit acceptance;
+billing and guided onboarding are deferred. The lifecycle measures below retain
+their original denominators and must not be presented as SaaS completion.
+
 Lantern has extensive locally tested infrastructure and adapters. The signed-in
 Mycologist first-use pilot was closed locally; the full live marketing loop and
 autonomous company are **not certified**. More schema fields, refusal cases, or

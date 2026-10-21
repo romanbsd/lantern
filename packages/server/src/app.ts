@@ -49,6 +49,7 @@ import {
   PostgresBilledToolEvidenceStore,
   PostgresBudgetStore,
   PostgresApplicationStore,
+  PostgresAccountAccessStore,
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
@@ -138,7 +139,9 @@ import {
   type EveFleetReconcilePaths,
 } from "@lantern/runwisp";
 import type { AuthSession, LanternAuth } from "./auth.js";
-import { createAuthHandler, resolveSession } from "./auth.js";
+import { createAuthHandler, resolveOperatorSession } from "./auth.js";
+import { AccountAccessService } from "./account-access-service.js";
+import { createAccountWorkspaceRouter } from "./routes/account-workspace.js";
 import {
   corsForTrustedOrigins,
   operatorFrom,
@@ -472,11 +475,32 @@ export function createApp(options: {
       ? new OpenSoulTaskService(openSoulTaskStore, options.runControl, logger)
       : undefined);
   const auth = options.auth;
+  const accountAccessStore = new PostgresAccountAccessStore(
+    options.database.sql,
+  );
+  const accountAccessService = new AccountAccessService(
+    accountAccessStore,
+    logger,
+  );
   const sessionResolver =
     options.sessionResolver ??
     (auth
       ? (request: Parameters<RequestHandler>[0]) =>
-          resolveSession(auth, request)
+          resolveOperatorSession(auth, request, async (userId) => {
+            const granted =
+              await accountAccessService.hasPlatformOperatorGrant(userId);
+            if (!granted) {
+              logger.warn(
+                {
+                  eventType: "auth.operator_access_denied",
+                  actor: { kind: "human", id: userId },
+                  realm: "platform",
+                },
+                "Authenticated account has no platform operator grant",
+              );
+            }
+            return granted;
+          })
       : undefined);
   if (!sessionResolver)
     throw new Error("An auth instance or session resolver is required");
@@ -504,6 +528,21 @@ export function createApp(options: {
   );
 
   app.use(express.json({ limit: "256kb" }));
+
+  if (auth) {
+    app.use(
+      "/api/account/workspace",
+      createAccountWorkspaceRouter({
+        auth,
+        service: accountAccessService,
+        trustedOrigins: options.trustedOrigins,
+      }),
+    );
+  } else {
+    app.use("/api/account/workspace", (_request, response) => {
+      response.status(401).json({ error: "unauthorized" });
+    });
+  }
 
   app.get("/healthz", async (_request, response) => {
     await options.database.sql`SELECT 1`;
