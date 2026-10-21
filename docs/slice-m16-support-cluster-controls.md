@@ -8,4 +8,4 @@ Materialization receipts are current only when the cluster remains unblocked and
 
 All actions use the existing `support_product_cluster.propose`, `support_product_cluster.disposition`, and `support_product_cluster.materialize_feedback` operator commands. No automatic validation, prioritization, release attribution, provider action, or model call is added.
 
-Replay behavior observed during this slice: reusing a materialization request ID with a changed `expectedVersion` is refused with HTTP 409, while changing only the optional `platform` field replays the original receipt with HTTP 200. This UI does not expose `platform` and sends its canonical default. The broader changed-input replay rule remains a canonical-service follow-up; this slice does not claim every changed materialization input conflicts.
+Reused request IDs with different input or cluster return HTTP 409 regardless of UUID letter case. Fresh IDs for an existing cluster revision converge to its receipt without applying mappings or duplicating feedback, evidence, materialization, or cluster events.

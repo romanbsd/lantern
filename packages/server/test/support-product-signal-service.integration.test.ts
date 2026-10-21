@@ -833,11 +833,89 @@ if (!databaseUrl) {
         ((await replayResponse.json()) as { result: unknown }).result,
       ).id,
     ).toBe(receipt.id);
+    const concurrentRetries = await Promise.all([
+      send(materializedCommand),
+      send(materializedCommand),
+    ]);
+    expect(
+      await Promise.all(
+        concurrentRetries.map(async (retry) => {
+          expect(retry.status).toBe(200);
+          return SupportProductMaterializationSchema.parse(
+            ((await retry.json()) as { result: unknown }).result,
+          ).id;
+        }),
+      ),
+    ).toEqual([receipt.id, receipt.id]);
+    const auditCountBeforeRefusals = await sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND event_type = 'support_product_cluster.materialized'
+    `;
     const changedExpectedVersion = await send({
       ...materializedCommand,
       input: { ...materializeInput, expectedVersion: validated.version + 1 },
     });
     expect(changedExpectedVersion.status).toBe(409);
+    for (const requestId of [
+      materializeRequestId,
+      materializeRequestId.toUpperCase(),
+    ]) {
+      const changedPlatform = await send({
+        ...materializedCommand,
+        input: { ...materializeInput, requestId, platform: "ios" },
+      });
+      expect(changedPlatform.status).toBe(409);
+    }
+    const changedMapping = await send({
+      ...materializedCommand,
+      input: { ...materializeInput, painCategory: "usability" },
+    });
+    expect(changedMapping.status).toBe(409);
+    const otherSignal = await validatedSignal("bug", "Separate export failure");
+    const otherCluster = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "Separate export failure",
+        summary: "Separate export failure",
+        memberSignalIds: [otherSignal.signal.id],
+        extractor: otherSignal.signal.extractor,
+      },
+      "operator-1",
+    );
+    const otherValidatedCluster = await service.dispositionCluster(
+      applicationId,
+      otherCluster.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: otherCluster.version,
+        status: "validated",
+        reason: "Reviewed separate eligible signal",
+      },
+      "operator-1",
+    );
+    const changedCluster = await send({
+      ...materializedCommand,
+      clusterId: otherValidatedCluster.id,
+    });
+    expect(changedCluster.status).toBe(409);
+    const otherState = await sql<Record<string, number | string>[]>`
+      SELECT cluster.version, cluster.canonical_sha256 AS "canonicalSha256", count(materialization.id)::int AS materializations FROM support_product_signal_clusters cluster LEFT JOIN support_product_materializations materialization ON materialization.application_id = cluster.application_id AND materialization.cluster_id = cluster.id WHERE cluster.application_id = ${applicationId} AND cluster.id = ${otherValidatedCluster.id} GROUP BY cluster.version, cluster.canonical_sha256`;
+    expect(otherState[0]).toMatchObject({
+      version: otherValidatedCluster.version,
+      canonicalSha256: otherValidatedCluster.canonicalSha256,
+      materializations: 0,
+    });
+    const auditCountAfterRefusals = await sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND event_type = 'support_product_cluster.materialized'
+    `;
+    expect(auditCountAfterRefusals[0]?.count).toBe(
+      auditCountBeforeRefusals[0]?.count,
+    );
     const foreignScope = await send({
       ...materializedCommand,
       applicationId: otherApplicationId,
@@ -855,8 +933,8 @@ if (!databaseUrl) {
     });
     expect(stored.version).toBe(receipt.clusterVersion + 1);
     const feedbackCount = await sql<
-      Array<{ count: number }>
-    >`SELECT count(*)::int AS count FROM product_feedback_submissions WHERE application_id = ${applicationId} AND id = ${receipt.feedbackId}`;
+      Array<{ count: number; platform: string | null }>
+    >`SELECT count(*)::int AS count, max(platform) AS platform FROM product_feedback_submissions WHERE application_id = ${applicationId} AND id = ${receipt.feedbackId}`;
     const evidenceCount = await sql<
       Array<{ count: number }>
     >`SELECT count(*)::int AS count FROM evidence_records WHERE application_id = ${applicationId} AND id = ${receipt.evidenceId}`;
@@ -864,6 +942,7 @@ if (!databaseUrl) {
       Array<{ count: number }>
     >`SELECT count(*)::int AS count FROM support_product_materializations WHERE application_id = ${applicationId} AND cluster_id = ${validated.id}`;
     expect(feedbackCount[0]?.count).toBe(1);
+    expect(feedbackCount[0]?.platform).toBeNull();
     expect(evidenceCount[0]?.count).toBe(1);
     expect(receiptCount[0]?.count).toBe(1);
     const history = await new PostgresSupportProductSignalStore(
