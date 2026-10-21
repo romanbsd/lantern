@@ -113,7 +113,7 @@ describe("operator listing collection controls", () => {
       },
     });
     expect(container.textContent).toContain(
-      "not a completed measurement or listing capture",
+      "Queuing does not confirm completed execution or results",
     );
     expect(container.textContent).toContain("new proposal and approval");
   });
@@ -249,7 +249,7 @@ describe("operator listing collection controls", () => {
     select();
     submit();
     await vi.waitFor(() =>
-      expect(container.textContent).toContain("request acknowledged"),
+      expect(container.textContent).toContain("Capability run queued"),
     );
     expect(submitLanternCommand).toHaveBeenCalledOnce();
     expect(vi.mocked(submitLanternCommand).mock.calls[0]![0]).toEqual({
@@ -263,7 +263,7 @@ describe("operator listing collection controls", () => {
       },
     });
     expect(container.textContent).toContain(
-      "not a completed measurement or listing capture",
+      "Queuing does not confirm completed execution or results",
     );
     expect(refresh).toHaveBeenCalledOnce();
     expect(container.querySelector("button")?.disabled).toBe(true);
