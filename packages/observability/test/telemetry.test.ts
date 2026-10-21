@@ -1,3 +1,4 @@
+import { createServer } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   addTelemetryCounter,
@@ -9,10 +10,39 @@ import {
   withTelemetrySpan,
 } from "../src/index.js";
 
+const freePort = async (): Promise<number> => {
+  const server = createServer();
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("Could not reserve a metrics port");
+  }
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+  return address.port;
+};
+
 describe("telemetry", () => {
   it("can be disabled without opening a metrics listener", async () => {
     const runtime = startTelemetry({ service: "test", disabled: true });
     expect(runtime.metricsUrl).toBeNull();
+    await expect(runtime.shutdown()).resolves.toBeUndefined();
+  });
+
+  it("starts the SDK 3 metrics listener and shuts it down", async () => {
+    const port = await freePort();
+    const runtime = startTelemetry({
+      service: "test",
+      metricsHost: "127.0.0.1",
+      metricsPort: port,
+    });
+    expect(runtime.metricsUrl).toBe(`http://127.0.0.1:${String(port)}/metrics`);
+    const response = await fetch(runtime.metricsUrl);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("target_info");
     await expect(runtime.shutdown()).resolves.toBeUndefined();
   });
 
