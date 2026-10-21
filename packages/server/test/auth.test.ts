@@ -1,6 +1,10 @@
 import type { Request } from "express";
 import { describe, expect, it, vi } from "vitest";
-import { resolveSession, type LanternAuth } from "../src/auth.js";
+import {
+  resolveOperatorSession,
+  resolveSession,
+  type LanternAuth,
+} from "../src/auth.js";
 
 describe("resolveSession", () => {
   it("forwards request headers and maps only the session identity contract", async () => {
@@ -42,5 +46,48 @@ describe("resolveSession", () => {
     await expect(
       resolveSession(auth, { headers: {} } as Request),
     ).resolves.toBeNull();
+  });
+});
+describe("resolveOperatorSession", () => {
+  it("reads the current database grant on every request and preserves raw identity", async () => {
+    const getSession = vi.fn().mockResolvedValue({
+      session: { id: "session-1", userId: "opaque/auth-user" },
+      user: {
+        id: "opaque/auth-user",
+        email: "user@example.com",
+        name: "User",
+        role: "admin",
+      },
+    });
+    const hasGrant = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const auth = { api: { getSession } } as unknown as LanternAuth;
+    const request = { headers: { cookie: "session=opaque" } } as Request;
+    await expect(
+      resolveOperatorSession(auth, request, hasGrant),
+    ).resolves.toMatchObject({ user: { id: "opaque/auth-user" } });
+    await expect(
+      resolveOperatorSession(auth, request, hasGrant),
+    ).resolves.toBeNull();
+    expect(hasGrant).toHaveBeenCalledTimes(2);
+    expect(hasGrant).toHaveBeenNthCalledWith(2, "opaque/auth-user");
+  });
+
+  it("fails closed when the grant store fails", async () => {
+    const auth = {
+      api: {
+        getSession: vi.fn().mockResolvedValue({
+          session: { id: "session-1", userId: "opaque-user" },
+          user: { id: "opaque-user", email: "user@example.com", name: "User" },
+        }),
+      },
+    } as unknown as LanternAuth;
+    await expect(
+      resolveOperatorSession(auth, { headers: {} } as Request, async () => {
+        throw new Error("database unavailable");
+      }),
+    ).rejects.toThrow("database unavailable");
   });
 });

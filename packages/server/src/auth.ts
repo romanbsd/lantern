@@ -121,3 +121,13 @@ export async function resolveSession(
     },
   };
 }
+
+export async function resolveOperatorSession(
+  auth: LanternAuth,
+  request: Request,
+  hasGrant: (userId: string) => Promise<boolean>,
+): Promise<AuthSession | null> {
+  const session = await resolveSession(auth, request);
+  if (!session || !(await hasGrant(session.user.id))) return null;
+  return session;
+}
