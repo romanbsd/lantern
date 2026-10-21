@@ -88,7 +88,7 @@ export function OperatorSupportClusters({
     if (expected.kind === "materialization") {
       const parsed = SupportProductMaterializationSchema.safeParse(raw);
       return (
-        !!parsed.success &&
+        parsed.success &&
         appMatches(parsed.data.applicationId) &&
         parsed.data.clusterId === expected.id &&
         parsed.data.clusterVersion === expected.version &&
@@ -154,12 +154,10 @@ export function OperatorSupportClusters({
     );
   }
   async function dispatch(
-    event: SubmitEvent<HTMLFormElement>,
     signature: string,
     makeCommand: (requestId: string) => PayloadOperatorCommand,
     expected: Pending["expected"],
   ) {
-    event.preventDefault();
     if (inFlight.current) return;
     if (pending.current && pending.current.signature !== signature) {
       setMessage(
@@ -225,15 +223,7 @@ export function OperatorSupportClusters({
   async function retryPending() {
     const saved = pending.current;
     if (!saved || inFlight.current) return;
-    const retryEvent = {
-      preventDefault: () => {},
-    } as SubmitEvent<HTMLFormElement>;
-    await dispatch(
-      retryEvent,
-      saved.signature,
-      () => saved.command,
-      saved.expected,
-    );
+    await dispatch(saved.signature, () => saved.command, saved.expected);
   }
 
   const eligible = signals.filter(
@@ -250,10 +240,15 @@ export function OperatorSupportClusters({
   // Exposes the bounded selectable count; no signal body or identifier is logged.
 
   function propose(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
     const form = new FormData(event.currentTarget);
     const kind = form.get("kind");
-    const title = String(form.get("title") ?? "").trim();
-    const summary = String(form.get("summary") ?? "").trim();
+    const titleEntry = form.get("title");
+    const summaryEntry = form.get("summary");
+    const title = (typeof titleEntry === "string" ? titleEntry : "").trim();
+    const summary = (
+      typeof summaryEntry === "string" ? summaryEntry : ""
+    ).trim();
     const members = form
       .getAll("memberSignalId")
       .filter((x): x is string => typeof x === "string");
@@ -270,7 +265,6 @@ export function OperatorSupportClusters({
       },
     });
     if (!input.success) {
-      event.preventDefault();
       setMessage(
         "Choose one or more unique validated signals and enter policy-safe title and summary text.",
       );
@@ -285,7 +279,6 @@ export function OperatorSupportClusters({
       normalized.memberSignalIds,
     ]);
     void dispatch(
-      event,
       signature,
       (requestId) => ({
         type: "support_product_cluster.propose",
@@ -311,16 +304,17 @@ export function OperatorSupportClusters({
     event: SubmitEvent<HTMLFormElement>,
     status: "validated" | "rejected",
   ) {
+    event.preventDefault();
     if (!detail) return;
     const form = new FormData(event.currentTarget);
+    const reasonEntry = form.get("reason");
     const parsed = SupportProductClusterDispositionInputSchema.safeParse({
       requestId: crypto.randomUUID(),
       expectedVersion: detail.version,
       status,
-      reason: String(form.get("reason") ?? "").trim(),
+      reason: (typeof reasonEntry === "string" ? reasonEntry : "").trim(),
     });
     if (!parsed.success) {
-      event.preventDefault();
       setMessage(
         "Enter a valid policy-safe reason before recording this decision.",
       );
@@ -335,7 +329,6 @@ export function OperatorSupportClusters({
       input.reason,
     ]);
     void dispatch(
-      event,
       signature,
       (requestId) => ({
         type: "support_product_cluster.disposition",
@@ -348,13 +341,13 @@ export function OperatorSupportClusters({
   }
 
   function materialize(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (!detail) return;
     const parsed = SupportProductMaterializeInputSchema.safeParse({
       requestId: crypto.randomUUID(),
       expectedVersion: detail.version,
     });
     if (!parsed.success) {
-      event.preventDefault();
       setMessage(
         "This cluster cannot be materialized with its current version.",
       );
@@ -368,7 +361,6 @@ export function OperatorSupportClusters({
       "materialize",
     ]);
     void dispatch(
-      event,
       signature,
       (requestId) => ({
         type: "support_product_cluster.materialize_feedback",
@@ -506,7 +498,7 @@ export function OperatorSupportClusters({
             </form>
           ) : null}
           {currentReceipt ? (
-            <Receipt receipt={receipt!} />
+            <Receipt receipt={receipt} />
           ) : receipt ? (
             <p>
               Previous materialization receipt is historical; it does not prove
