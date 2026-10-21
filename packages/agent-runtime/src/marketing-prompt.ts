@@ -1,7 +1,71 @@
+import { createHash } from "node:crypto";
+import type { ApplicationExecutionState } from "./application-execution-state.js";
+
 const UUID_PATTERN =
   /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
 
 const PROMPT_CONTENT_LIMIT = 4_000;
+const MARKETING_PRODUCT_CONTEXT_LIMIT_BYTES = 8_000;
+
+export type MarketingProductContext = {
+  source: "current_application_configuration";
+  classification: "operator_configured_product_context_not_observed_evidence";
+  applicationId: string;
+  companyId: string;
+  productSummary: string;
+  locale?: string;
+  locales?: ApplicationExecutionState["configuration"]["locales"];
+  platforms: ApplicationExecutionState["configuration"]["platforms"];
+  publicHost?: string | null;
+  packageIdentifiers: ApplicationExecutionState["configuration"]["packageIdentifiers"];
+  stores: ApplicationExecutionState["configuration"]["stores"];
+  lifecycleStage: ApplicationExecutionState["configuration"]["lifecycleStage"];
+  goals: ApplicationExecutionState["configuration"]["goals"];
+  contentPolicy: ApplicationExecutionState["configuration"]["contentPolicy"];
+  contentReviewPolicy: ApplicationExecutionState["configuration"]["contentReviewPolicy"];
+};
+
+export function prepareMarketingProductContext(
+  state: ApplicationExecutionState,
+  expected: { applicationId: string; companyId: string },
+): { context: MarketingProductContext; sha256: string } {
+  if (
+    state.id !== expected.applicationId ||
+    state.companyId !== expected.companyId
+  ) {
+    throw new Error("Marketing product context scope mismatch");
+  }
+  const configuration = state.configuration;
+  const context: MarketingProductContext = {
+    source: "current_application_configuration",
+    classification: "operator_configured_product_context_not_observed_evidence",
+    applicationId: state.id,
+    companyId: state.companyId,
+    productSummary: configuration.productSummary,
+    locale: configuration.locale,
+    locales: configuration.locales,
+    platforms: configuration.platforms,
+    publicHost: configuration.publicHost,
+    packageIdentifiers: configuration.packageIdentifiers,
+    stores: configuration.stores,
+    lifecycleStage: configuration.lifecycleStage,
+    goals: configuration.goals,
+    contentPolicy: configuration.contentPolicy,
+    contentReviewPolicy: configuration.contentReviewPolicy,
+  };
+  if (
+    Buffer.byteLength(JSON.stringify(context), "utf8") >
+    MARKETING_PRODUCT_CONTEXT_LIMIT_BYTES
+  ) {
+    throw new Error(
+      "Marketing product context exceeds the prompt boundary limit",
+    );
+  }
+  return {
+    context,
+    sha256: createHash("sha256").update(JSON.stringify(context)).digest("hex"),
+  };
+}
 
 export function citedIds(input: unknown): readonly string[] {
   const matches = JSON.stringify(input).match(UUID_PATTERN) ?? [];
