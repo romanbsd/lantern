@@ -28,6 +28,17 @@ export type GitHubIssueReceipt = {
   readonly recordedAt: string;
 };
 
+export type GitHubIssueRoadmapReceipt = {
+  readonly applicationId: string;
+  readonly roadmapItemId: string;
+  readonly actionId: string;
+  readonly evidenceId: string;
+  readonly issueNumber: number;
+  readonly repositoryOwner: string;
+  readonly repositoryName: string;
+  readonly recordedAt: string;
+};
+
 export interface GitHubIssueReceiptStore {
   recordConfirmedEffect(input: {
     readonly applicationId: string;
@@ -39,6 +50,10 @@ export interface GitHubIssueReceiptStore {
     applicationId: string,
     actionId: string,
   ): Promise<GitHubIssueReceipt | null>;
+  listForRoadmapItem(
+    applicationId: string,
+    roadmapItemId: string,
+  ): Promise<readonly GitHubIssueRoadmapReceipt[]>;
 }
 
 export class GitHubIssueReceiptConflictError extends Error {
@@ -57,6 +72,16 @@ type ReceiptRow = {
   effect: unknown;
   evidence_id: string;
   recorded_at: Date;
+};
+
+type RoadmapReceiptRow = ReceiptRow & {
+  roadmap_item_id: string;
+  binding_id: string;
+  company_id: string;
+  action_company_id: string;
+  action_type: string;
+  action_request: unknown;
+  action_request_sha256: string;
 };
 
 type ApplicationRow = { company_id: string };
@@ -293,6 +318,45 @@ export class PostgresGitHubIssueReceiptStore implements GitHubIssueReceiptStore 
     const row = await readReceipt(this.sql, applicationId, actionId);
     return row ? mapReceipt(row) : null;
   }
+
+  async listForRoadmapItem(
+    rawApplicationId: string,
+    rawRoadmapItemId: string,
+  ): Promise<readonly GitHubIssueRoadmapReceipt[]> {
+    const applicationId = parseReceiptUuid(rawApplicationId, "applicationId");
+    const roadmapItemId = parseReceiptUuid(rawRoadmapItemId, "roadmapItemId");
+    const rows = await this.sql<RoadmapReceiptRow[]>`
+      SELECT
+        receipt.application_id::text AS application_id,
+        receipt.action_id::text AS action_id,
+        receipt.dispatch_lease_id::text AS dispatch_lease_id,
+        receipt.request_sha256,
+        receipt.effect,
+        receipt.evidence_id::text AS evidence_id,
+        receipt.recorded_at,
+        receipt.roadmap_item_id::text AS roadmap_item_id,
+        receipt.binding_id::text AS binding_id,
+        app.company_id::text AS company_id,
+        action.company_id::text AS action_company_id,
+        action.action_type,
+        action.request AS action_request,
+        action.request_sha256 AS action_request_sha256
+      FROM github_issue_receipts receipt
+      JOIN applications app
+        ON app.id = receipt.application_id
+      JOIN external_actions action
+        ON action.application_id = receipt.application_id
+        AND action.id = receipt.action_id
+        AND action.company_id = app.company_id
+      WHERE receipt.application_id = ${applicationId}
+        AND receipt.roadmap_item_id = ${roadmapItemId}
+      ORDER BY receipt.recorded_at DESC, receipt.action_id DESC
+      LIMIT 20
+    `;
+    return rows.map((row) =>
+      mapRoadmapReceipt(row, applicationId, roadmapItemId),
+    );
+  }
 }
 
 const receiptInputFields = [
@@ -460,6 +524,45 @@ function mapReceipt(
     effect,
     evidenceId: row.evidence_id,
     recordedAt: row.recorded_at.toISOString(),
+  };
+}
+
+function mapRoadmapReceipt(
+  row: RoadmapReceiptRow,
+  applicationId: string,
+  roadmapItemId: string,
+): GitHubIssueRoadmapReceipt {
+  const receipt = mapReceipt(row);
+  const request = parseRequest(row.action_request);
+  const requestSha256 = gitHubIssueCreateRequestSha256(request);
+  assertEffectMatchesRequest(receipt.effect, request);
+  if (
+    row.application_id !== applicationId ||
+    row.roadmap_item_id !== roadmapItemId ||
+    row.action_company_id !== row.company_id ||
+    row.action_type !== githubIssueCreateCapability ||
+    receipt.effect.applicationId !== applicationId ||
+    receipt.effect.roadmapItemId !== roadmapItemId ||
+    receipt.effect.bindingId !== row.binding_id ||
+    request.applicationId !== applicationId ||
+    request.content.roadmapItemId !== roadmapItemId ||
+    request.content.bindingId !== row.binding_id ||
+    receipt.requestSha256 !== requestSha256 ||
+    row.action_request_sha256 !== requestSha256
+  ) {
+    throw new GitHubIssueReceiptStateError(
+      "Stored GitHub issue receipt does not match its canonical action",
+    );
+  }
+  return {
+    applicationId,
+    roadmapItemId,
+    actionId: receipt.actionId,
+    evidenceId: receipt.evidenceId,
+    issueNumber: receipt.effect.issueNumber,
+    repositoryOwner: request.repository.owner,
+    repositoryName: request.repository.name,
+    recordedAt: receipt.recordedAt,
   };
 }
 

@@ -451,7 +451,7 @@ export function pinnedLookup(
 ): void {
   nodeDnsLookupCallback(
     hostname,
-    { all: true, verbatim: true },
+    { all: true, order: "verbatim" },
     (error, addresses) => {
       if (error) {
         callback(error, "", 4);

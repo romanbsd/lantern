@@ -576,6 +576,30 @@ if (!databaseUrl) {
       `;
       expect(action[0]).toEqual({ status: "failed", execution_lease_id: null });
       expect(await readActionFenceApprovalState()).toEqual(guardStateBefore);
+      const beforeHistoryRead = await countArtifacts();
+      const history = await store.listForRoadmapItem(
+        applicationId,
+        roadmapItemId,
+      );
+      expect(history).toEqual([
+        {
+          applicationId,
+          roadmapItemId,
+          actionId,
+          evidenceId: first.evidenceId,
+          issueNumber: effect.issueNumber,
+          repositoryOwner: request.repository.owner,
+          repositoryName: request.repository.name,
+          recordedAt: first.recordedAt,
+        },
+      ]);
+      expect(
+        await store.listForRoadmapItem(foreignApplicationId, roadmapItemId),
+      ).toEqual([]);
+      expect(
+        await store.listForRoadmapItem(applicationId, randomUUID()),
+      ).toEqual([]);
+      expect(await countArtifacts()).toEqual(beforeHistoryRead);
     });
 
     it("rejects a conflicting issue identity or lease without writing duplicate artifacts", async () => {

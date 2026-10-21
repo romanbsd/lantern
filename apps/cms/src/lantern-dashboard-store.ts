@@ -10,6 +10,7 @@ import {
   PostgresBilledToolRecoveryQueueStore,
   PostgresBilledToolRecoveryHistoryStore,
   PostgresBilledToolDiagnosticStore,
+  PostgresGitHubIssueReceiptStore,
   PostgresPaidMediaDraftStore,
   PostgresPaidMediaReconciliationStore,
   PostgresIntegrationConnectionStore,
@@ -35,6 +36,11 @@ const dashboardGlobal = globalThis as typeof globalThis & {
 
 export function getLanternDashboardStore(): PostgresDashboardStore {
   return getDashboardResources().store;
+}
+export function getLanternGitHubIssueReceiptStore() {
+  return new PostgresGitHubIssueReceiptStore(
+    getDashboardResources().database.sql,
+  );
 }
 
 export function getLanternApplicationEconomicsStore() {

@@ -3,13 +3,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { notFound } from "next/navigation";
 import RoadmapItemPage from "../src/app/(operator)/applications/[applicationId]/roadmap/[roadmapItemId]/page.js";
 import { requireOperatorUser } from "../src/operator-auth.js";
-import { getLanternDashboardStore } from "../src/lantern-dashboard-store.js";
+import {
+  getLanternDashboardStore,
+  getLanternGitHubIssueReceiptStore,
+} from "../src/lantern-dashboard-store.js";
 
 const mocks = vi.hoisted(() => ({
   applicationRoadmapItem: vi.fn(),
   applicationSetup: vi.fn(),
   roadmap: vi.fn(),
   proposal: vi.fn(),
+  receipts: vi.fn(),
+  listForRoadmapItem: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
@@ -22,6 +27,9 @@ vi.mock("../src/lantern-dashboard-store.js", () => ({
     applicationRoadmapItem: mocks.applicationRoadmapItem,
     applicationSetup: mocks.applicationSetup,
   })),
+  getLanternGitHubIssueReceiptStore: vi.fn(() => ({
+    listForRoadmapItem: mocks.listForRoadmapItem,
+  })),
 }));
 vi.mock("../src/components/OperatorRoadmap.js", () => ({
   OperatorRoadmapItem: (props: unknown) => {
@@ -32,6 +40,12 @@ vi.mock("../src/components/OperatorRoadmap.js", () => ({
 vi.mock("../src/components/OperatorGitHubIssueProposal.js", () => ({
   OperatorGitHubIssueProposal: (props: unknown) => {
     mocks.proposal(props);
+    return null;
+  },
+}));
+vi.mock("../src/components/OperatorRoadmapGitHubReceipts.js", () => ({
+  OperatorRoadmapGitHubReceipts: (props: unknown) => {
+    mocks.receipts(props);
     return null;
   },
 }));
@@ -80,6 +94,16 @@ const setupData = {
   ],
 };
 const setup = setupData as never;
+const receipt = {
+  applicationId: app,
+  roadmapItemId: item,
+  actionId: "66666666-6666-4666-8666-666666666666",
+  evidenceId: "77777777-7777-4777-8777-777777777777",
+  issueNumber: 42,
+  repositoryOwner: "frozen-owner",
+  repositoryName: "frozen-repo",
+  recordedAt: "2026-10-21T12:00:00.000Z",
+};
 
 describe("roadmap GitHub issue proposal page", () => {
   beforeEach(() => {
@@ -87,10 +111,13 @@ describe("roadmap GitHub issue proposal page", () => {
       .mockReset()
       .mockResolvedValue({ id: "operator" } as never);
     vi.mocked(getLanternDashboardStore).mockClear();
+    vi.mocked(getLanternGitHubIssueReceiptStore).mockClear();
     mocks.applicationRoadmapItem.mockReset().mockResolvedValue(detail);
     mocks.applicationSetup.mockReset().mockResolvedValue(setup);
+    mocks.listForRoadmapItem.mockReset().mockResolvedValue([]);
     mocks.roadmap.mockReset();
     mocks.proposal.mockReset();
+    mocks.receipts.mockReset();
     vi.mocked(notFound).mockClear();
   });
 
@@ -99,6 +126,7 @@ describe("roadmap GitHub issue proposal page", () => {
     await expect(page(app, item)).rejects.toThrow("redirect");
     expect(getLanternDashboardStore).not.toHaveBeenCalled();
     expect(mocks.applicationRoadmapItem).not.toHaveBeenCalled();
+    expect(getLanternGitHubIssueReceiptStore).not.toHaveBeenCalled();
   });
 
   it("rejects invalid route IDs before dashboard reads", async () => {
@@ -145,6 +173,7 @@ describe("roadmap GitHub issue proposal page", () => {
     });
     await expect(page(app, item)).rejects.toThrow("NEXT_NOT_FOUND");
     expect(mocks.applicationSetup).not.toHaveBeenCalled();
+    expect(getLanternGitHubIssueReceiptStore).not.toHaveBeenCalled();
     expect(mocks.proposal).not.toHaveBeenCalled();
     mocks.applicationRoadmapItem.mockResolvedValueOnce(detail);
     mocks.applicationSetup.mockResolvedValueOnce({
@@ -171,15 +200,34 @@ describe("roadmap GitHub issue proposal page", () => {
 
   it("keeps the roadmap view when setup is unavailable and disables proposal choices", async () => {
     mocks.applicationSetup.mockResolvedValueOnce(null);
+    mocks.listForRoadmapItem.mockResolvedValueOnce([receipt]);
     const element = await page(app, item);
     renderToStaticMarkup(element);
     expect(mocks.roadmap).toHaveBeenCalledWith({ detail });
+    expect(mocks.listForRoadmapItem).toHaveBeenCalledWith(app, item);
+    expect(mocks.receipts).toHaveBeenCalledWith({
+      applicationId: app,
+      roadmapItemId: item,
+      receipts: [receipt],
+    });
     expect(mocks.proposal).toHaveBeenCalledWith({
       applicationId: app,
       roadmapItemId: item,
       bindings: [],
       writeConnections: [],
     });
+  });
+
+  it("refuses foreign history rows and propagates history failures", async () => {
+    mocks.listForRoadmapItem.mockResolvedValueOnce([
+      { ...receipt, applicationId: "99999999-9999-4999-8999-999999999999" },
+    ]);
+    await expect(page(app, item)).rejects.toThrow(
+      "GitHub issue receipt history scope is invalid",
+    );
+    expect(mocks.receipts).not.toHaveBeenCalled();
+    mocks.listForRoadmapItem.mockRejectedValueOnce(new Error("history failed"));
+    await expect(page(app, item)).rejects.toThrow("history failed");
   });
 
   async function page(applicationId: string, roadmapItemId: string) {

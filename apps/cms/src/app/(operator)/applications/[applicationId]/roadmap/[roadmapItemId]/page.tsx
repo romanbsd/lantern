@@ -5,9 +5,13 @@ import {
   githubIssueWriteConnectionProvider,
 } from "@lantern/contracts";
 import { OperatorGitHubIssueProposal } from "../../../../../../components/OperatorGitHubIssueProposal";
+import { OperatorRoadmapGitHubReceipts } from "../../../../../../components/OperatorRoadmapGitHubReceipts";
 import { OperatorRoadmapItem } from "../../../../../../components/OperatorRoadmap";
 import { requireOperatorUser } from "../../../../../../operator-auth";
-import { getLanternDashboardStore } from "../../../../../../lantern-dashboard-store";
+import {
+  getLanternDashboardStore,
+  getLanternGitHubIssueReceiptStore,
+} from "../../../../../../lantern-dashboard-store";
 
 export default async function RoadmapItemPage({
   params,
@@ -32,11 +36,31 @@ export default async function RoadmapItemPage({
     detail.item.id !== roadmapItemId
   )
     notFound();
-  const setup = await dashboard.applicationSetup(applicationId);
+  const [setup, receipts] = await Promise.all([
+    dashboard.applicationSetup(applicationId),
+    getLanternGitHubIssueReceiptStore().listForRoadmapItem(
+      detail.item.applicationId,
+      detail.item.id,
+    ),
+  ]);
+  if (
+    receipts.some(
+      (receipt) =>
+        receipt.applicationId !== applicationId ||
+        receipt.roadmapItemId !== roadmapItemId,
+    )
+  ) {
+    throw new Error("GitHub issue receipt history scope is invalid");
+  }
   if (!setup) {
     return (
       <>
         <OperatorRoadmapItem detail={detail} />
+        <OperatorRoadmapGitHubReceipts
+          applicationId={applicationId}
+          roadmapItemId={roadmapItemId}
+          receipts={receipts}
+        />
         <OperatorGitHubIssueProposal
           applicationId={applicationId}
           roadmapItemId={roadmapItemId}
@@ -73,6 +97,11 @@ export default async function RoadmapItemPage({
   return (
     <>
       <OperatorRoadmapItem detail={detail} />
+      <OperatorRoadmapGitHubReceipts
+        applicationId={applicationId}
+        roadmapItemId={roadmapItemId}
+        receipts={receipts}
+      />
       <OperatorGitHubIssueProposal
         applicationId={applicationId}
         roadmapItemId={roadmapItemId}
