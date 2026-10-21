@@ -40,8 +40,14 @@ type Pending = {
         title: string;
         summary: string;
         memberSignalIds: string[];
+        extractor: { kind: "human"; id: string; revision: string };
       }
-    | { kind: "materialization"; id: string; version: number };
+    | {
+        kind: "materialization";
+        id: string;
+        version: number;
+        canonicalSha256: string;
+      };
 };
 
 export function OperatorSupportClusters({
@@ -85,7 +91,8 @@ export function OperatorSupportClusters({
         !!parsed.success &&
         appMatches(parsed.data.applicationId) &&
         parsed.data.clusterId === expected.id &&
-        parsed.data.clusterVersion === expected.version
+        parsed.data.clusterVersion === expected.version &&
+        parsed.data.clusterSha256 === expected.canonicalSha256
       );
     }
     const parsed = SupportProductClusterSchema.safeParse(raw);
@@ -103,6 +110,9 @@ export function OperatorSupportClusters({
       parsed.data.summary === expected.summary &&
       JSON.stringify([...parsed.data.memberSignalIds].sort()) ===
         JSON.stringify([...expected.memberSignalIds].sort()) &&
+      parsed.data.extractor.kind === expected.extractor.kind &&
+      parsed.data.extractor.id === expected.extractor.id &&
+      parsed.data.extractor.revision === expected.extractor.revision &&
       parsed.data.version === 1 &&
       parsed.data.status === "proposed"
     );
@@ -288,6 +298,11 @@ export function OperatorSupportClusters({
         title: normalized.title,
         summary: normalized.summary,
         memberSignalIds: normalized.memberSignalIds,
+        extractor: {
+          kind: "human",
+          id: "payload-support-cluster",
+          revision: "v1",
+        },
       },
     );
   }
@@ -361,7 +376,28 @@ export function OperatorSupportClusters({
         clusterId: detail.id,
         input: { ...input, requestId },
       }),
-      { kind: "materialization", id: detail.id, version: detail.version },
+      {
+        kind: "materialization",
+        id: detail.id,
+        version: detail.version,
+        canonicalSha256: detail.canonicalSha256,
+      },
+    );
+  }
+
+  if (detail && !appMatches(detail.applicationId)) {
+    return (
+      <main className="space-y-5">
+        <Link
+          className="underline"
+          href={`/applications/${applicationId}/support-signals`}
+        >
+          Back to support signals
+        </Link>
+        <Card>
+          <p>This cluster is unavailable for this application.</p>
+        </Card>
+      </main>
     );
   }
 
@@ -371,6 +407,8 @@ export function OperatorSupportClusters({
     const blocked = detail.recallBlocked || !detail.title || !detail.summary;
     const currentReceipt =
       !!receipt &&
+      appMatches(receipt.applicationId) &&
+      receipt.clusterId === detail.id &&
       !blocked &&
       detail.status === "validated" &&
       detail.canonicalSha256 === receipt.clusterSha256 &&

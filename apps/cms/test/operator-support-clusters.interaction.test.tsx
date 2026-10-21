@@ -140,6 +140,7 @@ describe("operator support clusters", () => {
           title: command.input.title,
           summary: command.input.summary,
           memberSignalIds: command.input.memberSignalIds,
+          extractor: command.input.extractor,
         }),
       }),
     }));
@@ -170,11 +171,6 @@ describe("operator support clusters", () => {
   });
 
   it("retries the frozen proposal after an ambiguous acknowledgement and props drift", async () => {
-    submitLanternCommand.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ result: { malformed: true } }),
-    });
     submitLanternCommand.mockImplementationOnce(async (command) => ({
       ok: true,
       status: 200,
@@ -184,6 +180,20 @@ describe("operator support clusters", () => {
           title: command.input.title,
           summary: command.input.summary,
           memberSignalIds: command.input.memberSignalIds,
+          extractor: { kind: "human", id: "operator-1", revision: "1" },
+        }),
+      }),
+    }));
+    submitLanternCommand.mockImplementationOnce(async (command) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        result: SupportProductClusterSchema.parse({
+          ...cluster,
+          title: command.input.title,
+          summary: command.input.summary,
+          memberSignalIds: command.input.memberSignalIds,
+          extractor: command.input.extractor,
         }),
       }),
     }));
@@ -234,6 +244,7 @@ describe("operator support clusters", () => {
           title: command.input.title,
           summary: command.input.summary,
           memberSignalIds: command.input.memberSignalIds,
+          extractor: command.input.extractor,
         }),
       }),
     }));
@@ -373,6 +384,113 @@ describe("operator support clusters", () => {
       original[0].input.requestId,
     );
     expect(t.container.textContent).toContain("Feedback recorded");
+  });
+
+  it("keeps materialization unresolved for a wrong hash and retries the frozen receipt after props drift", async () => {
+    const validated = SupportProductClusterSchema.parse({
+      ...cluster,
+      status: "validated",
+      version: 2,
+    });
+    const makeReceipt = (clusterSha256: string) =>
+      SupportProductMaterializationSchema.parse({
+        id: "55555555-5555-4555-8555-555555555555",
+        applicationId,
+        clusterId,
+        clusterVersion: validated.version,
+        clusterSha256,
+        feedbackId: "66666666-6666-4666-8666-666666666666",
+        evidenceId: "77777777-7777-4777-8777-777777777777",
+        category: "bug_report",
+        createdAt: "2026-10-20T00:00:00Z",
+      });
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ result: makeReceipt("c".repeat(64)) }),
+    });
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ result: makeReceipt(validated.canonicalSha256) }),
+    });
+    const t = await mount({ detail: validated });
+    await t.submit(t.container.querySelector("form")!);
+    const original = submitLanternCommand.mock.calls[0]!;
+    expect(t.container.textContent).toContain("outcome was not confirmed");
+    await t.render({
+      detail: SupportProductClusterSchema.parse({
+        ...validated,
+        version: 3,
+        canonicalSha256: "c".repeat(64),
+      }),
+    });
+    await act(async () => {
+      Array.from(t.container.querySelectorAll("button"))
+        .find((button) => button.textContent === "Retry same command")!
+        .click();
+    });
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(original[0]);
+    expect(submitLanternCommand.mock.calls[1]![1]).toEqual(original[1]);
+    expect(t.container.textContent).toContain("Feedback recorded");
+  });
+
+  it("withholds foreign details and ignores receipts outside the current scope", async () => {
+    const foreignApplicationId = ApplicationIdSchema.parse(
+      "99999999-9999-4999-8999-999999999999",
+    );
+    const foreignDetail = SupportProductClusterSchema.parse({
+      ...cluster,
+      applicationId: foreignApplicationId,
+      title: "Private foreign title",
+      summary: "Private foreign summary",
+    });
+    let t = await mount({ detail: foreignDetail });
+    expect(t.container.textContent).toContain(
+      "unavailable for this application",
+    );
+    for (const privateText of [
+      "Private foreign title",
+      "Private foreign summary",
+      cluster.id,
+      signalId,
+      "Members",
+      "Evidence",
+    ]) {
+      expect(t.container.textContent).not.toContain(privateText);
+    }
+    expect(t.container.querySelector("button")).toBeNull();
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    const validated = SupportProductClusterSchema.parse({
+      ...cluster,
+      status: "validated",
+      version: 2,
+    });
+    const feedbackId = "66666666-6666-4666-8666-666666666666";
+    const evidenceId = "77777777-7777-4777-8777-777777777777";
+    const receipt = (application: string, receiptCluster: string) =>
+      SupportProductMaterializationSchema.parse({
+        id: "55555555-5555-4555-8555-555555555555",
+        applicationId: ApplicationIdSchema.parse(application),
+        clusterId: receiptCluster,
+        clusterVersion: 1,
+        clusterSha256: validated.canonicalSha256,
+        feedbackId,
+        evidenceId,
+        category: "bug_report",
+        createdAt: "2026-10-20T00:00:00Z",
+      });
+    for (const mismatchedReceipt of [
+      receipt(applicationId, "88888888-8888-4888-8888-888888888888"),
+      receipt(foreignApplicationId, clusterId),
+    ]) {
+      await t.render({ detail: validated, receipt: mismatchedReceipt });
+      expect(t.container.textContent).toContain("historical");
+      expect(t.container.textContent).toContain("Materialize feedback");
+      expect(t.container.textContent).not.toContain(feedbackId);
+      expect(t.container.textContent).not.toContain(evidenceId);
+      expect(submitLanternCommand).not.toHaveBeenCalled();
+    }
   });
 
   it("suppresses repeated materialization only for the current validated revision", async () => {
