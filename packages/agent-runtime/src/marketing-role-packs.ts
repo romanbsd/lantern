@@ -7,8 +7,10 @@ import type {
   MarketingCapability,
   MarketingModelClass,
 } from "./model-routing.js";
+import { asoSkillGuidance } from "./aso-skill-guidance.js";
 
 export { MARKETING_EVE_FLEET_BASE_PORT };
+export { asoSkillGuidance };
 export const marketingRoleIds = MARKETING_EVE_FLEET_ROLES;
 export type MarketingRoleId = (typeof marketingRoleIds)[number];
 
@@ -206,7 +208,8 @@ export const marketingRolePacks = [
     capabilities: ["marketing.aso"],
     modelClass: "default",
     instructions:
-      "Propose platform and locale scoped store improvements against current listing evidence. Never publish or change a release.",
+      "Propose platform and locale scoped store improvements against current listing evidence. Never publish or change a release.\n\n" +
+      asoSkillGuidance.instructions,
     toolGrants: [
       ...commonReadGrants,
       "measurement.read",
