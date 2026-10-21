@@ -57,13 +57,35 @@ async function waitForDatabaseBlocker(
         wait_event_type, wait_event
       FROM pg_stat_activity WHERE pid = ${blockedPid}
     `;
-    if (state?.blocking_pids.includes(blockerPid)) return state;
+    if (
+      state?.blocking_pids.includes(blockerPid) &&
+      state.wait_event_type === "Lock"
+    )
+      return state;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error(
     `Timed out waiting for PostgreSQL blocking edge: ${description}`,
   );
 }
+
+describe("database blocker polling", () => {
+  it("waits for the expected blocker and a PostgreSQL lock wait", async () => {
+    const states = [
+      { blocking_pids: [22], wait_event_type: null, wait_event: null },
+      { blocking_pids: [23], wait_event_type: "Lock", wait_event: "tuple" },
+      { blocking_pids: [22], wait_event_type: "Lock", wait_event: "tuple" },
+    ];
+    const observer = vi.fn(async () => [
+      states.shift()!,
+    ]) as unknown as ReturnType<typeof postgres>;
+
+    await expect(
+      waitForDatabaseBlocker(observer, 11, 22, "observer fixture"),
+    ).resolves.toMatchObject({ wait_event_type: "Lock", wait_event: "tuple" });
+    expect(observer).toHaveBeenCalledTimes(3);
+  });
+});
 
 type Review = {
   id: string;
