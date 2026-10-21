@@ -131,7 +131,7 @@ export function useCollectionSubmission(setStatus: (status: Status) => void) {
       retained.current = null;
       setStatus({
         kind: "success",
-        message: `Capability run queued: run ${result.id}. Queuing does not confirm completed execution or results.`,
+        message: `Capability run request acknowledged: run ${result.id}. Queuing does not confirm completed execution or results.`,
       });
       return true;
     } catch {

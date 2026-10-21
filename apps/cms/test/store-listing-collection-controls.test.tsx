@@ -249,7 +249,7 @@ describe("operator listing collection controls", () => {
     select();
     submit();
     await vi.waitFor(() =>
-      expect(container.textContent).toContain("Capability run queued"),
+      expect(container.textContent).toContain("request acknowledged"),
     );
     expect(submitLanternCommand).toHaveBeenCalledOnce();
     expect(vi.mocked(submitLanternCommand).mock.calls[0]![0]).toEqual({
