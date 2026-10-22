@@ -159,7 +159,7 @@ async function customer(label) {
 const portal = await call("/account");
 assert.equal(portal.status, 200);
 assert.ok(
-  portal.text.includes("Your account"),
+  portal.text.includes("Sign in to Lantern"),
   "Compiled customer portal missing",
 );
 const capabilities = await call("/api/account/auth-capabilities");

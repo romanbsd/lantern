@@ -6,7 +6,7 @@ export default function ApplicationNotFound() {
       <h1 className="text-3xl font-semibold tracking-tight">
         Application not found
       </h1>
-      <p className="text-sm leading-6 text-lantern-ink/65">
+      <p className="text-sm leading-6 text-lantern-muted">
         That application does not exist.
       </p>
       <Link

@@ -9,7 +9,7 @@ import type { PaidMediaBinding, PaidMediaDraftCatalog } from "@lantern/db";
 import { amountToMicros } from "./OperatorPaidMediaControls";
 
 const fieldClass =
-  "mt-1 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm";
+  "mt-1 w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm";
 
 function csv(value: string, uppercase: boolean): string[] {
   return value
@@ -160,11 +160,11 @@ export function OperatorPaidMediaDraftStarter({
   }
 
   return (
-    <details className="rounded-xl border border-lantern-ink/10 p-3">
+    <details className="rounded-xl border border-lantern-line p-3">
       <summary className="cursor-pointer text-sm font-semibold">
         Build from application records
       </summary>
-      <p className="mt-2 text-xs text-lantern-ink/65">
+      <p className="mt-2 text-xs text-lantern-muted">
         This fills the JSON editor; it does not preview, save, or contact an ad
         provider. Dates are interpreted in your browser timezone and converted
         to UTC.

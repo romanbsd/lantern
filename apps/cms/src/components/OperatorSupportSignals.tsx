@@ -157,14 +157,14 @@ export function OperatorSupportSignals({
         <h2 className="text-2xl font-semibold tracking-tight text-lantern-ink">
           Support product signals
         </h2>
-        <p className="mt-2 text-sm text-lantern-ink/65">
+        <p className="mt-2 text-sm text-lantern-muted">
           Extracted proposals for operator review. This view shows the newest
           200 records only.
         </p>
       </header>
       {visibleSignals.length === 0 ? (
         <Card>
-          <p className="text-sm text-lantern-ink/65">
+          <p className="text-sm text-lantern-muted">
             No policy-authorized support proposals are available.
           </p>
         </Card>
@@ -186,7 +186,7 @@ export function OperatorSupportSignals({
                   </h3>
                   <StatusPill label={signal.status} />
                 </div>
-                <dl className="grid gap-2 text-sm text-lantern-ink/65 sm:grid-cols-2">
+                <dl className="grid gap-2 text-sm text-lantern-muted sm:grid-cols-2">
                   <div>
                     <dt className="font-medium">Kind</dt>
                     <dd>{signal.signalKind}</dd>
@@ -221,7 +221,7 @@ export function OperatorSupportSignals({
                 </dl>
                 {actionable ? (
                   <form
-                    className="space-y-3 border-t border-lantern-ink/10 pt-4"
+                    className="space-y-3 border-t border-lantern-line pt-4"
                     onSubmit={(event) => void submit(event, signal)}
                   >
                     <label className="block text-sm font-medium text-lantern-ink">
@@ -230,7 +230,7 @@ export function OperatorSupportSignals({
                         name="status"
                         defaultValue="validated"
                         disabled={pending === signal.id}
-                        className="mt-1 block w-full rounded-md border border-lantern-ink/15 bg-white px-3 py-2"
+                        className="mt-1 block w-full rounded-md border border-lantern-line-strong bg-white px-3 py-2"
                       >
                         <option value="validated">Validate</option>
                         <option value="rejected">Reject</option>
@@ -243,7 +243,7 @@ export function OperatorSupportSignals({
                         required
                         maxLength={500}
                         disabled={pending === signal.id}
-                        className="mt-1 block w-full rounded-md border border-lantern-ink/15 bg-white px-3 py-2"
+                        className="mt-1 block w-full rounded-md border border-lantern-line-strong bg-white px-3 py-2"
                       />
                     </label>
                     <button
@@ -258,7 +258,7 @@ export function OperatorSupportSignals({
                   </form>
                 ) : null}
                 {feedback?.id === signal.id ? (
-                  <p role="status" className="text-sm text-lantern-ink/70">
+                  <p role="status" className="text-sm text-lantern-muted">
                     {feedback.message}
                   </p>
                 ) : null}

@@ -82,11 +82,11 @@ import { AppTweakCredits } from "./AppTweakCredits";
 type FormStatus = CommandStatus;
 
 const fieldClass =
-  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
+  "w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
 const primaryButtonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
 const secondaryButtonClass =
-  "rounded-md border border-lantern-ink/15 bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
 const dangerButtonClass =
   "rounded-md bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-60";
 
@@ -163,7 +163,7 @@ function SetupSection({
 }) {
   return (
     <details
-      className="rounded-2xl border border-lantern-ink/10 bg-white/75 p-5 shadow-sm"
+      className="rounded-2xl border border-lantern-line bg-lantern-surface p-5 shadow-sm"
       {...(open ? { open: true } : {})}
     >
       <summary
@@ -507,7 +507,7 @@ function ArchiveControls({ setup }: { setup: ApplicationSetup }) {
   return (
     <Card>
       <h3 className="font-semibold">Archive application</h3>
-      <p className="mt-2 text-sm text-lantern-ink/70">
+      <p className="mt-2 text-sm text-lantern-muted">
         Archiving retires this application. This does not delete evidence.
       </p>
       <div className="mt-4 space-y-3">
@@ -807,13 +807,13 @@ function PosthogContractScheduleControls({
   const contract = setup.configuration.analytics.posthogEventSchema;
   return (
     <section
-      className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4"
+      className="space-y-3 rounded-xl border border-lantern-line bg-lantern-paper/40 p-4"
       aria-label="PostHog contract collection"
     >
       <h3 className="font-display text-lg text-lantern-ink">
         PostHog event-contract collection
       </h3>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Preview and activate staggered daily UTC reads for declared events and
         ordered funnels. Removed definitions are paused, not deleted. PostHog
         observations remain descriptive, not experiment results.
@@ -1044,14 +1044,14 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
         setup.integrationConnections.map((connection) => (
           <article key={connection.id} className="space-y-2">
             <strong>{connection.displayName}</strong>
-            <p className="text-sm text-lantern-ink/70">
+            <p className="text-sm text-lantern-muted">
               {connection.provider} · {connection.scope} ·{" "}
               {connection.accountIdentity}
             </p>
-            <p className="text-xs text-lantern-ink/50">
+            <p className="text-xs text-lantern-muted">
               Secret source: {connection.secretRef ?? "none"}
             </p>
-            <p className="text-xs text-lantern-ink/70">
+            <p className="text-xs text-lantern-muted">
               Health: {connection.healthStatus}
             </p>
             <div className="flex gap-2">
@@ -1411,12 +1411,12 @@ function AppTweakKeywordMetricsControls({
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4">
+    <section className="space-y-3 rounded-xl border border-lantern-line bg-lantern-paper/40 p-4">
       <div>
         <h3 className="font-display text-lg text-lantern-ink">
           ASO keyword intelligence
         </h3>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           AppTweak estimates are stored as expiring source claims, never as
           facts.
         </p>
@@ -1512,7 +1512,7 @@ function AppTweakKeywordMetricsControls({
                 : "Collect keyword metrics"}
             </button>
             {status.kind === "success" || status.kind === "error" ? (
-              <p className="text-sm text-lantern-ink/70">{status.message}</p>
+              <p className="text-sm text-lantern-muted">{status.message}</p>
             ) : null}
           </div>
         </form>
@@ -1575,12 +1575,12 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4">
+    <section className="space-y-3 rounded-xl border border-lantern-line bg-lantern-paper/40 p-4">
       <div>
         <h3 className="font-display text-lg text-lantern-ink">
           Public App Store market map
         </h3>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           Collect bounded public Apple market evidence through app-market-mcp.
           Lantern stores the response as an immutable source claim.
         </p>
@@ -1641,7 +1641,7 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
               {status.kind === "loading" ? "Queueing…" : "Collect market map"}
             </button>
             {status.kind === "success" || status.kind === "error" ? (
-              <p className="text-sm text-lantern-ink/70">{status.message}</p>
+              <p className="text-sm text-lantern-muted">{status.message}</p>
             ) : null}
           </div>
         </form>
@@ -1714,12 +1714,12 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4">
+    <section className="space-y-3 rounded-xl border border-lantern-line bg-lantern-paper/40 p-4">
       <div>
         <h3 className="font-display text-lg text-lantern-ink">
           App Store market scan plan
         </h3>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           Install five recurring scans and two disabled release-checkpoint
           templates. Cadence remains editable below.
         </p>
@@ -1819,7 +1819,7 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
                 : "Install market scan plan"}
             </button>
             {status.kind === "success" || status.kind === "error" ? (
-              <p className="text-sm text-lantern-ink/70">{status.message}</p>
+              <p className="text-sm text-lantern-muted">{status.message}</p>
             ) : null}
           </div>
         </form>
@@ -1876,7 +1876,7 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
       aria-label="Record competitor source claim"
     >
       <strong>Record competitor source claim</strong>
-      <p className="text-sm text-lantern-ink/70">
+      <p className="text-sm text-lantern-muted">
         This stores what a source claims as untrusted evidence, not as a
         verified company fact. Submit a clean public URL without query
         parameters.
@@ -2028,7 +2028,7 @@ function CustomerVoicePrivacyControls({
       aria-label="Apply customer voice privacy request"
     >
       <strong>Customer voice privacy request</strong>
-      <p className="text-sm text-lantern-ink/70">
+      <p className="text-sm text-lantern-muted">
         Replaces current evidence with a content-free tombstone and invalidates
         linked memory. Source evidence remains in the immutable audit record.
       </p>
@@ -2172,14 +2172,14 @@ function RepositoryBindingControls({ setup }: { setup: ApplicationSetup }) {
 
   return (
     <section
-      className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4"
+      className="space-y-3 rounded-xl border border-lantern-line bg-lantern-paper/40 p-4"
       aria-label="GitHub repositories"
     >
       <div>
         <h3 className="font-display text-lg text-lantern-ink">
           GitHub repositories
         </h3>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           Bind repositories for read-only CI evidence. Identity comes from the
           connection&apos;s installation and repository id, never owner/name.
         </p>
@@ -2367,7 +2367,7 @@ function RepositoryBindingItem({
   const collection = binding.collection;
   return (
     <li
-      className="space-y-2 rounded-lg border border-lantern-ink/10 bg-white p-3 text-sm"
+      className="space-y-2 rounded-lg border border-lantern-line bg-white p-3 text-sm"
       data-repository-binding={binding.id}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2397,14 +2397,14 @@ function RepositoryBindingItem({
           </button>
         </div>
       </div>
-      <p className="text-lantern-ink/65">
+      <p className="text-lantern-muted">
         Branches {binding.allowedBaseBranches.join(", ")} · Workflows{" "}
         {binding.allowedWorkflows.length > 0
           ? binding.allowedWorkflows.join(", ")
           : "all"}
         {binding.issueProject ? ` · Issues ${binding.issueProject}` : ""}
       </p>
-      <p className="text-lantern-ink/65">
+      <p className="text-lantern-muted">
         Collection:{" "}
         {collection
           ? [
@@ -2448,7 +2448,7 @@ function RepositoryBindingItem({
 
 function StatusMessage({ status }: { status: FormStatus }) {
   return (
-    <p role="status" aria-live="polite" className="text-sm text-lantern-ink/65">
+    <p role="status" aria-live="polite" className="text-sm text-lantern-muted">
       {status.kind === "success" || status.kind === "error"
         ? status.message
         : ""}
@@ -2460,7 +2460,7 @@ function formLabel(label: string, controlName: string) {
   return (
     <label
       htmlFor={controlName}
-      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-ink/55"
+      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-muted"
     >
       {label}
     </label>

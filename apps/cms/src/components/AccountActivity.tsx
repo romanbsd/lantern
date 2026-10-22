@@ -216,7 +216,7 @@ export function AccountActivity({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold">Research activity</h3>
-          <p className="text-sm text-lantern-ink/60">
+          <p className="text-sm text-lantern-muted">
             {activity?.readiness.reason
               ? readinessText[activity.readiness.reason]
               : "Loading current readiness…"}
@@ -259,7 +259,7 @@ export function AccountActivity({
                     : formatMicrosAsUsd(spending.remainingMicros)}
                 </dd>
               </div>
-              <p className="pt-1 text-xs text-lantern-ink/60">
+              <p className="pt-1 text-xs text-lantern-muted">
                 Period {spending.period}. A worker checks the application and
                 workspace budget again before dispatch.
               </p>
@@ -282,7 +282,7 @@ export function AccountActivity({
                   estimates{" "}
                   {formatMicrosAsUsd(usage.workspace.costs.heldEstimateMicros)}
                 </p>
-                <p className="text-xs text-lantern-ink/60">
+                <p className="text-xs text-lantern-muted">
                   Token coverage: {usage.workspace.tokenCoverage}.
                 </p>
               </div>
@@ -311,7 +311,7 @@ export function AccountActivity({
                       )}
                     </dd>
                   </div>
-                  <p className="pt-1 text-xs text-lantern-ink/60">
+                  <p className="pt-1 text-xs text-lantern-muted">
                     Token coverage: {selectedUsage.tokenCoverage}. Settled costs
                     can include estimates. Settled provenance: Eve-reported{" "}
                     {formatMicrosAsUsd(
@@ -396,7 +396,7 @@ export function AccountActivity({
                   <div>
                     <p className="font-medium">{run.status}</p>
                     <p className="text-sm">{run.objective}</p>
-                    <p className="text-xs text-lantern-ink/60">
+                    <p className="text-xs text-lantern-muted">
                       Started {run.startedAt ?? "not started"} · created{" "}
                       {run.createdAt}
                       {run.completedAt ? ` · completed ${run.completedAt}` : ""}
@@ -421,7 +421,7 @@ export function AccountActivity({
                     {run.summaryTruncated ? " … (summary shortened)" : ""}
                   </p>
                 ) : run.status === "completed" ? (
-                  <p className="mt-3 text-sm text-lantern-ink/60">
+                  <p className="mt-3 text-sm text-lantern-muted">
                     No safe summary is available.
                   </p>
                 ) : null}
@@ -432,7 +432,7 @@ export function AccountActivity({
           <p className="text-sm">No research jobs yet.</p>
         )}
         {activity?.hasMore ? (
-          <p className="text-sm text-lantern-ink/60">
+          <p className="text-sm text-lantern-muted">
             Showing the latest 25 jobs. Older history is not shown here.
           </p>
         ) : null}

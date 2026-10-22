@@ -20,7 +20,7 @@ export function LearningPromotionsSection({
             >
               Learning promotions
             </h2>
-            <p className="mt-1 text-sm text-lantern-ink/65">
+            <p className="mt-1 text-sm text-lantern-muted">
               At most 100 recent recorded decisions. A recorded promotion status
               does not establish current memory availability.
             </p>
@@ -44,7 +44,7 @@ export function LearningPromotionsSection({
 
 function PromotionCard({ promotion }: { promotion: LearningPromotion }) {
   return (
-    <article className="rounded-xl border border-lantern-ink/10 p-4">
+    <article className="rounded-xl border border-lantern-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">
           {promotion.learning ?? "Learning unavailable"}
@@ -127,7 +127,7 @@ function PromotionCard({ promotion }: { promotion: LearningPromotion }) {
 function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs font-medium uppercase tracking-wide text-lantern-ink/55">
+      <dt className="text-xs font-medium uppercase tracking-wide text-lantern-muted">
         {label}
       </dt>
       <dd className="mt-1 break-words">{value}</dd>

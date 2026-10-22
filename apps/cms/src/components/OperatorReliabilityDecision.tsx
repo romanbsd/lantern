@@ -169,7 +169,7 @@ export function OperatorReliabilityDecision({
     <section className="space-y-3 border-t pt-3 text-sm">
       <h4 className="font-semibold">Human scorecard decision</h4>
       {item.latestDecision ? (
-        <p className="text-lantern-ink/70">
+        <p className="text-lantern-muted">
           Latest recorded decision: {item.latestDecision.decision} on{" "}
           {item.latestDecision.decidedAt.slice(0, 16)} UTC
           {item.latestDecision.applyKill ? " · kill requested" : ""}. Reason:{" "}
@@ -177,7 +177,7 @@ export function OperatorReliabilityDecision({
           erase this record.
         </p>
       ) : (
-        <p className="text-lantern-ink/70">
+        <p className="text-lantern-muted">
           No human decision recorded for this scorecard.
         </p>
       )}

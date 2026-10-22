@@ -54,13 +54,13 @@ export function SupportLabelExtractionControls({
 
   return (
     <section
-      className="space-y-3 rounded-xl border border-lantern-ink/15 p-5"
+      className="space-y-3 rounded-xl border border-lantern-line-strong p-5"
       aria-labelledby={`${id}-heading`}
     >
       <h2 id={`${id}-heading`} className="text-xl font-semibold">
         Extract support product labels
       </h2>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Queue the deterministic support label extractor for eligible Chatwoot
         conversation evidence. Queuing is not completed extraction or signal
         validation.
