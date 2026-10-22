@@ -143,7 +143,14 @@ export function AccountWorkspace() {
     try {
       const ok = await authRequest(
         `${action}/email`,
-        action === "sign-up" ? { name, email, password } : { email, password },
+        action === "sign-up"
+          ? {
+              name,
+              email,
+              password,
+              callbackURL: `${window.location.origin}/account`,
+            }
+          : { email, password },
       );
       if (!ok) throw new Error("Auth refused");
       setPassword("");
