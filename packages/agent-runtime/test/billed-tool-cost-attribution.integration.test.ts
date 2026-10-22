@@ -772,15 +772,18 @@ if (!databaseUrl) {
         ["wrong-writer", { agentId: "researcher" }],
         ["wrong-model", { toolId: "eve:gpt-5.5" }],
       ] as const) {
-        await expect(
-          budgets.reserve(
-            BudgetReservationRequestSchema.parse({
-              ...internalModelRequest,
-              ...extra,
-            }),
-            IdempotencyKeySchema.parse(`model-refusal-${label}`),
-          ),
-        ).rejects.toMatchObject({ code: "23514" });
+        const refusal = budgets.reserve(
+          BudgetReservationRequestSchema.parse({
+            ...internalModelRequest,
+            ...extra,
+          }),
+          IdempotencyKeySchema.parse(`model-refusal-${label}`),
+        );
+        if (label === "foreign-run")
+          await expect(refusal).rejects.toThrow(
+            "WorkspaceSpendingReservationScopeMismatch",
+          );
+        else await expect(refusal).rejects.toMatchObject({ code: "23514" });
       }
       expect(
         await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${otherApplicationId}`,
@@ -900,10 +903,21 @@ if (!databaseUrl) {
         oracle.map((r) => r.id),
       );
       expect(bounded.reasons).toContain("rolling_spend_unavailable");
-      await sql`DELETE FROM applications WHERE id = ${rollingApplicationId}`;
+      const modelHistory =
+        await sql`SELECT reservation_id, executor, model FROM budget_model_attributions
+        WHERE application_id = ${rollingApplicationId} ORDER BY reservation_id`;
+      expect(modelHistory).toHaveLength(1);
+      await expect(
+        sql`DELETE FROM applications WHERE id = ${rollingApplicationId}`,
+      ).rejects.toMatchObject({
+        code: "23001",
+        constraint_name:
+          "workspace_spending_attributions_company_application_fk",
+      });
       expect(
-        await sql`SELECT count(*)::int AS count FROM budget_model_attributions WHERE application_id = ${rollingApplicationId}`,
-      ).toEqual([{ count: 0 }]);
+        await sql`SELECT reservation_id, executor, model FROM budget_model_attributions
+        WHERE application_id = ${rollingApplicationId} ORDER BY reservation_id`,
+      ).toEqual(modelHistory);
     });
     it("atomically links one reservation under concurrent authorization and preserves actual settlement", async () => {
       const [first, retry] = await Promise.all([
@@ -1102,12 +1116,15 @@ if (!databaseUrl) {
           },
         },
       ]) {
-        await expect(
-          budgets.reserve(
-            { ...base, ...change } as BudgetReservationRequest,
-            IdempotencyKeySchema.parse(`invalid:${randomUUID()}`),
-          ),
-        ).rejects.toMatchObject({ code: "23514" });
+        const refusal = budgets.reserve(
+          { ...base, ...change } as BudgetReservationRequest,
+          IdempotencyKeySchema.parse(`invalid:${randomUUID()}`),
+        );
+        if ("applicationId" in change || "agentRunId" in change)
+          await expect(refusal).rejects.toThrow(
+            "WorkspaceSpendingReservationScopeMismatch",
+          );
+        else await expect(refusal).rejects.toMatchObject({ code: "23514" });
       }
       expect(
         await sql`SELECT count(*)::int AS count FROM budget_reservations`,
@@ -1298,30 +1315,37 @@ if (!databaseUrl) {
       ).toEqual([{ status: "reserved", estimated_cost_micros: "600" }]);
     });
 
-    it("preserves application deletion cascades without erasing another application's records", async () => {
+    it("refuses application deletion that would erase immutable financial evidence", async () => {
       expect(
         await sql`SELECT count(*)::int AS count FROM budget_call_attributions
         WHERE application_id = ${applicationId}`,
       ).not.toEqual([{ count: 0 }]);
-      await sql`DELETE FROM applications WHERE id = ${applicationId}`;
+      const counts = () =>
+        Promise.all(
+          [
+            "billed_tool_evidence_receipts",
+            "billed_tool_evidence_links",
+            "budget_call_attributions",
+            "budget_reservations",
+            "billed_tool_calls",
+            "workspace_spending_attributions",
+          ].map(
+            (table) =>
+              sql`SELECT count(*)::int AS count FROM ${sql(table)} WHERE application_id = ${applicationId}`,
+          ),
+        );
+      const before = await counts();
+      await expect(
+        sql`DELETE FROM applications WHERE id = ${applicationId}`,
+      ).rejects.toMatchObject({
+        code: "23001",
+        constraint_name:
+          "workspace_spending_attributions_company_application_fk",
+      });
+      expect(await counts()).toEqual(before);
       expect(
-        await sql`SELECT count(*)::int AS count FROM billed_tool_evidence_receipts WHERE application_id = ${applicationId}`,
-      ).toEqual([{ count: 0 }]);
-      expect(
-        await sql`SELECT count(*)::int AS count FROM billed_tool_evidence_links WHERE application_id = ${applicationId}`,
-      ).toEqual([{ count: 0 }]);
-      expect(
-        await sql`SELECT count(*)::int AS count FROM budget_call_attributions
-        WHERE application_id = ${applicationId}`,
-      ).toEqual([{ count: 0 }]);
-      expect(
-        await sql`SELECT count(*)::int AS count FROM budget_reservations
-        WHERE application_id = ${applicationId}`,
-      ).toEqual([{ count: 0 }]);
-      expect(
-        await sql`SELECT count(*)::int AS count FROM billed_tool_calls
-        WHERE application_id = ${applicationId}`,
-      ).toEqual([{ count: 0 }]);
+        await sql`SELECT id::text FROM applications WHERE id = ${applicationId}`,
+      ).toEqual([{ id: applicationId }]);
       expect(
         await sql`SELECT id::text FROM applications WHERE id = ${otherApplicationId}`,
       ).toEqual([{ id: otherApplicationId }]);
