@@ -25,9 +25,8 @@ import {
   type ProductFeedbackStatus,
 } from "@lantern/contracts";
 import {
-  messageFromResponseBody,
+  executeOperatorCommand,
   runOperatorCommand,
-  sendLanternCommand,
   type CommandStatus,
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
@@ -1548,30 +1547,11 @@ async function submitRecord(
   command: PayloadOperatorCommand,
   setStatus: (status: FormStatus) => void,
 ): Promise<string | null> {
-  let submitted: Awaited<ReturnType<typeof sendLanternCommand>>;
-  try {
-    submitted = await sendLanternCommand(command);
-  } catch (error) {
-    setStatus({
-      kind: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to submit command. Try again.",
-    });
-    return null;
-  }
-  if (!submitted.ok) {
-    setStatus({
-      kind: "error",
-      message: messageFromResponseBody(submitted.status, submitted.body),
-    });
-    return null;
-  }
-  const body = submitted.body;
+  const outcome = await executeOperatorCommand(command, setStatus);
+  if (!outcome.ok) return null;
   const result =
-    typeof body === "object" && body !== null
-      ? (body as { result?: { id?: unknown } }).result
+    typeof outcome.body === "object" && outcome.body !== null
+      ? (outcome.body as { result?: { id?: unknown } }).result
       : undefined;
   if (!result || typeof result.id !== "string") {
     setStatus({

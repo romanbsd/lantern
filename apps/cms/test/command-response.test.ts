@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 import {
+  executeOperatorCommand,
   messageFromResponseBody,
   runOperatorCommand,
   type CommandStatus,
@@ -72,6 +73,19 @@ describe("runOperatorCommand", () => {
       { kind: "loading" },
       { kind: "success", message: "Command submitted successfully." },
     ]);
+  });
+
+  it("returns the parsed success body", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ result: { id: "run-1" } }, { status: 201 }),
+    );
+    const { setStatus } = captureStatus();
+
+    await expect(executeOperatorCommand(command, setStatus)).resolves.toEqual({
+      ok: true,
+      status: 201,
+      body: { result: { id: "run-1" } },
+    });
   });
 
   it("uses the response body for a rejected command", async () => {
