@@ -66,14 +66,22 @@ describe("memory remember facade", () => {
     expect(response.body).toEqual({ error: "forbidden" });
   });
 
-  it("retains scoped memory and returns it", async () => {
+  it("retains scoped memory and logs the retained record", async () => {
     const retained: unknown[] = [];
+    const events: Array<{ level: string; fields: Record<string, unknown> }> =
+      [];
     const { app } = facade({
       binding: binding({ toolGrants: ["memory_remember"] }),
       retain: async (record) => {
         retained.push(record);
         return record;
       },
+      logger: {
+        info: (fields: Record<string, unknown>) =>
+          events.push({ level: "info", fields }),
+        warn: (fields: Record<string, unknown>) =>
+          events.push({ level: "warn", fields }),
+      } as never,
     });
     const content = "Activation dropped after the longer onboarding.";
     const response = await request(app)
@@ -105,6 +113,18 @@ describe("memory remember facade", () => {
       content,
       evidenceIds: [evidenceId],
       createdBy: { kind: "agent", id: "researcher" },
+    });
+    expect(events).toContainEqual({
+      level: "info",
+      fields: expect.objectContaining({
+        eventType: "memory.remembered",
+        applicationId,
+        companyId,
+        memoryId,
+        agentId: "researcher",
+        runId,
+        evidenceCount: 1,
+      }),
     });
   });
 
@@ -156,6 +176,7 @@ describe("memory remember facade", () => {
 function facade(options?: {
   binding?: EveRunBinding | null;
   retain?: (record: MemoryRecord) => Promise<MemoryRecord>;
+  logger?: unknown;
 }) {
   const app = express();
   app.use(express.json());
@@ -169,6 +190,7 @@ function facade(options?: {
       recall: async () => [],
       requireEvidence: async () => undefined,
       retain: options?.retain ?? (async (record) => record),
+      ...(options?.logger ? { logger: options.logger as never } : {}),
       now: () => new Date("2026-09-06T12:00:00.000Z"),
     }),
   );

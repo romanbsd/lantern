@@ -252,11 +252,13 @@ describe("EveFleetService", () => {
       streamRunLog: vi.fn(),
     } as unknown as RunWispUnixClient;
     const audit = vi.fn(async () => undefined);
+    const warn = vi.fn();
     const service = new EveFleetService({
       store,
       runwisp,
       paths: DEFAULT_EVE_FLEET_RECONCILE_PATHS,
       audit,
+      logger: { warn } as never,
       fetchImpl: (async () =>
         new Response("ok", { status: 200 })) as typeof fetch,
     });
@@ -270,5 +272,12 @@ describe("EveFleetService", () => {
     const status = await service.runtimeStatus("director");
     expect(status?.supervisorReachable).toBe(false);
     expect(status?.supervisorError).toContain("socket down");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "agent.runtime.supervisor_unreachable",
+        key: "director",
+      }),
+      expect.any(String),
+    );
   });
 });

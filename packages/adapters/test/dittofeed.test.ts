@@ -435,7 +435,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     ).rejects.toMatchObject({ kind: "invalid_request", retryable: false });
   });
 
-  it("keeps the schedule reference when the immediate read fails", async () => {
+  it("keeps the schedule reference and logs when the immediate read fails", async () => {
     const { fetch, calls } = fakeFetch((call) => {
       if (call.url.includes("/by-external-id/")) {
         return jsonResponse(journeyLookup());
@@ -445,9 +445,14 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       }
       return jsonResponse({ error: "down" }, 500);
     });
+    const warnings: Array<Record<string, unknown>> = [];
+    const logger = {
+      warn: (context: Record<string, unknown>) => warnings.push(context),
+    } as never;
     const outcome = await new DittofeedLifecycleDeliveryClient(
       1_000,
       fetch,
+      logger,
     ).scheduleCohort({
       request: actionRequest({
         kind: "schedule_cohort",
@@ -462,6 +467,12 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     expect(outcome.scheduleReference).toBe("schedule-9");
     expect(outcome.observation).toBeNull();
     expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        eventType: "adapter.dittofeed.post_schedule_observation_failed",
+        scheduleReference: "schedule-9",
+      }),
+    );
   });
 
   it("reconciles an update that is already applied", async () => {

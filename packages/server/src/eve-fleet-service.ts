@@ -21,13 +21,18 @@ import {
   type EveFleetReconcileResult,
   type RunWispUnixClient,
 } from "@lantern/runwisp";
-import type { AuditRecorder } from "@lantern/observability";
+import {
+  normalizeError,
+  type AuditRecorder,
+  type LanternLogger,
+} from "@lantern/observability";
 
 export type EveFleetOps = {
   store: EveFleetStore;
   runwisp: RunWispUnixClient;
   paths: EveFleetReconcilePaths;
   audit: AuditRecorder;
+  logger?: LanternLogger;
   fetchImpl?: typeof fetch;
 };
 
@@ -36,11 +41,20 @@ export class EveFleetService {
 
   async list(): Promise<EveFleetListResponse> {
     const agents = await this.ops.store.list();
-    const { runtimeByKey } = await loadEveFleetRuntimeMap(
+    const { runtimeByKey, supervisorError } = await loadEveFleetRuntimeMap(
       agents,
       this.ops.runwisp,
       this.ops.fetchImpl,
     );
+    if (supervisorError !== null) {
+      this.ops.logger?.warn(
+        {
+          eventType: "agent.runtime.supervisor_unreachable",
+          supervisorError,
+        },
+        "RunWisp supervisor is unreachable while listing the Eve fleet",
+      );
+    }
     const snapshots = agents.map((agent) =>
       eveFleetAgentSnapshot(agent, runtimeByKey.get(agent.key) ?? null),
     );
@@ -171,6 +185,15 @@ export class EveFleetService {
         error instanceof RunWispClientError || error instanceof Error
           ? error.message
           : "supervisor unreachable";
+      this.ops.logger?.warn(
+        {
+          err: normalizeError(error),
+          eventType: "agent.runtime.supervisor_unreachable",
+          key: agent.key,
+          serviceName: eveFleetServiceName(agent.key),
+        },
+        "RunWisp supervisor is unreachable while reading Eve agent runtime",
+      );
     }
     return composeEveFleetRuntime({
       agent,
