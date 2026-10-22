@@ -16,7 +16,7 @@ import {
   type BudgetUsage,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
-import { createLogger } from "@lantern/observability";
+import { createLogger, type LanternLogger } from "@lantern/observability";
 import {
   attributeWorkspaceReservation,
   evaluateWorkspaceSpending,
@@ -289,7 +289,10 @@ async function loadBudgetState(
 }
 
 export class PostgresBudgetStore {
-  constructor(private readonly sql: Sql) {}
+  constructor(
+    private readonly sql: Sql,
+    private readonly logger: Pick<LanternLogger, "warn"> = budgetLogger,
+  ) {}
 
   async reserve(
     rawRequest: BudgetReservationRequest,
@@ -506,18 +509,48 @@ export class PostgresBudgetStore {
     status: "settled" | "released",
     actualCostMicros: string | null,
   ): Promise<StoredReservation> {
-    return this.sql.begin(async (tx) => {
+    const result = await this.sql.begin(async (tx) => {
       // Exposure and admission share the outer company lock. Paused or overrun
       // workspaces must still be able to record truthful terminal accounting.
-      await lockWorkspaceSpending(tx, applicationId);
-      return this.changeStatusInTransaction(
+      const workspace = await lockWorkspaceSpending(tx, applicationId);
+      const reservation = await this.changeStatusInTransaction(
         tx,
         applicationId,
         reservationId,
         status,
         actualCostMicros,
       );
+      const check =
+        status === "settled" && workspace
+          ? await evaluateWorkspaceSpending(tx, workspace, { kind: "reserve" })
+          : null;
+      return {
+        reservation,
+        overrun:
+          check?.monthlyLimitMicros !== null &&
+          check?.monthlyLimitMicros !== undefined &&
+          BigInt(check.committedMicros) > BigInt(check.monthlyLimitMicros)
+            ? check
+            : null,
+      };
     });
+    // Emit only after the settlement transaction commits. This is an alert, not
+    // an admission refusal: late real costs must remain truthfully recorded.
+    if (result.overrun)
+      this.logger.warn(
+        {
+          eventType: "workspace.spending_overrun",
+          applicationId,
+          companyId: result.overrun.companyId,
+          reservationId,
+          actor: { kind: "service", id: "budget-store" },
+          period: result.overrun.period,
+          committedMicros: result.overrun.committedMicros,
+          monthlyLimitMicros: result.overrun.monthlyLimitMicros,
+        },
+        "Settled costs exceed the workspace spending limit",
+      );
+    return result.reservation;
   }
 
   private async changeStatusInTransaction(

@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import postgres from "postgres";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BudgetExceededError } from "@lantern/core";
 import {
@@ -339,6 +339,8 @@ if (!testDatabaseUrl) {
     });
 
     it("allows truthful late settlement after pause but refuses fresh reservations", async () => {
+      const warn = vi.fn();
+      const loggedBudget = new PostgresBudgetStore(sql, { warn });
       const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
       const spending = new PostgresWorkspaceSpendingStore(sql);
       await spending.setControl({
@@ -361,8 +363,23 @@ if (!testDatabaseUrl) {
       });
       await store.release(applicationId1, held.reservationId);
       await expect(
-        store.settle(applicationId1, held.reservationId, "150"),
+        loggedBudget.settle(applicationId1, held.reservationId, "150"),
       ).resolves.toMatchObject({ status: "settled", actualCostMicros: "150" });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          eventType: "workspace.spending_overrun",
+          companyId,
+          applicationId: applicationId1,
+          reservationId: held.reservationId,
+          committedMicros: "150",
+          monthlyLimitMicros: "100",
+        }),
+        expect.any(String),
+      );
+      await expect(
+        loggedBudget.settle(applicationId1, held.reservationId, "151"),
+      ).rejects.toBeInstanceOf(ReservationStateError);
+      expect(warn).toHaveBeenCalledTimes(1);
       expect(await spending.getStatus(companyId)).toMatchObject({
         committedMicros: "150",
       });
