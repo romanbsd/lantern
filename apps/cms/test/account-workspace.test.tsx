@@ -11,6 +11,7 @@ let provisioned = false;
 let applications: Record<string, unknown>[];
 let createPayload: unknown;
 let rejectNextCreate = false;
+let rejectNextCreateAsInvalid = false;
 let createStarted: (() => void) | undefined;
 let rejectCreate: ((error: unknown) => void) | undefined;
 
@@ -78,6 +79,7 @@ beforeEach(async () => {
   applications = [];
   createPayload = undefined;
   rejectNextCreate = false;
+  rejectNextCreateAsInvalid = false;
   createStarted = undefined;
   rejectCreate = undefined;
   vi.stubGlobal(
@@ -124,6 +126,10 @@ beforeEach(async () => {
         });
       if (path === "/api/account/applications" && init?.method === "POST") {
         createPayload = JSON.parse(String(init.body));
+        if (rejectNextCreateAsInvalid) {
+          rejectNextCreateAsInvalid = false;
+          return response({ error: "invalid_request" }, 400);
+        }
         if (rejectNextCreate) {
           rejectNextCreate = false;
           createStarted?.();
@@ -197,6 +203,23 @@ describe("AccountWorkspace", () => {
     const form = [...container.querySelectorAll("form")].find((item) =>
       item.textContent?.includes("Create an application"),
     )!;
+    expect(field("Name").maxLength).toBe(120);
+    expect(field("What does it do?").maxLength).toBe(2000);
+    rejectNextCreateAsInvalid = true;
+    await setField("Name", "N".repeat(121));
+    await interact(() => submit(form));
+    const rejectedPayload = createPayload as {
+      requestId: string;
+      name: string;
+    };
+    expect(rejectedPayload.name).toHaveLength(121);
+    expect(container.textContent).toContain(
+      "Check the application name and summary, then try again.",
+    );
+    expect(field("Name").disabled).toBe(false);
+    expect(field("Name").value).toBe("N".repeat(121));
+    expect(field("What does it do?").value).toBe("A guide for finding trails.");
+    await setField("Name", "Quiet Forest");
     rejectNextCreate = true;
     const started = new Promise<void>((resolve) => {
       createStarted = resolve;
@@ -206,6 +229,9 @@ describe("AccountWorkspace", () => {
     const firstPayload = createPayload;
     await interact(() => submit(form));
     expect(createPayload).toEqual(firstPayload);
+    expect((createPayload as { requestId: string }).requestId).not.toBe(
+      rejectedPayload.requestId,
+    );
     expect(
       vi
         .mocked(fetch)
@@ -214,7 +240,7 @@ describe("AccountWorkspace", () => {
             String(path) === "/api/account/applications" &&
             init?.method === "POST",
         ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     await interact(() => rejectCreate?.(new Error("private network detail")));
     expect(container.textContent).toContain("Creation may not have completed.");
 
