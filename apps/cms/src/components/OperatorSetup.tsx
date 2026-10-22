@@ -1,6 +1,4 @@
 "use client";
-import { readinessIssueMessage } from "../operator-ui/readiness-issue-message";
-
 import { useRef, useState } from "react";
 import type { SubmitEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -70,6 +68,10 @@ import {
   type RunScheduleId,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
+import {
+  messageFromResponseBody,
+  runOperatorCommand,
+} from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
 import { EmptyState } from "../operator-ui/empty-state";
@@ -200,7 +202,7 @@ function ApplicationConfigurationForm({ setup }: { setup: ApplicationSetup }) {
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "application.configuration.update",
         applicationId: asApplicationId(setup.id),
@@ -271,7 +273,7 @@ function ApplicationBudgetForm({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "application.budget_limit.update",
         applicationId: asApplicationId(applicationId),
@@ -345,7 +347,7 @@ function ApplicationControlsForm({
   async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status.kind === "loading") return;
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "application.controls.update",
         applicationId: asApplicationId(applicationId),
@@ -430,7 +432,7 @@ function ApplicationLifecycleControls({ setup }: { setup: ApplicationSetup }) {
   const readiness = setup.readiness.activation;
 
   async function transition(action: "activate" | "pause") {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "application.lifecycle.transition",
         applicationId: asApplicationId(setup.id),
@@ -493,7 +495,7 @@ function ArchiveControls({ setup }: { setup: ApplicationSetup }) {
 
   async function archive() {
     if (!confirmed) return;
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "application.lifecycle.transition",
         applicationId: asApplicationId(setup.id),
@@ -540,7 +542,7 @@ function MemoryProjectionControls({
   const router = useRouter();
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   async function run(operation: "status" | "retry" | "rebuild") {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: `memory.projection.${operation}`,
         applicationId: asApplicationId(applicationId),
@@ -583,7 +585,7 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   );
 
   async function installOpportunityReview() {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "opportunity_review_cadence.install",
         applicationId: asApplicationId(setup.id),
@@ -598,7 +600,7 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
     schedule: ApplicationSetup["schedules"][number],
     enabled: boolean,
   ) {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "schedule.update",
         applicationId: asApplicationId(setup.id),
@@ -612,7 +614,7 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   async function runNow(scheduleId: string) {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "schedule.run_now",
         applicationId: asApplicationId(setup.id),
@@ -981,7 +983,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
   async function create(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const defaults = integrationProviderDefaults(provider.trim(), setup);
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "integration_connection.create",
         applicationId: asApplicationId(setup.id),
@@ -1006,7 +1008,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   async function setEnabled(connectionId: string, enabled: boolean) {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "integration_connection.enabled",
         applicationId: asApplicationId(setup.id),
@@ -1019,7 +1021,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   async function checkHealth(connectionId: string) {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "integration_connection.check",
         applicationId: asApplicationId(setup.id),
@@ -1856,7 +1858,7 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
       confidence: Number(confidence),
       freshnessDays: Number(freshnessDays),
     };
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "market_claim.queue",
         applicationId: asApplicationId(applicationId),
@@ -2003,7 +2005,7 @@ function CustomerVoicePrivacyControls({
       action,
       reason: reason.trim(),
     };
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "customer_voice.privacy_request",
         applicationId: asApplicationId(applicationId),
@@ -2120,7 +2122,7 @@ function useRetainedCommand() {
       });
       return;
     }
-    const ok = await executeCommand(command, setStatus);
+    const ok = await runOperatorCommand(command, setStatus);
     if (!ok) return;
     retained.current = null;
     setStatus({ kind: "success", message: successMessage });
@@ -2523,27 +2525,6 @@ function asRunScheduleId(value: string): RunScheduleId {
   return value as RunScheduleId;
 }
 
-async function executeCommand(
-  command: PayloadOperatorCommand,
-  setStatus: (status: FormStatus) => void,
-): Promise<boolean> {
-  setStatus({ kind: "loading" });
-  try {
-    await submitCheckedCommand(command);
-  } catch (error) {
-    setStatus({
-      kind: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to submit command. Try again.",
-    });
-    return false;
-  }
-  setStatus({ kind: "success", message: "Command submitted successfully." });
-  return true;
-}
-
 async function submitCheckedCommand(
   command: PayloadOperatorCommand,
 ): Promise<void> {
@@ -2556,24 +2537,4 @@ async function submitCheckedCommand(
     // Preserve the HTTP status when the upstream error body is malformed.
   }
   throw new Error(messageFromResponseBody(response.status, body));
-}
-
-function messageFromResponseBody(status: number, body: unknown): string {
-  if (typeof body === "object" && body !== null) {
-    const record = body as Record<string, unknown>;
-    const readiness = record.readiness;
-    if (typeof readiness === "object" && readiness !== null) {
-      const issues = (readiness as { issues?: unknown }).issues;
-      if (Array.isArray(issues)) {
-        const details = issues
-          .map(readinessIssueMessage)
-          .filter(Boolean)
-          .join("; ");
-        if (details) return details;
-      }
-    }
-    if (typeof record.message === "string") return record.message;
-    if (typeof record.error === "string") return record.error;
-  }
-  return `Command failed with status ${String(status)}`;
 }
