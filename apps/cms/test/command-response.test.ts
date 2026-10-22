@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
+import {
+  messageFromResponseBody,
+  runOperatorCommand,
+  type CommandStatus,
+} from "../src/operator-ui/command-response.js";
+
+vi.mock("../src/lantern-command-endpoint.js", () => ({
+  submitLanternCommand: vi.fn(),
+}));
+
+const command = {
+  type: "application.create",
+  input: {
+    slug: "alpha",
+    name: "Alpha",
+    monthlyLimitMicros: "1000000",
+    timezone: "UTC",
+    configuration: { productSummary: "Alpha" },
+  },
+} as never;
+
+function captureStatus() {
+  const statuses: CommandStatus[] = [];
+  return {
+    statuses,
+    setStatus: (status: CommandStatus) => statuses.push(status),
+  };
+}
+
+beforeEach(() => {
+  vi.mocked(submitLanternCommand).mockReset();
+});
+
+describe("command response messages", () => {
+  it("prefers readiness issue details", () => {
+    expect(
+      messageFromResponseBody(409, {
+        readiness: { issues: [{ message: "Connect GA4 first" }] },
+        message: "generic",
+      }),
+    ).toBe("Connect GA4 first");
+  });
+
+  it("falls back to server message, then error code, then status", () => {
+    expect(messageFromResponseBody(422, { message: "fix input" })).toBe(
+      "fix input",
+    );
+    expect(messageFromResponseBody(422, { error: "invalid_request" })).toBe(
+      "invalid_request",
+    );
+    expect(messageFromResponseBody(500, null)).toBe(
+      "Command failed with status 500",
+    );
+  });
+});
+
+describe("runOperatorCommand", () => {
+  it("marks loading then success", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ result: { id: "run-1" } }), {
+        status: 200,
+      }),
+    );
+    const { statuses, setStatus } = captureStatus();
+
+    await expect(runOperatorCommand(command, setStatus)).resolves.toBe(true);
+    expect(statuses).toEqual([
+      { kind: "loading" },
+      { kind: "success", message: "Command submitted successfully." },
+    ]);
+  });
+
+  it("uses the response body for a rejected command", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ message: "Application slug exists" }), {
+        status: 409,
+      }),
+    );
+    const { statuses, setStatus } = captureStatus();
+
+    await expect(runOperatorCommand(command, setStatus)).resolves.toBe(false);
+    expect(statuses.at(-1)).toEqual({
+      kind: "error",
+      message: "Application slug exists",
+    });
+  });
+
+  it("refreshes on conflict when asked", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response("{}", { status: 409 }),
+    );
+    const { statuses, setStatus } = captureStatus();
+    const onConflict = vi.fn();
+
+    await expect(
+      runOperatorCommand(command, setStatus, { onConflict }),
+    ).resolves.toBe(false);
+    expect(onConflict).toHaveBeenCalledOnce();
+    expect(statuses.at(-1)).toEqual({
+      kind: "error",
+      message: "State changed — refresh",
+    });
+  });
+
+  it("reports transport failure without retrying", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValue(new Error("offline"));
+    const { statuses, setStatus } = captureStatus();
+
+    await expect(runOperatorCommand(command, setStatus)).resolves.toBe(false);
+    expect(submitLanternCommand).toHaveBeenCalledOnce();
+    expect(statuses.at(-1)).toEqual({ kind: "error", message: "offline" });
+  });
+});

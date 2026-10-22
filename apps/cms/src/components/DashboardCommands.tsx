@@ -1,15 +1,12 @@
 "use client";
-import { readinessIssueMessage } from "../operator-ui/readiness-issue-message";
-
 import { useState } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ApplicationConfigurationSchema,
   type MoneyMicros,
-  type PayloadOperatorCommand,
 } from "@lantern/contracts";
-import { submitLanternCommand } from "../lantern-command-endpoint";
+import { runOperatorCommand } from "../operator-ui/command-response";
 
 type FormStatus =
   | { kind: "idle" }
@@ -33,62 +30,6 @@ function parseUsdToMicros(usdText: string): string | null {
 
 function asMoneyMicros(value: string): MoneyMicros {
   return value as MoneyMicros;
-}
-
-function messageFromResponseBody(status: number, body: unknown): string {
-  if (typeof body === "object" && body !== null) {
-    const record = body as Record<string, unknown>;
-    const readiness = record.readiness;
-    if (typeof readiness === "object" && readiness !== null) {
-      const issues = (readiness as { issues?: unknown }).issues;
-      if (Array.isArray(issues)) {
-        const details = issues
-          .map(readinessIssueMessage)
-          .filter(Boolean)
-          .join("; ");
-        if (details) return details;
-      }
-    }
-    if (typeof record.message === "string") return record.message;
-    if (typeof record.error === "string") return record.error;
-  }
-  return `Command failed with status ${String(status)}`;
-}
-
-async function executeCommand(
-  command: PayloadOperatorCommand,
-  setStatus: (status: FormStatus) => void,
-): Promise<boolean> {
-  setStatus({ kind: "loading" });
-  let response: Response;
-  try {
-    response = await submitLanternCommand(command);
-  } catch (error) {
-    setStatus({
-      kind: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to submit command. Try again.",
-    });
-    return false;
-  }
-
-  if (!response.ok) {
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    setStatus({
-      kind: "error",
-      message: messageFromResponseBody(response.status, body),
-    });
-    return false;
-  }
-  setStatus({ kind: "success", message: "Command submitted successfully." });
-  return true;
 }
 
 function formLabel(label: string, controlName: string) {
@@ -131,7 +72,7 @@ export function CreateApplicationControls() {
       return;
     }
 
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "application.create",
         input: {

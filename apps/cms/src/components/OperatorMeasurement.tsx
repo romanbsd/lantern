@@ -1,6 +1,4 @@
 "use client";
-import { readinessIssueMessage } from "../operator-ui/readiness-issue-message";
-
 import { useState } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -20,11 +18,10 @@ import {
   type CustomerVoiceCollectionInput,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
-  type PayloadOperatorCommand,
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
 } from "@lantern/contracts";
-import { submitLanternCommand } from "../lantern-command-endpoint";
+import { runOperatorCommand } from "../operator-ui/command-response";
 import { useCollectionSubmission } from "../operator-ui/use-collection-submission";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
@@ -208,7 +205,7 @@ function CollectorConnectionCard({
     connectionId: string,
     action: "check" | "enable" | "disable",
   ) {
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       action === "check"
         ? {
             type: "integration_connection.check",
@@ -658,7 +655,7 @@ function StoreReportCollectionControls({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "store_report_collection.queue",
         applicationId: asApplicationId(applicationId),
@@ -840,7 +837,7 @@ function CustomerVoiceCollectionControls({
     } else {
       input = { ...common, provider: googlePlayConsoleProvider };
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "customer_voice_collection.queue",
         applicationId: asApplicationId(applicationId),
@@ -1030,60 +1027,4 @@ function commaSeparatedValues(value: string): string[] {
         .filter(Boolean),
     ),
   ];
-}
-
-async function executeCommand(
-  command: PayloadOperatorCommand,
-  setStatus: (status: FormStatus) => void,
-): Promise<boolean> {
-  setStatus({ kind: "loading" });
-  let response: Response;
-  try {
-    response = await submitLanternCommand(command);
-  } catch (error) {
-    setStatus({
-      kind: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to submit command. Try again.",
-    });
-    return false;
-  }
-
-  if (!response.ok) {
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    setStatus({
-      kind: "error",
-      message: messageFromResponseBody(response.status, body),
-    });
-    return false;
-  }
-  setStatus({ kind: "success", message: "Command submitted successfully." });
-  return true;
-}
-
-function messageFromResponseBody(status: number, body: unknown): string {
-  if (typeof body === "object" && body !== null) {
-    const record = body as Record<string, unknown>;
-    const readiness = record.readiness;
-    if (typeof readiness === "object" && readiness !== null) {
-      const issues = (readiness as { issues?: unknown }).issues;
-      if (Array.isArray(issues)) {
-        const details = issues
-          .map(readinessIssueMessage)
-          .filter(Boolean)
-          .join("; ");
-        if (details) return details;
-      }
-    }
-    if (typeof record.message === "string") return record.message;
-    if (typeof record.error === "string") return record.error;
-  }
-  return `Command failed with status ${String(status)}`;
 }

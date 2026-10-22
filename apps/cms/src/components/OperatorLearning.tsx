@@ -1,6 +1,4 @@
 "use client";
-import { readinessIssueMessage } from "../operator-ui/readiness-issue-message";
-
 import { useState } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -26,7 +24,11 @@ import {
   type ProductFeedbackPriority,
   type ProductFeedbackStatus,
 } from "@lantern/contracts";
-import { submitLanternCommand } from "../lantern-command-endpoint";
+import {
+  messageFromResponseBody,
+  runOperatorCommand,
+  sendLanternCommand,
+} from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { Stat } from "../operator-ui/stat";
@@ -139,7 +141,7 @@ function ExperimentDecisionControls({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "experiment.measurement.bind",
         applicationId: asApplicationId(learning.id),
@@ -167,7 +169,7 @@ function ExperimentDecisionControls({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "experiment.decision.record",
         applicationId: asApplicationId(learning.id),
@@ -469,7 +471,7 @@ function MaterializeDecisionButton({
 
   async function materialize() {
     if (!confirmed || status.kind === "loading") return;
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "experiment.decision.materialize",
         applicationId: asApplicationId(applicationId),
@@ -643,7 +645,7 @@ function OpportunityPlanningControls({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "opportunity_ranking.policy.configure",
         applicationId: asApplicationId(learning.id),
@@ -767,7 +769,7 @@ function OpportunityCard({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "opportunity.evaluate",
         applicationId: asApplicationId(applicationId),
@@ -788,7 +790,7 @@ function OpportunityCard({
       });
       return;
     }
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "opportunity.disposition.record",
         applicationId: asApplicationId(applicationId),
@@ -1019,7 +1021,7 @@ function ProductFeedbackControls({
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "product_feedback.submit",
         applicationId: asApplicationId(applicationId),
@@ -1045,7 +1047,7 @@ function ProductFeedbackControls({
 
   async function triage(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const ok = await executeCommand(
+    const ok = await runOperatorCommand(
       {
         type: "product_feedback.triage",
         applicationId: asApplicationId(applicationId),
@@ -1549,9 +1551,9 @@ async function submitRecord(
   command: PayloadOperatorCommand,
   setStatus: (status: FormStatus) => void,
 ): Promise<string | null> {
-  let response: Response;
+  let submitted;
   try {
-    response = await submitLanternCommand(command);
+    submitted = await sendLanternCommand(command);
   } catch (error) {
     setStatus({
       kind: "error",
@@ -1562,19 +1564,14 @@ async function submitRecord(
     });
     return null;
   }
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-  if (!response.ok) {
+  if (!submitted.ok) {
     setStatus({
       kind: "error",
-      message: messageFromResponseBody(response.status, body),
+      message: messageFromResponseBody(submitted.status, submitted.body),
     });
     return null;
   }
+  const body = submitted.body;
   const result =
     typeof body === "object" && body !== null
       ? (body as { result?: { id?: unknown } }).result
@@ -1618,67 +1615,4 @@ function asOpportunityId(value: string): OpportunityId {
 
 function asObservationId(value: string): ObservationId {
   return value as ObservationId;
-}
-
-async function executeCommand(
-  command: PayloadOperatorCommand,
-  setStatus: (status: FormStatus) => void,
-  onConflict: () => void,
-): Promise<boolean> {
-  setStatus({ kind: "loading" });
-  let response: Response;
-  try {
-    response = await submitLanternCommand(command);
-  } catch (error) {
-    setStatus({
-      kind: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Failed to submit command. Try again.",
-    });
-    return false;
-  }
-
-  if (response.status === 409) {
-    setStatus({ kind: "error", message: "State changed — refresh" });
-    onConflict();
-    return false;
-  }
-
-  if (!response.ok) {
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    setStatus({
-      kind: "error",
-      message: messageFromResponseBody(response.status, body),
-    });
-    return false;
-  }
-  setStatus({ kind: "success", message: "Command submitted successfully." });
-  return true;
-}
-
-function messageFromResponseBody(status: number, body: unknown): string {
-  if (typeof body === "object" && body !== null) {
-    const record = body as Record<string, unknown>;
-    const readiness = record.readiness;
-    if (typeof readiness === "object" && readiness !== null) {
-      const issues = (readiness as { issues?: unknown }).issues;
-      if (Array.isArray(issues)) {
-        const details = issues
-          .map(readinessIssueMessage)
-          .filter(Boolean)
-          .join("; ");
-        if (details) return details;
-      }
-    }
-    if (typeof record.message === "string") return record.message;
-    if (typeof record.error === "string") return record.error;
-  }
-  return `Command failed with status ${String(status)}`;
 }
