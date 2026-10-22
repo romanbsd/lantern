@@ -15,16 +15,22 @@ export type SmtpFixtureMessage = {
 
 /** A bounded, loopback-only SMTP sink for integration tests. */
 export async function startSmtpFixture(
-  options: { port?: number; tls?: { key: string; cert: string } } = {},
+  options: {
+    port?: number;
+    rejectMail?: boolean;
+    tls?: { key: string; cert: string };
+  } = {},
 ): Promise<{
   url: string;
   messages: SmtpFixtureMessage[];
+  refusedCount(): number;
   waitForMessage(
     predicate: (message: SmtpFixtureMessage) => boolean,
   ): Promise<SmtpFixtureMessage>;
   close(): Promise<void>;
 }> {
   const messages: SmtpFixtureMessage[] = [];
+  let refusedCount = 0;
   const messageEvents = new EventEmitter();
   const server = new smtpServer.SMTPServer({
     secure: options.tls !== undefined,
@@ -42,6 +48,11 @@ export async function startSmtpFixture(
         skipTextToHtml: true,
       }).then(
         (parsed) => {
+          if (options.rejectMail) {
+            refusedCount += 1;
+            callback(new Error("SMTP fixture refused delivery"));
+            return;
+          }
           if (
             stream.sizeExceeded ||
             parsed.attachments.length > 0 ||
@@ -86,6 +97,7 @@ export async function startSmtpFixture(
   return {
     url: `${options.tls ? "smtps" : "smtp"}://127.0.0.1:${address.port.toString()}`,
     messages,
+    refusedCount: () => refusedCount,
     async waitForMessage(predicate) {
       const existing = messages.find(predicate);
       if (existing) return existing;

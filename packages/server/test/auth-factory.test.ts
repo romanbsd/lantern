@@ -161,7 +161,7 @@ describe("authentication integration", () => {
     });
     const options = mocks.betterAuth.mock.calls[0]?.[0] as {
       logger: {
-        log(level: "error", message: string, ...args: unknown[]): void;
+        log(level: "error" | "info", message: string, ...args: unknown[]): void;
       };
     };
     options.logger.log(
@@ -171,14 +171,39 @@ describe("authentication integration", () => {
       { password: "secret" },
       new Error("database unavailable"),
     );
+    options.logger.log(
+      "info",
+      "Sign-up attempt existing email: private-owner@example.test",
+    );
+    options.logger.log(
+      "info",
+      "token=private-reset-token",
+      new Error("SMTP failure for private-owner@example.test"),
+    );
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "auth.framework_diagnostic" }),
+      "Authentication framework diagnostic",
+    );
+    const diagnostics = JSON.stringify([
+      vi.mocked(logger.error).mock.calls,
+      vi.mocked(logger.info).mock.calls,
+    ]);
+    expect(diagnostics).not.toContain("private-owner@example.test");
+    expect(diagnostics).not.toContain("private-reset-token");
+    expect(diagnostics).not.toContain("database unavailable");
 
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({
         argumentCount: 3,
         argumentTypes: ["string", "object", "Error"],
-        errors: [expect.objectContaining({ message: "database unavailable" })],
+        eventType: "auth.framework_diagnostic",
+        errors: [
+          expect.objectContaining({
+            message: "Authentication framework error",
+          }),
+        ],
       }),
-      "Authentication failed",
+      "Authentication framework diagnostic",
     );
     expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
       "session=secret",

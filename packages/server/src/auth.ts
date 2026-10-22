@@ -34,6 +34,23 @@ export function createAuth(
       "Public registration requires authentication email delivery",
     );
   const email = options.email;
+  const background = (task: Promise<unknown>) => {
+    // The managed sender drains its bounded work. Never expose delivery
+    // eligibility through anonymous auth responses or raw provider diagnostics.
+    void task.catch(() =>
+      options.logger.error(
+        {
+          eventType: "auth.background_failed",
+          actor: { kind: "service", id: "better-auth" },
+          errorCode: "background_task_failed",
+          err: normalizeError(
+            new Error("Authentication background task failed"),
+          ),
+        },
+        "Authentication background task failed",
+      ),
+    );
+  };
   return betterAuth({
     baseURL: options.baseUrl,
     secret: options.secret,
@@ -82,13 +99,19 @@ export function createAuth(
             }: {
               user: { id: string; email: string };
               url: string;
-            }) =>
-              email.send({
-                purpose: "verification",
-                userId: user.id,
-                to: user.email,
-                url,
-              }),
+            }) => {
+              // Better Auth awaits resend directly, unlike password recovery.
+              // Return the same generic outcome even if SMTP refuses delivery.
+              background(
+                email.send({
+                  purpose: "verification",
+                  userId: user.id,
+                  to: user.email,
+                  url,
+                }),
+              );
+              return Promise.resolve();
+            },
           },
         }
       : {}),
@@ -97,23 +120,7 @@ export function createAuth(
       disableOriginCheck: false,
       disableCSRFCheck: false,
       backgroundTasks: {
-        handler: (task: Promise<unknown>) => {
-          // The mail sender owns/drains its bounded sends. Other framework
-          // background failures still need an explicit, content-safe outcome.
-          void task.catch(() =>
-            options.logger.error(
-              {
-                eventType: "auth.background_failed",
-                actor: { kind: "service", id: "better-auth" },
-                errorCode: "background_task_failed",
-                err: normalizeError(
-                  new Error("Authentication background task failed"),
-                ),
-              },
-              "Authentication background task failed",
-            ),
-          );
-        },
+        handler: background,
       },
     },
     rateLimit: {
@@ -124,11 +131,13 @@ export function createAuth(
     logger: {
       level: "info",
       disableColors: true,
-      log: (level, message, ...args) => {
-        // Better Auth controls these arguments and may include credential or
-        // session values. Keep useful Error diagnostics, but never forward
-        // arbitrary argument strings or objects to application logs.
+      log: (level, _message, ...args) => {
+        // Framework messages themselves can interpolate mailboxes, URLs or
+        // tokens. Error messages/causes can too; only structural diagnostics
+        // may cross this boundary, not arbitrary provider-controlled text.
         const fields = {
+          eventType: "auth.framework_diagnostic",
+          actor: { kind: "service", id: "better-auth" },
           component: "better-auth",
           argumentCount: args.length,
           argumentTypes: args.map((argument) =>
@@ -136,20 +145,22 @@ export function createAuth(
           ),
           errors: args
             .filter((argument): argument is Error => argument instanceof Error)
-            .map(normalizeError),
+            .map(() =>
+              normalizeError(new Error("Authentication framework error")),
+            ),
         };
         switch (level) {
           case "debug":
-            options.logger.debug(fields, message);
+            options.logger.debug(fields, "Authentication framework diagnostic");
             break;
           case "info":
-            options.logger.info(fields, message);
+            options.logger.info(fields, "Authentication framework diagnostic");
             break;
           case "warn":
-            options.logger.warn(fields, message);
+            options.logger.warn(fields, "Authentication framework diagnostic");
             break;
           case "error":
-            options.logger.error(fields, message);
+            options.logger.error(fields, "Authentication framework diagnostic");
             break;
         }
       },

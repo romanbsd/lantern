@@ -111,9 +111,16 @@ export function AccountWorkspace() {
         const parsed = AccountAuthCapabilitiesSchema.safeParse(result.value);
         if (active && result.ok && parsed.success)
           setAuthCapabilities(parsed.data);
+        else if (active)
+          setMessage(
+            "Account access settings are unavailable. Registration and recovery controls remain closed.",
+          );
       })
       .catch(() => {
-        /* unavailable metadata keeps public controls closed */
+        if (active)
+          setMessage(
+            "Account access settings are unavailable. Registration and recovery controls remain closed.",
+          );
       });
     void refreshAccount().catch(() =>
       setMessage("Could not load account. Please retry."),
