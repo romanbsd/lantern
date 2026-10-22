@@ -550,7 +550,7 @@ describe("Payload command boundary", () => {
     });
     expect(state.create).toHaveBeenCalledWith(
       expect.objectContaining({ monthlyLimitMicros: "1000000" }),
-        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     );
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({
