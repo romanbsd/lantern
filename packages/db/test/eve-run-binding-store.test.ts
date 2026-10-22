@@ -18,7 +18,9 @@ describe("PostgresEveRunBindingStore", () => {
       created: true,
       binding: { applicationId, runId, streamIndex: 0 },
     });
-    await expect(store.get(applicationId, runId)).resolves.toMatchObject({
+    const legacyBinding = await store.get(applicationId, runId);
+    expect(legacyBinding?.usage).not.toHaveProperty("accounting");
+    expect(legacyBinding).toMatchObject({
       usage: {
         inputTokens: 0,
         outputTokens: 0,
@@ -116,6 +118,7 @@ function bindingRow(overrides: Record<string, unknown> = {}) {
     connection_grants: [],
     stream_index: 0,
     pending_input_requests: [],
+    usage_accounting: null,
     input_tokens: 0,
     output_tokens: 0,
     cache_read_tokens: 0,

@@ -2,6 +2,7 @@ import type { Run } from "@lantern/company-model";
 import type {
   EveRunBinding,
   EveUsage,
+  EveUsageObservation,
   ReserveEveRunBinding,
 } from "@lantern/contracts";
 import {
@@ -15,6 +16,12 @@ import { createLogger } from "@lantern/observability";
 import type { Sql } from "postgres";
 import { Client, type InputResponse, type SendTurnOptions } from "eve/client";
 import { NonRetryableAgentError } from "./execution-error.js";
+import {
+  finalizeEveUsage,
+  normalizeEveUsageObservation,
+  reduceEveUsage,
+  type EveUsageState,
+} from "./model-usage.js";
 import {
   waitForAgentInput,
   type AgentCapabilityHandler,
@@ -96,6 +103,7 @@ export interface EveRunBindingStore {
       turnId?: string;
       status?: "active" | "waiting" | "completed" | "failed" | "cancelled";
       usage?: EveUsage;
+      usageObservation?: EveUsageObservation;
       pendingInputRequests?: readonly unknown[];
       output?: unknown;
       completedMessage?: string | null;
@@ -452,7 +460,18 @@ export class EveHost {
         request,
       ]),
     );
-    const usage: EveUsage = initialUsage ? { ...initialUsage } : emptyUsage();
+    let usageState = usageStateFor(initialUsage);
+    const stepModels = new Map<number, string>();
+    let currentStepModel: string | null = null;
+    const pricingValues = {
+      model: agent.model,
+      inputMicrosPerMillionTokens: agent.inputMicrosPerMillionTokens,
+      outputMicrosPerMillionTokens: agent.outputMicrosPerMillionTokens,
+    };
+    const pricing = {
+      ...pricingValues,
+      pricingSha256: canonicalSha256(pricingValues),
+    };
     const monitor = this.monitorCancellation(
       agent.agentId,
       stream.sessionId,
@@ -471,6 +490,8 @@ export class EveHost {
         const eventTurnId = stringField(event.data, "turnId");
         if (eventTurnId) turnId = eventTurnId;
         if (event.type === "turn.started") {
+          stepModels.clear();
+          currentStepModel = null;
           output = null;
           message = undefined;
           error = null;
@@ -478,11 +499,42 @@ export class EveHost {
           authorizationRequired = false;
         }
         enforceActionGrants(event, agent.toolGrants);
-        if (event.type === "step.completed") {
-          addUsage(usage, event.data?.usage, agent);
+        const stepIndex = event.data?.stepIndex;
+        const validStepIndex =
+          typeof stepIndex === "number" &&
+          Number.isSafeInteger(stepIndex) &&
+          stepIndex >= 0
+            ? stepIndex
+            : null;
+        if (event.type === "step.started") {
+          currentStepModel = stringField(event.data, "modelId");
+          if (validStepIndex !== null && currentStepModel !== null)
+            stepModels.set(validStepIndex, currentStepModel);
         }
-        if (event.type === "turn.waiting" || isSessionBoundary(event.type)) {
-          applyCumulativeUsage(usage, event.data?.usage);
+        let usageObservation: EveUsageObservation | undefined;
+        if (
+          event.type === "step.completed" ||
+          event.type === "turn.waiting" ||
+          isSessionBoundary(event.type)
+        ) {
+          usageObservation = normalizeEveUsageObservation({
+            kind: event.type === "step.completed" ? "step" : "cumulative",
+            usage: event.data?.usage,
+            requestedModel: agent.model,
+            observedModel:
+              event.type === "step.completed"
+                ? validStepIndex === null
+                  ? currentStepModel
+                  : (stepModels.get(validStepIndex) ?? null)
+                : null,
+            stepIndex: validStepIndex,
+            pricing,
+          });
+          usageState = reduceEveUsage(usageState, usageObservation);
+          if (event.type === "step.completed") {
+            if (validStepIndex !== null) stepModels.delete(validStepIndex);
+            currentStepModel = null;
+          }
         }
         if (event.type === "result.completed")
           output = event.data?.result ?? null;
@@ -522,18 +574,26 @@ export class EveHost {
         if (event.type === "turn.cancelled") sawCancellation = true;
         if (event.type === "session.failed")
           error = event.data ?? { message: "Eve session failed" };
-        await this.bindings.checkpoint(run.applicationId, run.id, {
-          streamIndex: index,
-          ...(turnId ? { turnId } : {}),
-          status: "active",
-          usage,
-          pendingInputRequests: [...inputRequests.values()],
-          // Cursor and interpreted result must commit together. Continuing
-          // after this event will not replay its output/failure payload.
-          output,
-          completedMessage: message ?? null,
-          error,
-        });
+        const checkpoint = await this.bindings.checkpoint(
+          run.applicationId,
+          run.id,
+          {
+            streamIndex: index,
+            ...(turnId ? { turnId } : {}),
+            status: "active",
+            usage: usageWithAccounting(usageState),
+            ...(usageObservation ? { usageObservation } : {}),
+            pendingInputRequests: [...inputRequests.values()],
+            // Cursor and interpreted result must commit together. Continuing
+            // after this event will not replay its output/failure payload.
+            output,
+            completedMessage: message ?? null,
+            error,
+          },
+        );
+        // A concurrent/replayed cursor returns the canonical totals. Do not
+        // keep locally added amounts that the atomic store did not accept.
+        usageState = usageStateFor(checkpoint.usage);
         const inputWait =
           event.type === "turn.waiting" && event.data?.on === "input";
         if (
@@ -564,11 +624,12 @@ export class EveHost {
           stream.sessionId,
           turnId ?? undefined,
         );
+        usageState = finalizeEveUsage(usageState, agent.estimatedCostMicros);
         await this.bindings.checkpoint(run.applicationId, run.id, {
           streamIndex: index,
           ...(turnId ? { turnId } : {}),
           status: "failed",
-          usage,
+          usage: usageWithAccounting(usageState),
           pendingInputRequests: [...inputRequests.values()],
           error: { code: "eve_policy_violation", message: caught.message },
         });
@@ -587,11 +648,12 @@ export class EveHost {
     }
 
     if (error) {
+      usageState = finalizeEveUsage(usageState, agent.estimatedCostMicros);
       await this.bindings.checkpoint(run.applicationId, run.id, {
         streamIndex: index,
         ...(turnId ? { turnId } : {}),
         status: "failed",
-        usage,
+        usage: usageWithAccounting(usageState),
         pendingInputRequests: [...inputRequests.values()],
         error,
       });
@@ -600,22 +662,28 @@ export class EveHost {
     let status: EveInvocationResult["status"] = "completed";
     if (sawCancellation) status = "cancelled";
     else if (inputRequests.size > 0) status = "waiting";
+    if (status !== "waiting")
+      usageState = finalizeEveUsage(usageState, agent.estimatedCostMicros);
     const result = output ?? message ?? null;
-    await this.bindings.checkpoint(run.applicationId, run.id, {
-      streamIndex: index,
-      ...(turnId ? { turnId } : {}),
-      status,
-      usage,
-      pendingInputRequests: [...inputRequests.values()],
-      output: result,
-    });
+    const finalCheckpoint = await this.bindings.checkpoint(
+      run.applicationId,
+      run.id,
+      {
+        streamIndex: index,
+        ...(turnId ? { turnId } : {}),
+        status,
+        usage: usageWithAccounting(usageState),
+        pendingInputRequests: [...inputRequests.values()],
+        output: result,
+      },
+    );
     return {
       status,
       sessionId: stream.sessionId,
       turnId,
       output: result,
       inputRequests: [...inputRequests.values()],
-      usage,
+      usage: finalCheckpoint.usage,
     };
   }
 
@@ -823,55 +891,23 @@ function enforceActionGrants(
   }
 }
 
-function addUsage(
-  total: EveUsage,
-  value: unknown,
-  agent: EveAgentRegistration,
-): void {
-  if (!value || typeof value !== "object") return;
-  const usage = value as Record<string, unknown>;
-  const inputTokens = nonnegativeNumber(usage.inputTokens);
-  const outputTokens = nonnegativeNumber(usage.outputTokens);
-  total.inputTokens += inputTokens;
-  total.outputTokens += outputTokens;
-  total.cacheReadTokens += nonnegativeNumber(usage.cacheReadTokens);
-  total.cacheWriteTokens += nonnegativeNumber(usage.cacheWriteTokens);
-  const providerCostUsd = finiteNonnegativeNumber(usage.costUsd);
-  total.costMicros +=
-    providerCostUsd === null
-      ? Math.ceil(
-          (inputTokens * agent.inputMicrosPerMillionTokens +
-            outputTokens * agent.outputMicrosPerMillionTokens) /
-            1_000_000,
-        )
-      : Math.round(providerCostUsd * 1_000_000);
+function usageStateFor(usage?: EveUsage): EveUsageState {
+  return {
+    usage: usage ? { ...usage } : emptyUsage(),
+    accounting: usage?.accounting ?? {
+      version: 1,
+      hasUsage: false,
+      tokenCoverage: "unknown",
+      costSource: "unknown",
+      // A new stream has no missing prior history. Legacy/recovered numeric
+      // counters alone do not prove complete accounting.
+      costComplete: usage === undefined,
+    },
+  };
 }
 
-function applyCumulativeUsage(total: EveUsage, value: unknown): void {
-  if (!value || typeof value !== "object") return;
-  const usage = value as Record<string, unknown>;
-  // Eve's TokenUsage requires all four counters. Keep step usage if a boundary
-  // snapshot is malformed or an older Eve version does not provide one.
-  const inputTokens = finiteNonnegativeNumber(usage.inputTokens);
-  const outputTokens = finiteNonnegativeNumber(usage.outputTokens);
-  const cacheReadTokens = finiteNonnegativeNumber(usage.cacheReadTokens);
-  const cacheWriteTokens = finiteNonnegativeNumber(usage.cacheWriteTokens);
-  if (
-    inputTokens === null ||
-    outputTokens === null ||
-    cacheReadTokens === null ||
-    cacheWriteTokens === null
-  )
-    return;
-  total.inputTokens = inputTokens;
-  total.outputTokens = outputTokens;
-  total.cacheReadTokens = cacheReadTokens;
-  total.cacheWriteTokens = cacheWriteTokens;
-  const costUsd = finiteNonnegativeNumber(usage.costUsd);
-  // If Eve omits cost, retain per-step provider cost or the price fallback.
-  // A child agent may use different pricing, so the parent rate is not a sound
-  // way to price the cumulative token counts.
-  if (costUsd !== null) total.costMicros = Math.round(costUsd * 1_000_000);
+function usageWithAccounting(state: EveUsageState): EveUsage {
+  return { ...state.usage, accounting: state.accounting };
 }
 
 function emptyUsage(): EveUsage {
@@ -882,18 +918,6 @@ function emptyUsage(): EveUsage {
     cacheWriteTokens: 0,
     costMicros: 0,
   };
-}
-
-function nonnegativeNumber(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : 0;
-}
-
-function finiteNonnegativeNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : null;
 }
 
 function stringField(

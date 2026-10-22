@@ -19,6 +19,7 @@ export * from "./owned-review-coverage.js";
 export * from "./owned-review-snapshot.js";
 export * from "./delivery-gates.js";
 export * from "./eve.js";
+export * from "./model-usage.js";
 export * from "./eve-fleet.js";
 export * from "./experiments.js";
 export * from "./experiment-decisions.js";

@@ -1328,6 +1328,11 @@ export const agentRuns = pgTable(
       table.applicationId,
       table.id,
     ),
+    unique("agent_runs_application_id_company_unique").on(
+      table.applicationId,
+      table.id,
+      table.companyId,
+    ),
     index("agent_runs_application_status_idx").on(
       table.applicationId,
       table.status,
@@ -1353,6 +1358,7 @@ export const eveRunBindings = pgTable(
     connectionGrants: jsonb("connection_grants").notNull().default([]),
     streamIndex: integer("stream_index").notNull().default(0),
     pendingInputRequests: jsonb("pending_input_requests").notNull().default([]),
+    usageAccounting: jsonb("usage_accounting"),
     completedMessage: text("completed_message"),
     inputTokens: bigint("input_tokens", { mode: "number" })
       .notNull()
@@ -1400,6 +1406,53 @@ export const eveRunBindings = pgTable(
     check(
       "eve_run_bindings_session_state",
       sql`(${table.status} = 'creating' AND ${table.sessionId} IS NULL) OR (${table.status} <> 'creating' AND ${table.sessionId} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const eveModelUsageObservations = pgTable(
+  "eve_model_usage_observations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    sessionId: text("session_id"),
+    turnId: text("turn_id"),
+    streamIndex: integer("stream_index").notNull(),
+    fact: jsonb("fact").notNull(),
+    factSha256: text("fact_sha256").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("eve_model_usage_observations_stream_unique").on(
+      table.applicationId,
+      table.runId,
+      table.streamIndex,
+    ),
+    foreignKey({
+      name: "eve_model_usage_observations_binding_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [eveRunBindings.applicationId, eveRunBindings.runId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "eve_model_usage_observations_run_company_fk",
+      columns: [table.applicationId, table.runId, table.companyId],
+      foreignColumns: [
+        agentRuns.applicationId,
+        agentRuns.id,
+        agentRuns.companyId,
+      ],
+    }).onDelete("restrict"),
+    check(
+      "eve_model_usage_observations_stream_index",
+      sql`${table.streamIndex} >= 0`,
+    ),
+    check(
+      "eve_model_usage_observations_sha256",
+      sql`${table.factSha256} ~ '^[a-f0-9]{64}$'`,
     ),
   ],
 );

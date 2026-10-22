@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   EveBindingConflictError,
   PostgresEveRunBindingStore,
+  canonicalSha256,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -21,6 +22,7 @@ if (!databaseUrl) {
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "91919191-9191-4919-8919-919191919191";
   const runId = "81818181-8181-4818-8818-818181818181";
+  const usageRunId = "71717171-7171-4717-8717-717171717171";
   let sql: ReturnType<typeof postgres>;
   let store: PostgresEveRunBindingStore;
 
@@ -72,6 +74,16 @@ if (!databaseUrl) {
     };
     await expect(store.reserve(reservation)).resolves.toMatchObject({
       created: true,
+      binding: {
+        usage: {
+          accounting: {
+            hasUsage: false,
+            tokenCoverage: "unknown",
+            costSource: "unknown",
+            costComplete: true,
+          },
+        },
+      },
     });
     await expect(store.reserve(reservation)).resolves.toMatchObject({
       created: false,
@@ -172,5 +184,170 @@ if (!databaseUrl) {
     await expect(
       store.get("71717171-7171-4717-8717-717171717171", runId),
     ).resolves.toBeNull();
+  });
+
+  it("persists immutable usage facts atomically and enforces replay and stale-cursor rules", async () => {
+    await sql`INSERT INTO agent_runs
+    (id, company_id, application_id, role, capability, status, input,
+     idempotency_key, trace_id, requested_by_kind, requested_by_id)
+    VALUES (${usageRunId}, ${companyId}, ${applicationId}, 'fixture',
+      'marketing.usage', 'running', '{}', 'eve-usage-run', ${usageRunId},
+      'human', 'operator-1')`;
+    await store.reserve({
+      applicationId,
+      runId: usageRunId,
+      agentId: "fixture",
+      agentRevision: "fixture-v1",
+      requestSha256: "b".repeat(64),
+      modelClass: "default",
+      toolGrants: [],
+      connectionGrants: [],
+    });
+    await store.attachSession(applicationId, usageRunId, "usage-session");
+
+    const pricing = {
+      model: "eve/model-v1",
+      inputMicrosPerMillionTokens: 100,
+      outputMicrosPerMillionTokens: 200,
+    };
+    const fact = {
+      version: 1 as const,
+      source: "eve" as const,
+      kind: "step" as const,
+      requestedModel: "eve/model-v1",
+      observedModel: "eve/model-v1",
+      stepIndex: 0,
+      inputTokens: 20,
+      outputTokens: 10,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      reportedCostMicros: null,
+      pricing: {
+        ...pricing,
+        pricingSha256: canonicalSha256(pricing),
+      },
+    };
+    const first = await store.checkpoint(applicationId, usageRunId, {
+      streamIndex: 1,
+      turnId: "usage-turn",
+      usageObservation: fact,
+      usage: {
+        inputTokens: 20,
+        outputTokens: 10,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costMicros: 0,
+        accounting: {
+          version: 1,
+          hasUsage: true,
+          tokenCoverage: "partial",
+          costSource: "unknown",
+          costComplete: false,
+        },
+      },
+    });
+    expect(first).toMatchObject({ streamIndex: 1, usage: { inputTokens: 20 } });
+    await expect(sql<Array<{ count: string }>>`
+    SELECT count(*)::text AS count FROM eve_model_usage_observations
+     WHERE application_id = ${applicationId} AND run_id = ${usageRunId}
+  `).resolves.toMatchObject([{ count: "1" }]);
+    await expect(
+      sql`UPDATE eve_model_usage_observations
+           SET fact = ${sql.json(fact)}
+         WHERE application_id = ${applicationId} AND run_id = ${usageRunId}`,
+    ).rejects.toThrow(/immutable/);
+
+    await expect(
+      store.checkpoint(applicationId, usageRunId, {
+        streamIndex: 1,
+        usageObservation: fact,
+        usage: first.usage,
+      }),
+    ).resolves.toMatchObject({ streamIndex: 1, usage: { inputTokens: 20 } });
+    await expect(
+      store.checkpoint(applicationId, usageRunId, {
+        streamIndex: 1,
+        usageObservation: { ...fact, inputTokens: 21 },
+        usage: first.usage,
+      }),
+    ).rejects.toBeInstanceOf(EveBindingConflictError);
+    await expect(
+      store.checkpoint(applicationId, usageRunId, {
+        streamIndex: 0,
+        usageObservation: { ...fact, stepIndex: 1 },
+        usage: first.usage,
+      }),
+    ).resolves.toMatchObject({ streamIndex: 1 });
+
+    await sql.unsafe(`
+    CREATE FUNCTION fail_usage_binding_update() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.stream_index = 2 THEN RAISE EXCEPTION 'injected binding failure'; END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER fail_usage_binding_update BEFORE UPDATE ON eve_run_bindings
+    FOR EACH ROW EXECUTE FUNCTION fail_usage_binding_update();
+  `);
+    try {
+      await expect(
+        store.checkpoint(applicationId, usageRunId, {
+          streamIndex: 2,
+          usageObservation: { ...fact, stepIndex: 1 },
+          usage: first.usage,
+        }),
+      ).rejects.toThrow(/injected binding failure/);
+    } finally {
+      await sql.unsafe(
+        "DROP TRIGGER fail_usage_binding_update ON eve_run_bindings",
+      );
+      await sql.unsafe("DROP FUNCTION fail_usage_binding_update()");
+    }
+    await expect(store.get(applicationId, usageRunId)).resolves.toMatchObject({
+      streamIndex: 1,
+    });
+    await expect(sql<Array<{ count: string }>>`
+    SELECT count(*)::text AS count FROM eve_model_usage_observations
+     WHERE application_id = ${applicationId} AND run_id = ${usageRunId}
+       AND stream_index = 2
+  `).resolves.toMatchObject([{ count: "0" }]);
+
+    await sql.unsafe(`
+    CREATE FUNCTION fail_usage_fact_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'injected fact failure';
+    END;
+    $$;
+    CREATE TRIGGER fail_usage_fact_insert BEFORE INSERT ON eve_model_usage_observations
+    FOR EACH ROW EXECUTE FUNCTION fail_usage_fact_insert();
+  `);
+    try {
+      await expect(
+        store.checkpoint(applicationId, usageRunId, {
+          streamIndex: 2,
+          usageObservation: { ...fact, stepIndex: 1 },
+          usage: first.usage,
+        }),
+      ).rejects.toThrow(/injected fact failure/);
+    } finally {
+      await sql.unsafe(
+        "DROP TRIGGER fail_usage_fact_insert ON eve_model_usage_observations",
+      );
+      await sql.unsafe("DROP FUNCTION fail_usage_fact_insert()");
+    }
+    await expect(store.get(applicationId, usageRunId)).resolves.toMatchObject({
+      streamIndex: 1,
+    });
+
+    await store.checkpoint(applicationId, usageRunId, {
+      streamIndex: 2,
+      status: "completed",
+    });
+    await expect(
+      store.checkpoint(applicationId, usageRunId, {
+        streamIndex: 2,
+        status: "completed",
+      }),
+    ).resolves.toMatchObject({ streamIndex: 2, status: "completed" });
   });
 }

@@ -1,11 +1,17 @@
 import {
   EveRunBindingSchema,
+  EveUsageAccountingSchema,
+  EveUsageObservationSchema,
   type EveBindingStatus,
   type EveRunBinding,
+  type EveUsageAccounting,
+  type EveUsageObservation,
   type EveUsage,
   type ReserveEveRunBinding,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
+import { canonicalSha256 } from "./canonical-json.js";
+import { persistEveUsageObservationInCheckpoint } from "./model-usage-store.js";
 
 type BindingRow = {
   application_id: string;
@@ -21,6 +27,7 @@ type BindingRow = {
   connection_grants: unknown;
   stream_index: number;
   pending_input_requests: unknown;
+  usage_accounting: unknown;
   input_tokens: number | string;
   output_tokens: number | string;
   cache_read_tokens: number | string;
@@ -49,11 +56,12 @@ export class PostgresEveRunBindingStore {
     const inserted = await this.sql<BindingRow[]>`
       INSERT INTO eve_run_bindings (
         application_id, run_id, agent_id, agent_revision, request_sha256,
-        model_class, tool_grants, connection_grants
+        model_class, tool_grants, connection_grants, usage_accounting
       ) VALUES (
         ${input.applicationId}, ${input.runId}, ${input.agentId},
         ${input.agentRevision}, ${input.requestSha256}, ${input.modelClass},
-        ${this.sql.json(input.toolGrants)}, ${this.sql.json(input.connectionGrants)}
+        ${this.sql.json(input.toolGrants)}, ${this.sql.json(input.connectionGrants)},
+        ${this.sql.json(emptyAccounting())}
       )
       ON CONFLICT (application_id, run_id) DO NOTHING
       RETURNING *
@@ -123,12 +131,16 @@ export class PostgresEveRunBindingStore {
       turnId?: string;
       status?: Exclude<EveBindingStatus, "creating">;
       usage?: EveUsage;
+      usageObservation?: EveUsageObservation;
       pendingInputRequests?: readonly unknown[];
       output?: unknown;
       completedMessage?: string | null;
       error?: unknown;
     },
   ): Promise<EveRunBinding> {
+    if (update.usageObservation) {
+      return this.checkpointWithObservation(applicationId, runId, update);
+    }
     // Explicit null clears interpreted values; undefined preserves them.
     // The pinned driver binds sql.json(null) as SQL NULL, so COALESCE would
     // retain stale output/error after a new turn instead of clearing them.
@@ -142,6 +154,9 @@ export class PostgresEveRunBindingStore {
              cache_read_tokens = COALESCE(${update.usage?.cacheReadTokens ?? null}, cache_read_tokens),
              cache_write_tokens = COALESCE(${update.usage?.cacheWriteTokens ?? null}, cache_write_tokens),
              cost_micros = COALESCE(${update.usage?.costMicros ?? null}, cost_micros),
+             usage_accounting = CASE WHEN ${update.usage !== undefined}
+               THEN ${update.usage?.accounting == null ? null : this.sql.json(update.usage.accounting)}
+               ELSE usage_accounting END,
              pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : this.sql.json(update.pendingInputRequests as never)}, pending_input_requests),
              output = CASE WHEN ${update.output !== undefined}
                THEN ${update.output === undefined ? null : this.sql.json(update.output as never)} ELSE output END,
@@ -169,6 +184,109 @@ export class PostgresEveRunBindingStore {
     if (!rows[0]) throw new Error(`Eve binding not found: ${runId}`);
     return rows[0];
   }
+
+  private async checkpointWithObservation(
+    applicationId: string,
+    runId: string,
+    update: {
+      streamIndex: number;
+      turnId?: string;
+      status?: Exclude<EveBindingStatus, "creating">;
+      usage?: EveUsage;
+      usageObservation?: EveUsageObservation;
+      pendingInputRequests?: readonly unknown[];
+      output?: unknown;
+      completedMessage?: string | null;
+      error?: unknown;
+    },
+  ): Promise<EveRunBinding> {
+    if (!update.usage?.accounting || !update.usageObservation)
+      throw new TypeError(
+        "Usage observation requires interpreted usage and accounting metadata",
+      );
+    const interpretedUsage = update.usage;
+    const fact = EveUsageObservationSchema.parse(update.usageObservation);
+    const expectedPricingSha = canonicalSha256({
+      model: fact.pricing.model,
+      inputMicrosPerMillionTokens: fact.pricing.inputMicrosPerMillionTokens,
+      outputMicrosPerMillionTokens: fact.pricing.outputMicrosPerMillionTokens,
+    });
+    if (fact.pricing.pricingSha256 !== expectedPricingSha)
+      throw new TypeError("Eve model usage pricing digest is invalid");
+    const accounting = EveUsageAccountingSchema.parse(
+      interpretedUsage.accounting,
+    );
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const locked = await tx<BindingRow[]>`
+        SELECT * FROM eve_run_bindings
+         WHERE application_id = ${applicationId} AND run_id = ${runId}
+         FOR UPDATE
+      `;
+      if (!locked[0]) throw new Error(`Eve binding not found: ${runId}`);
+      const current = locked[0];
+      if (update.streamIndex < current.stream_index) return mapBinding(current);
+
+      const digest = canonicalSha256(fact);
+      if (update.streamIndex === current.stream_index) {
+        const existing = await tx<Array<{ fact_sha256: string }>>`
+          SELECT fact_sha256 FROM eve_model_usage_observations
+           WHERE application_id = ${applicationId} AND run_id = ${runId}
+             AND stream_index = ${update.streamIndex}
+        `;
+        if (!existing[0]) return mapBinding(current);
+        if (existing[0].fact_sha256 !== digest)
+          throw new EveBindingConflictError(
+            "Eve usage fact changed at an existing stream index",
+          );
+        return mapBinding(current);
+      }
+
+      await persistEveUsageObservationInCheckpoint(tx, {
+        applicationId,
+        runId,
+        sessionId: current.session_id,
+        turnId: update.turnId ?? current.turn_id,
+        streamIndex: update.streamIndex,
+        fact,
+      });
+      const rows = await tx<BindingRow[]>`
+        UPDATE eve_run_bindings
+           SET stream_index = ${update.streamIndex},
+               turn_id = COALESCE(${update.turnId ?? null}, turn_id),
+               status = COALESCE(${update.status ?? null}, status),
+               input_tokens = ${interpretedUsage.inputTokens},
+               output_tokens = ${interpretedUsage.outputTokens},
+               cache_read_tokens = ${interpretedUsage.cacheReadTokens},
+               cache_write_tokens = ${interpretedUsage.cacheWriteTokens},
+               cost_micros = ${interpretedUsage.costMicros},
+               usage_accounting = ${tx.json(accounting)},
+               pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : tx.json(update.pendingInputRequests as never)}, pending_input_requests),
+               output = CASE WHEN ${update.output !== undefined}
+                 THEN ${update.output === undefined ? null : tx.json(update.output as never)} ELSE output END,
+               completed_message = CASE WHEN ${update.completedMessage !== undefined}
+                 THEN ${update.completedMessage ?? null} ELSE completed_message END,
+               error = CASE WHEN ${update.error !== undefined}
+                 THEN ${update.error === undefined ? null : tx.json(update.error as never)} ELSE error END,
+               updated_at = now()
+         WHERE application_id = ${applicationId} AND run_id = ${runId}
+         RETURNING *
+      `;
+      if (!rows[0])
+        throw new Error(`Eve binding disappeared during checkpoint: ${runId}`);
+      return mapBinding(rows[0]);
+    });
+  }
+}
+
+function emptyAccounting(): EveUsageAccounting {
+  return {
+    version: 1,
+    hasUsage: false,
+    tokenCoverage: "unknown",
+    costSource: "unknown",
+    costComplete: true,
+  };
 }
 
 function mapBinding(row: BindingRow): EveRunBinding {
@@ -192,6 +310,9 @@ function mapBinding(row: BindingRow): EveRunBinding {
       cacheReadTokens: Number(row.cache_read_tokens),
       cacheWriteTokens: Number(row.cache_write_tokens),
       costMicros: Number(row.cost_micros),
+      ...(row.usage_accounting == null
+        ? {}
+        : { accounting: EveUsageAccountingSchema.parse(row.usage_accounting) }),
     },
     output: row.output ?? null,
     completedMessage: row.completed_message ?? null,

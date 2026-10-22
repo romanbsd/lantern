@@ -116,28 +116,34 @@ No billed execution is enabled yet. Freeze exact owned paths before promotion.
 
 ### SaaS-S03 / #208 — canonical token and cost usage
 
-Depends on S02. Extend, do not replace, existing Eve/direct OpenAI/billed-tool
-outcome and budget accounting. Inventory every production model dispatch before
-claiming coverage. Persist a durable usage fact for each logical provider attempt
-with immutable company/application/run and attempt attribution, provider/model,
-pricing revision, timestamp, reservation/outcome references and provenance.
+Depends on S02. Exact bounded specification:
+[model usage accounting](saas-s03-model-usage-accounting.md). The current owned
+model dispatch is EveHost; the older direct OpenAI executor no longer exists.
+Extend existing accounting, not a second monetary ledger. Persist immutable
+normalized step/cumulative observations with canonical company/application/run,
+session/cursor identity, model/pricing context and provenance, atomically with
+the existing binding checkpoint. Do not invent provider attempts hidden by Eve.
 
 Keep input/output tokens and provider-specific cached/reasoning breakdowns where
-reported. State whether each figure is provider-reported, estimated, unknown or
+reported. State whether each figure is SDK-reported, estimated, unknown or
 unsupported; never turn omitted usage into observed zero. Do not double-count
 reasoning/cache tokens already included in a provider's input/output total.
 Store integer quantities safely and monetary values as integer micros. Retain
 the pre-call estimate when actual usage is missing, with its estimate label.
 
-Unique attempt/event identity prevents replayed SSE events, callbacks, result
-recovery or settlement retries from double-counting. A genuinely repeated paid
-provider request is a second attempt, not deduplicated into free work. Preserve
+Unique observable event identity prevents replayed SSE events, callbacks, result
+recovery or settlement retries from double-counting. Snapshot totals replace
+earlier steps, never add to them. Opaque SDK HTTP retries are not separately
+measured requests. Preserve
 completed output/cost when cancellation arrives in flight. Corrections are
 additive; never rewrite the historical workspace attribution if ownership changes.
 Opaque third-party tool usage is explicitly unknown, not invented token data.
 
+Start with lifetime run token totals; cumulative sessions cannot safely be split
+into monthly token deltas. Fixed UTC spending admission belongs to S04.
+
 Exit: actual production-path tests reconcile usage to the existing cost ledger
-across direct/Eve calls, retries, cancellation, recovery and missing usage. Scoped
+across Eve events, cancellation, recovery and missing usage. Scoped
 customer summaries expose only their own counts/costs, not prompts, provider
 bodies, keys or other tenants' activity. No invoicing or payment code.
 

@@ -199,6 +199,124 @@ class FakeBudget implements EveBudgetPort {
 }
 
 describe("EveHost", () => {
+  it("persists normalized observations and a labelled fallback before settlement", async () => {
+    const bindings = new MemoryBindings();
+    const checkpoint = bindings.checkpoint.bind(bindings);
+    const facts: unknown[] = [];
+    bindings.checkpoint = async (...args) => {
+      const update = args[2] as Parameters<EveRunBindingStore["checkpoint"]>[2];
+      if (update.usageObservation) facts.push(update.usageObservation);
+      return checkpoint(...args);
+    };
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "step.completed",
+        data: { stepIndex: 0, usage: { inputTokens: 3, outputTokens: 2 } },
+      },
+      { type: "session.waiting" },
+    ];
+    const budget = new FakeBudget();
+    const settle = budget.settle.bind(budget);
+    budget.settle = async (...args) => {
+      expect(bindings.binding).toMatchObject({
+        status: "completed",
+        usage: {
+          costMicros: 10_000,
+          accounting: { costSource: "precall_estimate" },
+        },
+      });
+      return settle(...args);
+    };
+    const result = await host(client, bindings, budget).invoke(invocation());
+    expect(facts).toHaveLength(2);
+    expect(facts[0]).toMatchObject({
+      kind: "step",
+      observedModel: null,
+      inputTokens: 3,
+      outputTokens: 2,
+      reportedCostMicros: null,
+    });
+    expect(result.usage.accounting?.tokenCoverage).not.toBe("complete");
+    expect(budget.settlements[0]?.actualCostMicros).toBe("10000");
+  });
+
+  it("does not settle or terminalize when an observation checkpoint fails", async () => {
+    const bindings = new MemoryBindings();
+    const checkpoint = bindings.checkpoint.bind(bindings);
+    bindings.checkpoint = async (...args) => {
+      if (
+        (args[2] as Parameters<EveRunBindingStore["checkpoint"]>[2])
+          .usageObservation
+      )
+        throw new Error("usage persistence unavailable");
+      return checkpoint(...args);
+    };
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    await expect(
+      host(client, bindings, budget).invoke(invocation()),
+    ).rejects.toThrow("usage persistence unavailable");
+    expect(bindings.binding).toMatchObject({
+      status: "active",
+      streamIndex: 1,
+      usage: { costMicros: 0 },
+    });
+    expect(budget.settlements).toEqual([]);
+    expect(client.starts).toBe(1);
+  });
+
+  it("accepts an explicitly reported zero independently of missing tokens", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "session.waiting",
+        data: { usage: { costUsd: 0 } },
+      },
+    ];
+    const budget = new FakeBudget();
+    const result = await host(client, bindings, budget).invoke(invocation());
+    expect(result.usage).toMatchObject({
+      costMicros: 0,
+      accounting: {
+        tokenCoverage: "unknown",
+        costSource: "eve_reported",
+        costComplete: true,
+      },
+    });
+    expect(budget.settlements[0]?.actualCostMicros).toBe("0");
+  });
+
+  it("uses authoritative checkpoint totals after a replayed event", async () => {
+    const bindings = new MemoryBindings();
+    const checkpoint = bindings.checkpoint.bind(bindings);
+    bindings.checkpoint = async (...args) => {
+      const update = args[2] as Parameters<EveRunBindingStore["checkpoint"]>[2];
+      return checkpoint(
+        args[0],
+        args[1],
+        update.usageObservation?.kind === "step"
+          ? { ...update, usage: { ...emptyUsage(), inputTokens: 99 } }
+          : update,
+      );
+    };
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      stepCompleted("turn-1"),
+      {
+        type: "session.waiting",
+      },
+    ];
+    const result = await host(client, bindings, new FakeBudget()).invoke(
+      invocation(),
+    );
+    expect(result.usage.inputTokens).toBe(99);
+  });
+
   it("rejects duplicate and unknown capability registrations", () => {
     const registration = {
       capability: "marketing.fixture",
@@ -238,6 +356,13 @@ describe("EveHost", () => {
         cacheReadTokens: 2,
         cacheWriteTokens: 0,
         costMicros: 1250,
+        accounting: {
+          version: 1,
+          hasUsage: true,
+          tokenCoverage: "complete",
+          costSource: "eve_reported",
+          costComplete: true,
+        },
       },
     });
     expect(bindings.binding).toMatchObject({
@@ -441,7 +566,8 @@ describe("EveHost", () => {
         invocation(),
       );
       expect(result.output).toEqual(expected);
-      expect(result.usage.costMicros).toBe(1250);
+      expect(result.usage.costMicros).toBe(10_000);
+      expect(result.usage.accounting?.costSource).toBe("precall_estimate");
       expect(restarted.starts).toBe(0);
       expect(restarted.resumes).toBe(0);
       expect(restarted.continueIndexes).toEqual([3]);
@@ -484,7 +610,7 @@ describe("EveHost", () => {
     ).rejects.toThrow("Eve session failed");
     expect(bindings.binding).toMatchObject({
       status: "failed",
-      usage: { costMicros: 1250 },
+      usage: { costMicros: 10_000 },
     });
     expect(budget.settlements).toHaveLength(1);
   });
@@ -869,7 +995,7 @@ describe("EveHost", () => {
       status: "completed",
       turnId: null,
       output: "plain reply",
-      usage: emptyUsage(),
+      usage: { ...emptyUsage(), costMicros: 10_000 },
     });
   });
 
@@ -879,13 +1005,28 @@ describe("EveHost", () => {
     client.startEvents = [
       turnStarted("turn-1"),
       {
+        type: "step.started",
+        data: { turnId: "turn-1", modelId: "gpt-5-mini" },
+      },
+      {
         type: "step.completed",
         data: {
           turnId: "turn-1",
           usage: { inputTokens: 1_000, outputTokens: 500 },
         },
       },
-      { type: "session.waiting", data: { turnId: "turn-1" } },
+      {
+        type: "session.waiting",
+        data: {
+          turnId: "turn-1",
+          usage: {
+            inputTokens: 1_000,
+            outputTokens: 500,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      },
     ];
     const budget = new FakeBudget();
     const result = await host(client, bindings, budget).invoke(invocation());
@@ -1119,7 +1260,19 @@ function completedEvents(turnId = "turn-1", answer = "done"): EveStreamEvent[] {
     turnStarted(turnId),
     stepCompleted(turnId),
     resultCompleted(turnId, answer),
-    { type: "session.waiting", data: { turnId } },
+    {
+      type: "session.waiting",
+      data: {
+        turnId,
+        usage: {
+          inputTokens: 10,
+          outputTokens: 4,
+          cacheReadTokens: 2,
+          cacheWriteTokens: 0,
+          costUsd: 0.00125,
+        },
+      },
+    },
   ];
 }
 
