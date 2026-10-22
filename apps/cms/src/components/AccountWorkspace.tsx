@@ -111,6 +111,11 @@ export function AccountWorkspace() {
         "POST",
         request,
       );
+      if (!result.ok && result.status === 400) {
+        setPendingCreate(null);
+        setMessage("Check the application name and summary, then try again.");
+        return;
+      }
       if (!result.ok || !result.value) throw new Error("Create refused");
       setPendingCreate(null);
       setAppName("");
@@ -294,6 +299,7 @@ export function AccountWorkspace() {
               <input
                 disabled={busy || Boolean(pendingCreate)}
                 className="mt-1 block w-full max-w-xl rounded border p-2"
+                maxLength={120}
                 value={appName}
                 onChange={(event) => setAppName(event.target.value)}
                 required
@@ -305,6 +311,7 @@ export function AccountWorkspace() {
                 disabled={busy || Boolean(pendingCreate)}
                 className="mt-1 block w-full max-w-xl rounded border p-2"
                 rows={3}
+                maxLength={2000}
                 value={summary}
                 onChange={(event) => setSummary(event.target.value)}
                 required
