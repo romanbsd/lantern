@@ -110,6 +110,49 @@ export async function lockWorkspaceSpending(
   };
 }
 
+async function readPeriodExposure(
+  tx: SpendingSql,
+  companyId: string,
+  period: string,
+): Promise<string> {
+  const totals = await tx<Array<{ committed_micros: string }>>`
+    SELECT COALESCE(SUM(CASE
+      WHEN r.status = 'released' THEN 0
+      WHEN r.status = 'settled' THEN COALESCE(r.actual_cost_micros, 0)
+      ELSE r.estimated_cost_micros
+    END), 0)::text AS committed_micros
+    FROM workspace_spending_attributions a
+    JOIN budget_reservations r
+      ON r.application_id = a.application_id AND r.id = a.reservation_id
+    WHERE a.company_id = ${companyId} AND a.period = ${period}
+  `;
+  return totals[0]?.committed_micros ?? "0";
+}
+
+// Settlement observes the immutable attribution month, not the admission clock.
+// This is deliberately separate from current-month admission evaluation.
+export async function readWorkspaceReservationExposure(
+  tx: SpendingSql,
+  context: WorkspaceSpendingContext,
+  reservationId: string,
+): Promise<{ period: string; committedMicros: string } | null> {
+  const [attribution] = await tx<Array<{ period: string }>>`
+    SELECT period FROM workspace_spending_attributions
+    WHERE company_id = ${context.companyId}
+      AND application_id = ${context.applicationId}
+      AND reservation_id = ${reservationId}
+  `;
+  if (!attribution) return null;
+  return {
+    period: attribution.period,
+    committedMicros: await readPeriodExposure(
+      tx,
+      context.companyId,
+      attribution.period,
+    ),
+  };
+}
+
 export async function evaluateWorkspaceSpending(
   tx: SpendingSql,
   lockedContext: WorkspaceSpendingContext,
@@ -138,18 +181,9 @@ export async function evaluateWorkspaceSpending(
   if (application[0].company_id !== context.companyId)
     throw new Error("WorkspaceSpendingApplicationScopeMismatch");
   const managed = context.controlRevision !== null;
-  const totals = await tx<Array<{ committed_micros: string }>>`
-    SELECT COALESCE(SUM(CASE
-      WHEN r.status = 'released' THEN 0
-      WHEN r.status = 'settled' THEN COALESCE(r.actual_cost_micros, 0)
-      ELSE r.estimated_cost_micros
-    END), 0)::text AS committed_micros
-    FROM workspace_spending_attributions a
-    JOIN budget_reservations r
-      ON r.application_id = a.application_id AND r.id = a.reservation_id
-    WHERE a.company_id = ${context.companyId} AND a.period = ${context.period}
-  `;
-  let committed = amount(totals[0]?.committed_micros ?? "0");
+  let committed = amount(
+    await readPeriodExposure(tx, context.companyId, context.period),
+  );
   if (input.additionalEstimateMicros !== undefined) {
     if (input.kind !== "reserve")
       throw new Error("AdditionalEstimateOnlyAllowedForReserve");
