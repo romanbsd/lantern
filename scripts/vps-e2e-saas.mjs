@@ -231,6 +231,16 @@ assert.equal(
   (await call("/api/account/workspace", { cookie: first.cookie })).status,
   401,
 );
+const recovered = await call("/api/auth/sign-in/email", {
+  method: "POST",
+  body: { email: first.email, password: newPassword },
+});
+assert.equal(recovered.status, 200);
+const recoveredWorkspace = await call("/api/account/workspace", {
+  cookie: cookieFor(recovered),
+});
+assert.equal(recoveredWorkspace.status, 200);
+assert.equal(recoveredWorkspace.value.workspace.companyId, first.companyId);
 assert.equal(
   (await call("/api/account/workspace", { cookie: second.cookie })).status,
   200,

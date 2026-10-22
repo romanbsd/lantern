@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDatabaseClient } from "@lantern/db";
 import type { LanternDatabase } from "@lantern/db";
 import { createLogger, type LanternLogger } from "@lantern/observability";
@@ -185,6 +185,63 @@ if (!databaseUrl) {
         });
       expect(badCallback.status).toBeGreaterThanOrEqual(400);
       expect(smtp.messages).toHaveLength(initialMessages);
+    });
+
+    it("keeps anonymous verification resend generic when real SMTP refuses an eligible recipient", async () => {
+      const unverified = emailAddress();
+      expect((await signupAt(app, unverified)).status).toBe(200);
+      await waitForMail("verification", unverified);
+      const verified = emailAddress();
+      await registerVerified(app, verified);
+      const failingSmtp = await startSmtpFixture({ rejectMail: true });
+      const logger = createLogger({
+        service: "auth-refusal-test",
+        level: "silent",
+      });
+      const sender = createSmtpAuthEmailSender({
+        smtpUrl: failingSmtp.url,
+        from: "accounts@lantern-auth.test",
+        publicUrl: origin,
+        nodeEnv: "test",
+        logger,
+      });
+      try {
+        const failingAuth = createAuth(database.db, {
+          secret: "integration-test-secret-with-at-least-32-characters",
+          baseUrl: origin,
+          trustedOrigins: [origin],
+          signupEnabled: true,
+          email: sender,
+          logger,
+        });
+        const failingApp = createApp({
+          database,
+          auth: failingAuth,
+          trustedOrigins: [origin],
+          logger,
+        });
+        const results = [];
+        for (const address of [unverified, verified, emailAddress()]) {
+          const result = await request(failingApp)
+            .post("/api/auth/send-verification-email")
+            .set("origin", origin)
+            .set("x-forwarded-for", clientIp())
+            .send({ email: address, callbackURL: `${origin}/account` });
+          expect(result.status).toBe(200);
+          results.push(result.body as unknown);
+        }
+        expect(results[0]).toEqual(results[1]);
+        expect(results[1]).toEqual(results[2]);
+        await vi.waitFor(() => expect(failingSmtp.refusedCount()).toBe(1));
+        expect(failingSmtp.messages).toHaveLength(0);
+        const records = await database.sql<
+          Array<{ email_verified: boolean }>
+        >`SELECT email_verified FROM "user" WHERE email = ${unverified}`;
+        expect(records).toEqual([{ email_verified: false }]);
+      } finally {
+        await sender.close();
+        await failingSmtp.close();
+      }
     });
 
     it("keeps recovery responses generic and reset tokens one-use, expires tokens, and revokes prior sessions", async () => {
