@@ -307,6 +307,17 @@ describe("AccountWorkspace", () => {
       item.textContent?.includes("Create account"),
     )!;
     await interact(() => submit(signupForm));
+    const signupRequest = vi
+      .mocked(fetch)
+      .mock.calls.find(([input]) =>
+        String(input).endsWith("/api/auth/sign-up/email"),
+      );
+    expect(JSON.parse(String(signupRequest?.[1]?.body))).toEqual({
+      name: "Ada Account",
+      email: "ada@example.test",
+      password: "long-test-password",
+      callbackURL: `${window.location.origin}/account`,
+    });
     expect(container.textContent).toContain("Check your email to verify");
     expect(container.textContent).not.toContain("Set up workspace");
     await setField("Email", "ada@example.test");
@@ -315,6 +326,15 @@ describe("AccountWorkspace", () => {
       item.textContent?.includes("Sign in"),
     )!;
     await interact(() => submit(signInForm));
+    const signinRequest = vi
+      .mocked(fetch)
+      .mock.calls.find(([input]) =>
+        String(input).endsWith("/api/auth/sign-in/email"),
+      );
+    expect(JSON.parse(String(signinRequest?.[1]?.body))).toEqual({
+      email: "ada@example.test",
+      password: "long-test-password",
+    });
     expect(container.textContent).toContain("Set up workspace");
 
     await interact(() =>
