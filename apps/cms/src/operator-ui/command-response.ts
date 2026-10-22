@@ -76,21 +76,26 @@ export async function executeOperatorCommand(
   }
 
   if (result.status === 409 && options.onConflict) {
-    // A 409 is usually stale state, but readiness preconditions also use it.
-    // Preserve human-readable detail while keeping the retry hint.
+    // A 409 is usually stale state, but readiness preconditions and
+    // idempotency conflicts also use it. Preserve human-readable detail;
+    // reloading does not resolve a reused request id with different content.
     const body =
       typeof result.body === "object" && result.body !== null
         ? (result.body as Record<string, unknown>)
         : null;
+    const conflictCode = typeof body?.error === "string" ? body.error : null;
+    const idempotencyConflict = conflictCode?.includes("Idempotency") ?? false;
     setStatus({
       kind: "error",
       message:
         readinessMessageFromBody(result.body) ??
         (typeof body?.message === "string"
           ? body.message
-          : "State changed — refresh"),
+          : idempotencyConflict
+            ? "This request was already used with different content. Reload and retry the original request."
+            : "State changed — refresh"),
     });
-    options.onConflict();
+    if (!idempotencyConflict) options.onConflict();
     return { ok: false };
   }
 
