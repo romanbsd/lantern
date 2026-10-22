@@ -83,7 +83,7 @@ export function GooglePlayReleaseSubmissionButton(props: {
           className={
             status.kind === "error"
               ? "text-sm text-red-700"
-              : "text-sm text-lantern-ink/65"
+              : "text-sm text-lantern-muted"
           }
         >
           {status.message}

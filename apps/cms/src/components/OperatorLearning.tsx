@@ -53,11 +53,11 @@ const rankingWeightKeys = Object.keys(rankingWeightLabels) as Array<
 >;
 
 const fieldClass =
-  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
+  "w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
 const primaryButtonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
 const secondaryButtonClass =
-  "rounded-md border border-lantern-ink/15 bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
 
 export function OperatorLearning({
   learning,
@@ -198,7 +198,7 @@ function ExperimentDecisionControls({
       >
         Record experiment decisions
       </h2>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Bind a lifecycle measurement plan, decide against admitted evidence,
         then materialize accepted decisions below. Policy stays deterministic;
         this only submits operator intent.
@@ -208,7 +208,7 @@ function ExperimentDecisionControls({
           <h3 className="font-semibold">Bind measurement</h3>
           {unboundExperiments.length === 0 ||
           workspace.measurementPlans.length === 0 ? (
-            <p className="mt-3 text-sm text-lantern-ink/65">
+            <p className="mt-3 text-sm text-lantern-muted">
               Need an unbound experiment and at least one measurement plan
               revision.
             </p>
@@ -263,7 +263,7 @@ function ExperimentDecisionControls({
         <Card>
           <h3 className="font-semibold">Decide</h3>
           {boundExperiments.length === 0 ? (
-            <p className="mt-3 text-sm text-lantern-ink/65">
+            <p className="mt-3 text-sm text-lantern-muted">
               Bind a running or insufficient-data experiment first.
             </p>
           ) : (
@@ -397,7 +397,7 @@ function ExperimentDecisionsSection({
       >
         Experiment decisions
       </h2>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Deterministic policy results over admitted measurement evidence. A
         ledger decision does not by itself change experiment lifecycle state.
       </p>
@@ -414,10 +414,10 @@ function ExperimentDecisionsSection({
                   tone={decision.verdict === "accepted" ? "success" : "error"}
                 />
               </div>
-              <p className="mt-3 text-sm text-lantern-ink/70">
+              <p className="mt-3 text-sm text-lantern-muted">
                 Measurement: {decision.measurementDecision.replaceAll("_", " ")}
               </p>
-              <p className="mt-1 text-xs text-lantern-ink/55">
+              <p className="mt-1 text-xs text-lantern-muted">
                 {new Date(decision.createdAt).toLocaleString()}
               </p>
               {materializations.get(decision.id) ? (
@@ -437,7 +437,7 @@ function ExperimentDecisionsSection({
                 />
               ) : null}
               {decision.reasonCodes.length > 0 ? (
-                <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-lantern-ink/70">
+                <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-lantern-muted">
                   {decision.reasonCodes.map((reason) => (
                     <li key={reason}>{reason.replaceAll("_", " ")}</li>
                   ))}
@@ -521,7 +521,7 @@ function MemoryQualitySection({ learning }: { learning: ApplicationLearning }) {
       >
         Memory retrieval quality
       </h2>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Last {quality.windowDays} days. Rejected candidates are classified from
         authoritative PostgreSQL state; relevance and contradiction rates use
         explicitly assessed returned memories only.
@@ -577,11 +577,11 @@ function OutcomesSection({ learning }: { learning: ApplicationLearning }) {
         {latestLearning ? (
           <div className="mt-3 space-y-2 text-sm leading-6">
             <p className="font-medium">{latestLearning.experimentTitle}</p>
-            <p className="text-lantern-ink/70">{latestLearning.summary}</p>
+            <p className="text-lantern-muted">{latestLearning.summary}</p>
             <StatusPill label={latestLearning.experimentStatus} />
           </div>
         ) : (
-          <p className="mt-3 text-sm text-lantern-ink/65">
+          <p className="mt-3 text-sm text-lantern-muted">
             No learning recorded.
           </p>
         )}
@@ -662,7 +662,7 @@ function OpportunityPlanningControls({
         Opportunity planning
       </h2>
       <Card>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           {learning.opportunityPlanning.policy
             ? `Ranking policy v${String(learning.opportunityPlanning.policy.version)}`
             : "Default ranking policy will be recorded on first evaluation."}
@@ -815,7 +815,7 @@ function OpportunityCard({
           {ranking.opportunity.topic}
         </h3>
         <p className="text-sm leading-6">{ranking.opportunity.whyNow}</p>
-        <p className="text-sm text-lantern-ink/55">
+        <p className="text-sm text-lantern-muted">
           Audience: {ranking.opportunity.audience} · Risk:{" "}
           {ranking.opportunity.risk}
         </p>
@@ -833,14 +833,14 @@ function OpportunityCard({
             {evaluation.evidenceIds.join(", ")}
           </p>
         ) : (
-          <p className="text-sm text-lantern-ink/55">Not evaluated yet.</p>
+          <p className="text-sm text-lantern-muted">Not evaluated yet.</p>
         )}
         {disposition ? (
           <p className="text-sm">
             Current decision: {disposition.status} — {disposition.reason}
           </p>
         ) : (
-          <p className="text-sm text-lantern-ink/55">
+          <p className="text-sm text-lantern-muted">
             No operator decision yet.
           </p>
         )}
@@ -955,14 +955,14 @@ function ProductFeedbackSection({
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusPill label={item.status} />
                     <StatusPill label={item.priority} />
-                    <span className="text-xs text-lantern-ink/50">
+                    <span className="text-xs text-lantern-muted">
                       v{item.version}
                     </span>
                   </div>
                   {item.text === null ? (
                     <p
                       role="note"
-                      className="text-sm italic text-lantern-ink/60"
+                      className="text-sm italic text-lantern-muted"
                     >
                       Feedback unavailable: source evidence is no longer
                       available.
@@ -1076,7 +1076,7 @@ function ProductFeedbackControls({
           aria-label="Submit product feedback"
         >
           <strong>Product feedback intake</strong>
-          <p className="text-sm leading-6 text-lantern-ink/65">
+          <p className="text-sm leading-6 text-lantern-muted">
             Records identity-free input as redacted, untrusted, immutable
             customer-voice evidence.
           </p>
@@ -1229,7 +1229,7 @@ function ProductFeedbackControls({
 
 function StatusMessage({ status }: { status: FormStatus }) {
   return (
-    <p role="status" aria-live="polite" className="text-sm text-lantern-ink/65">
+    <p role="status" aria-live="polite" className="text-sm text-lantern-muted">
       {status.kind === "success" || status.kind === "error"
         ? status.message
         : ""}
@@ -1522,7 +1522,7 @@ function EvidenceDecisionControls({
             className={fieldClass}
           />
           {recordedOpportunityId ? (
-            <p className="text-sm text-lantern-ink/65">
+            <p className="text-sm text-lantern-muted">
               Opportunity {recordedOpportunityId} is recorded. Submitting again
               records the hypothesis only.
             </p>
@@ -1567,7 +1567,7 @@ function formLabel(label: string, controlName: string) {
   return (
     <label
       htmlFor={controlName}
-      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-ink/55"
+      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-muted"
     >
       {label}
     </label>

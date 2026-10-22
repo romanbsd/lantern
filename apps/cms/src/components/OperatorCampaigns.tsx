@@ -172,12 +172,12 @@ function ReleaseArtifactsSection({
                       {artifact.platform} · {artifact.version} ({artifact.build}
                       )
                     </p>
-                    <p className="mt-1 font-mono text-xs text-lantern-ink/60">
+                    <p className="mt-1 font-mono text-xs text-lantern-muted">
                       {artifact.sha256.slice(0, 12)}… · {artifact.ci.provider} ·{" "}
                       {artifact.ci.workflow}
                     </p>
                     {release ? (
-                      <div className="mt-2 space-y-1 text-sm text-lantern-ink/70">
+                      <div className="mt-2 space-y-1 text-sm text-lantern-muted">
                         <p>
                           Submission:{" "}
                           {release.submission.ready ? "ready" : "blocked"}
@@ -291,7 +291,7 @@ function CampaignPlanCard({ campaign }: { campaign: Campaign }) {
             <h3 className="text-lg font-semibold tracking-tight">
               {campaign.name}
             </h3>
-            <p className="mt-1 text-sm leading-6 text-lantern-ink/70">
+            <p className="mt-1 text-sm leading-6 text-lantern-muted">
               {campaign.brief.objective}
             </p>
           </div>
@@ -307,7 +307,7 @@ function CampaignPlanCard({ campaign }: { campaign: Campaign }) {
           {campaign.deliverables.map((deliverable) => (
             <li
               key={deliverable.id}
-              className="rounded-xl border border-lantern-ink/10 px-4 py-3"
+              className="rounded-xl border border-lantern-line px-4 py-3"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="font-medium">
@@ -319,7 +319,7 @@ function CampaignPlanCard({ campaign }: { campaign: Campaign }) {
                 />
               </div>
               {deliverable.readiness.issues.length > 0 ? (
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-lantern-ink/70">
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-lantern-muted">
                   {deliverable.readiness.issues.map((issue) => (
                     <li key={issue}>{issue}</li>
                   ))}

@@ -47,11 +47,11 @@ const collectionTone: Record<
 };
 
 const fieldClass =
-  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
+  "w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
 const primaryButtonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
 const secondaryButtonClass =
-  "rounded-md border border-lantern-ink/15 bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
 
 export function OperatorMeasurement({
   measurement,
@@ -91,7 +91,7 @@ function CollectionsSection({
                     <p className="font-medium">
                       {collection.provider} · {collection.stream}
                     </p>
-                    <p className="mt-1 text-xs text-lantern-ink/50">
+                    <p className="mt-1 text-xs text-lantern-muted">
                       last attempt {formatIso(collection.lastAttemptAt)}
                       {collection.lastSuccessAt
                         ? ` · last success ${formatIso(collection.lastSuccessAt)}`
@@ -228,11 +228,11 @@ function CollectorConnectionCard({
         <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
           <div>
             <h3 className="font-semibold">{connection.displayName}</h3>
-            <p className="mt-1 text-sm text-lantern-ink/70">
+            <p className="mt-1 text-sm text-lantern-muted">
               {connection.provider} · {connection.scope} ·{" "}
               {connection.accountIdentity}
             </p>
-            <p className="mt-1 text-xs text-lantern-ink/50">
+            <p className="mt-1 text-xs text-lantern-muted">
               Health: {connection.healthStatus}
               {connection.lastCheckedAt
                 ? ` · ${formatIso(connection.lastCheckedAt)}`
@@ -940,7 +940,7 @@ function CustomerVoiceCollectionControls({
             required
             className={fieldClass}
           />
-          <p className="text-xs text-lantern-ink/55">
+          <p className="text-xs text-lantern-muted">
             Lantern reads only labels, status, priority, and timestamps. Message
             bodies, contacts, senders, and attachments are ignored.
           </p>
@@ -975,7 +975,7 @@ function CustomerVoiceCollectionControls({
 
 function StatusMessage({ status }: { status: FormStatus }) {
   return (
-    <p role="status" aria-live="polite" className="text-sm text-lantern-ink/65">
+    <p role="status" aria-live="polite" className="text-sm text-lantern-muted">
       {formStatusText(status)}
     </p>
   );
@@ -997,7 +997,7 @@ function formLabel(label: string, controlName: string) {
   return (
     <label
       htmlFor={controlName}
-      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-ink/55"
+      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-muted"
     >
       {label}
     </label>

@@ -56,7 +56,7 @@ export function OperatorPaidMedia({
         >
           Paid-media planning
         </h2>
-        <p className="text-sm text-lantern-ink/70">
+        <p className="text-sm text-lantern-muted">
           Read-only account reconciliation and local drafts. Lantern cannot
           deliver ads or reserve spend from this workspace.
         </p>
@@ -93,7 +93,7 @@ export function OperatorPaidMedia({
                           {binding.upstreamProvider} ·{" "}
                           {binding.providerAccountId}
                         </p>
-                        <p className="mt-1 text-sm text-lantern-ink/70">
+                        <p className="mt-1 text-sm text-lantern-muted">
                           Monthly ceiling{" "}
                           {formatCurrencyMicros(
                             binding.monthlySpendCeilingMicros,
@@ -104,7 +104,7 @@ export function OperatorPaidMedia({
                           {" · "}
                           {binding.reportingTimezone}
                         </p>
-                        <p className="mt-1 font-mono text-xs text-lantern-ink/50">
+                        <p className="mt-1 font-mono text-xs text-lantern-muted">
                           Binding {binding.id}
                         </p>
                       </div>
@@ -114,12 +114,12 @@ export function OperatorPaidMedia({
                       />
                     </div>
                     {report ? (
-                      <div className="mt-4 border-t border-lantern-ink/10 pt-3 text-sm">
+                      <div className="mt-4 border-t border-lantern-line pt-3 text-sm">
                         <p className="font-medium">
                           Latest provider report: {report.reportDate} ·{" "}
                           {report.reportState}
                         </p>
-                        <p className="mt-1 text-lantern-ink/70">
+                        <p className="mt-1 text-lantern-muted">
                           {reportSpendLabel(report)}
                           {" · "}collected {formatTime(report.collectedAt)}
                         </p>
@@ -129,13 +129,13 @@ export function OperatorPaidMedia({
                             require review.
                           </p>
                         ) : null}
-                        <p className="mt-1 text-xs text-lantern-ink/55">
+                        <p className="mt-1 text-xs text-lantern-muted">
                           Provider-attributed conversions and revenue are
                           claims, not causal outcomes.
                         </p>
                       </div>
                     ) : (
-                      <p className="mt-4 border-t border-lantern-ink/10 pt-3 text-sm text-lantern-ink/70">
+                      <p className="mt-4 border-t border-lantern-line pt-3 text-sm text-lantern-muted">
                         No report collected. Spend and delivery are unknown, not
                         zero.
                       </p>
@@ -170,7 +170,7 @@ export function OperatorPaidMedia({
                 >
                   <div>
                     <p className="font-medium">{label(finding.kind)}</p>
-                    <p className="mt-1 text-xs text-lantern-ink/60">
+                    <p className="mt-1 text-xs text-lantern-muted">
                       Binding {finding.bindingId} · last seen{" "}
                       {formatTime(finding.lastSeenAt)} ·{" "}
                       {finding.occurrenceCount} occurrence
@@ -187,7 +187,7 @@ export function OperatorPaidMedia({
           </Card>
         )}
         {findingsHasMore ? (
-          <p className="text-xs text-lantern-ink/60">
+          <p className="text-xs text-lantern-muted">
             Showing the latest {PAID_MEDIA_PAGE_SIZE} findings. Use the
             application API for the full history.
           </p>
@@ -222,7 +222,7 @@ export function OperatorPaidMedia({
                       <p className="font-medium">
                         Campaign {draft.campaignId} · revision {draft.revision}
                       </p>
-                      <p className="mt-1 text-sm text-lantern-ink/70">
+                      <p className="mt-1 text-sm text-lantern-muted">
                         Worst case{" "}
                         {formatCurrencyMicros(
                           draft.effectiveWorstCaseSpendMicros,
@@ -234,11 +234,11 @@ export function OperatorPaidMedia({
                           draft.currency,
                         )}
                       </p>
-                      <p className="mt-1 text-xs text-lantern-ink/60">
+                      <p className="mt-1 text-xs text-lantern-muted">
                         {formatTime(draft.startsAt)} →{" "}
                         {formatTime(draft.endsAt)} · {draft.scheduledDays} days
                       </p>
-                      <p className="mt-1 font-mono text-xs text-lantern-ink/50">
+                      <p className="mt-1 font-mono text-xs text-lantern-muted">
                         Draft {draft.draftId}
                       </p>
                     </div>
@@ -255,7 +255,7 @@ export function OperatorPaidMedia({
           </ul>
         )}
         {draftsHasMore ? (
-          <p className="text-xs text-lantern-ink/60">
+          <p className="text-xs text-lantern-muted">
             Showing the latest {PAID_MEDIA_PAGE_SIZE} drafts. Use the
             application API for more.
           </p>

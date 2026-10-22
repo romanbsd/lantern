@@ -1,0 +1,92 @@
+/* Neutral reading styles for per-application public pages (no Lantern branding). */
+:root {
+  color-scheme: light dark;
+  --site-fg: #1c1f1d;
+  --site-muted: #5d635f;
+  --site-bg: #fcfcfa;
+  --site-line: #e4e4de;
+  --site-accent-bg: #f1f1ec;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --site-fg: #e9ebe8;
+    --site-muted: #a5aba7;
+    --site-bg: #141614;
+    --site-line: #2e322f;
+    --site-accent-bg: #1d201e;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--site-bg);
+  color: var(--site-fg);
+  font:
+    1.0625rem/1.7 ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+main {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: clamp(2rem, 6vw, 4.5rem) 1rem 4rem;
+}
+
+h1 {
+  margin: 0 0 1.5rem;
+  font-size: clamp(1.875rem, 4vw, 2.5rem);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.site-eyebrow {
+  margin: 0 0 1rem;
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--site-accent-bg);
+  color: var(--site-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.site-excerpt {
+  margin: -0.5rem 0 2rem;
+  color: var(--site-muted);
+  font-size: 1.1875rem;
+}
+
+.site-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+hr {
+  margin: 3rem 0 1.5rem;
+  border: 0;
+  border-top: 1px solid var(--site-line);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1.25rem;
+  font-size: 0.875rem;
+}
+
+dt {
+  color: var(--site-muted);
+  font-weight: 600;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

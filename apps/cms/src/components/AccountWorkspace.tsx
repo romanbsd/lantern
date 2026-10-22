@@ -9,7 +9,7 @@ import {
   type CreateAccountApplicationInput,
 } from "../account-client";
 import { AccountActivity } from "./AccountActivity";
-import { AccountAuthForms } from "./AccountAuthForms";
+import { AccountAuthForms, PasswordField } from "./AccountAuthForms";
 import {
   AccountAuthCapabilitiesSchema,
   type AccountAuthCapabilities,
@@ -270,19 +270,30 @@ export function AccountWorkspace() {
     }
   }
 
+  const status = message ? (
+    <p role="status" className="notice">
+      {message}
+    </p>
+  ) : null;
+
   if (!signedIn)
     return (
-      <section className="space-y-6">
-        <h1 className="text-3xl font-semibold">Your account</h1>
+      <section className="mx-auto max-w-md space-y-5">
+        <div className="text-center">
+          <h1 className="text-2xl font-semibold">Sign in to Lantern</h1>
+          <p className="mt-1.5 text-sm text-lantern-muted">
+            Manage your applications and see what Lantern learned.
+          </p>
+        </div>
+        {status}
         <form
-          className="max-w-lg space-y-4 rounded-xl border p-5"
+          className="space-y-5 rounded-xl border p-6"
           onSubmit={(event) => void submitAuth(event, "sign-in")}
         >
-          <h2 className="text-xl font-semibold">Sign in</h2>
           <label className="block">
             Email
             <input
-              className="mt-1 block w-full rounded border p-2"
+              className="mt-1.5 block w-full"
               type="email"
               autoComplete="email"
               value={email}
@@ -290,28 +301,20 @@ export function AccountWorkspace() {
               required
             />
           </label>
-          <label className="block">
-            Password
-            <input
-              className="mt-1 block w-full rounded border p-2"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
-          </label>
-          <button
-            disabled={busy}
-            className="rounded bg-lantern-moss px-4 py-2 text-white"
-          >
-            {busy ? "Working…" : "Sign in"}
+          <PasswordField
+            label="Password"
+            autoComplete="current-password"
+            value={password}
+            onChange={setPassword}
+          />
+          <button disabled={busy} className="w-full bg-lantern-moss text-white">
+            {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
         {authCapabilities?.registrationEnabled ? (
-          <details className="max-w-lg rounded-xl border p-5">
-            <summary className="cursor-pointer font-semibold">
-              Create an account
+          <details className="rounded-xl border px-6 py-4">
+            <summary className="text-sm font-semibold">
+              New to Lantern? Create an account
             </summary>
             <form
               className="mt-4 space-y-4"
@@ -320,7 +323,7 @@ export function AccountWorkspace() {
               <label className="block">
                 Name
                 <input
-                  className="mt-1 block w-full rounded border p-2"
+                  className="mt-1.5 block w-full"
                   autoComplete="name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -330,7 +333,7 @@ export function AccountWorkspace() {
               <label className="block">
                 Email
                 <input
-                  className="mt-1 block w-full rounded border p-2"
+                  className="mt-1.5 block w-full"
                   type="email"
                   autoComplete="email"
                   value={email}
@@ -338,18 +341,13 @@ export function AccountWorkspace() {
                   required
                 />
               </label>
-              <label className="block">
-                Password
-                <input
-                  className="mt-1 block w-full rounded border p-2"
-                  type="password"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-              </label>
-              <button disabled={busy} className="rounded border px-4 py-2">
+              <PasswordField
+                label="Password"
+                autoComplete="new-password"
+                value={password}
+                onChange={setPassword}
+              />
+              <button disabled={busy} className="w-full">
                 Create account
               </button>
             </form>
@@ -361,93 +359,55 @@ export function AccountWorkspace() {
             clearPrivateAccount();
           }}
         />
-        {message ? <p role="status">{message}</p> : null}
       </section>
     );
 
   return (
     <section className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-lantern-line pb-6">
         <div>
-          <h1 className="text-3xl font-semibold">Your applications</h1>
-          <p className="mt-1 text-sm text-lantern-ink/60">
-            Private workspace · {workspace?.name ?? "not set up"}
+          <p className="text-xs font-semibold tracking-wider text-lantern-muted uppercase">
+            {workspace?.name ?? "Workspace not set up"}
           </p>
+          <h1 className="mt-1 text-2xl font-semibold">Your applications</h1>
         </div>
-        <AccountAuthForms
-          capabilities={authCapabilities}
-          signedIn
-          onSessionRevoked={() => {
-            clearPrivateAccount();
-          }}
-        />
-        <button
-          disabled={busy}
-          className="rounded border px-3 py-2"
-          onClick={() => void signOut()}
-        >
-          Sign out
-        </button>
+        <div className="flex flex-wrap items-start gap-2">
+          <AccountAuthForms
+            capabilities={authCapabilities}
+            signedIn
+            onSessionRevoked={() => {
+              clearPrivateAccount();
+            }}
+          />
+          <button disabled={busy} onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
       </div>
+      {status}
       {!workspace ? (
-        <div className="rounded-xl border p-5">
-          <p>Set up your private workspace to create applications.</p>
+        <div className="rounded-xl border p-8 text-center">
+          <h2 className="text-lg font-semibold">Set up your workspace</h2>
+          <p className="mt-1 text-sm text-lantern-muted">
+            Your private workspace holds your applications and their activity.
+          </p>
           <button
             disabled={busy}
-            className="mt-3 rounded bg-lantern-moss px-4 py-2 text-white"
+            className="mt-5 bg-lantern-moss text-white"
             onClick={() => void provisionWorkspace()}
           >
-            {busy ? "Working…" : "Set up workspace"}
+            {busy ? "Setting up…" : "Set up workspace"}
           </button>
         </div>
       ) : (
-        <>
-          <form
-            className="space-y-4 rounded-xl border p-5"
-            onSubmit={(event) => void createApplication(event)}
-          >
-            <h2 className="text-xl font-semibold">Create an application</h2>
-            <label className="block">
-              Name
-              <input
-                disabled={busy || Boolean(pendingCreate)}
-                className="mt-1 block w-full max-w-xl rounded border p-2"
-                maxLength={120}
-                value={appName}
-                onChange={(event) => setAppName(event.target.value)}
-                required
-              />
-            </label>
-            <label className="block">
-              What does it do?
-              <textarea
-                disabled={busy || Boolean(pendingCreate)}
-                className="mt-1 block w-full max-w-xl rounded border p-2"
-                rows={3}
-                maxLength={2000}
-                value={summary}
-                onChange={(event) => setSummary(event.target.value)}
-                required
-              />
-            </label>
-            <button
-              disabled={busy}
-              className="rounded bg-lantern-moss px-4 py-2 text-white"
-            >
-              {pendingCreate
-                ? "Retry same creation"
-                : busy
-                  ? "Working…"
-                  : "Create application"}
-            </button>
-          </form>
-          <div className="space-y-4">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="space-y-6">
             {applications.length ? (
-              <section className="space-y-4 rounded-xl border p-5">
-                <label className="block font-medium">
-                  Application activity
+              <section className="space-y-4 rounded-xl border p-6">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <h2 className="text-lg font-semibold">Activity</h2>
                   <select
-                    className="mt-1 block w-full max-w-xl rounded border p-2"
+                    className="min-w-56"
                     value={selectedApplicationId}
                     onChange={(event) =>
                       setSelectedApplicationId(event.target.value)
@@ -460,7 +420,7 @@ export function AccountWorkspace() {
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
                 {applications
                   .filter(
                     (application) => application.id === selectedApplicationId,
@@ -488,12 +448,55 @@ export function AccountWorkspace() {
                 />
               ))
             ) : (
-              <p className="rounded-xl border p-5">No applications yet.</p>
+              <div className="rounded-xl border border-dashed p-8 text-center">
+                <h2 className="font-semibold">No applications yet.</h2>
+                <p className="mt-1 text-sm text-lantern-muted">
+                  Describe your first product to get started.
+                </p>
+              </div>
             )}
           </div>
-        </>
+          <form
+            className="space-y-4 rounded-xl border p-6 lg:sticky lg:top-20"
+            onSubmit={(event) => void createApplication(event)}
+          >
+            <h2 className="text-lg font-semibold">Create an application</h2>
+            <label className="block">
+              Name
+              <input
+                disabled={busy || Boolean(pendingCreate)}
+                className="mt-1.5 block w-full"
+                maxLength={120}
+                value={appName}
+                onChange={(event) => setAppName(event.target.value)}
+                required
+              />
+            </label>
+            <label className="block">
+              What does it do?
+              <textarea
+                disabled={busy || Boolean(pendingCreate)}
+                className="mt-1.5 block w-full"
+                rows={4}
+                maxLength={2000}
+                value={summary}
+                onChange={(event) => setSummary(event.target.value)}
+                required
+              />
+            </label>
+            <button
+              disabled={busy}
+              className="w-full bg-lantern-moss text-white"
+            >
+              {pendingCreate
+                ? "Retry same creation"
+                : busy
+                  ? "Working…"
+                  : "Create application"}
+            </button>
+          </form>
+        </div>
       )}
-      {message ? <p role="status">{message}</p> : null}
     </section>
   );
 }
@@ -510,21 +513,23 @@ function ApplicationCard({
   const [summary, setSummary] = useState(application.productSummary);
   return (
     <form
-      className="space-y-3 rounded-xl border p-5"
+      className="space-y-4 rounded-xl border p-6"
       onSubmit={(event) => {
         event.preventDefault();
         void onSave(application, summary);
       }}
     >
-      <div>
-        <h2 className="text-xl font-semibold">{application.name}</h2>
-        <p className="text-sm text-lantern-ink/60">{application.status}</p>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">{application.name}</h2>
+        <span className="rounded-full bg-lantern-moss-soft px-2.5 py-0.5 text-xs font-semibold text-lantern-moss-strong capitalize">
+          {application.status}
+        </span>
       </div>
       <label className="block">
         Product summary
         <textarea
           disabled={busy || application.status !== "draft"}
-          className="mt-1 block w-full rounded border p-2"
+          className="mt-1.5 block w-full"
           rows={3}
           value={summary}
           onChange={(event) => setSummary(event.target.value)}
@@ -532,9 +537,7 @@ function ApplicationCard({
         />
       </label>
       {application.status === "draft" ? (
-        <button disabled={busy} className="rounded border px-3 py-2">
-          Save summary
-        </button>
+        <button disabled={busy}>Save summary</button>
       ) : null}
     </form>
   );

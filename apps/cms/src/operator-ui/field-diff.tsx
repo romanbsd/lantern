@@ -2,9 +2,9 @@ import type { JsonDiffEntry } from "@lantern/contracts";
 
 export function FieldDiff({ entries }: { entries: readonly JsonDiffEntry[] }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-lantern-ink/10">
+    <div className="overflow-x-auto rounded-xl border border-lantern-line">
       <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
-        <thead className="bg-lantern-ink/[0.04] text-xs uppercase tracking-[0.12em] text-lantern-ink/55">
+        <thead className="bg-lantern-ink/[0.04] text-xs uppercase tracking-[0.12em] text-lantern-muted">
           <tr>
             <th className="px-3 py-2 font-semibold">Field</th>
             <th className="px-3 py-2 font-semibold">Type</th>
@@ -16,7 +16,7 @@ export function FieldDiff({ entries }: { entries: readonly JsonDiffEntry[] }) {
           {entries.map((entry, index) => (
             <tr
               key={`${entry.path.join(".")}:${entry.type}:${String(index)}`}
-              className="border-t border-lantern-ink/10 align-top"
+              className="border-t border-lantern-line align-top"
             >
               <th className="px-3 py-3 font-mono text-xs font-semibold text-lantern-ink">
                 {entry.path.join(".") || "(root)"}
@@ -24,7 +24,7 @@ export function FieldDiff({ entries }: { entries: readonly JsonDiffEntry[] }) {
               <td className="px-3 py-3 text-xs font-semibold text-lantern-moss">
                 {entry.type.toLowerCase()}
               </td>
-              <td className="max-w-72 px-3 py-3 text-lantern-ink/65">
+              <td className="max-w-72 px-3 py-3 text-lantern-muted">
                 <DiffValue value={entry.oldValue} />
               </td>
               <td className="max-w-72 px-3 py-3 text-lantern-ink">
@@ -60,7 +60,7 @@ function DiffValue({ value }: { value: unknown }) {
       <dl className="space-y-1">
         {Object.entries(value as Record<string, unknown>).map(([key, item]) => (
           <div key={key} className="grid grid-cols-[auto_1fr] gap-2">
-            <dt className="font-mono text-xs text-lantern-ink/50">{key}</dt>
+            <dt className="font-mono text-xs text-lantern-muted">{key}</dt>
             <dd>
               <DiffValue value={item} />
             </dd>

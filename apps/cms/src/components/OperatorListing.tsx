@@ -88,7 +88,7 @@ function MarketScanHealth({
         >
           App Store market intelligence
         </h2>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           Lantern-owned schedule, evidence freshness, and rank coverage.
         </p>
       </div>
@@ -99,7 +99,7 @@ function MarketScanHealth({
               <header className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-semibold">{scan.name}</h3>
-                  <p className="text-xs text-lantern-ink/55">
+                  <p className="text-xs text-lantern-muted">
                     {scan.operation}
                   </p>
                 </div>
@@ -162,7 +162,7 @@ function MarketScanHealth({
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-lantern-ink/55">{label}</dt>
+      <dt className="text-lantern-muted">{label}</dt>
       <dd>{value}</dd>
     </div>
   );
@@ -220,12 +220,12 @@ function PlatformListing({
             {localization ? (
               <dl className="space-y-1 text-sm">
                 <div className="flex justify-between gap-4">
-                  <dt className="text-lantern-ink/55">Name</dt>
+                  <dt className="text-lantern-muted">Name</dt>
                   <dd>{localization.name}</dd>
                 </div>
                 {localization.subtitle ? (
                   <div className="flex justify-between gap-4">
-                    <dt className="text-lantern-ink/55">Subtitle</dt>
+                    <dt className="text-lantern-muted">Subtitle</dt>
                     <dd>{localization.subtitle}</dd>
                   </div>
                 ) : null}
@@ -266,7 +266,7 @@ function ScreenshotReferences({
 }) {
   if (snapshot.content.screenshots.length === 0) {
     return (
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         No screenshot artifacts recorded; collection may be deferred.
       </p>
     );
@@ -274,7 +274,7 @@ function ScreenshotReferences({
   return (
     <section className="space-y-2" aria-label="Recorded screenshot references">
       <h4 className="font-semibold">Recorded screenshot references</h4>
-      <p className="text-xs text-lantern-ink/65">
+      <p className="text-xs text-lantern-muted">
         Historical metadata, not a current byte-availability certificate. Store
         publication remains approval-gated.
       </p>

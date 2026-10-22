@@ -19,7 +19,7 @@ export function OperatorSocialListeningMentions({
     <main className="space-y-5">
       <div>
         <h2 className="text-xl font-semibold">Mastodon mentions</h2>
-        <p className="mt-1 text-sm text-lantern-ink/65">
+        <p className="mt-1 text-sm text-lantern-muted">
           Current public mentions collected for this application. Post text is
           untrusted source content; recorded escalation flags are triage
           signals, not a complete safety assessment. This bounded view shows the
@@ -41,7 +41,7 @@ export function OperatorSocialListeningMentions({
             return (
               <li
                 key={mention.evidenceId}
-                className="rounded-md border border-lantern-ink/10 bg-white p-4"
+                className="rounded-md border border-lantern-line bg-white p-4"
               >
                 <article className="space-y-3">
                   <header className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -67,12 +67,12 @@ export function OperatorSocialListeningMentions({
                   </p>
 
                   {mention.content.sourceUrl ? (
-                    <p className="break-all text-xs text-lantern-ink/60">
+                    <p className="break-all text-xs text-lantern-muted">
                       Source URL: {mention.content.sourceUrl}
                     </p>
                   ) : null}
 
-                  <p className="text-xs text-lantern-ink/60">
+                  <p className="text-xs text-lantern-muted">
                     Evidence {mention.evidenceId} · First seen{" "}
                     <time dateTime={mention.firstSeenAt}>
                       {formatUtcDateTime(mention.firstSeenAt)} UTC

@@ -40,7 +40,7 @@ export function OpportunityDerivationDetails({
           </>
         )}
       </p>
-      <p className="text-lantern-ink/65">
+      <p className="text-lantern-muted">
         Repeated automatic candidates for this application with the same rule
         key reuse the existing candidate within this recorded window.
       </p>
