@@ -50,6 +50,7 @@ import {
   PostgresBudgetStore,
   PostgresApplicationStore,
   PostgresAccountAccessStore,
+  PostgresAccountApplicationStore,
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
@@ -141,7 +142,9 @@ import {
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveOperatorSession } from "./auth.js";
 import { AccountAccessService } from "./account-access-service.js";
+import { AccountApplicationService } from "./account-application-service.js";
 import { createAccountWorkspaceRouter } from "./routes/account-workspace.js";
+import { createAccountApplicationsRouter } from "./routes/account-applications.js";
 import {
   corsForTrustedOrigins,
   operatorFrom,
@@ -295,6 +298,7 @@ export function createApp(options: {
   database: DatabaseClient;
   applicationEconomics?: ApplicationEconomicsReader;
   auth?: LanternAuth;
+  operatorCompanyId?: string;
   sessionResolver?: SessionResolver;
   applicationStore?: ApplicationStore;
   assetApprovalStore?: AssetApprovalStore;
@@ -482,6 +486,10 @@ export function createApp(options: {
     accountAccessStore,
     logger,
   );
+  const accountApplicationService = new AccountApplicationService(
+    new PostgresAccountApplicationStore(options.database.sql),
+    logger.child({ component: "account-applications" }),
+  );
   const sessionResolver =
     options.sessionResolver ??
     (auth
@@ -543,6 +551,15 @@ export function createApp(options: {
       response.status(401).json({ error: "unauthorized" });
     });
   }
+
+  app.use(
+    "/api/account/applications",
+    createAccountApplicationsRouter({
+      ...(auth ? { auth } : {}),
+      service: accountApplicationService,
+      trustedOrigins: options.trustedOrigins,
+    }),
+  );
 
   app.get("/healthz", async (_request, response) => {
     await options.database.sql`SELECT 1`;
@@ -670,6 +687,7 @@ export function createApp(options: {
   const applicationCommands = new ApplicationCommandService(
     applicationStore,
     recordAudit,
+    options.operatorCompanyId ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   );
   const approvalCommands = new ApprovalCommandService(
     applicationStore,

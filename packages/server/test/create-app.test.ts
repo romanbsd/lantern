@@ -515,11 +515,13 @@ describe("createApp", () => {
 
   it("creates a third application as a draft with all actions disabled", async () => {
     let createdInput: CreateApplicationRequest | null = null;
+    let createdCompanyId: string | null = null;
     const applicationStore: ApplicationStore = {
       list: async () => [],
       companyId: async () => null,
-      create: async (input) => {
+      create: async (input, companyId) => {
         createdInput = input;
+        createdCompanyId = companyId;
         return OperatorApplicationSchema.parse({
           id: "b3333333-3333-4333-8333-333333333333",
           slug: input.slug,
@@ -551,6 +553,7 @@ describe("createApp", () => {
     const app = createApp({
       database,
       applicationStore,
+      operatorCompanyId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       sessionResolver: async () => operator,
       trustedOrigins: [trustedOrigin],
     });
@@ -579,6 +582,7 @@ describe("createApp", () => {
       timezone: "UTC",
       configuration: { locale: "en", publicHost: null },
     });
+    expect(createdCompanyId).toBe("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
   });
 
   it("rejects malformed application IDs with invalid_request", async () => {

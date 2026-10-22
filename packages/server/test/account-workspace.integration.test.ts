@@ -25,6 +25,7 @@ if (!databaseUrl) {
   let database: ReturnType<typeof createDatabaseClient>;
   let app: ReturnType<typeof createApp>;
   let access: AccountAccessService;
+  let fixtureReady = false;
 
   beforeAll(async () => {
     setup = postgres(databaseUrl, { max: 1, prepare: false });
@@ -40,8 +41,11 @@ if (!databaseUrl) {
         name.startsWith("0097_"),
       );
       expect(finalAccountMigration).toBeDefined();
+      const accountMigrationIndex = migrationNames.indexOf(
+        finalAccountMigration!,
+      );
       const priorMigrations = migrationNames
-        .filter((name) => name !== finalAccountMigration)
+        .slice(0, accountMigrationIndex)
         .map((name) => readFileSync(new URL(name, directory), "utf8"))
         .join("\n");
       await setup.unsafe(priorMigrations);
@@ -52,6 +56,11 @@ if (!databaseUrl) {
       await setup.unsafe(
         readFileSync(new URL(finalAccountMigration!, directory), "utf8"),
       );
+      const laterMigrations = migrationNames
+        .slice(accountMigrationIndex + 1)
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      if (laterMigrations) await setup.unsafe(laterMigrations);
     } finally {
       await setup.unsafe("SELECT pg_advisory_unlock(724651989)");
     }
@@ -74,6 +83,7 @@ if (!databaseUrl) {
       logger,
     );
     app = createApp({ database, auth, trustedOrigins: [origin], logger });
+    fixtureReady = true;
     const migratedGrant = await database.sql<Array<{ user_id: string }>>`
       SELECT user_id FROM platform_operator_grants WHERE user_id = 'legacy-account-before-0097'
     `;
@@ -81,6 +91,7 @@ if (!databaseUrl) {
   });
 
   afterAll(async () => {
+    if (!fixtureReady) return;
     await database.close();
     await setup.unsafe(`DROP SCHEMA IF EXISTS ${quote(schema)} CASCADE`);
     await setup.end({ timeout: 5 });
@@ -90,6 +101,7 @@ if (!databaseUrl) {
     const result = await request(app)
       .post("/api/auth/sign-up/email")
       .set("origin", origin)
+      .set("x-forwarded-for", `192.0.2.${String(randomBytes(1)[0] ?? 1)}`)
       .send({
         name: label,
         email: `${randomUUID()}@example.test`,
@@ -243,6 +255,284 @@ if (!databaseUrl) {
         Array<{ count: string }>
       >`SELECT count(*)::text AS count FROM platform_operator_grants`;
       expect(grantsAfter[0]?.count).toBe("0");
+    });
+
+    it("isolates customer applications and atomically replays, edits, and audits owner requests", async () => {
+      const firstCookie = await signup("Customer app owner one");
+      const secondCookie = await signup("Customer app owner two");
+      const firstWorkspace = await request(app)
+        .post("/api/account/workspace")
+        .set("origin", origin)
+        .set("cookie", firstCookie)
+        .send({});
+      const secondWorkspace = await request(app)
+        .post("/api/account/workspace")
+        .set("origin", origin)
+        .set("cookie", secondCookie)
+        .send({});
+      const firstCompany = firstWorkspace.body.workspace.companyId as string;
+      const secondCompany = secondWorkspace.body.workspace.companyId as string;
+      const requestId = randomUUID();
+      const createBody = {
+        requestId,
+        name: "Shared display name",
+        productSummary: "Owner one summary",
+      };
+      const [first, replay] = await Promise.all([
+        request(app)
+          .post("/api/account/applications")
+          .set("origin", origin)
+          .set("cookie", firstCookie)
+          .send(createBody),
+        request(app)
+          .post("/api/account/applications")
+          .set("origin", origin)
+          .set("cookie", firstCookie)
+          .send(createBody),
+      ]);
+      expect([first.status, replay.status].sort()).toEqual([200, 201]);
+      expect(first.body.application.id).toBe(replay.body.application.id);
+      expect(first.body.application).toMatchObject({
+        name: createBody.name,
+        status: "draft",
+        productSummary: createBody.productSummary,
+      });
+      const safeProjection = first.body.application as Record<string, unknown>;
+      expect(Object.keys(safeProjection).sort()).toEqual(
+        [
+          "createdAt",
+          "id",
+          "name",
+          "productSummary",
+          "slug",
+          "status",
+          "updatedAt",
+        ].sort(),
+      );
+      expect(first.body.application.slug).toMatch(/^app-[0-9a-f-]{36}$/);
+      const applicationId = first.body.application.id as string;
+
+      const secondOwner = await request(app)
+        .post("/api/account/applications")
+        .set("origin", origin)
+        .set("cookie", secondCookie)
+        .send({ ...createBody, productSummary: "Owner two summary" });
+      expect(secondOwner.status).toBe(201);
+      expect(secondOwner.body.application.slug).not.toBe(
+        first.body.application.slug,
+      );
+      expect(secondOwner.body.application.name).toBe(createBody.name);
+
+      expect(
+        await request(app)
+          .post("/api/account/applications")
+          .set("origin", origin)
+          .set("cookie", firstCookie)
+          .send({ ...createBody, productSummary: "changed payload" }),
+      ).toMatchObject({ status: 409 });
+      expect(
+        await request(app)
+          .post("/api/account/applications")
+          .set("origin", origin)
+          .set("cookie", firstCookie)
+          .send({ ...createBody, companyId: secondCompany, userId: "spoofed" }),
+      ).toMatchObject({ status: 400 });
+      expect(
+        await request(app)
+          .get(`/api/account/applications/${applicationId}`)
+          .set("cookie", secondCookie),
+      ).toMatchObject({ status: 404 });
+      expect(
+        await request(app)
+          .patch(`/api/account/applications/${applicationId}`)
+          .set("origin", origin)
+          .set("cookie", secondCookie)
+          .send({ productSummary: "Foreign but otherwise valid edit" }),
+      ).toMatchObject({ status: 404 });
+
+      await database.sql`
+    UPDATE application_configurations
+    SET configuration = configuration || ${database.sql.json({
+      analytics: {
+        ga4PropertyId: "staff-private-ga4",
+        searchConsoleSiteUrl: null,
+        firstPartyAnalyticsId: null,
+      },
+    })}
+    WHERE application_id = ${applicationId}
+  `;
+      const updated = await request(app)
+        .patch(`/api/account/applications/${applicationId}`)
+        .set("origin", origin)
+        .set("cookie", firstCookie)
+        .send({ productSummary: "Edited by owner" });
+      expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+      expect(updated.body.application.productSummary).toBe("Edited by owner");
+      const privateConfiguration = await database.sql<
+        Array<{ configuration: Record<string, unknown> }>
+      >`
+    SELECT configuration FROM application_configurations
+    WHERE application_id = ${applicationId}
+  `;
+      expect(privateConfiguration[0]?.configuration).toMatchObject({
+        analytics: { ga4PropertyId: "staff-private-ga4" },
+        productSummary: "Edited by owner",
+      });
+
+      const ownedRows = await database.sql<
+        Array<{
+          company_id: string;
+          slug: string;
+          status: string;
+          budget: string;
+          external_actions_enabled: boolean;
+          model_actions_enabled: boolean;
+          publishing_enabled: boolean;
+        }>
+      >`
+    SELECT app.company_id::text, app.slug, app.status,
+      budget.monthly_limit_micros::text AS budget,
+      controls.external_actions_enabled, controls.model_actions_enabled,
+      controls.publishing_enabled
+    FROM applications app
+    JOIN application_controls controls ON controls.application_id = app.id
+    JOIN budget_limits budget ON budget.application_id = app.id
+    WHERE app.id = ${applicationId}
+  `;
+      expect(ownedRows[0]).toMatchObject({
+        company_id: firstCompany,
+        status: "draft",
+        budget: "0",
+        external_actions_enabled: false,
+        model_actions_enabled: false,
+        publishing_enabled: false,
+      });
+      const auditCount = await database.sql<Array<{ count: string }>>`
+    SELECT count(*)::text AS count FROM audit_events
+    WHERE event_type IN ('account.application_created', 'account.application_summary_updated')
+      AND application_id = ${applicationId}
+  `;
+      expect(auditCount[0]?.count).toBe("2");
+    });
+
+    it("rejects absent workspaces and rolls back create and summary audit failures", async () => {
+      const cookie = await signup("Application rollback owner");
+      const owner = await database.sql<Array<{ id: string }>>`
+    SELECT id FROM "user" WHERE name = 'Application rollback owner'
+  `;
+      const userId = owner[0]?.id;
+      expect(userId).toBeDefined();
+      expect(
+        await request(app)
+          .post("/api/account/applications")
+          .set("origin", origin)
+          .set("cookie", cookie)
+          .send({
+            requestId: randomUUID(),
+            name: "No workspace yet",
+            productSummary: "Must be refused",
+          }),
+      ).toMatchObject({ status: 404 });
+      const workspace = await request(app)
+        .post("/api/account/workspace")
+        .set("origin", origin)
+        .set("cookie", cookie)
+        .send({});
+      const companyId = workspace.body.workspace.companyId as string;
+      const requestId = randomUUID();
+
+      await setup.unsafe(`
+    CREATE FUNCTION ${quote(schema)}.reject_account_application_audit() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.event_type = 'account.application_created' THEN
+        RAISE EXCEPTION 'fixture application audit failure';
+      END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER reject_account_application_audit BEFORE INSERT ON ${quote(schema)}.audit_events
+    FOR EACH ROW EXECUTE FUNCTION ${quote(schema)}.reject_account_application_audit();
+  `);
+      try {
+        expect(
+          await request(app)
+            .post("/api/account/applications")
+            .set("origin", origin)
+            .set("cookie", cookie)
+            .send({
+              requestId,
+              name: "Rollback app",
+              productSummary: "Rollback",
+            }),
+        ).toMatchObject({ status: 500 });
+        const rollbackCounts = await database.sql<
+          Array<{ applications: string; receipts: string }>
+        >`
+      SELECT
+        (SELECT count(*)::text FROM applications WHERE company_id = ${companyId}) AS applications,
+        (SELECT count(*)::text FROM account_application_requests WHERE user_id = ${userId}) AS receipts
+    `;
+        expect(rollbackCounts[0]).toEqual({ applications: "0", receipts: "0" });
+      } finally {
+        await setup.unsafe(
+          `DROP TRIGGER reject_account_application_audit ON ${quote(schema)}.audit_events`,
+        );
+        await setup.unsafe(
+          `DROP FUNCTION ${quote(schema)}.reject_account_application_audit()`,
+        );
+      }
+
+      const created = await request(app)
+        .post("/api/account/applications")
+        .set("origin", origin)
+        .set("cookie", cookie)
+        .send({ requestId, name: "Rollback app", productSummary: "Original" });
+      expect(created.status).toBe(201);
+      const applicationId = created.body.application.id as string;
+
+      await database.sql`UPDATE applications SET status = 'active' WHERE id = ${applicationId}`;
+      expect(
+        await request(app)
+          .patch(`/api/account/applications/${applicationId}`)
+          .set("origin", origin)
+          .set("cookie", cookie)
+          .send({ productSummary: "Not editable while active" }),
+      ).toMatchObject({ status: 409 });
+
+      await database.sql`UPDATE applications SET status = 'draft' WHERE id = ${applicationId}`;
+      await setup.unsafe(`
+    CREATE FUNCTION ${quote(schema)}.reject_account_summary_audit() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.event_type = 'account.application_summary_updated' THEN
+        RAISE EXCEPTION 'fixture summary audit failure';
+      END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER reject_account_summary_audit BEFORE INSERT ON ${quote(schema)}.audit_events
+    FOR EACH ROW EXECUTE FUNCTION ${quote(schema)}.reject_account_summary_audit();
+  `);
+      try {
+        expect(
+          await request(app)
+            .patch(`/api/account/applications/${applicationId}`)
+            .set("origin", origin)
+            .set("cookie", cookie)
+            .send({ productSummary: "Must roll back" }),
+        ).toMatchObject({ status: 500 });
+        const unchanged = await database.sql<
+          Array<{ product_summary: string }>
+        >`
+      SELECT configuration ->> 'productSummary' AS product_summary
+      FROM application_configurations WHERE application_id = ${applicationId}
+    `;
+        expect(unchanged[0]?.product_summary).toBe("Original");
+      } finally {
+        await setup.unsafe(
+          `DROP TRIGGER reject_account_summary_audit ON ${quote(schema)}.audit_events`,
+        );
+        await setup.unsafe(
+          `DROP FUNCTION ${quote(schema)}.reject_account_summary_audit()`,
+        );
+      }
     });
 
     it("keeps GET read-only and rolls workspace creation back when its transaction audit fails", async () => {

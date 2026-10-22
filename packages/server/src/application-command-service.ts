@@ -19,6 +19,7 @@ export class ApplicationCommandService {
   constructor(
     private readonly applications: ApplicationStore,
     private readonly audit: AuditRecorder,
+    private readonly operatorCompanyId: string,
   ) {}
 
   async createApplication(
@@ -26,7 +27,10 @@ export class ApplicationCommandService {
     actorId: string,
   ): Promise<OperatorApplication> {
     const input = CreateApplicationRequestSchema.parse(rawInput);
-    const application = await this.applications.create(input);
+    const application = await this.applications.create(
+      input,
+      this.operatorCompanyId,
+    );
     await this.audit({
       eventType: "application.created",
       message: `Application ${application.slug} was created`,

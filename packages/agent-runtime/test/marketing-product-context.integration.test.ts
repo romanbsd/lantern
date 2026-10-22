@@ -84,16 +84,19 @@ describePostgres(
           ],
         }),
       )})`;
-      await new PostgresApplicationStore(sql).create({
-        slug: "context-other",
-        name: "Other context app",
-        monthlyLimitMicros: "1000000",
-        timezone: "UTC",
-        configuration: ApplicationConfigurationSchema.parse({
-          productSummary: "Distinct other application's product",
-          platforms: ["ios"],
-        }),
-      });
+      await new PostgresApplicationStore(sql).create(
+        {
+          slug: "context-other",
+          name: "Other context app",
+          monthlyLimitMicros: "1000000",
+          timezone: "UTC",
+          configuration: ApplicationConfigurationSchema.parse({
+            productSummary: "Distinct other application's product",
+            platforms: ["ios"],
+          }),
+        },
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      );
     });
 
     afterAll(async () => close?.());

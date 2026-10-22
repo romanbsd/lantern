@@ -144,7 +144,10 @@ describe("PostgresApplicationStore", () => {
       return callback(transaction);
     };
 
-    const created = await new PostgresApplicationStore(sql).create(createInput);
+    const created = await new PostgresApplicationStore(sql).create(
+      createInput,
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    );
     expect(created).toMatchObject({
       slug: "third-app",
       status: "draft",
@@ -166,13 +169,19 @@ describe("PostgresApplicationStore", () => {
     duplicateSql.begin = async () =>
       Promise.reject(Object.assign(new Error("duplicate"), { code: "23505" }));
     await expect(
-      new PostgresApplicationStore(duplicateSql).create(createInput),
+      new PostgresApplicationStore(duplicateSql).create(
+        createInput,
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      ),
     ).rejects.toBeInstanceOf(ApplicationConflictError);
 
     const failedSql = taggedSql(async () => []);
     failedSql.begin = async () => Promise.reject(new Error("database offline"));
     await expect(
-      new PostgresApplicationStore(failedSql).create(createInput),
+      new PostgresApplicationStore(failedSql).create(
+        createInput,
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      ),
     ).rejects.toThrow("database offline");
   });
 
@@ -184,7 +193,10 @@ describe("PostgresApplicationStore", () => {
       return callback(taggedSql(async () => []));
     };
     await expect(
-      new PostgresApplicationStore(sql).create(createInput),
+      new PostgresApplicationStore(sql).create(
+        createInput,
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      ),
     ).rejects.toThrow(/no record/);
   });
 

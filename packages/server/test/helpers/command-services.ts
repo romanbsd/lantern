@@ -53,7 +53,11 @@ export function testOperatorServices(
   return {
     applications:
       overrides.applications ??
-      new ApplicationCommandService(applicationStore, audit),
+      new ApplicationCommandService(
+        applicationStore,
+        audit,
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      ),
     approvals:
       overrides.approvals ??
       new ApprovalCommandService(
