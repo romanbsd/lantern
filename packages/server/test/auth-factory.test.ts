@@ -18,6 +18,7 @@ vi.mock("better-auth/node", () => ({ toNodeHandler: mocks.toNodeHandler }));
 import {
   createAuth,
   createAuthHandler,
+  accountAuthCapabilities,
   type LanternAuth,
 } from "../src/auth.js";
 
@@ -33,6 +34,90 @@ describe("authentication integration", () => {
     vi.clearAllMocks();
     mocks.drizzleAdapter.mockReturnValue("database-adapter");
     mocks.betterAuth.mockImplementation((options) => ({ options }));
+  });
+
+  it("opens registration only with verification and delegates recovery and transaction safety", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const auth = createAuth({} as LanternDatabase, {
+      secret: "a-secure-development-secret-32-chars",
+      baseUrl: "https://lantern.example.com",
+      trustedOrigins: ["https://lantern.example.com"],
+      signupEnabled: true,
+      email: { send },
+      logger,
+    });
+    expect(mocks.drizzleAdapter).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ transaction: true }),
+    );
+    expect(auth.options).toMatchObject({
+      emailAndPassword: {
+        requireEmailVerification: true,
+        disableSignUp: false,
+        revokeSessionsOnPasswordReset: true,
+      },
+      emailVerification: {
+        sendOnSignUp: true,
+        autoSignInAfterVerification: false,
+      },
+      user: { deleteUser: { enabled: false } },
+      advanced: { disableOriginCheck: false, disableCSRFCheck: false },
+    });
+    expect(accountAuthCapabilities(auth)).toEqual({
+      schemaVersion: "1.0.0",
+      registrationEnabled: true,
+      emailVerificationRequired: true,
+      passwordRecoveryEnabled: true,
+    });
+    type MailInput = { user: { id: string; email: string }; url: string };
+    const options = mocks.betterAuth.mock.calls[0]?.[0] as {
+      emailVerification: {
+        sendVerificationEmail(input: MailInput): Promise<void>;
+      };
+      emailAndPassword: { sendResetPassword(input: MailInput): Promise<void> };
+      advanced: { backgroundTasks: { handler(task: Promise<unknown>): void } };
+    };
+    const input = {
+      user: { id: "owner", email: "owner@example.test" },
+      url: "https://lantern.example.com/api/auth/verify-email?token=private",
+      token: "private",
+    };
+    await options.emailVerification.sendVerificationEmail(input);
+    await options.emailAndPassword.sendResetPassword(input);
+    expect(send).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ purpose: "password_reset" }),
+    );
+    expect(send).toHaveBeenCalledWith({
+      purpose: "verification",
+      userId: "owner",
+      to: "owner@example.test",
+      url: input.url,
+    });
+    options.advanced.backgroundTasks.handler(
+      Promise.reject(new Error("private-token-and-email")),
+    );
+    await Promise.resolve();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "auth.background_failed" }),
+      expect.any(String),
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "private-token-and-email",
+    );
+  });
+
+  it("refuses public signup without a mail sender before creating an auth runtime", () => {
+    expect(() =>
+      createAuth({} as LanternDatabase, {
+        secret: "a-secure-development-secret-32-chars",
+        baseUrl: "https://lantern.example.com",
+        trustedOrigins: [],
+        signupEnabled: true,
+        logger,
+      }),
+    ).toThrow("requires authentication email");
+    expect(mocks.betterAuth).not.toHaveBeenCalled();
   });
 
   it("delegates passwords and sessions to Better Auth with safe defaults", () => {

@@ -19,6 +19,7 @@ import {
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { captureAuthEmail } from "../../../test-support/auth-email.js";
 import { createAuth } from "../src/auth.js";
 import { createApp } from "../src/app.js";
 
@@ -31,6 +32,7 @@ if (!databaseUrl) {
 } else {
   const schema = `lantern_account_usage_${randomBytes(5).toString("hex")}`;
   const origin = "https://usage.test";
+  const emails = captureAuthEmail();
   let setup: ReturnType<typeof postgres>;
   let database: ReturnType<typeof createDatabaseClient>;
   let app: ReturnType<typeof createApp>;
@@ -65,6 +67,7 @@ if (!databaseUrl) {
       baseUrl: origin,
       trustedOrigins: [origin],
       signupEnabled: true,
+      email: emails.sender,
       logger,
     });
     app = createApp({ database, auth, trustedOrigins: [origin], logger });
@@ -79,17 +82,30 @@ if (!databaseUrl) {
   });
 
   async function customer() {
+    const email = `${randomUUID()}@example.test`;
     const signup = await request(app)
       .post("/api/auth/sign-up/email")
       .set("origin", origin)
       .set("x-forwarded-for", `192.0.2.${String(++customerCount)}`)
       .send({
         name: "Usage fixture",
-        email: `${randomUUID()}@example.test`,
+        email,
         password: "correct-horse-battery-staple",
       });
     expect(signup.status).toBe(200);
-    const cookies = signup.headers["set-cookie"] as string[];
+    const verification = new URL(emails.take("verification", email).url);
+    expect(verification.origin).toBe(origin);
+    const verified = await request(app)
+      .get(verification.pathname + verification.search)
+      .set("origin", origin);
+    expect(verified.status).toBe(302);
+    const signedIn = await request(app)
+      .post("/api/auth/sign-in/email")
+      .set("origin", origin)
+      .set("x-forwarded-for", `192.0.2.${String(customerCount)}`)
+      .send({ email, password: "correct-horse-battery-staple" });
+    expect(signedIn.status).toBe(200);
+    const cookies = signedIn.headers["set-cookie"] as string[];
     const cookie = cookies.map((value) => value.split(";", 1)[0]).join("; ");
     const workspace = await request(app)
       .post("/api/account/workspace")

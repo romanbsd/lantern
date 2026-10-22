@@ -6,6 +6,8 @@ services:
     image: lantern-vps-e2e-host:local
     privileged: true
     cgroup: host
+    ports:
+      - "127.0.0.1::443"
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
     tmpfs:

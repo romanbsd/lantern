@@ -28,6 +28,7 @@ import {
 import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createAuth } from "../../server/src/auth.js";
+import { captureAuthEmail } from "../../../test-support/auth-email.js";
 import { createApp } from "../../server/src/app.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -40,6 +41,7 @@ describePostgres(
     const schema = `lantern_account_research_${suffix}`;
     const queueSchema = `lantern_research_boss_${suffix}`;
     const origin = "https://research.test";
+    const emails = captureAuthEmail();
     const logger = createLogger({
       service: "account-research-test",
       level: "silent",
@@ -167,6 +169,7 @@ describePostgres(
         baseUrl: origin,
         trustedOrigins: [origin],
         signupEnabled: true,
+        email: emails.sender,
         logger,
       });
       transport = new PgBossAgentTransport(
@@ -260,17 +263,31 @@ describePostgres(
     });
 
     async function customer(productSummary: string) {
+      const email = `${randomUUID()}@example.test`;
       const signup = await httpRequest("POST", "/api/auth/sign-up/email", {
         origin,
         forwardedFor: `192.0.2.${String(++authCount)}`,
         body: {
           name: "Research owner",
-          email: `${randomUUID()}@example.test`,
+          email,
           password: "correct-horse-battery-staple",
         },
       });
       expect(signup.status).toBe(200);
-      const cookies = signup.headers.getSetCookie();
+      const verification = new URL(emails.take("verification", email).url);
+      expect(verification.origin).toBe(origin);
+      const verified = await fetch(
+        `${baseUrl}${verification.pathname}${verification.search}`,
+        { redirect: "manual", headers: { origin } },
+      );
+      expect(verified.status).toBe(302);
+      const signedIn = await httpRequest("POST", "/api/auth/sign-in/email", {
+        origin,
+        forwardedFor: `192.0.2.${String(authCount)}`,
+        body: { email, password: "correct-horse-battery-staple" },
+      });
+      expect(signedIn.status).toBe(200);
+      const cookies = signedIn.headers.getSetCookie();
       const cookie = cookies.map((value) => value.split(";", 1)[0]).join("; ");
       const workspace = await httpRequest("POST", "/api/account/workspace", {
         origin,

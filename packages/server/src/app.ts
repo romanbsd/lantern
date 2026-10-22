@@ -141,7 +141,11 @@ import {
   type EveFleetReconcilePaths,
 } from "@lantern/runwisp";
 import type { AuthSession, LanternAuth } from "./auth.js";
-import { createAuthHandler, resolveOperatorSession } from "./auth.js";
+import {
+  accountAuthCapabilities,
+  createAuthHandler,
+  resolveOperatorSession,
+} from "./auth.js";
 import { AccountAccessService } from "./account-access-service.js";
 import { AccountApplicationService } from "./account-application-service.js";
 import { AccountUsageService } from "./account-usage-service.js";
@@ -540,6 +544,10 @@ export function createApp(options: {
   // Better Auth reads the raw request stream, so its handler must be mounted
   // before express.json() consumes the body.
   if (auth) app.all("/api/auth/*authPath", createAuthHandler(auth));
+  app.get("/api/account/auth-capabilities", (_request, response) => {
+    if (!auth) return response.status(503).json({ error: "auth_unavailable" });
+    return response.json(accountAuthCapabilities(auth));
+  });
 
   app.use(
     "/webhooks/chatwoot",

@@ -6,7 +6,42 @@ import {
   type LanternAuth,
 } from "../src/auth.js";
 
+const options = { emailAndPassword: { requireEmailVerification: false } };
+
 describe("resolveSession", () => {
+  it("refuses previously issued unverified sessions when verification becomes required", async () => {
+    const getSession = vi.fn().mockResolvedValue({
+      session: { id: "old-session", userId: "owner" },
+      user: {
+        id: "owner",
+        email: "owner@example.test",
+        name: "Owner",
+        emailVerified: false,
+      },
+    });
+    const auth = {
+      options: { emailAndPassword: { requireEmailVerification: true } },
+      api: { getSession },
+    } as unknown as LanternAuth;
+    const request = { headers: {} } as Request;
+    const grants = { hasGrant: vi.fn().mockResolvedValue(true) };
+    await expect(
+      resolveOperatorSession(auth, request, grants),
+    ).resolves.toBeNull();
+    expect(grants.hasGrant).not.toHaveBeenCalled();
+    getSession.mockResolvedValue({
+      session: { id: "verified-session", userId: "owner" },
+      user: {
+        id: "owner",
+        email: "owner@example.test",
+        name: "Owner",
+        emailVerified: true,
+      },
+    });
+    await expect(resolveSession(auth, request)).resolves.toMatchObject({
+      user: { id: "owner" },
+    });
+  });
   it("forwards request headers and maps only the session identity contract", async () => {
     const getSession = vi.fn().mockResolvedValue({
       session: { id: "session-1", userId: "user-1", token: "not-exposed" },
@@ -17,7 +52,7 @@ describe("resolveSession", () => {
         image: "not-exposed",
       },
     });
-    const auth = { api: { getSession } } as unknown as LanternAuth;
+    const auth = { options, api: { getSession } } as unknown as LanternAuth;
     const request = {
       headers: {
         cookie: "session=opaque",
@@ -41,6 +76,7 @@ describe("resolveSession", () => {
 
   it("returns null when Better Auth has no session", async () => {
     const auth = {
+      options,
       api: { getSession: vi.fn().mockResolvedValue(null) },
     } as unknown as LanternAuth;
     await expect(
@@ -63,7 +99,7 @@ describe("resolveOperatorSession", () => {
       .fn()
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);
-    const auth = { api: { getSession } } as unknown as LanternAuth;
+    const auth = { options, api: { getSession } } as unknown as LanternAuth;
     const request = { headers: { cookie: "session=opaque" } } as Request;
     await expect(
       resolveOperatorSession(auth, request, hasGrant),
@@ -77,6 +113,7 @@ describe("resolveOperatorSession", () => {
 
   it("fails closed when the grant store fails", async () => {
     const auth = {
+      options,
       api: {
         getSession: vi.fn().mockResolvedValue({
           session: { id: "session-1", userId: "opaque-user" },

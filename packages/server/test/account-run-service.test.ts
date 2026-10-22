@@ -279,6 +279,7 @@ describe("private research HTTP relay", () => {
   function router(authenticated: boolean) {
     const h = harness();
     const auth = {
+      options: { emailAndPassword: { requireEmailVerification: false } },
       api: {
         getSession: vi.fn().mockResolvedValue(
           authenticated

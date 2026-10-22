@@ -2,6 +2,12 @@
 
 Lantern is a multi-application autonomous growth lab. It starts with Spore and Mycologist, while the control plane supports adding further applications as disabled drafts with their own configuration and monthly spending ceiling.
 
+The customer portal is `/account`, separate from Payload's staff dashboard.
+Public registration is closed by default. See [SaaS operations](docs/saas-operations.md)
+for verified email, recovery, explicit activation/funding and the manual retention
+boundary, and [the SaaS plan](docs/saas-mvp-plan.md) for scope. Billing and teams
+are deferred; a local rehearsal is not public-production acceptance.
+
 ## Development progress
 
 The shared local development board is managed with `kanban-md`:

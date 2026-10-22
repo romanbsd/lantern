@@ -11,7 +11,7 @@ FROM ${UBUNTU_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      ca-certificates curl dbus iproute2 libatomic1 postgresql-18 \
+      ca-certificates curl dbus iproute2 libatomic1 nginx openssl postgresql-18 \
       postgresql-18-pgvector python3 \
       systemd systemd-sysv util-linux \
     && rm -rf /var/lib/apt/lists/* \

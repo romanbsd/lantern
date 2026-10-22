@@ -36,6 +36,10 @@ import {
   mnemonBackendOptionsFromEnv,
 } from "@lantern/memory";
 import { createAuth } from "./auth.js";
+import {
+  createSmtpAuthEmailSender,
+  type ManagedAuthEmailSender,
+} from "./auth-email.js";
 import { loadConfig } from "./config.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 
@@ -47,6 +51,7 @@ type ServerResources = {
   server: Server;
   memoryBackend: MnemonDerivedMemoryBackend;
   telemetry: TelemetryRuntime;
+  authEmail?: ManagedAuthEmailSender;
 };
 
 let resources: ServerResources | undefined;
@@ -56,6 +61,7 @@ async function main(): Promise<void> {
   const environment = materializeSecretEnvironment(process.env, [
     { name: "DATABASE_URL" },
     { name: "BETTER_AUTH_SECRET", minLength: 32 },
+    { name: "LANTERN_AUTH_SMTP_URL", required: false },
     { name: "LANTERN_CMS_COMMAND_SECRET", minLength: 32 },
     {
       name: "LANTERN_CMS_COMMAND_PREVIOUS_SECRET",
@@ -96,7 +102,15 @@ async function main(): Promise<void> {
       database.pool,
     ),
   );
+  let authEmail: ManagedAuthEmailSender | undefined;
   try {
+    if (config.authEmail)
+      authEmail = createSmtpAuthEmailSender({
+        ...config.authEmail,
+        publicUrl: config.publicUrl,
+        nodeEnv: config.nodeEnv,
+        logger: logger.child({ component: "auth-email" }),
+      });
     await runTransport.start();
     const runControl = new AgentRunCoordinator(
       new PostgresRunStore(database.sql),
@@ -114,6 +128,7 @@ async function main(): Promise<void> {
       baseUrl: config.publicUrl,
       trustedOrigins: config.trustedOrigins,
       signupEnabled: config.signupEnabled,
+      ...(authEmail ? { email: authEmail } : {}),
       logger: logger.child({ component: "better-auth" }),
     });
     const app = createApp({
@@ -154,7 +169,14 @@ async function main(): Promise<void> {
     });
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);
-    resources = { database, runTransport, server, memoryBackend, telemetry };
+    resources = {
+      database,
+      runTransport,
+      server,
+      memoryBackend,
+      telemetry,
+      ...(authEmail ? { authEmail } : {}),
+    };
     logger.info(
       {
         eventType: "server.started",
@@ -167,6 +189,13 @@ async function main(): Promise<void> {
     );
   } catch (error) {
     await runCleanupSteps(logger, [
+      {
+        eventType: "auth.email_shutdown_failed",
+        message: "Authentication email shutdown failed after startup error",
+        run: async () => {
+          await authEmail?.close();
+        },
+      },
       {
         eventType: "telemetry.shutdown_failed",
         message: "Failed to stop telemetry after server startup error",
@@ -211,6 +240,13 @@ async function shutdown(signal: string): Promise<void> {
       eventType: "server.close_failed",
       message: "HTTP server shutdown failed",
       run: () => closeHttpServer(current.server),
+    },
+    {
+      eventType: "auth.email_shutdown_failed",
+      message: "Authentication email shutdown failed",
+      run: async () => {
+        await current.authEmail?.close();
+      },
     },
     {
       eventType: "queue.shutdown_failed",

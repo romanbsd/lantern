@@ -54,6 +54,16 @@ PAYLOAD_DATABASE_URL="$payload_url" \
 
 umask 027
 mkdir -p /etc/lantern/eve-workers /etc/runwisp/conf.d
+# The disposable HTTPS/SMTP certificate is trusted only by this fixture's Node
+# processes. No global OS trust changes or production secret reuse.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj /CN=lantern-e2e.localhost \
+  -addext 'subjectAltName=DNS:lantern-e2e.localhost,DNS:localhost,IP:127.0.0.1' \
+  -keyout /etc/lantern/e2e-key.pem -out /etc/lantern/e2e-cert.pem >/dev/null 2>&1
+chmod 600 /etc/lantern/e2e-key.pem
+chmod 644 /etc/lantern/e2e-cert.pem
+systemd-run --unit=lantern-e2e-smtp --working-directory=/opt/lantern/current \
+  /usr/local/bin/node scripts/vps-e2e-smtp.mjs
 cat > /etc/lantern/server.env <<EOF
 NODE_ENV=production
 DATABASE_URL=$api_url
@@ -62,7 +72,11 @@ LANTERN_CMS_COMMAND_SECRET=$LANTERN_E2E_COMMAND_SECRET
 LANTERN_CMS_SERVICE_ID=payload-cms
 BETTER_AUTH_SECRET=$LANTERN_E2E_AUTH_SECRET
 LANTERN_OPENSOUL_SIGNING_SECRET=$LANTERN_E2E_OPENSOUL_SECRET
-LANTERN_PUBLIC_URL=https://lantern.example.invalid
+LANTERN_PUBLIC_URL=${LANTERN_E2E_PUBLIC_URL:?}
+LANTERN_SIGNUP_ENABLED=true
+LANTERN_AUTH_SMTP_URL=smtps://127.0.0.1:2525
+LANTERN_AUTH_EMAIL_FROM=auth@lantern.invalid
+NODE_EXTRA_CA_CERTS=/etc/lantern/e2e-cert.pem
 EOF
 cat > /etc/lantern/worker.env <<EOF
 NODE_ENV=production
@@ -124,3 +138,6 @@ runuser -u lantern -- env LANTERN_DATABASE_URL="$control_url" \
   node packages/eve-fleet/dist/cli.js sync
 echo 'vps-e2e phase=services_start'
 systemctl enable --now lantern-cms.service lantern-worker.service lantern-server.service
+systemctl stop nginx.service
+systemd-run --unit=lantern-e2e-gateway /usr/sbin/nginx \
+  -c /opt/lantern/current/deploy/docker/vps-e2e-nginx.conf -g 'daemon off;'

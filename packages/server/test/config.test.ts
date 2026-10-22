@@ -10,6 +10,44 @@ const baseEnvironment = {
 };
 
 describe("loadConfig", () => {
+  it("requires complete mail configuration before opening public registration", () => {
+    expect(() =>
+      loadConfig({ ...baseEnvironment, LANTERN_SIGNUP_ENABLED: "true" }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_AUTH_SMTP_URL: "smtps://mail.example.test",
+      }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_AUTH_EMAIL_FROM: "auth@example.test",
+      }),
+    ).toThrow();
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_SIGNUP_ENABLED: "true",
+        LANTERN_AUTH_SMTP_URL: "smtps://mail.example.test",
+        LANTERN_AUTH_EMAIL_FROM: "auth@example.test",
+      }),
+    ).toMatchObject({
+      signupEnabled: true,
+      authEmail: {
+        smtpUrl: "smtps://mail.example.test",
+        from: "auth@example.test",
+      },
+    });
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_AUTH_SMTP_URL: "",
+        LANTERN_AUTH_EMAIL_FROM: "",
+      }).signupEnabled,
+    ).toBe(false);
+  });
   it("applies safe development defaults and derives the trusted origin", () => {
     expect(loadConfig(baseEnvironment)).toEqual({
       nodeEnv: "development",
@@ -80,6 +118,8 @@ describe("loadConfig", () => {
       LANTERN_PORT: "4321",
       LANTERN_HOST: "0.0.0.0",
       LANTERN_SIGNUP_ENABLED: "true",
+      LANTERN_AUTH_SMTP_URL: "smtps://mail.example.test",
+      LANTERN_AUTH_EMAIL_FROM: "auth@example.test",
       LANTERN_OPERATOR_COMPANY_ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       LANTERN_METRICS_HOST: "0.0.0.0",
       LANTERN_METRICS_PORT: "9564",

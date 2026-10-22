@@ -14,6 +14,11 @@ let rejectNextCreate = false;
 let rejectNextCreateAsInvalid = false;
 let createStarted: (() => void) | undefined;
 let rejectCreate: ((error: unknown) => void) | undefined;
+let rejectCreateAsUnauthorized = false;
+let delayWorkspaceResponse = false;
+let resolveDelayedWorkspace: ((value: Response) => void) | undefined;
+let delayApplicationsResponse = false;
+let resolveDelayedApplications: ((value: Response) => void) | undefined;
 
 function response(value: unknown, status = 200) {
   return Response.json(value, { status });
@@ -58,6 +63,30 @@ async function interact(action: () => void) {
     action();
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
+}
+
+async function signInAndProvision(email = "owner@example.test") {
+  await setField("Email", email);
+  await setField("Password", "long-test-password");
+  const form = [...container.querySelectorAll("form")].find((item) =>
+    item.textContent?.includes("Sign in"),
+  );
+  if (!form) throw new Error("Missing sign-in form");
+  await interact(() => submit(form));
+  const setup = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Set up workspace",
+  );
+  if (!setup) throw new Error("Missing workspace setup action");
+  await interact(() => click(setup));
+}
+
+async function mountAsExistingSession() {
+  await act(async () => root.unmount());
+  authenticated = true;
+  provisioned = true;
+  root = createRoot(container);
+  await act(async () => root.render(<AccountWorkspace />));
+  await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 
 function application(id: string, name: string, productSummary: string) {
@@ -115,16 +144,27 @@ beforeEach(async () => {
   createPayload = undefined;
   rejectNextCreate = false;
   rejectNextCreateAsInvalid = false;
+  rejectCreateAsUnauthorized = false;
+  delayWorkspaceResponse = false;
+  resolveDelayedWorkspace = undefined;
+  delayApplicationsResponse = false;
+  resolveDelayedApplications = undefined;
   createStarted = undefined;
   rejectCreate = undefined;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const path = String(input);
+      if (path.endsWith("/api/account/auth-capabilities"))
+        return response({
+          schemaVersion: "1.0.0",
+          registrationEnabled: true,
+          emailVerificationRequired: true,
+          passwordRecoveryEnabled: true,
+        });
       if (path.endsWith("/api/auth/get-session"))
         return response(authenticated ? { session: { id: "opaque" } } : null);
       if (path.endsWith("/api/auth/sign-up/email")) {
-        authenticated = true;
         return response({ user: { id: "opaque" } });
       }
       if (path.endsWith("/api/auth/sign-in/email")) {
@@ -149,8 +189,8 @@ beforeEach(async () => {
           201,
         );
       }
-      if (path === "/api/account/workspace")
-        return response({
+      if (path === "/api/account/workspace") {
+        const result = response({
           workspace: provisioned
             ? {
                 companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -159,8 +199,20 @@ beforeEach(async () => {
               }
             : null,
         });
+        if (delayWorkspaceResponse) {
+          delayWorkspaceResponse = false;
+          return new Promise<Response>((resolve) => {
+            resolveDelayedWorkspace = resolve;
+          });
+        }
+        return result;
+      }
       if (path === "/api/account/applications" && init?.method === "POST") {
         createPayload = JSON.parse(String(init.body));
+        if (rejectCreateAsUnauthorized) {
+          rejectCreateAsUnauthorized = false;
+          return response({ error: "unauthorized" }, 401);
+        }
         if (rejectNextCreateAsInvalid) {
           rejectNextCreateAsInvalid = false;
           return response({ error: "invalid_request" }, 400);
@@ -180,8 +232,16 @@ beforeEach(async () => {
         applications = [created];
         return response({ application: created, replayed: false }, 201);
       }
-      if (path === "/api/account/applications")
-        return response({ applications });
+      if (path === "/api/account/applications") {
+        const result = response({ applications });
+        if (delayApplicationsResponse) {
+          delayApplicationsResponse = false;
+          return new Promise<Response>((resolve) => {
+            resolveDelayedApplications = resolve;
+          });
+        }
+        return result;
+      }
       if (/^\/api\/account\/applications\/[^/]+\/activity$/.test(path)) {
         const id = path.split("/").at(-2) ?? "";
         return response({
@@ -247,6 +307,14 @@ describe("AccountWorkspace", () => {
       item.textContent?.includes("Create account"),
     )!;
     await interact(() => submit(signupForm));
+    expect(container.textContent).toContain("Check your email to verify");
+    expect(container.textContent).not.toContain("Set up workspace");
+    await setField("Email", "ada@example.test");
+    await setField("Password", "long-test-password");
+    const signInForm = [...container.querySelectorAll("form")].find((item) =>
+      item.textContent?.includes("Sign in"),
+    )!;
+    await interact(() => submit(signInForm));
     expect(container.textContent).toContain("Set up workspace");
 
     await interact(() =>
@@ -350,5 +418,107 @@ describe("AccountWorkspace", () => {
       "Sign-in or account creation was not completed.",
     );
     expect(container.textContent).not.toContain("private socket detail");
+  });
+
+  it("clears private fields and an ambiguous create request after session loss", async () => {
+    await signInAndProvision();
+    await setField("Name", "Old account secret");
+    await setField("What does it do?", "Old private summary");
+    const form = [...container.querySelectorAll("form")].find((item) =>
+      item.textContent?.includes("Create an application"),
+    );
+    if (!form) throw new Error("Missing application form");
+
+    rejectNextCreate = true;
+    const started = new Promise<void>((resolve) => {
+      createStarted = resolve;
+    });
+    await interact(() => submit(form));
+    await started;
+    const oldRequest = createPayload as {
+      requestId: string;
+      name: string;
+      productSummary: string;
+    };
+    await interact(() => rejectCreate?.(new Error("ambiguous transport")));
+    rejectCreateAsUnauthorized = true;
+    await interact(() => submit(form));
+
+    expect(container.textContent).toContain("Sign in");
+    expect(container.textContent).not.toContain("Old account secret");
+    expect(container.textContent).not.toContain("Old private summary");
+
+    provisioned = false;
+    await signInAndProvision("new-owner@example.test");
+    expect(field("Name").value).toBe("");
+    expect(field("What does it do?").value).toBe("");
+    await setField("Name", "New account application");
+    await setField("What does it do?", "New account summary");
+    const newForm = [...container.querySelectorAll("form")].find((item) =>
+      item.textContent?.includes("Create an application"),
+    );
+    if (!newForm) throw new Error("Missing new application form");
+    await interact(() => submit(newForm));
+
+    expect(createPayload).toMatchObject({
+      name: "New account application",
+      productSummary: "New account summary",
+    });
+    expect((createPayload as { requestId: string }).requestId).not.toBe(
+      oldRequest.requestId,
+    );
+  });
+
+  it("ignores an old workspace response after sign-out", async () => {
+    provisioned = true;
+    delayWorkspaceResponse = true;
+    await mountAsExistingSession();
+    const signOut = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Sign out",
+    );
+    if (!signOut) throw new Error("Missing sign-out action");
+    await interact(() => click(signOut));
+    await act(async () => {
+      resolveDelayedWorkspace?.(
+        response({
+          workspace: {
+            companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            name: "Stale private workspace",
+            createdAt: "2026-10-22T00:00:00.000Z",
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("Sign in");
+    expect(container.textContent).not.toContain("Stale private workspace");
+  });
+
+  it("ignores an old application response after a different login", async () => {
+    applications = [application("old-app", "Old private application", "old")];
+    delayApplicationsResponse = true;
+    await mountAsExistingSession();
+    const signOut = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Sign out",
+    );
+    if (!signOut) throw new Error("Missing sign-out action");
+    await interact(() => click(signOut));
+    await act(async () => {
+      resolveDelayedApplications?.(
+        response({
+          applications: [
+            application("old-app", "Old private application", "old"),
+          ],
+        }),
+      );
+      await Promise.resolve();
+    });
+    applications = [];
+    provisioned = false;
+    await signInAndProvision("new-owner@example.test");
+
+    expect(container.textContent).not.toContain("Old private application");
+    expect(container.textContent).toContain("No applications yet.");
   });
 });
