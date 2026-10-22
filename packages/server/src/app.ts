@@ -590,6 +590,7 @@ export function createApp(options: {
     runwisp,
     paths: options.eveFleetReconcilePaths ?? defaultEveFleetReconcilePaths(),
     audit: recordAudit,
+    logger: logger.child({ component: "eve-fleet" }),
   });
   const evidence = new PostgresEvidenceStore(options.database.sql);
   const attributionConfidence = new AttributionConfidenceService(
@@ -1082,6 +1083,7 @@ export function createApp(options: {
       requireEvidence: (applicationId, evidenceIds) =>
         evidence.requireAll(applicationId, evidenceIds),
       retain: (record) => memory.retain(record),
+      logger: logger.child({ component: "memory-router" }),
     }),
   );
   const billedToolCallService =
@@ -1106,6 +1108,7 @@ export function createApp(options: {
     createBilledToolsRouter({
       sessions: {
         lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
+        logger: logger.child({ component: "eve-session" }),
       },
       service: billedToolCallService,
     }),
@@ -1125,6 +1128,7 @@ export function createApp(options: {
     createUnifapiRouter({
       sessions: {
         lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
+        logger: logger.child({ component: "eve-session" }),
       },
       projector: unifapiEvidenceProjector,
     }),

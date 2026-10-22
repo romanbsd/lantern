@@ -1,3 +1,4 @@
+import { normalizeError } from "@lantern/observability";
 import type { Endpoint, PayloadHandler } from "payload";
 
 type Fetch = typeof fetch;
@@ -17,6 +18,10 @@ export function createLanternAgentsEndpoints(options: {
 
   function guard(request: Parameters<PayloadHandler>[0]): Response | null {
     if (!request.user) {
+      request.payload.logger.warn(
+        { eventType: "payload.agents.unauthorized" },
+        "Rejected unauthenticated Payload agent read",
+      );
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
     const origin = request.headers.get("origin");
@@ -61,11 +66,30 @@ export function createLanternAgentsEndpoints(options: {
         let body: unknown;
         try {
           body = JSON.parse(text) as unknown;
-        } catch {
+        } catch (error) {
+          request.payload.logger.warn(
+            {
+              err: normalizeError(error),
+              eventType: "payload.agents.upstream_invalid_json",
+              agentKey: agentKey(request),
+              path: target.pathname,
+              upstreamStatus: upstream.status,
+            },
+            "Lantern agent read returned a non-JSON response",
+          );
           body = { error: "upstream returned non-JSON" };
         }
         return Response.json(body, { status: upstream.status });
-      } catch {
+      } catch (error) {
+        request.payload.logger.warn(
+          {
+            err: normalizeError(error),
+            eventType: "payload.agents.upstream_unavailable",
+            agentKey: agentKey(request),
+            path: target.pathname,
+          },
+          "Lantern agent read failed",
+        );
         return Response.json(
           { error: "upstream unavailable" },
           { status: 502 },
@@ -94,7 +118,16 @@ export function createLanternAgentsEndpoints(options: {
             "x-accel-buffering": "no",
           },
         });
-      } catch {
+      } catch (error) {
+        request.payload.logger.warn(
+          {
+            err: normalizeError(error),
+            eventType: "payload.agents.logs_stream_unavailable",
+            agentKey: agentKey(request),
+            path: target.pathname,
+          },
+          "Lantern agent log stream failed",
+        );
         return Response.json(
           { error: "upstream unavailable" },
           { status: 502 },
