@@ -48,5 +48,7 @@ describe("CMS typed lint coverage", () => {
       ),
     ).toBe(true);
     expect(result?.warningCount).toBe(0);
-  });
+    // A cold Payload/Next TypeScript program can exceed the ordinary unit-test
+    // timeout. This checks rule execution, not typechecker startup latency.
+  }, 60_000);
 });
