@@ -66,7 +66,12 @@ function harness(connected = true) {
       .fn<AccountResearchTransport["cancel"]>()
       .mockResolvedValue(undefined),
   };
-  const log = { warn: vi.fn(), error: vi.fn() };
+  type LogCall = (fields: Record<string, unknown>, message: string) => void;
+  const log = {
+    info: vi.fn<LogCall>(),
+    warn: vi.fn<LogCall>(),
+    error: vi.fn<LogCall>(),
+  };
   const logger = log as unknown as LanternLogger;
   return {
     store,
@@ -169,6 +174,42 @@ describe("private account research service", () => {
       runId,
     );
     expect(h.transport.cancel).not.toHaveBeenCalled();
+    expect(h.log.warn).not.toHaveBeenCalled();
+  });
+
+  it("logs queue and replay only after committed success without objective content", async () => {
+    const h = harness();
+    const body = { requestId, objective: "private objective not for logs" };
+    h.store.queueResearch.mockImplementationOnce(async () => {
+      expect(h.log.info).not.toHaveBeenCalled();
+      return { run, replayed: false };
+    });
+    await h.service.queueResearch("owner", applicationId, body);
+    await h.service.queueResearch("owner", applicationId, body);
+    expect(h.log.info.mock.calls.map(([fields]) => fields)).toEqual([
+      {
+        eventType: "account.research_queued",
+        applicationId,
+        runId,
+        actor: { kind: "human", id: "owner" },
+        replayed: false,
+      },
+      {
+        eventType: "account.research_replayed",
+        applicationId,
+        runId,
+        actor: { kind: "human", id: "owner" },
+        replayed: true,
+      },
+    ]);
+    expect(JSON.stringify(h.log.info.mock.calls)).not.toContain(body.objective);
+    h.store.queueResearch.mockRejectedValueOnce(
+      new Error("audit transaction failed"),
+    );
+    await expect(
+      h.service.queueResearch("owner", applicationId, body),
+    ).rejects.toThrow("audit transaction failed");
+    expect(h.log.info).toHaveBeenCalledTimes(2);
   });
 
   it("reports durable cancellation on cleanup failure and can safely retry cleanup", async () => {
@@ -197,6 +238,19 @@ describe("private account research service", () => {
     ).resolves.toMatchObject({ run: { status: "cancelled" } });
     expect(h.transport.cancel).toHaveBeenCalledTimes(2);
     expect(h.log.warn).toHaveBeenCalled();
+    const cancellations = h.log.warn.mock.calls.filter(
+      ([fields]) => fields.eventType === "account.research_cancelled",
+    );
+    expect(cancellations).toHaveLength(1);
+    expect(cancellations[0]?.[0]).toEqual({
+      eventType: "account.research_cancelled",
+      applicationId,
+      runId,
+      actor: { kind: "human", id: "owner" },
+    });
+    expect(h.log.warn.mock.invocationCallOrder[0]).toBeLessThan(
+      h.transport.cancel.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("logs scoped refusals separately from unexpected persistence failures", async () => {

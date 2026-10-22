@@ -229,65 +229,93 @@ describe("customer run safe projections", () => {
     expect(db.remaining()).toBe(0);
   });
 
-  it("reports workspace-wide busy state without leaking another application's run", async () => {
-    const scope = { company_id: companyId };
-    const db = script([
-      [scope],
-      [scope],
-      [],
-      [
-        {
-          ...scope,
-          company_status: "active",
-          owned: true,
+  it.each([
+    {
+      limit: "100",
+      busy: true,
+      reason: "research_in_progress",
+      remaining: "80",
+      allowed: false,
+    },
+    {
+      limit: "100",
+      busy: false,
+      reason: "ready",
+      remaining: "80",
+      allowed: true,
+    },
+    {
+      limit: null,
+      busy: false,
+      reason: "controls_missing",
+      remaining: null,
+      allowed: false,
+    },
+  ])(
+    "reports readiness from canonical controls and workspace-wide work: $reason",
+    async ({ limit, busy, reason, remaining, allowed }) => {
+      const scope = { company_id: companyId };
+      const db = script([
+        [scope],
+        [scope],
+        [],
+        [
+          {
+            ...scope,
+            company_status: "active",
+            owned: true,
+            period: "2026-10",
+            observed_at: created,
+            control_revision: runId,
+            monthly_limit_micros: "100",
+          },
+        ],
+        [scope],
+        [
+          {
+            ...scope,
+            application_status: "active",
+            company_status: "active",
+            has_controls: true,
+            model_actions_enabled: true,
+            platform_stopped: false,
+            capability_killed: false,
+            owned: true,
+            staff_grant: false,
+          },
+        ],
+        [],
+        ...(limit === null ? [] : [[{ exists: busy }]]),
+      ]);
+      const spending = vi
+        .spyOn(
+          PostgresWorkspaceSpendingStore.prototype,
+          "getStatusInTransaction",
+        )
+        .mockResolvedValue({
+          companyId,
+          companyStatus: "active",
+          managed: limit !== null,
+          updatedAt: created.toISOString(),
           period: "2026-10",
-          observed_at: created,
-          control_revision: runId,
-          monthly_limit_micros: "100",
-        },
-      ],
-      [scope],
-      [
-        {
-          ...scope,
-          application_status: "active",
-          company_status: "active",
-          has_controls: true,
-          model_actions_enabled: true,
-          platform_stopped: false,
-          capability_killed: false,
-          owned: true,
-          staff_grant: false,
-        },
-      ],
-      [],
-      [{ exists: true }],
-    ]);
-    const spending = vi
-      .spyOn(PostgresWorkspaceSpendingStore.prototype, "getStatusInTransaction")
-      .mockResolvedValue({
-        companyId,
-        companyStatus: "active",
-        managed: true,
-        updatedAt: created.toISOString(),
-        period: "2026-10",
-        controlRevision: runId,
-        monthlyLimitMicros: "100",
-        committedMicros: "20",
-      });
-    expect(
-      await new PostgresAccountRunStore(db.sql).getActivity(
-        owner,
+          controlRevision: limit === null ? null : runId,
+          monthlyLimitMicros: limit,
+          committedMicros: "20",
+        });
+      expect(
+        await new PostgresAccountRunStore(db.sql).getActivity(
+          owner,
+          applicationId,
+        ),
+      ).toMatchObject({
         applicationId,
-      ),
-    ).toMatchObject({
-      applicationId,
-      readiness: { allowed: false, reason: "research_in_progress" },
-      spending: { remainingMicros: "80" },
-      runs: [],
-      hasMore: false,
-    });
-    expect(spending).toHaveBeenCalledExactlyOnceWith(db.sql, companyId);
-    expect(db.remaining()).toBe(0);
-  });
+        readiness: { allowed, reason },
+        spending: { remainingMicros: remaining },
+        runs: [],
+        hasMore: false,
+      });
+      expect(spending).toHaveBeenCalledExactlyOnceWith(db.sql, companyId);
+      expect(db.remaining()).toBe(0);
+    },
+  );
 });
