@@ -224,25 +224,28 @@ if (!testDatabaseUrl) {
     it("creates a dynamically configured draft application atomically", async () => {
       const applicationStore = new PostgresApplicationStore(sql);
       const slug = `dynamic-${randomBytes(4).toString("hex")}`;
-      const created = await applicationStore.create({
-        slug,
-        name: "Dynamic Application",
-        monthlyLimitMicros: MoneyMicrosSchema.parse("42000000"),
-        timezone: "Europe/Riga",
-        configuration: {
-          publicHost: null,
-          locale: "en",
-          productSummary: "A user-configured application.",
-          analytics: {
-            ga4PropertyId: null,
-            searchConsoleSiteUrl: null,
-          },
-          contentPolicy: {
-            allowedTopics: ["education"],
-            forbiddenTopics: ["unsupported claims"],
+      const created = await applicationStore.create(
+        {
+          slug,
+          name: "Dynamic Application",
+          monthlyLimitMicros: MoneyMicrosSchema.parse("42000000"),
+          timezone: "Europe/Riga",
+          configuration: {
+            publicHost: null,
+            locale: "en",
+            productSummary: "A user-configured application.",
+            analytics: {
+              ga4PropertyId: null,
+              searchConsoleSiteUrl: null,
+            },
+            contentPolicy: {
+              allowedTopics: ["education"],
+              forbiddenTopics: ["unsupported claims"],
+            },
           },
         },
-      });
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      );
 
       expect(created).toMatchObject({
         slug,
@@ -255,7 +258,7 @@ if (!testDatabaseUrl) {
         },
       });
       const persisted = await sql`
-        SELECT p.status, bl.monthly_limit_micros::text,
+        SELECT p.status, p.company_id::text, bl.monthly_limit_micros::text,
                pc.external_actions_enabled, cfg.configuration->>'productSummary' AS summary
           FROM applications p
           JOIN budget_limits bl ON bl.application_id = p.id AND bl.scope = 'application'
@@ -264,6 +267,7 @@ if (!testDatabaseUrl) {
          WHERE p.id = ${created.id}
       `;
       expect(persisted[0]).toMatchObject({
+        company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         status: "draft",
         monthly_limit_micros: "42000000",
         external_actions_enabled: false,
