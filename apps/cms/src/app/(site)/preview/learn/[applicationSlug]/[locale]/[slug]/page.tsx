@@ -45,10 +45,10 @@ export default async function LearnPagePreview({
   return (
     <main>
       <article>
-        <p>Authenticated draft preview · {locale}</p>
+        <p className="site-eyebrow">Authenticated draft preview · {locale}</p>
         <h1>{page.title}</h1>
-        {page.excerpt ? <p>{page.excerpt}</p> : null}
-        <div style={{ whiteSpace: "pre-wrap" }}>{page.content}</div>
+        {page.excerpt ? <p className="site-excerpt">{page.excerpt}</p> : null}
+        <div className="site-content">{page.content}</div>
         <hr />
         <dl>
           <dt>SEO title</dt>
