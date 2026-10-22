@@ -111,9 +111,7 @@ function BeliefCard({ overview }: { overview: ApplicationOverview }) {
           </p>
         </div>
       ) : (
-        <p className="mt-3 text-sm text-lantern-muted">
-          No learning recorded.
-        </p>
+        <p className="mt-3 text-sm text-lantern-muted">No learning recorded.</p>
       )}
     </Card>
   );

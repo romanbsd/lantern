@@ -450,9 +450,7 @@ export function OperatorRoadmapItem({
         <h2 className="mt-2 text-lg font-semibold text-lantern-ink">
           {detail.item.title}
         </h2>
-        <p className="mt-1 text-sm text-lantern-muted">
-          {detail.item.problem}
-        </p>
+        <p className="mt-1 text-sm text-lantern-muted">{detail.item.problem}</p>
         <FeedbackProposalSummary
           proposal={detail.item.feedbackProposal}
           goal={detail.acceptanceTarget}
