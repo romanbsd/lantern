@@ -1,4 +1,9 @@
 import { BudgetExceededError } from "@lantern/core";
+import {
+  CustomerExecutionPolicyDeniedError,
+  CustomerRunNotDispatchableError,
+  WorkspaceSpendingAdmissionError,
+} from "@lantern/db";
 
 export class NonRetryableAgentError extends Error {
   readonly retryable = false;
@@ -8,6 +13,9 @@ export class NonRetryableAgentError extends Error {
 export function isNonRetryableAgentError(error: unknown): boolean {
   return (
     error instanceof NonRetryableAgentError ||
-    error instanceof BudgetExceededError
+    error instanceof BudgetExceededError ||
+    error instanceof CustomerExecutionPolicyDeniedError ||
+    error instanceof CustomerRunNotDispatchableError ||
+    error instanceof WorkspaceSpendingAdmissionError
   );
 }

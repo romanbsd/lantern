@@ -31,8 +31,11 @@ export class RunIdempotencyConflictError extends Error {
 
 export class AgentRunCoordinator {
   constructor(
-    private readonly store: AgentRunStore,
-    private readonly transport: AgentTransport,
+    private readonly store: Pick<
+      AgentRunStore,
+      "createQueued" | "getByIdempotency" | "get" | "requestCancellation"
+    >,
+    private readonly transport: Pick<AgentTransport, "enqueue" | "cancel">,
     private readonly clock: () => Date = () => new Date(),
     private readonly idFactory: () => string = randomUUID,
   ) {}

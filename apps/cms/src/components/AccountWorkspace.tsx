@@ -8,6 +8,7 @@ import {
   type AccountWorkspace as Workspace,
   type CreateAccountApplicationInput,
 } from "../account-client";
+import { AccountActivity } from "./AccountActivity";
 
 export function AccountWorkspace() {
   const [signedIn, setSignedIn] = useState(false);
@@ -15,6 +16,7 @@ export function AccountWorkspace() {
   const [applications, setApplications] = useState<
     readonly AccountApplication[]
   >([]);
+  const [selectedApplicationId, setSelectedApplicationId] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -26,23 +28,45 @@ export function AccountWorkspace() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
+  function clearPrivateAccount() {
+    setSignedIn(false);
+    setWorkspace(null);
+    setApplications([]);
+    setSelectedApplicationId("");
+  }
+
   async function refreshAccount() {
     const session = await authRequest("get-session");
     setSignedIn(session);
-    if (!session) return;
+    if (!session) {
+      clearPrivateAccount();
+      return;
+    }
     const result = await accountRequest("/api/account/workspace");
     if (!result.ok || !result.value) throw new Error("Account unavailable");
     const value = result.value as { workspace: Workspace | null };
     setWorkspace(value.workspace);
     if (value.workspace) await refreshApplications();
+    else {
+      setApplications([]);
+      setSelectedApplicationId("");
+    }
   }
 
   async function refreshApplications() {
     const result = await accountRequest("/api/account/applications");
     if (!result.ok || !result.value)
       throw new Error("Applications unavailable");
-    setApplications(
-      (result.value as { applications: AccountApplication[] }).applications,
+    const nextApplications = (
+      result.value as {
+        applications: AccountApplication[];
+      }
+    ).applications;
+    setApplications(nextApplications);
+    setSelectedApplicationId((current) =>
+      nextApplications.some((application) => application.id === current)
+        ? current
+        : (nextApplications[0]?.id ?? ""),
     );
   }
 
@@ -161,9 +185,7 @@ export function AccountWorkspace() {
     try {
       const confirmed = await authRequest("sign-out", {});
       if (!confirmed) throw new Error("Sign-out was not confirmed");
-      setSignedIn(false);
-      setWorkspace(null);
-      setApplications([]);
+      clearPrivateAccount();
       setMessage("You are signed out.");
     } catch {
       setMessage("Sign-out could not be confirmed.");
@@ -329,6 +351,42 @@ export function AccountWorkspace() {
             </button>
           </form>
           <div className="space-y-4">
+            {applications.length ? (
+              <section className="space-y-4 rounded-xl border p-5">
+                <label className="block font-medium">
+                  Application activity
+                  <select
+                    className="mt-1 block w-full max-w-xl rounded border p-2"
+                    value={selectedApplicationId}
+                    onChange={(event) =>
+                      setSelectedApplicationId(event.target.value)
+                    }
+                    aria-label="Application for activity"
+                  >
+                    {applications.map((application) => (
+                      <option key={application.id} value={application.id}>
+                        {application.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {applications
+                  .filter(
+                    (application) => application.id === selectedApplicationId,
+                  )
+                  .map((application) => (
+                    <AccountActivity
+                      key={`${workspace.companyId}:${application.id}`}
+                      application={application}
+                      workspaceCompanyId={workspace.companyId}
+                      onSessionExpired={() => {
+                        clearPrivateAccount();
+                        setMessage("Your session expired. Sign in again.");
+                      }}
+                    />
+                  ))}
+              </section>
+            ) : null}
             {applications.length ? (
               applications.map((application) => (
                 <ApplicationCard

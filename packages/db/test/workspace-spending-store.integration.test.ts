@@ -3,13 +3,20 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Run } from "@lantern/company-model";
+import type { TransactionSql } from "postgres";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   attributeWorkspaceReservation,
   PostgresWorkspaceSpendingStore,
   evaluateWorkspaceSpending,
   lockWorkspaceSpending,
 } from "../src/workspace-spending-store.js";
+import {
+  AccountResearchNotFoundError,
+  AccountResearchRefusedError,
+  PostgresAccountRunStore,
+} from "../src/account-run-store.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -225,6 +232,352 @@ if (!databaseUrl) {
       expect(company[0]?.status).toBe("paused");
     });
 
+    it("rechecks current workspace ownership after a company lock before returning customer activity or detail", async () => {
+      const fixture = await createCompanyAppRun({
+        companyId: accountCompanyId,
+      });
+      await sql`UPDATE companies SET status = 'active' WHERE id = ${accountCompanyId}`;
+      await sql`UPDATE workspace_spending_controls SET monthly_limit_micros = 1000000, revision = ${randomUUID()} WHERE company_id = ${accountCompanyId}`;
+      await sql`INSERT INTO application_controls (application_id, model_actions_enabled) VALUES (${fixture.applicationId}, true)`;
+      await sql`UPDATE agent_runs SET role = 'researcher', capability = 'marketing.research', status = 'queued', input = ${sql.json({ objective: "owner-only objective" })}, requested_by_kind = 'human', requested_by_id = ${accountUserId}, parent_run_id = NULL WHERE id = ${fixture.runId}`;
+      const store = new PostgresAccountRunStore(sql);
+      const activity = await store.getActivity(
+        accountUserId,
+        fixture.applicationId,
+      );
+      expect(activity.runs.map((run) => run.id)).toContain(fixture.runId);
+      await sql`UPDATE companies SET status = 'paused' WHERE id = ${accountCompanyId}`;
+      await expect(
+        store.cancel(accountUserId, fixture.applicationId, fixture.runId),
+      ).resolves.toMatchObject({ changed: true, run: { status: "cancelled" } });
+      await expect(
+        store.cancel(accountUserId, fixture.applicationId, fixture.runId),
+      ).resolves.toMatchObject({
+        changed: false,
+        run: { status: "cancelled" },
+      });
+      const completedOutput = {
+        summary: "Completed safely",
+        artifacts: [],
+        proposedActions: [],
+        delegationCandidates: [],
+        memoryCitations: [],
+        memoryCandidates: [],
+        lifecycleCandidates: {
+          observations: [],
+          opportunities: [],
+          hypotheses: [],
+        },
+        contentReviewCritique: null,
+      };
+      const completedId = randomUUID();
+      await sql`INSERT INTO agent_runs (
+        id, company_id, application_id, role, capability, status, input, output, completed_at,
+        idempotency_key, trace_id, requested_by_kind, requested_by_id
+      ) VALUES (
+        ${completedId}, ${accountCompanyId}, ${fixture.applicationId}, 'researcher',
+        'marketing.research', 'completed', ${sql.json({ objective: "finished" })},
+        ${sql.json(completedOutput)}, now(), ${`completed-${completedId}`}, ${completedId},
+        'human', ${accountUserId}
+      )`;
+      await expect(
+        store.cancel(accountUserId, fixture.applicationId, completedId),
+      ).resolves.toMatchObject({
+        changed: false,
+        run: { status: "completed", summary: "Completed safely" },
+      });
+      const preserved = await sql<
+        Array<{ output: unknown }>
+      >`SELECT output FROM agent_runs WHERE id = ${completedId}`;
+      expect(preserved[0]?.output).toEqual(completedOutput);
+      await sql`DELETE FROM account_workspaces WHERE user_id = ${accountUserId}`;
+      await expect(
+        store.getActivity(accountUserId, fixture.applicationId),
+      ).rejects.toBeInstanceOf(AccountResearchNotFoundError);
+      await expect(
+        store.get(accountUserId, fixture.applicationId, fixture.runId),
+      ).rejects.toBeInstanceOf(AccountResearchNotFoundError);
+      await sql`INSERT INTO account_workspaces (user_id, company_id) VALUES (${accountUserId}, ${accountCompanyId})`;
+    });
+
+    it("blocks a second application request while an owned research root is active across the workspace", async () => {
+      const first = await createCompanyAppRun({ companyId: accountCompanyId });
+      const second = await createCompanyAppRun({ companyId: accountCompanyId });
+      await sql`UPDATE companies SET status = 'active' WHERE id = ${accountCompanyId}`;
+      await sql`UPDATE workspace_spending_controls SET monthly_limit_micros = 1000000, revision = ${randomUUID()} WHERE company_id = ${accountCompanyId}`;
+      await sql`INSERT INTO application_controls (application_id, model_actions_enabled) VALUES (${first.applicationId}, true), (${second.applicationId}, true)`;
+      await sql`UPDATE agent_runs SET role = 'researcher', capability = 'marketing.research', status = 'queued', input = ${sql.json({ objective: "active customer research" })}, requested_by_kind = 'human', requested_by_id = ${accountUserId}, parent_run_id = NULL WHERE id = ${first.runId}`;
+      const create = vi.fn(async () => {
+        throw new Error("callback must not run while another root is active");
+      });
+      const activity = await new PostgresAccountRunStore(sql).getActivity(
+        accountUserId,
+        second.applicationId,
+      );
+      expect(activity.readiness).toEqual({
+        allowed: false,
+        reason: "research_in_progress",
+      });
+      expect(activity.runs).toEqual([]);
+      expect(BigInt(activity.spending.remainingMicros ?? "0")).toBeGreaterThan(
+        0n,
+      );
+      await expect(
+        new PostgresAccountRunStore(sql).queueResearch({
+          userId: accountUserId,
+          applicationId: second.applicationId,
+          idempotencyKey: randomUUID(),
+          create,
+        }),
+      ).rejects.toMatchObject({ reason: "research_in_progress" });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("rechecks current model controls and owner authority before Eve dispatch", async () => {
+      const fixture = await createCompanyAppRun({
+        companyId: accountCompanyId,
+      });
+      await sql`UPDATE companies SET status = 'active' WHERE id = ${accountCompanyId}`;
+      await sql`UPDATE workspace_spending_controls SET monthly_limit_micros = 1000000, revision = ${randomUUID()} WHERE company_id = ${accountCompanyId}`;
+      await sql`INSERT INTO application_controls (application_id, model_actions_enabled) VALUES (${fixture.applicationId}, true)`;
+      await sql`UPDATE agent_runs SET role = 'researcher', capability = 'marketing.research', status = 'queued', requested_by_kind = 'human', requested_by_id = ${accountUserId}, parent_run_id = NULL WHERE id = ${fixture.runId}`;
+      const reservationId = await seedReservation(fixture, { estimate: "10" });
+      await sql`INSERT INTO eve_run_bindings (
+        application_id, run_id, agent_id, agent_revision, request_sha256, model_class
+      ) VALUES (${fixture.applicationId}, ${fixture.runId}, 'fixture', 'v1', ${"e".repeat(64)}, 'default')`;
+      const store = new PostgresWorkspaceSpendingStore(sql);
+      const dispatch = () =>
+        store.admitEveDispatch({
+          applicationId: fixture.applicationId,
+          runId: fixture.runId,
+          reservationId,
+          kind: "start",
+        });
+      await expect(dispatch()).resolves.toMatchObject({ allowed: true });
+      await sql`UPDATE application_controls SET model_actions_enabled = false WHERE application_id = ${fixture.applicationId}`;
+      await expect(dispatch()).rejects.toMatchObject({
+        reason: "models_disabled",
+      });
+      await sql`UPDATE application_controls SET model_actions_enabled = true WHERE application_id = ${fixture.applicationId}`;
+      await sql`DELETE FROM account_workspaces WHERE user_id = ${accountUserId}`;
+      await expect(dispatch()).rejects.toMatchObject({
+        reason: "authority_revoked",
+      });
+      await sql`INSERT INTO account_workspaces (user_id, company_id) VALUES (${accountUserId}, ${accountCompanyId})`;
+    });
+
+    it("serializes two different-application queue callbacks and excludes the callback-created root from its own busy check", async () => {
+      const company = randomUUID();
+      const user = `research-user-${randomUUID()}`;
+      await sql`INSERT INTO companies (id, slug, name, status) VALUES (${company}, ${`research-${company}`}, 'Research', 'active')`;
+      await sql`INSERT INTO "user" (id, name, email, created_at, updated_at) VALUES (${user}, 'Research User', ${`${user}@example.test`}, now(), now())`;
+      await sql`INSERT INTO account_workspaces (user_id, company_id) VALUES (${user}, ${company})`;
+      await sql`INSERT INTO workspace_spending_controls (company_id, monthly_limit_micros, revision) VALUES (${company}, 1000000, ${randomUUID()})`;
+      const first = await createCompanyAppRun({ companyId: company });
+      const second = await createCompanyAppRun({ companyId: company });
+      await sql`INSERT INTO application_controls (application_id, model_actions_enabled) VALUES (${first.applicationId}, true), (${second.applicationId}, true)`;
+      const calls: [number, number] = [0, 0];
+      const createFor =
+        (index: 0 | 1, appId: string) =>
+        async (
+          tx: TransactionSql,
+          scope: { companyId: string; applicationId: string; userId: string },
+        ): Promise<Run> => {
+          calls[index] += 1;
+          const id = randomUUID();
+          const createdAt = new Date().toISOString();
+          const run: Run = {
+            id,
+            type: "run",
+            schemaVersion: "1.0.0",
+            companyId: scope.companyId,
+            applicationId: scope.applicationId,
+            createdAt,
+            createdBy: { kind: "human", id: scope.userId },
+            traceId: id,
+            causationId: null,
+            correlationId: id,
+            provenance: [],
+            role: "researcher",
+            roleRevision: null,
+            capability: "marketing.research",
+            status: "queued",
+            input: { objective: "bounded objective" },
+            output: null,
+            error: null,
+            parentRunId: null,
+            startedAt: null,
+            completedAt: null,
+          };
+          await tx`INSERT INTO agent_runs (
+          id, company_id, application_id, role, capability, status, input,
+          idempotency_key, trace_id, requested_by_kind, requested_by_id
+        ) VALUES (
+          ${id}, ${scope.companyId}, ${appId}, 'researcher', 'marketing.research', 'queued',
+          ${tx.json({ objective: "bounded objective" })}, ${`research-${id}`}, ${id}, 'human', ${scope.userId}
+        )`;
+          return run;
+        };
+      const store = new PostgresAccountRunStore(sql);
+      const outcomes = await Promise.allSettled([
+        store.queueResearch({
+          userId: user,
+          applicationId: first.applicationId,
+          idempotencyKey: randomUUID(),
+          create: createFor(0, first.applicationId),
+        }),
+        store.queueResearch({
+          userId: user,
+          applicationId: second.applicationId,
+          idempotencyKey: randomUUID(),
+          create: createFor(1, second.applicationId),
+        }),
+      ]);
+      expect(
+        outcomes.filter((result) => result.status === "fulfilled"),
+      ).toHaveLength(1);
+      expect(
+        outcomes.filter((result) => result.status === "rejected"),
+      ).toHaveLength(1);
+      expect(calls.reduce((sum, count) => sum + count, 0)).toBe(1);
+      const active = await sql<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM agent_runs
+        WHERE company_id = ${company} AND requested_by_kind = 'human' AND requested_by_id = ${user}
+          AND role = 'researcher' AND capability = 'marketing.research' AND parent_run_id IS NULL
+          AND status IN ('queued','running','waiting')`;
+      expect(active[0]?.count).toBe(1);
+    });
+
+    it("rolls back canonical callback effects on bad returned run scope and audit failure", async () => {
+      const company = randomUUID();
+      const user = `rollback-user-${randomUUID()}`;
+      await sql`INSERT INTO companies (id, slug, name, status) VALUES (${company}, ${`rollback-${company}`}, 'Rollback', 'active')`;
+      await sql`INSERT INTO "user" (id, name, email, created_at, updated_at) VALUES (${user}, 'Rollback User', ${`${user}@example.test`}, now(), now())`;
+      await sql`INSERT INTO account_workspaces (user_id, company_id) VALUES (${user}, ${company})`;
+      await sql`INSERT INTO workspace_spending_controls (company_id, monthly_limit_micros, revision) VALUES (${company}, 1000000, ${randomUUID()})`;
+      const fixture = await createCompanyAppRun({ companyId: company });
+      await sql`INSERT INTO application_controls (application_id, model_actions_enabled) VALUES (${fixture.applicationId}, true)`;
+      const store = new PostgresAccountRunStore(sql);
+      const modes = [
+        (run: Run) => ({ ...run, companyId: randomUUID() }),
+        (run: Run) => ({ ...run, applicationId: randomUUID() }),
+        (run: Run) => ({
+          ...run,
+          createdBy: { kind: "human" as const, id: "foreign-owner" },
+        }),
+        (run: Run) => ({ ...run, role: "director" }),
+        (run: Run) => ({ ...run, parentRunId: randomUUID() }),
+      ];
+      for (const mutate of modes) {
+        const key = randomUUID();
+        let canonicalId = "";
+        await expect(
+          store.queueResearch({
+            userId: user,
+            applicationId: fixture.applicationId,
+            idempotencyKey: key,
+            create: async (tx, scope) => {
+              const id = randomUUID();
+              canonicalId = id;
+              const createdAt = new Date().toISOString();
+              const run: Run = {
+                id,
+                type: "run",
+                schemaVersion: "1.0.0",
+                companyId: scope.companyId,
+                applicationId: scope.applicationId,
+                createdAt,
+                createdBy: { kind: "human", id: user },
+                traceId: id,
+                causationId: null,
+                correlationId: id,
+                provenance: [],
+                role: "researcher",
+                roleRevision: null,
+                capability: "marketing.research",
+                status: "queued",
+                input: { objective: "rollback probe" },
+                output: null,
+                error: null,
+                parentRunId: null,
+                startedAt: null,
+                completedAt: null,
+              };
+              await tx`INSERT INTO agent_runs (
+              id, company_id, application_id, role, capability, status, input,
+              idempotency_key, trace_id, requested_by_kind, requested_by_id
+            ) VALUES (
+              ${id}, ${scope.companyId}, ${scope.applicationId}, 'researcher', 'marketing.research', 'queued',
+              ${tx.json({ objective: "rollback probe" })}, ${key}, ${id}, 'human', ${user}
+            )`;
+              await insertCanonicalEffects(tx, run, key);
+              return mutate(run);
+            },
+          }),
+        ).rejects.toBeInstanceOf(AccountResearchRefusedError);
+        const rows = await sql<
+          Array<{ count: number }>
+        >`SELECT count(*)::int AS count FROM agent_runs WHERE id = ${canonicalId}`;
+        expect(rows[0]?.count).toBe(0);
+        const messages = await sql<Array<{ count: number }>>`
+          SELECT count(*)::int AS count FROM agent_messages WHERE run_id = ${canonicalId}`;
+        expect(messages[0]?.count).toBe(0);
+      }
+      await sql.unsafe(`CREATE FUNCTION fail_account_research_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF NEW.event_type = 'account.research_queued' THEN RAISE EXCEPTION 'fixture account research audit failure'; END IF; RETURN NEW; END; $$`);
+      await sql.unsafe(
+        `CREATE TRIGGER fail_account_research_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION fail_account_research_audit()`,
+      );
+      let auditRunId = "";
+      await expect(
+        store.queueResearch({
+          userId: user,
+          applicationId: fixture.applicationId,
+          idempotencyKey: randomUUID(),
+          create: async (tx, scope) => {
+            auditRunId = randomUUID();
+            const createdAt = new Date().toISOString();
+            const run: Run = {
+              id: auditRunId,
+              type: "run",
+              schemaVersion: "1.0.0",
+              companyId: scope.companyId,
+              applicationId: scope.applicationId,
+              createdAt,
+              createdBy: { kind: "human", id: user },
+              traceId: auditRunId,
+              causationId: null,
+              correlationId: auditRunId,
+              provenance: [],
+              role: "researcher",
+              roleRevision: null,
+              capability: "marketing.research",
+              status: "queued",
+              input: { objective: "audit rollback" },
+              output: null,
+              error: null,
+              parentRunId: null,
+              startedAt: null,
+              completedAt: null,
+            };
+            await tx`INSERT INTO agent_runs (
+            id, company_id, application_id, role, capability, status, input,
+            idempotency_key, trace_id, requested_by_kind, requested_by_id
+          ) VALUES (
+            ${auditRunId}, ${scope.companyId}, ${scope.applicationId}, 'researcher', 'marketing.research', 'queued',
+            ${tx.json({ objective: "audit rollback" })}, ${randomUUID()}, ${auditRunId}, 'human', ${user}
+          )`;
+            await insertCanonicalEffects(tx, run, randomUUID());
+            return run;
+          },
+        }),
+      ).rejects.toThrow("fixture account research audit failure");
+      const rolledBack = await sql<Array<{ runs: number; messages: number }>>`
+        SELECT (SELECT count(*)::int FROM agent_runs WHERE id = ${auditRunId}) AS runs,
+          (SELECT count(*)::int FROM agent_messages WHERE run_id = ${auditRunId}) AS messages`;
+      expect(rolledBack[0]).toEqual({ runs: 0, messages: 0 });
+    });
+
     it("counts held estimates and settled actuals across apps while excluding released amounts and isolating companies", async () => {
       const companyId2 = randomUUID();
       const app1 = await createCompanyAppRun({ monthlyLimitMicros: "100" });
@@ -425,4 +778,24 @@ if (!databaseUrl) {
       expect(rows).toEqual([{ status: "active", has_controls: false }]);
     });
   });
+}
+
+async function insertCanonicalEffects(
+  tx: TransactionSql,
+  run: Run,
+  idempotencyKey: string,
+): Promise<void> {
+  await tx`INSERT INTO agent_messages (
+    id, company_id, application_id, run_id, sender, recipient, kind,
+    capability, payload, schema_ref, schema_hash, idempotency_key, sequence,
+    trace_id, correlation_id, created_by_kind, created_by_id, created_at
+  ) VALUES (
+    ${randomUUID()}, ${run.companyId}, ${run.applicationId}, ${run.id},
+    ${`human:${run.createdBy.id}`}, 'eve:researcher', 'command', ${run.capability},
+    ${tx.json(run.input as never)},
+    'https://lantern.local/schemas/marketing-research/1.0.0', ${"a".repeat(64)},
+    ${idempotencyKey}, 0, ${run.traceId}, ${run.correlationId},
+    ${run.createdBy.kind}, ${run.createdBy.id}, ${run.createdAt}
+  )`;
+  await tx`UPDATE agent_runs SET queue_job_id = ${run.id} WHERE id = ${run.id}`;
 }

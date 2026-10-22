@@ -12,6 +12,10 @@ import {
 import type { Sql, TransactionSql } from "postgres";
 import { createLogger, normalizeError } from "@lantern/observability";
 import { PostgresAuditStore } from "./audit-store.js";
+import {
+  CustomerExecutionPolicyDeniedError,
+  readCustomerExecutionPolicy,
+} from "./customer-execution-policy.js";
 
 const logger = createLogger({ service: "lantern-db" });
 
@@ -353,7 +357,7 @@ export class PostgresWorkspaceSpendingStore {
             revision,
           },
         });
-        const status = await this.statusInTransaction(tx, parsed.companyId);
+        const status = await this.getStatusInTransaction(tx, parsed.companyId);
         if (!status) throw new Error("WorkspaceSpendingCompanyNotFound");
         return status;
       });
@@ -375,10 +379,10 @@ export class PostgresWorkspaceSpendingStore {
   async getStatus(
     companyId: string,
   ): Promise<WorkspaceSpendingControlStatus | null> {
-    return this.statusInTransaction(this.sql, companyId);
+    return this.getStatusInTransaction(this.sql, companyId);
   }
 
-  private async statusInTransaction(
+  async getStatusInTransaction(
     tx: SpendingSql,
     companyId: string,
   ): Promise<WorkspaceSpendingControlStatus | null> {
@@ -476,6 +480,43 @@ export class PostgresWorkspaceSpendingStore {
       `;
         const binding = bindings[0];
         if (!binding) throw new Error("WorkspaceSpendingBindingNotFound");
+        const [run] = await tx<
+          Array<{
+            company_id: string;
+            role: string;
+            capability: string;
+            status: string;
+            requested_by_kind: "human" | "service" | "agent";
+            requested_by_id: string;
+          }>
+        >`
+          SELECT company_id::text, role, capability, status, requested_by_kind, requested_by_id
+          FROM agent_runs WHERE application_id = ${input.applicationId} AND id = ${input.runId}
+        `;
+        if (run?.company_id !== context.companyId)
+          throw new Error("WorkspaceSpendingRunScopeMismatch");
+        if (
+          ["cancelled", "completed", "failed", "dead_letter"].includes(
+            run.status,
+          )
+        )
+          throw new CustomerRunNotDispatchableError(run.status);
+        if (
+          ["queued", "running", "waiting"].includes(run.status) &&
+          run.requested_by_kind === "human" &&
+          run.role === "researcher" &&
+          run.capability === "marketing.research"
+        ) {
+          const policy = await readCustomerExecutionPolicy(tx, {
+            companyId: run.company_id,
+            applicationId: input.applicationId,
+            actor: { kind: "human", id: run.requested_by_id },
+            role: run.role,
+            capability: run.capability,
+          });
+          if (!policy.allowed)
+            throw new CustomerExecutionPolicyDeniedError(policy.reason);
+        }
         const check = await evaluateWorkspaceSpending(tx, context, {
           reservationId: input.reservationId,
           runId: input.runId,
@@ -518,25 +559,43 @@ export class PostgresWorkspaceSpendingStore {
         return check;
       });
     } catch (error) {
+      const policyDenied = error instanceof CustomerExecutionPolicyDeniedError;
+      const terminalRun = error instanceof CustomerRunNotDispatchableError;
       const check =
         error instanceof WorkspaceSpendingAdmissionError ? error.check : null;
-      logger[check ? "warn" : "error"](
+      logger[check || policyDenied || terminalRun ? "warn" : "error"](
         {
-          eventType: check
-            ? "workspace.spending_admission_denied"
-            : "workspace.spending_admission_failed",
+          eventType:
+            check || policyDenied || terminalRun
+              ? "workspace.spending_admission_denied"
+              : "workspace.spending_admission_failed",
           applicationId: input.applicationId,
           companyId: check?.companyId,
           runId: input.runId,
           actor: { kind: "system", id: "eve-budget-admission" },
-          errorCode: check?.reason ?? "persistence_error",
-          ...(check ? {} : { err: normalizeError(error) }),
+          errorCode:
+            check?.reason ??
+            (policyDenied
+              ? error.reason
+              : terminalRun
+                ? error.status
+                : "persistence_error"),
+          ...(check || policyDenied || terminalRun
+            ? {}
+            : { err: normalizeError(error) }),
         },
-        check
+        check || policyDenied || terminalRun
           ? "Workspace spending admission denied"
           : "Workspace spending admission failed",
       );
       throw error;
     }
+  }
+}
+
+export class CustomerRunNotDispatchableError extends Error {
+  override readonly name = "CustomerRunNotDispatchableError";
+  constructor(readonly status: string) {
+    super(`CustomerRunNotDispatchable:${status}`);
   }
 }
