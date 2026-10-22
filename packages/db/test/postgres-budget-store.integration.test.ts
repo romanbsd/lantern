@@ -404,6 +404,57 @@ if (!testDatabaseUrl) {
       ).rejects.toMatchObject({ check: { reason: "limit_exceeded" } });
     });
 
+    it("warns on an old attributed month without charging the current month", async () => {
+      const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const spending = new PostgresWorkspaceSpendingStore(sql);
+      const control = await spending.setControl({
+        companyId,
+        monthlyLimitMicros: "100",
+        active: false,
+        reason: "late_historical_settlement",
+        actor: { kind: "service", id: "test" },
+      });
+      const reservationId = randomUUID();
+      await sql`INSERT INTO budget_reservations (
+        application_id, id, idempotency_key, request_sha256, agent_run_id,
+        agent_id, tool_id, billing_month, estimated_cost_micros, occurred_at, status
+      ) VALUES (${applicationId1}, ${reservationId}, 'old-period-late-settlement',
+        ${"a".repeat(64)}, ${applicationId1}, 'agent-1', 'tool-1', '2000-01', 60,
+        '2000-01-10T00:00:00Z', 'released')`;
+      await sql`INSERT INTO workspace_spending_attributions (
+        company_id, application_id, reservation_id, period
+      ) VALUES (${companyId}, ${applicationId1}, ${reservationId}, '2000-01')`;
+      const warn = vi.fn();
+      await expect(
+        new PostgresBudgetStore(sql, { warn }).settle(
+          applicationId1,
+          reservationId,
+          "150",
+        ),
+      ).resolves.toMatchObject({ status: "settled", actualCostMicros: "150" });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          eventType: "workspace.spending_overrun",
+          companyId,
+          applicationId: applicationId1,
+          reservationId,
+          period: "2000-01",
+          committedMicros: "150",
+          monthlyLimitMicros: "100",
+          controlRevision: control.controlRevision,
+          limitComparison: "current_control",
+        }),
+        expect.any(String),
+      );
+      expect(await spending.getStatus(companyId)).toMatchObject({
+        committedMicros: "0",
+      });
+      const [row] =
+        await sql`SELECT actual_cost_micros::text AS actual FROM budget_reservations
+        WHERE application_id = ${applicationId1} AND id = ${reservationId}`;
+      expect(row?.actual).toBe("150");
+    });
+
     it("applies portfolio cap across applications", async () => {
       await setPortfolioLimit(sql, "120");
 

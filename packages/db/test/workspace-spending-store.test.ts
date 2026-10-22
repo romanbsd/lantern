@@ -7,6 +7,7 @@ import {
   WorkspaceSpendingAdmissionError,
   lockWorkspaceSpending,
   evaluateWorkspaceSpending,
+  readWorkspaceReservationExposure,
   attributeWorkspaceReservation,
   PostgresWorkspaceSpendingStore,
   type WorkspaceSpendingContext,
@@ -105,6 +106,33 @@ function scriptedSql(responses: readonly (readonly unknown[])[]) {
   }) as unknown as Sql;
   return { sql, calls, remaining: () => pending.length };
 }
+
+describe("settled workspace attribution exposure", () => {
+  it("uses the immutable reservation period and exact scope, not the current clock", async () => {
+    const db = scriptedSql([
+      [{ period: "2000-01" }],
+      [{ committed_micros: "150" }],
+    ]);
+    await expect(
+      readWorkspaceReservationExposure(db.sql, context, reservationId),
+    ).resolves.toEqual({ period: "2000-01", committedMicros: "150" });
+    expect(db.calls[0]?.values).toEqual([
+      companyId,
+      applicationId,
+      reservationId,
+    ]);
+    expect(db.calls[1]?.values).toEqual([companyId, "2000-01"]);
+    expect(db.remaining()).toBe(0);
+  });
+
+  it("does not fabricate exposure for missing or foreign attribution", async () => {
+    const db = scriptedSql([[]]);
+    await expect(
+      readWorkspaceReservationExposure(db.sql, context, reservationId),
+    ).resolves.toBeNull();
+    expect(db.calls).toHaveLength(1);
+  });
+});
 
 async function evaluate(
   patch: Partial<WorkspaceSpendingContext>,

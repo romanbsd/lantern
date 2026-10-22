@@ -21,6 +21,7 @@ import {
   attributeWorkspaceReservation,
   evaluateWorkspaceSpending,
   lockWorkspaceSpending,
+  readWorkspaceReservationExposure,
   WorkspaceSpendingAdmissionError,
 } from "./workspace-spending-store.js";
 
@@ -521,16 +522,24 @@ export class PostgresBudgetStore {
         actualCostMicros,
       );
       const check =
-        status === "settled" && workspace
-          ? await evaluateWorkspaceSpending(tx, workspace, { kind: "reserve" })
+        status === "settled" &&
+        workspace?.monthlyLimitMicros !== null &&
+        workspace
+          ? await readWorkspaceReservationExposure(tx, workspace, reservationId)
           : null;
       return {
         reservation,
         overrun:
-          check?.monthlyLimitMicros !== null &&
-          check?.monthlyLimitMicros !== undefined &&
-          BigInt(check.committedMicros) > BigInt(check.monthlyLimitMicros)
-            ? check
+          check &&
+          workspace?.monthlyLimitMicros !== null &&
+          workspace &&
+          BigInt(check.committedMicros) > BigInt(workspace.monthlyLimitMicros)
+            ? {
+                ...check,
+                companyId: workspace.companyId,
+                monthlyLimitMicros: workspace.monthlyLimitMicros,
+                controlRevision: workspace.controlRevision,
+              }
             : null,
       };
     });
@@ -547,6 +556,8 @@ export class PostgresBudgetStore {
           period: result.overrun.period,
           committedMicros: result.overrun.committedMicros,
           monthlyLimitMicros: result.overrun.monthlyLimitMicros,
+          controlRevision: result.overrun.controlRevision,
+          limitComparison: "current_control",
         },
         "Settled costs exceed the workspace spending limit",
       );
