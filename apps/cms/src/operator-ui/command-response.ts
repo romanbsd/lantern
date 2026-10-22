@@ -41,8 +41,6 @@ export function messageFromResponseBody(status: number, body: unknown): string {
 
 export type CommandRunOptions = {
   onConflict?: () => void;
-  successMessage?: string;
-  failureMessage?: string;
 };
 
 /**
@@ -55,10 +53,8 @@ export type CommandRunOptions = {
 export async function runOperatorCommand(
   command: PayloadOperatorCommand,
   setStatus: (status: CommandStatus) => void,
-  options: CommandRunOptions | (() => void) = {},
+  options: CommandRunOptions = {},
 ): Promise<boolean> {
-  const resolved =
-    typeof options === "function" ? { onConflict: options } : options;
   setStatus({ kind: "loading" });
 
   let result: Awaited<ReturnType<typeof sendLanternCommand>>;
@@ -70,14 +66,14 @@ export async function runOperatorCommand(
       message:
         error instanceof Error
           ? error.message
-          : (resolved.failureMessage ?? "Failed to submit command. Try again."),
+          : "Failed to submit command. Try again.",
     });
     return false;
   }
 
-  if (result.status === 409 && resolved.onConflict) {
+  if (result.status === 409 && options.onConflict) {
     setStatus({ kind: "error", message: "State changed — refresh" });
-    resolved.onConflict();
+    options.onConflict();
     return false;
   }
 
@@ -89,9 +85,6 @@ export async function runOperatorCommand(
     return false;
   }
 
-  setStatus({
-    kind: "success",
-    message: resolved.successMessage ?? "Command submitted successfully.",
-  });
+  setStatus({ kind: "success", message: "Command submitted successfully." });
   return true;
 }

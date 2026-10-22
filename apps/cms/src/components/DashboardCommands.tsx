@@ -6,13 +6,12 @@ import {
   ApplicationConfigurationSchema,
   type MoneyMicros,
 } from "@lantern/contracts";
-import { runOperatorCommand } from "../operator-ui/command-response";
+import {
+  runOperatorCommand,
+  type CommandStatus,
+} from "../operator-ui/command-response";
 
-type FormStatus =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "success"; message: string }
-  | { kind: "error"; message: string };
+type FormStatus = CommandStatus;
 
 function parseUsdToMicros(usdText: string): string | null {
   const value = usdText.trim();

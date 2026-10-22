@@ -21,18 +21,17 @@ import {
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
 } from "@lantern/contracts";
-import { runOperatorCommand } from "../operator-ui/command-response";
+import {
+  runOperatorCommand,
+  type CommandStatus,
+} from "../operator-ui/command-response";
 import { useCollectionSubmission } from "../operator-ui/use-collection-submission";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
 
-type FormStatus =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "success"; message: string }
-  | { kind: "error"; message: string };
+type FormStatus = CommandStatus;
 
 type CollectorConnection =
   ApplicationMeasurement["integrationConnections"][number];

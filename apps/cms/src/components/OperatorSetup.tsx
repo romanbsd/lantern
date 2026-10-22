@@ -71,17 +71,14 @@ import { submitLanternCommand } from "../lantern-command-endpoint";
 import {
   messageFromResponseBody,
   runOperatorCommand,
+  type CommandStatus,
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
 import { EmptyState } from "../operator-ui/empty-state";
 import { AppTweakCredits } from "./AppTweakCredits";
 
-type FormStatus =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "success"; message: string }
-  | { kind: "error"; message: string };
+type FormStatus = CommandStatus;
 
 const fieldClass =
   "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";

@@ -28,6 +28,7 @@ import {
   messageFromResponseBody,
   runOperatorCommand,
   sendLanternCommand,
+  type CommandStatus,
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
@@ -36,11 +37,7 @@ import { StatusPill } from "../operator-ui/status-pill";
 import { LearningPromotionsSection } from "./LearningPromotionsSection";
 import { OpportunityDerivationDetails } from "./OpportunityDerivationDetails";
 
-type FormStatus =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "success"; message: string }
-  | { kind: "error"; message: string };
+type FormStatus = CommandStatus;
 
 const rankingWeightLabels: Record<keyof OpportunityRankingWeights, string> = {
   evidenceQuality: "Evidence quality",
@@ -152,7 +149,7 @@ function ExperimentDecisionControls({
         },
       },
       setBindStatus,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) {
       setBindStatus({ kind: "success", message: "Measurement plan bound." });
@@ -182,7 +179,7 @@ function ExperimentDecisionControls({
         },
       },
       setDecideStatus,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) {
       setDecideStatus({ kind: "success", message: "Decision recorded." });
@@ -480,7 +477,7 @@ function MaterializeDecisionButton({
         input: {},
       },
       setStatus,
-      onDone,
+      { onConflict: onDone },
     );
     if (ok) {
       setStatus({ kind: "success", message: "Decision materialized." });
@@ -652,7 +649,7 @@ function OpportunityPlanningControls({
         input: { requestId: crypto.randomUUID(), weights: parsed.data },
       },
       setStatus,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) router.refresh();
   }
@@ -777,7 +774,7 @@ function OpportunityCard({
         input: input.data,
       },
       setEvaluationStatus,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) router.refresh();
   }
@@ -802,7 +799,7 @@ function OpportunityCard({
         },
       },
       setDispositionStatus,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) {
       setReason("");
@@ -1036,7 +1033,7 @@ function ProductFeedbackControls({
         },
       },
       setSubmitStatus,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) {
       setText("");
@@ -1061,7 +1058,7 @@ function ProductFeedbackControls({
         },
       },
       setTriageResult,
-      () => router.refresh(),
+      { onConflict: () => router.refresh() },
     );
     if (ok) {
       setReason("");
@@ -1551,7 +1548,7 @@ async function submitRecord(
   command: PayloadOperatorCommand,
   setStatus: (status: FormStatus) => void,
 ): Promise<string | null> {
-  let submitted;
+  let submitted: Awaited<ReturnType<typeof sendLanternCommand>>;
   try {
     submitted = await sendLanternCommand(command);
   } catch (error) {
