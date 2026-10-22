@@ -99,9 +99,7 @@ function MarketScanHealth({
               <header className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-semibold">{scan.name}</h3>
-                  <p className="text-xs text-lantern-muted">
-                    {scan.operation}
-                  </p>
+                  <p className="text-xs text-lantern-muted">{scan.operation}</p>
                 </div>
                 <StatusPill label={scan.state} tone={scanTone(scan.state)} />
               </header>
