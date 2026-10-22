@@ -33,7 +33,7 @@ export function Chart({ title, caption, series }: ChartProps) {
     <Card>
       <div role="img" aria-label={`${title}. ${caption}`}>
         <h3 className="font-semibold">{title}</h3>
-        <p className="mt-1 text-xs leading-5 text-lantern-ink/55">{caption}</p>
+        <p className="mt-1 text-xs leading-5 text-lantern-muted">{caption}</p>
         <div className="mt-4 h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart

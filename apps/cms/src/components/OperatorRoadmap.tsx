@@ -33,7 +33,7 @@ type FormStatus =
   | { kind: "error"; message: string };
 
 const fieldClass =
-  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
+  "w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
 const primaryButtonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
 
@@ -64,7 +64,7 @@ export function OperatorRoadmap({ roadmap }: { roadmap: ApplicationRoadmap }) {
             {roadmap.items.map(({ item, activeDecision }) => (
               <li
                 key={item.id}
-                className="rounded-xl border border-lantern-ink/10 p-4"
+                className="rounded-xl border border-lantern-line p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -74,7 +74,7 @@ export function OperatorRoadmap({ roadmap }: { roadmap: ApplicationRoadmap }) {
                     >
                       {item.title}
                     </Link>
-                    <p className="mt-1 text-sm text-lantern-ink/70">
+                    <p className="mt-1 text-sm text-lantern-muted">
                       {item.problem}
                     </p>
                     <FeedbackProposalSummary
@@ -84,7 +84,7 @@ export function OperatorRoadmap({ roadmap }: { roadmap: ApplicationRoadmap }) {
                           goal.id === item.feedbackProposal?.goalCommitmentId,
                       )}
                     />
-                    <p className="mt-2 text-xs text-lantern-ink/50">
+                    <p className="mt-2 text-xs text-lantern-muted">
                       Origin evidence: {item.originEvidenceId}
                       {item.originOpportunityId
                         ? ` · Origin opportunity: ${item.originOpportunityId}`
@@ -261,11 +261,11 @@ function CreateRoadmapItemForm({
         </label>
         {selectedFeedback ? (
           <fieldset
-            className="space-y-3 rounded-xl border border-lantern-ink/10 p-3"
+            className="space-y-3 rounded-xl border border-lantern-line p-3"
             disabled={status.kind === "loading"}
           >
             <legend>Feedback-backed proposal — not a commitment</legend>
-            <p className="text-xs text-lantern-ink/60">
+            <p className="text-xs text-lantern-muted">
               This pins feedback v{selectedFeedback.version}. Source and goal
               freshness are rechecked on submit and commitment. Report volume is
               not measured demand.
@@ -418,7 +418,7 @@ function CreateRoadmapItemForm({
         <p
           role="status"
           aria-live="polite"
-          className="text-sm text-lantern-ink/65"
+          className="text-sm text-lantern-muted"
         >
           {status.kind === "success" || status.kind === "error"
             ? status.message
@@ -450,14 +450,14 @@ export function OperatorRoadmapItem({
         <h2 className="mt-2 text-lg font-semibold text-lantern-ink">
           {detail.item.title}
         </h2>
-        <p className="mt-1 text-sm text-lantern-ink/70">
+        <p className="mt-1 text-sm text-lantern-muted">
           {detail.item.problem}
         </p>
         <FeedbackProposalSummary
           proposal={detail.item.feedbackProposal}
           goal={detail.acceptanceTarget}
         />
-        <p className="mt-2 text-xs text-lantern-ink/50">
+        <p className="mt-2 text-xs text-lantern-muted">
           Origin evidence: {detail.item.originEvidenceId}
           {detail.item.originOpportunityId
             ? ` · Origin opportunity: ${detail.item.originOpportunityId}`
@@ -492,7 +492,7 @@ export function OperatorRoadmapItem({
             {detail.decisions.map((decision) => (
               <li
                 key={decision.id}
-                className="rounded-xl border border-lantern-ink/10 p-4"
+                className="rounded-xl border border-lantern-line p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-lantern-ink">
@@ -503,10 +503,10 @@ export function OperatorRoadmapItem({
                     tone={verdictTone[decision.verdict]}
                   />
                 </div>
-                <p className="mt-1 text-sm text-lantern-ink/70">
+                <p className="mt-1 text-sm text-lantern-muted">
                   {decision.rationale}
                 </p>
-                <p className="mt-2 text-xs text-lantern-ink/50">
+                <p className="mt-2 text-xs text-lantern-muted">
                   Cited evidence: {decision.citedEvidenceId}
                   {decision.supersedesDecisionId
                     ? ` · Supersedes: ${decision.supersedesDecisionId}`
@@ -518,7 +518,7 @@ export function OperatorRoadmapItem({
                     Refused: {decision.reasonCodes.join(", ")}
                   </p>
                 ) : null}
-                <p className="mt-2 text-xs text-lantern-ink/40">
+                <p className="mt-2 text-xs text-lantern-muted">
                   {decision.createdBy} · {decision.createdAt}
                 </p>
               </li>
@@ -620,7 +620,7 @@ function DecideRoadmapItemForm({
         Request a decision
       </h2>
       {activeDecisionId ? (
-        <p className="mt-2 text-xs text-lantern-ink/60">
+        <p className="mt-2 text-xs text-lantern-muted">
           This item already has an active accepted decision ({activeDecisionId}
           ). Submitting a new decision will explicitly supersede it.
         </p>
@@ -691,7 +691,7 @@ function DecideRoadmapItemForm({
         <p
           role="status"
           aria-live="polite"
-          className="text-sm text-lantern-ink/65"
+          className="text-sm text-lantern-muted"
         >
           {status.kind === "success" || status.kind === "error"
             ? status.message
@@ -713,7 +713,7 @@ function FeedbackProposalSummary({
   return (
     <section
       aria-label="Feedback proposal"
-      className="mt-3 space-y-1 text-sm text-lantern-ink/70"
+      className="mt-3 space-y-1 text-sm text-lantern-muted"
     >
       <p>
         Feedback: {proposal.feedbackId} · v{proposal.feedbackVersion} · Proposed

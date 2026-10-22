@@ -239,7 +239,7 @@ export function OperatorReliabilityControls({
       <div className="space-y-4">
         <div>
           <h3 className="font-semibold">Operator controls</h3>
-          <p className="text-sm text-lantern-ink/70">
+          <p className="text-sm text-lantern-muted">
             Configurations are versioned. Recompute records an advisory
             scorecard; neither operation grants authority or clears a kill.
           </p>

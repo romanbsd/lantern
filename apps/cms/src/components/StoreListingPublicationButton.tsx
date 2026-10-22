@@ -90,7 +90,7 @@ export function StoreListingPublicationButton({
       <p
         role="status"
         aria-live="polite"
-        className="text-sm text-lantern-ink/65"
+        className="text-sm text-lantern-muted"
       >
         {status.kind === "success" || status.kind === "error"
           ? status.message

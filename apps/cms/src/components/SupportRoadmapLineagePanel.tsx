@@ -61,7 +61,7 @@ export function SupportRoadmapLineagePanel({
             label="Available source evidence"
             ids={lineage.sourceEvidenceIds}
           />
-          <p className="text-xs text-lantern-ink/55">
+          <p className="text-xs text-lantern-muted">
             This records provenance only; it does not establish release
             attribution or a causal outcome.
           </p>

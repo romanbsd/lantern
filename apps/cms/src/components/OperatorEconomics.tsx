@@ -65,7 +65,7 @@ export function EconomicsFilters({
   return (
     <form
       method="get"
-      className="flex flex-wrap items-end gap-3 rounded-lg border border-lantern-ink/10 bg-white p-4"
+      className="flex flex-wrap items-end gap-3 rounded-lg border border-lantern-line bg-white p-4"
     >
       <label>
         From (UTC, inclusive)

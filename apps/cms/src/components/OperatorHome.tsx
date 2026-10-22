@@ -39,7 +39,7 @@ export function OperatorHome({ home }: { home: PortfolioHome }) {
             <h2 className="text-xl font-semibold tracking-tight">
               Needs your attention
             </h2>
-            <p className="mt-1 text-sm text-lantern-ink/60">
+            <p className="mt-1 text-sm text-lantern-muted">
               Deterministic queue ordered by severity and recency.
             </p>
           </div>
@@ -73,7 +73,7 @@ export function OperatorHome({ home }: { home: PortfolioHome }) {
           >
             Portfolio snapshot
           </h2>
-          <p className="mt-1 text-sm text-lantern-ink/60">
+          <p className="mt-1 text-sm text-lantern-muted">
             Point-in-time operational counts, not trend charts.
           </p>
         </div>
@@ -93,7 +93,7 @@ function AttentionSummary({ home }: { home: PortfolioHome }) {
     <Card>
       <h3 className="font-semibold">Attention by kind</h3>
       {home.charts.attentionByKind.length === 0 ? (
-        <p className="mt-4 text-sm text-lantern-ink/55">No open items</p>
+        <p className="mt-4 text-sm text-lantern-muted">No open items</p>
       ) : (
         <dl className="mt-4 space-y-2">
           {home.charts.attentionByKind.map((entry) => (
@@ -114,19 +114,19 @@ function SpendSummary({ home }: { home: PortfolioHome }) {
     <Card>
       <h3 className="font-semibold">Spend by application</h3>
       {home.charts.spendByApplication.length === 0 ? (
-        <p className="mt-4 text-sm text-lantern-ink/55">No applications</p>
+        <p className="mt-4 text-sm text-lantern-muted">No applications</p>
       ) : (
         <dl className="mt-4 space-y-3">
           {home.charts.spendByApplication.map((entry) => (
             <div
               key={entry.applicationId}
-              className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 border-b border-lantern-ink/10 pb-3 last:border-0 last:pb-0"
+              className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 border-b border-lantern-line pb-3 last:border-0 last:pb-0"
             >
-              <dt className="text-sm text-lantern-ink/65">{entry.name}</dt>
+              <dt className="text-sm text-lantern-muted">{entry.name}</dt>
               <dd className="font-semibold tabular-nums text-lantern-ink">
                 {formatMicrosAsUsd(entry.spentMicros)} spent
               </dd>
-              <dd className="col-span-2 mt-1 text-xs text-lantern-ink/50">
+              <dd className="col-span-2 mt-1 text-xs text-lantern-muted">
                 {formatMicrosAsUsd(entry.remainingMicros)} remaining;{" "}
                 {formatMicrosAsUsd(entry.reservedMicros)} reserved
               </dd>
@@ -184,8 +184,8 @@ function LearningSummary({ home }: { home: PortfolioHome }) {
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 border-b border-lantern-ink/10 pb-2 last:border-0 last:pb-0">
-      <dt className="text-sm capitalize text-lantern-ink/65">{label}</dt>
+    <div className="flex items-baseline justify-between gap-4 border-b border-lantern-line pb-2 last:border-0 last:pb-0">
+      <dt className="text-sm capitalize text-lantern-muted">{label}</dt>
       <dd className="font-semibold tabular-nums text-lantern-ink">{value}</dd>
     </div>
   );

@@ -142,7 +142,7 @@ function ApprovalDecisionCard({
             <h2 className="mt-1 text-lg font-semibold tracking-tight">
               {approval.subject}
             </h2>
-            <p className="mt-1 text-xs text-lantern-ink/50">
+            <p className="mt-1 text-xs text-lantern-muted">
               Requested {formatUtcDateTime(approval.requestedAt)}
             </p>
           </div>
@@ -153,13 +153,13 @@ function ApprovalDecisionCard({
         </header>
 
         {approval.requestSha256 ? (
-          <p className="break-all font-mono text-xs text-lantern-ink/50">
+          <p className="break-all font-mono text-xs text-lantern-muted">
             Request digest: {approval.requestSha256}
           </p>
         ) : null}
 
         {isGitHubIssue && !hasValidGitHubPreview ? (
-          <p className="rounded-xl bg-lantern-ink/[0.04] px-4 py-3 text-sm text-lantern-ink/60">
+          <p className="rounded-xl bg-lantern-ink/[0.04] px-4 py-3 text-sm text-lantern-muted">
             Exact GitHub issue preview is unavailable. Refresh or reject this
             request.
           </p>
@@ -171,7 +171,7 @@ function ApprovalDecisionCard({
             <FieldDiff entries={approval.previewDiff} />
           </details>
         ) : (
-          <p className="rounded-xl bg-lantern-ink/[0.04] px-4 py-3 text-sm text-lantern-ink/60">
+          <p className="rounded-xl bg-lantern-ink/[0.04] px-4 py-3 text-sm text-lantern-muted">
             No structured field diff was supplied.
           </p>
         )}
@@ -196,7 +196,7 @@ function ApprovalDecisionCard({
             onChange={(event) => setReason(event.target.value)}
             rows={2}
             disabled={status.kind === "loading"}
-            className="w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60"
+            className="w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60"
           />
           <div className="flex flex-wrap gap-2">
             <button
@@ -224,7 +224,7 @@ function ApprovalDecisionCard({
         <p
           role="status"
           aria-live="polite"
-          className="text-sm text-lantern-ink/65"
+          className="text-sm text-lantern-muted"
         >
           {status.kind === "success" || status.kind === "error"
             ? status.message

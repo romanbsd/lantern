@@ -547,7 +547,7 @@ export function OperatorSupportClusters({
     <section className="space-y-5">
       <Card className="space-y-4">
         <h2 className="text-xl font-semibold">Support clusters</h2>
-        <p className="text-sm text-lantern-ink/65">
+        <p className="text-sm text-lantern-muted">
           Newest 200 clusters. Human review and canonical policy checks remain
           required.
         </p>
@@ -570,7 +570,7 @@ export function OperatorSupportClusters({
             <span className="block">
               {cluster.signalKind} · {cluster.status} · v{cluster.version}
             </span>
-            <span className="block text-sm text-lantern-ink/65">
+            <span className="block text-sm text-lantern-muted">
               {cluster.memberSignalIds.length} signals ·{" "}
               {cluster.distinctSourceCount} distinct sources ·{" "}
               {cluster.sourceEvidenceIds.length} evidence identifiers

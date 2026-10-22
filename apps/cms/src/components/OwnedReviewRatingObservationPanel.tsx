@@ -90,13 +90,13 @@ export function OwnedReviewRatingObservationPanel({
   return (
     <section
       aria-label="Snapshot rating observation"
-      className="space-y-3 border-t border-lantern-ink/10 pt-3"
+      className="space-y-3 border-t border-lantern-line pt-3"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold">Snapshot rating observation</h4>
         <StatusPill label={presentation.label} tone={presentation.tone} />
       </header>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Frozen sample of retained Google Play reviews from the 30 days ending at
         its capture time. This is not a lifetime rating or a complete store
         review count.
@@ -211,7 +211,7 @@ function ObservationMetric({
 }) {
   return (
     <div>
-      <dt className="text-lantern-ink/55">{label}</dt>
+      <dt className="text-lantern-muted">{label}</dt>
       <dd>{code ? <code>{value}</code> : value}</dd>
     </div>
   );

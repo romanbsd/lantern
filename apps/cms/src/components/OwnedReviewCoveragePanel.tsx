@@ -167,7 +167,7 @@ export function OwnedReviewCoveragePanel({
           <p>
             Google Play · {coverage.externalAppId ?? "No configured package"}
           </p>
-          <p className="text-sm text-lantern-ink/65">
+          <p className="text-sm text-lantern-muted">
             Current retained observations updated within {ownedReviewWindowDays}{" "}
             days, up to {ownedReviewSampleLimit} reviews. This is not a lifetime
             store rating or a complete historical review corpus. No reviewer
@@ -243,7 +243,7 @@ export function OwnedReviewCoveragePanel({
           {coverage.crashTermMentions ? (
             <section
               aria-label="English crash-term mentions"
-              className="rounded border border-lantern-ink/10 p-3"
+              className="rounded border border-lantern-line p-3"
             >
               <h3 className="font-medium">English crash-term mentions</h3>
               <p className="text-sm">
@@ -302,7 +302,7 @@ export function OwnedReviewCoveragePanel({
               No matching official Google Play review connection is configured.
             </p>
           ) : (
-            <div className="rounded border border-lantern-ink/10 p-3">
+            <div className="rounded border border-lantern-line p-3">
               <p>
                 {source.name} · {source.state}
               </p>

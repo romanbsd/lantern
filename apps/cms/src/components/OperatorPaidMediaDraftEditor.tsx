@@ -396,7 +396,7 @@ export function OperatorPaidMediaDraftEditor({
             }}
           />
         ) : null}
-        <p className="text-sm text-lantern-ink/70">
+        <p className="text-sm text-lantern-muted">
           Paste a complete, versioned draft spec as JSON. Only aggregate
           targeting criteria are allowed. Preview checks approved creative,
           tracking, measurement, reconciliation, and worst-case spend. Nothing
@@ -405,7 +405,7 @@ export function OperatorPaidMediaDraftEditor({
         <label className="block text-sm">
           Operation
           <select
-            className="mt-1 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2"
+            className="mt-1 w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2"
             value={targetDraftId}
             onChange={(event) => {
               setTargetDraftId(event.target.value);
@@ -426,7 +426,7 @@ export function OperatorPaidMediaDraftEditor({
         <label className="block text-sm">
           Draft specification (JSON)
           <textarea
-            className="mt-1 min-h-56 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 font-mono text-xs"
+            className="mt-1 min-h-56 w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 font-mono text-xs"
             value={rawSpec}
             disabled={selectedDraftUnavailable}
             onChange={(event) => {
@@ -468,7 +468,7 @@ export function OperatorPaidMediaDraftEditor({
         ) : null}
         {currentPreview ? (
           <div
-            className="rounded-xl border border-lantern-ink/10 p-3 text-sm"
+            className="rounded-xl border border-lantern-line p-3 text-sm"
             role="status"
           >
             <p className="font-medium">
@@ -489,7 +489,7 @@ export function OperatorPaidMediaDraftEditor({
             {currentPreview.simulation.reasonCodes.length > 0 ? (
               <p>Reasons: {currentPreview.simulation.reasonCodes.join(", ")}</p>
             ) : null}
-            <div className="mt-3 border-t border-lantern-ink/10 pt-3">
+            <div className="mt-3 border-t border-lantern-line pt-3">
               <p className="font-medium">Remote draft handoff: blocked</p>
               <p>
                 {currentPreview.providerDraftReadiness.adapterVersion} can only
@@ -541,11 +541,11 @@ export function OperatorPaidMediaDraftEditor({
           </div>
         ) : null}
         {target ? (
-          <div className="border-t border-lantern-ink/10 pt-3">
+          <div className="border-t border-lantern-line pt-3">
             <p className="text-sm font-medium">
               Validate saved revision with adport
             </p>
-            <p className="mt-1 text-sm text-lantern-ink/70">
+            <p className="mt-1 text-sm text-lantern-muted">
               This asks adport to validate a paused campaign-shell preview of
               revision {target.revision}. Adport may validate with the provider
               server or return a client-side preview; the result says which.
@@ -562,7 +562,7 @@ export function OperatorPaidMediaDraftEditor({
             </button>
             {currentProviderShellPreview ? (
               <div
-                className="mt-3 rounded-xl border border-lantern-ink/10 p-3 text-sm"
+                className="mt-3 rounded-xl border border-lantern-line p-3 text-sm"
                 role="status"
               >
                 <p className="font-medium">
@@ -582,14 +582,14 @@ export function OperatorPaidMediaDraftEditor({
             <label className="block text-sm">
               Withdrawal reason
               <input
-                className="mt-1 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2"
+                className="mt-1 w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2"
                 value={withdrawReason}
                 onChange={(event) => setWithdrawReason(event.target.value)}
                 maxLength={1000}
               />
             </label>
             <button
-              className="mt-2 rounded-md border border-lantern-ink/20 px-3.5 py-2 text-sm disabled:opacity-60"
+              className="mt-2 rounded-md border border-lantern-line-strong px-3.5 py-2 text-sm disabled:opacity-60"
               type="button"
               onClick={() => void withdrawDraft()}
               disabled={busy || !withdrawReason.trim()}
@@ -599,9 +599,9 @@ export function OperatorPaidMediaDraftEditor({
           </div>
         ) : null}
         {selectedDraft ? (
-          <div className="border-t border-lantern-ink/10 pt-3">
+          <div className="border-t border-lantern-line pt-3">
             <button
-              className="rounded-md border border-lantern-ink/20 px-3.5 py-2 text-sm disabled:opacity-60"
+              className="rounded-md border border-lantern-line-strong px-3.5 py-2 text-sm disabled:opacity-60"
               type="button"
               onClick={() => void loadProviderPreviewHistory()}
               disabled={busy}
@@ -664,14 +664,14 @@ function ProviderPreviewHistoryList({
 }) {
   if (result.evidence.length === 0) {
     return (
-      <p className="mt-2 text-sm text-lantern-ink/70">
+      <p className="mt-2 text-sm text-lantern-muted">
         No preview evidence recorded for this draft. Validation is unknown.
       </p>
     );
   }
   return (
     <>
-      <p className="mt-2 text-xs text-lantern-ink/60">
+      <p className="mt-2 text-xs text-lantern-muted">
         Past validation observations are not a current readiness verdict or
         permission to apply a remote change.
       </p>
@@ -686,7 +686,7 @@ function ProviderPreviewHistoryList({
         {result.evidence.map((record) => (
           <li
             key={record.id}
-            className="rounded-xl border border-lantern-ink/10 p-3 text-sm"
+            className="rounded-xl border border-lantern-line p-3 text-sm"
           >
             <p className="font-medium">
               {result.withdrawn
@@ -702,7 +702,7 @@ function ProviderPreviewHistoryList({
                 : "client-side preview only"}
             </p>
             <p className="mt-1">{record.content.providerPreview.summary}</p>
-            <p className="mt-1 text-xs text-lantern-ink/60">
+            <p className="mt-1 text-xs text-lantern-muted">
               Recorded{" "}
               {new Date(record.createdAt)
                 .toISOString()
