@@ -14,25 +14,26 @@ export async function sendLanternCommand(command: PayloadOperatorCommand) {
   return { ok: response.ok, status: response.status, body };
 }
 
+function readinessMessageFromBody(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const readiness = (body as Record<string, unknown>).readiness;
+  if (typeof readiness !== "object" || readiness === null) return null;
+  const issues = (readiness as { issues?: unknown }).issues;
+  if (!Array.isArray(issues)) return null;
+  const details = issues.map(readinessIssueMessage).filter(Boolean).join("; ");
+  return details || null;
+}
+
 /**
  * Turns a rejected command response into the most specific message available.
  * Readiness issues are preferred because they explain what must be fixed
  * before retrying; otherwise use the server's message/error code.
  */
 export function messageFromResponseBody(status: number, body: unknown): string {
+  const readiness = readinessMessageFromBody(body);
+  if (readiness) return readiness;
   if (typeof body === "object" && body !== null) {
     const record = body as Record<string, unknown>;
-    const readiness = record.readiness;
-    if (typeof readiness === "object" && readiness !== null) {
-      const issues = (readiness as { issues?: unknown }).issues;
-      if (Array.isArray(issues)) {
-        const details = issues
-          .map(readinessIssueMessage)
-          .filter(Boolean)
-          .join("; ");
-        if (details) return details;
-      }
-    }
     if (typeof record.message === "string") return record.message;
     if (typeof record.error === "string") return record.error;
   }
@@ -72,7 +73,13 @@ export async function runOperatorCommand(
   }
 
   if (result.status === 409 && options.onConflict) {
-    setStatus({ kind: "error", message: "State changed — refresh" });
+    // A 409 is usually stale state, but readiness preconditions also use it.
+    // Preserve their actionable detail while keeping the retry hint.
+    setStatus({
+      kind: "error",
+      message:
+        readinessMessageFromBody(result.body) ?? "State changed — refresh",
+    });
     options.onConflict();
     return false;
   }
