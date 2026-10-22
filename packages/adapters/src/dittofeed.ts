@@ -6,7 +6,7 @@ import {
   type LifecycleDeliveryActionRequest,
   type LifecycleDeliveryObservation,
 } from "@lantern/contracts";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 import { z } from "zod";
 
 /**
@@ -449,7 +449,17 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         credential: input.credential,
         signal: input.signal,
       });
-    } catch {
+    } catch (error) {
+      this.logger?.warn(
+        {
+          err: normalizeError(error),
+          eventType: "adapter.dittofeed.post_schedule_observation_failed",
+          journeyKey: input.request.journey.journeyKey,
+          journeyRevision: input.request.journey.revision,
+          scheduleReference,
+        },
+        "Dittofeed schedule accepted but immediate observation failed; deferred observation remains",
+      );
       return null;
     }
   }

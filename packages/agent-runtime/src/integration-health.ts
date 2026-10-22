@@ -112,7 +112,7 @@ import {
   type IntegrationConnectionStore,
   type IntegrationHealthUpdate,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -198,6 +198,7 @@ export function normalizeIntegrationHealthError(
 export function createIntegrationHealthHandler(dependencies: {
   store: IntegrationConnectionStore;
   registry: IntegrationHealthCheckerRegistry;
+  logger?: LanternLogger;
 }): AgentCapabilityHandler {
   return async ({ run, progress }) => {
     const { connectionId } = IntegrationConnectionCheckInputSchema.parse(
@@ -229,6 +230,18 @@ export function createIntegrationHealthHandler(dependencies: {
         };
       } catch (error) {
         health = normalizeIntegrationHealthError(error);
+        dependencies.logger?.warn(
+          {
+            err: normalizeError(error),
+            eventType: "integration_health.check_failed",
+            applicationId: run.applicationId,
+            companyId: run.companyId,
+            connectionId,
+            provider: connection.provider,
+            healthCode: health.code,
+          },
+          "Integration health check failed; recorded the degraded state",
+        );
       }
     }
     const updated = await dependencies.store.recordHealth(
@@ -484,7 +497,7 @@ export function registerIntegrationHealthCapabilities(
   );
   runtime.register(
     integrationHealthCapability,
-    createIntegrationHealthHandler({ store, registry }),
+    createIntegrationHealthHandler({ store, registry, logger }),
   );
 }
 

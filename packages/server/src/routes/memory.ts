@@ -24,6 +24,7 @@ import {
   type CompanyMemory,
   type MeasuredMemoryRecall,
 } from "@lantern/memory";
+import type { LanternLogger } from "@lantern/observability";
 import type { MemoryRecallQualityService } from "../memory-recall-quality-service.js";
 import { requireActiveEveSession } from "./eve-session.js";
 
@@ -40,6 +41,7 @@ export function createMemoryRouter(options: {
     evidenceIds: readonly string[],
   ): Promise<void>;
   retain: CompanyMemory["retain"];
+  logger?: LanternLogger;
   now?: () => Date;
 }): Router {
   const router = Router();
@@ -173,6 +175,19 @@ export function createMemoryRouter(options: {
         body.evidenceIds,
       );
       const retained = await options.retain(record);
+      options.logger?.info(
+        {
+          eventType: "memory.remembered",
+          applicationId: session.binding.applicationId,
+          companyId: session.companyId,
+          memoryId: retained.id,
+          memoryClass: retained.memoryClass,
+          agentId: session.binding.agentId,
+          runId: session.binding.runId,
+          evidenceCount: body.evidenceIds.length,
+        },
+        "Memory record retained",
+      );
       response.json({
         memory: {
           id: retained.id,
@@ -185,6 +200,20 @@ export function createMemoryRouter(options: {
         error instanceof MemoryPolicyError ||
         (error instanceof Error && error.name === "EvidenceNotFoundError")
       ) {
+        options.logger?.warn(
+          {
+            eventType: "memory.remember_rejected",
+            applicationId: session.binding.applicationId,
+            companyId: session.companyId,
+            agentId: session.binding.agentId,
+            runId: session.binding.runId,
+            reasonCode:
+              error instanceof MemoryPolicyError
+                ? "memory_policy_rejected"
+                : "evidence_not_found",
+          },
+          "Memory record retention was rejected",
+        );
         response.status(400).json({ error: error.message });
         return;
       }

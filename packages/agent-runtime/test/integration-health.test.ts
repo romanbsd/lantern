@@ -132,7 +132,15 @@ describe("integration health capability", () => {
         if (kind) throw new IntegrationHealthCheckError(kind);
       });
       const progress: unknown[] = [];
-      const output = await createIntegrationHealthHandler({ store, registry })({
+      const warnings: Array<Record<string, unknown>> = [];
+      const logger = {
+        warn: (fields: Record<string, unknown>) => warnings.push(fields),
+      } as never;
+      const output = await createIntegrationHealthHandler({
+        store,
+        registry,
+        logger,
+      })({
         run,
         progress: async (value) => void progress.push(value),
         isCancellationRequested: async () => false,
@@ -144,6 +152,18 @@ describe("integration health capability", () => {
         health: { status: expected },
       });
       expect(progress).toHaveLength(2);
+      if (kind) {
+        expect(warnings).toContainEqual(
+          expect.objectContaining({
+            eventType: "integration_health.check_failed",
+            applicationId: run.applicationId,
+            connectionId,
+            provider: "fake-provider",
+          }),
+        );
+      } else {
+        expect(warnings).toHaveLength(0);
+      }
     },
   );
 
