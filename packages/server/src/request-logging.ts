@@ -35,6 +35,18 @@ const supportInvestigationConversation =
   /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+(?:\/.*)?$/i;
 
 function redactUnmatchedPath(path: string): string {
+  // Auth reset tokens can be path segments, even on rejected/malformed URLs.
+  // Decode only for classification; never log the decoded or malformed input.
+  let decoded = path;
+  for (let round = 0; round < 2; round += 1) {
+    if (/^\/api\/auth(?:\/|$)/i.test(decoded)) return "/api/auth/:redacted";
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      break;
+    }
+  }
+  if (/^\/api\/auth(?:\/|$)/i.test(decoded)) return "/api/auth/:redacted";
   const withMessage = supportInvestigationConversationAndMessage.exec(path);
   if (withMessage)
     return `${withMessage[1] ?? ""}/:externalConversationId/messages/:externalMessageId`;
@@ -60,6 +72,8 @@ const capturedTemplatedPaths = new WeakMap<object, string>();
 // external/provider identifiers (Chatwoot conversation/message ids, etc.)
 // never reach telemetry spans or logs.
 export function templatedPath(request: Parameters<RequestHandler>[0]): string {
+  const redacted = redactUnmatchedPath(request.path);
+  if (redacted === "/api/auth/:redacted") return redacted;
   const captured = capturedTemplatedPaths.get(request);
   if (captured) return captured;
   const routePath = (request.route as { path?: string } | undefined)?.path;

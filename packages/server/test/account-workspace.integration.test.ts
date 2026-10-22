@@ -10,6 +10,7 @@ import { AccountWorkspaceSchema } from "@lantern/contracts";
 import { PostgresAccountAccessStore, createDatabaseClient } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { captureAuthEmail } from "../../../test-support/auth-email.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -21,11 +22,13 @@ if (!databaseUrl) {
   const schema = `lantern_account_workspace_${randomBytes(5).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const origin = "https://account.test";
+  const emails = captureAuthEmail();
   let setup: ReturnType<typeof postgres>;
   let database: ReturnType<typeof createDatabaseClient>;
   let app: ReturnType<typeof createApp>;
   let access: AccountAccessService;
   let fixtureReady = false;
+  let customerCount = 0;
 
   beforeAll(async () => {
     setup = postgres(databaseUrl, { max: 1, prepare: false });
@@ -76,6 +79,7 @@ if (!databaseUrl) {
       baseUrl: origin,
       trustedOrigins: [origin],
       signupEnabled: true,
+      email: emails.sender,
       logger,
     });
     access = new AccountAccessService(
@@ -98,19 +102,38 @@ if (!databaseUrl) {
   });
 
   async function signup(label: string): Promise<string> {
+    const email = `${randomUUID()}@example.test`;
+    const clientIp = `192.0.2.${String(++customerCount)}`;
     const result = await request(app)
       .post("/api/auth/sign-up/email")
       .set("origin", origin)
-      .set("x-forwarded-for", `192.0.2.${String(randomBytes(1)[0] ?? 1)}`)
+      .set("x-forwarded-for", clientIp)
       .send({
         name: label,
-        email: `${randomUUID()}@example.test`,
+        email,
         password: "correct-horse-battery-staple",
       });
     expect(result.status).toBe(200);
-    const cookies = result.headers["set-cookie"] as string[] | undefined;
+    const link = new URL(emails.take("verification", email).url);
+    expect(link.origin).toBe(origin);
+    expect(
+      (
+        await request(app)
+          .get(link.pathname + link.search)
+          .set("origin", origin)
+      ).status,
+    ).toBe(302);
+    const signedIn = await request(app)
+      .post("/api/auth/sign-in/email")
+      .set("origin", origin)
+      .set("x-forwarded-for", clientIp)
+      .send({ email, password: "correct-horse-battery-staple" });
+    expect(signedIn.status).toBe(200);
+    const cookies = signedIn.headers["set-cookie"] as string[] | undefined;
     if (!cookies?.length)
-      throw new Error("Better Auth signup returned no session cookie");
+      throw new Error(
+        "Verified Better Auth sign-in returned no session cookie",
+      );
     return cookies.map((entry) => entry.split(";", 1)[0]).join("; ");
   }
 

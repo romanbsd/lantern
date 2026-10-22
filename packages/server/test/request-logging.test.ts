@@ -3,7 +3,19 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "@lantern/observability";
-import { requestLogging } from "../src/request-logging.js";
+import { requestLogging, templatedPath } from "../src/request-logging.js";
+
+it.each([
+  "/api/auth/reset-password/private-token",
+  "/API/AUTH/reset-password/private-token/extra",
+  "/api/%61uth/reset-password/private-token",
+  "/api/%2561uth/reset-password/private-token",
+  "/api/auth/reset-password/%invalid",
+])("redacts authentication credentials before routing: %s", (path) => {
+  expect(templatedPath({ path } as Parameters<typeof templatedPath>[0])).toBe(
+    "/api/auth/:redacted",
+  );
+});
 
 function appWithCapturedLogs() {
   const lines: string[] = [];

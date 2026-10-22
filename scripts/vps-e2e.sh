@@ -74,13 +74,17 @@ if (( build == 1 )); then
 fi
 compose up -d --wait
 wait_systemd
-compose exec -T vps /usr/local/bin/lantern-vps-e2e-setup
+fixture_port=$(compose port vps 443 | sed 's/.*://')
+fixture_url="https://lantern-e2e.localhost:$fixture_port"
+compose exec -T -e "LANTERN_E2E_PUBLIC_URL=$fixture_url" vps /usr/local/bin/lantern-vps-e2e-setup
 compose exec -T vps systemctl is-active --quiet postgresql@18-main.service
 compose exec -T vps sh -c 'test "$(runuser -u postgres -- psql -d lantern -Atqc "SELECT to_regclass('\''public.applications'\'') IS NOT NULL")" = t'
 compose exec -T vps sh -c 'test "$(runuser -u postgres -- psql -d lantern_payload -Atqc "SELECT to_regclass('\''public.users'\'') IS NOT NULL")" = t'
 preflight
 compose exec -T vps sh -c 'curl --fail --location --silent --show-error --max-time 20 http://127.0.0.1:3211/admin | grep -qi "<html"'
 compose exec -T vps node /usr/local/bin/lantern-vps-e2e-operator
+compose exec -T -e "LANTERN_E2E_PUBLIC_URL=$fixture_url" vps node /opt/lantern/current/scripts/vps-e2e-saas.mjs
+echo "Disposable customer portal: $fixture_url/account"
 compose exec -T vps sh -c 'test "$(runuser -u postgres -- psql -d lantern_payload -Atqc "SELECT count(*) FROM users")" = 1'
 compose exec -T vps systemctl restart postgresql@18-main.service
 compose exec -T vps systemctl restart lantern-runwisp.service

@@ -17,6 +17,14 @@ const EnvironmentSchema = z
     LANTERN_PORT: z.coerce.number().int().positive().max(65_535).default(3210),
     LANTERN_HOST: z.string().default("127.0.0.1"),
     LANTERN_SIGNUP_ENABLED: z.enum(["true", "false"]).default("false"),
+    LANTERN_AUTH_SMTP_URL: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    LANTERN_AUTH_EMAIL_FROM: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.email().optional(),
+    ),
     LANTERN_TRUSTED_ORIGINS: z.string().optional(),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
     LANTERN_METRICS_HOST: z.string().trim().min(1).default("127.0.0.1"),
@@ -68,6 +76,7 @@ export type ServerConfig = {
   port: number;
   host: string;
   signupEnabled: boolean;
+  authEmail?: { smtpUrl: string; from: string };
   trustedOrigins: readonly string[];
   logLevel: string;
   metricsHost: string;
@@ -88,6 +97,17 @@ export function loadConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): ServerConfig {
   const value = EnvironmentSchema.parse(environment);
+  if (
+    (value.LANTERN_AUTH_SMTP_URL === undefined) !==
+    (value.LANTERN_AUTH_EMAIL_FROM === undefined)
+  )
+    throw new Error(
+      "LANTERN_AUTH_SMTP_URL and LANTERN_AUTH_EMAIL_FROM must be configured together",
+    );
+  if (value.LANTERN_SIGNUP_ENABLED === "true" && !value.LANTERN_AUTH_SMTP_URL)
+    throw new Error(
+      "LANTERN_SIGNUP_ENABLED requires authentication email delivery",
+    );
   const origin = new URL(value.LANTERN_PUBLIC_URL).origin;
   const trustedOrigins = [origin];
   if (value.LANTERN_TRUSTED_ORIGINS) {
@@ -125,6 +145,14 @@ export function loadConfig(
     port: value.LANTERN_PORT,
     host: value.LANTERN_HOST,
     signupEnabled: value.LANTERN_SIGNUP_ENABLED === "true",
+    ...(value.LANTERN_AUTH_SMTP_URL && value.LANTERN_AUTH_EMAIL_FROM
+      ? {
+          authEmail: {
+            smtpUrl: value.LANTERN_AUTH_SMTP_URL,
+            from: value.LANTERN_AUTH_EMAIL_FROM,
+          },
+        }
+      : {}),
     trustedOrigins: [...new Set(trustedOrigins)],
     logLevel: value.LANTERN_LOG_LEVEL,
     metricsHost: value.LANTERN_METRICS_HOST,

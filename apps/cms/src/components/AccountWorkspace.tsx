@@ -9,8 +9,16 @@ import {
   type CreateAccountApplicationInput,
 } from "../account-client";
 import { AccountActivity } from "./AccountActivity";
+import { AccountAuthForms } from "./AccountAuthForms";
+import {
+  AccountAuthCapabilitiesSchema,
+  type AccountAuthCapabilities,
+} from "@lantern/contracts";
 
 export function AccountWorkspace() {
+  const generation = useRef(0);
+  const [authCapabilities, setAuthCapabilities] =
+    useState<AccountAuthCapabilities | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [applications, setApplications] = useState<
@@ -29,32 +37,58 @@ export function AccountWorkspace() {
   const [message, setMessage] = useState("");
 
   function clearPrivateAccount() {
+    generation.current += 1;
     setSignedIn(false);
     setWorkspace(null);
     setApplications([]);
     setSelectedApplicationId("");
+    setPendingCreate(null);
+    setAppName("");
+    setSummary("");
+    setPassword("");
+    setEmail("");
+    setName("");
+    setBusy(false);
+    createInFlight.current = false;
+    setMessage("");
+  }
+
+  async function privateRequest(
+    path: string,
+    method: "GET" | "POST" | "PATCH" = "GET",
+    body?: unknown,
+  ) {
+    const scope = generation.current;
+    const result = await accountRequest(path, method, body);
+    if (scope === generation.current && result.status === 401)
+      clearPrivateAccount();
+    return result;
   }
 
   async function refreshAccount() {
+    const scope = ++generation.current;
     const session = await authRequest("get-session");
+    if (scope !== generation.current) return;
     setSignedIn(session);
     if (!session) {
       clearPrivateAccount();
       return;
     }
-    const result = await accountRequest("/api/account/workspace");
+    const result = await privateRequest("/api/account/workspace");
+    if (scope !== generation.current) return;
     if (!result.ok || !result.value) throw new Error("Account unavailable");
     const value = result.value as { workspace: Workspace | null };
     setWorkspace(value.workspace);
-    if (value.workspace) await refreshApplications();
+    if (value.workspace) await refreshApplications(scope);
     else {
       setApplications([]);
       setSelectedApplicationId("");
     }
   }
 
-  async function refreshApplications() {
-    const result = await accountRequest("/api/account/applications");
+  async function refreshApplications(scope = generation.current) {
+    const result = await privateRequest("/api/account/applications");
+    if (scope !== generation.current) return;
     if (!result.ok || !result.value)
       throw new Error("Applications unavailable");
     const nextApplications = (
@@ -71,9 +105,23 @@ export function AccountWorkspace() {
   }
 
   useEffect(() => {
+    let active = true;
+    void accountRequest("/api/account/auth-capabilities")
+      .then((result) => {
+        const parsed = AccountAuthCapabilitiesSchema.safeParse(result.value);
+        if (active && result.ok && parsed.success)
+          setAuthCapabilities(parsed.data);
+      })
+      .catch(() => {
+        /* unavailable metadata keeps public controls closed */
+      });
     void refreshAccount().catch(() =>
       setMessage("Could not load account. Please retry."),
     );
+    return () => {
+      active = false;
+      generation.current += 1;
+    };
   }, []);
 
   async function submitAuth(
@@ -82,6 +130,7 @@ export function AccountWorkspace() {
   ) {
     event.preventDefault();
     if (busy) return;
+    generation.current += 1;
     setBusy(true);
     setMessage("");
     try {
@@ -90,8 +139,12 @@ export function AccountWorkspace() {
         action === "sign-up" ? { name, email, password } : { email, password },
       );
       if (!ok) throw new Error("Auth refused");
+      setPassword("");
       await refreshAccount();
-      if (!signedIn) setSignedIn(true);
+      if (action === "sign-up")
+        setMessage(
+          "Check your email to verify your account, then sign in. No workspace is created before verification.",
+        );
     } catch {
       setMessage(
         "Sign-in or account creation was not completed. Check your details and retry.",
@@ -103,10 +156,12 @@ export function AccountWorkspace() {
 
   async function provisionWorkspace() {
     if (busy) return;
+    const scope = generation.current;
     setBusy(true);
     setMessage("");
     try {
-      const result = await accountRequest("/api/account/workspace", "POST", {});
+      const result = await privateRequest("/api/account/workspace", "POST", {});
+      if (scope !== generation.current) return;
       if (!result.ok || !result.value) throw new Error("Provision refused");
       setWorkspace((result.value as { workspace: Workspace }).workspace);
       await refreshApplications();
@@ -120,6 +175,7 @@ export function AccountWorkspace() {
   async function createApplication(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || createInFlight.current) return;
+    const scope = generation.current;
     createInFlight.current = true;
     const request = pendingCreate ?? {
       requestId: crypto.randomUUID(),
@@ -130,11 +186,12 @@ export function AccountWorkspace() {
     setBusy(true);
     setMessage("");
     try {
-      const result = await accountRequest(
+      const result = await privateRequest(
         "/api/account/applications",
         "POST",
         request,
       );
+      if (scope !== generation.current) return;
       if (!result.ok && result.status === 400) {
         setPendingCreate(null);
         setMessage("Check the application name and summary, then try again.");
@@ -151,8 +208,10 @@ export function AccountWorkspace() {
         "Creation may not have completed. Retry the same request safely.",
       );
     } finally {
-      createInFlight.current = false;
-      setBusy(false);
+      if (scope === generation.current) {
+        createInFlight.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -161,14 +220,16 @@ export function AccountWorkspace() {
     productSummary: string,
   ) {
     if (busy) return;
+    const scope = generation.current;
     setBusy(true);
     setMessage("");
     try {
-      const result = await accountRequest(
+      const result = await privateRequest(
         `/api/account/applications/${encodeURIComponent(application.id)}`,
         "PATCH",
         { productSummary },
       );
+      if (scope !== generation.current) return;
       if (!result.ok) throw new Error("Update refused");
       await refreshApplications();
       setMessage("Summary saved.");
@@ -181,6 +242,7 @@ export function AccountWorkspace() {
 
   async function signOut() {
     if (busy) return;
+    generation.current += 1;
     setBusy(true);
     try {
       const confirmed = await authRequest("sign-out", {});
@@ -232,51 +294,59 @@ export function AccountWorkspace() {
             {busy ? "Working…" : "Sign in"}
           </button>
         </form>
-        <details className="max-w-lg rounded-xl border p-5">
-          <summary className="cursor-pointer font-semibold">
-            Create an account
-          </summary>
-          <form
-            className="mt-4 space-y-4"
-            onSubmit={(event) => void submitAuth(event, "sign-up")}
-          >
-            <label className="block">
-              Name
-              <input
-                className="mt-1 block w-full rounded border p-2"
-                autoComplete="name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </label>
-            <label className="block">
-              Email
-              <input
-                className="mt-1 block w-full rounded border p-2"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-              />
-            </label>
-            <label className="block">
-              Password
-              <input
-                className="mt-1 block w-full rounded border p-2"
-                type="password"
-                autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </label>
-            <button disabled={busy} className="rounded border px-4 py-2">
-              Create account
-            </button>
-          </form>
-        </details>
+        {authCapabilities?.registrationEnabled ? (
+          <details className="max-w-lg rounded-xl border p-5">
+            <summary className="cursor-pointer font-semibold">
+              Create an account
+            </summary>
+            <form
+              className="mt-4 space-y-4"
+              onSubmit={(event) => void submitAuth(event, "sign-up")}
+            >
+              <label className="block">
+                Name
+                <input
+                  className="mt-1 block w-full rounded border p-2"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </label>
+              <label className="block">
+                Email
+                <input
+                  className="mt-1 block w-full rounded border p-2"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                />
+              </label>
+              <label className="block">
+                Password
+                <input
+                  className="mt-1 block w-full rounded border p-2"
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                />
+              </label>
+              <button disabled={busy} className="rounded border px-4 py-2">
+                Create account
+              </button>
+            </form>
+          </details>
+        ) : null}
+        <AccountAuthForms
+          capabilities={authCapabilities}
+          onSessionRevoked={() => {
+            clearPrivateAccount();
+          }}
+        />
         {message ? <p role="status">{message}</p> : null}
       </section>
     );
@@ -290,6 +360,13 @@ export function AccountWorkspace() {
             Private workspace · {workspace?.name ?? "not set up"}
           </p>
         </div>
+        <AccountAuthForms
+          capabilities={authCapabilities}
+          signedIn
+          onSessionRevoked={() => {
+            clearPrivateAccount();
+          }}
+        />
         <button
           disabled={busy}
           className="rounded border px-3 py-2"

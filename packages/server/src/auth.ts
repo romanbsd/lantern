@@ -4,6 +4,8 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
 import type { LanternDatabase } from "@lantern/db";
+import { AccountAuthCapabilitiesSchema } from "@lantern/contracts";
+import type { AuthEmailSender } from "./auth-email.js";
 import {
   authAccounts,
   authSessions,
@@ -23,15 +25,22 @@ export function createAuth(
     baseUrl: string;
     trustedOrigins: readonly string[];
     signupEnabled: boolean;
+    email?: AuthEmailSender;
     logger: LanternLogger;
   },
 ) {
+  if (options.signupEnabled && !options.email)
+    throw new Error(
+      "Public registration requires authentication email delivery",
+    );
+  const email = options.email;
   return betterAuth({
     baseURL: options.baseUrl,
     secret: options.secret,
     trustedOrigins: [...options.trustedOrigins],
     database: drizzleAdapter(db, {
       provider: "pg",
+      transaction: true,
       schema: {
         user: authUsers,
         session: authSessions,
@@ -41,8 +50,71 @@ export function createAuth(
     }),
     emailAndPassword: {
       enabled: true,
-      requireEmailVerification: false,
+      requireEmailVerification: email !== undefined,
       disableSignUp: !options.signupEnabled,
+      revokeSessionsOnPasswordReset: true,
+      ...(email
+        ? {
+            sendResetPassword: ({
+              user,
+              url,
+            }: {
+              user: { id: string; email: string };
+              url: string;
+            }) =>
+              email.send({
+                purpose: "password_reset",
+                userId: user.id,
+                to: user.email,
+                url,
+              }),
+          }
+        : {}),
+    },
+    ...(email
+      ? {
+          emailVerification: {
+            sendOnSignUp: true,
+            autoSignInAfterVerification: false,
+            sendVerificationEmail: ({
+              user,
+              url,
+            }: {
+              user: { id: string; email: string };
+              url: string;
+            }) =>
+              email.send({
+                purpose: "verification",
+                userId: user.id,
+                to: user.email,
+                url,
+              }),
+          },
+        }
+      : {}),
+    user: { deleteUser: { enabled: false } },
+    advanced: {
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+      backgroundTasks: {
+        handler: (task: Promise<unknown>) => {
+          // The mail sender owns/drains its bounded sends. Other framework
+          // background failures still need an explicit, content-safe outcome.
+          void task.catch(() =>
+            options.logger.error(
+              {
+                eventType: "auth.background_failed",
+                actor: { kind: "service", id: "better-auth" },
+                errorCode: "background_task_failed",
+                err: normalizeError(
+                  new Error("Authentication background task failed"),
+                ),
+              },
+              "Authentication background task failed",
+            ),
+          );
+        },
+      },
     },
     rateLimit: {
       enabled: true,
@@ -87,6 +159,17 @@ export function createAuth(
 
 export type LanternAuth = ReturnType<typeof createAuth>;
 
+export function accountAuthCapabilities(auth: LanternAuth) {
+  return AccountAuthCapabilitiesSchema.parse({
+    schemaVersion: "1.0.0",
+    registrationEnabled: !auth.options.emailAndPassword.disableSignUp,
+    emailVerificationRequired:
+      auth.options.emailAndPassword.requireEmailVerification,
+    passwordRecoveryEnabled:
+      typeof auth.options.emailAndPassword.sendResetPassword === "function",
+  });
+}
+
 export function createAuthHandler(auth: LanternAuth): RequestHandler {
   const handler = toNodeHandler(auth);
   return (request, response, next) => {
@@ -112,6 +195,13 @@ export async function resolveSession(
     headers: requestHeaders(request),
   });
   if (!result) return null;
+  // Enabling verification must not grandfather old unverified cookies into
+  // customer or staff access. Better Auth's sign-in gate alone is insufficient.
+  if (
+    auth.options.emailAndPassword.requireEmailVerification &&
+    !result.user.emailVerified
+  )
+    return null;
   return {
     session: { id: result.session.id, userId: result.session.userId },
     user: {

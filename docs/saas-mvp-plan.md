@@ -202,6 +202,8 @@ connections. No live provider effect is implied by local fixture proofs.
 
 ### SaaS-S06 / #211 — public registration and release acceptance
 
+Implementation contract: [verified accounts and local release gate](saas-s06-registration-release-gate.md).
+
 Depends on S05. Exercise the full two-customer path with real auth cookies and
 rendered customer pages. Include signup interruption, duplicate submissions,
 password recovery/session revocation using Better Auth, email verification,
