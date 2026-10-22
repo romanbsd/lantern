@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EveUsageAccountingSchema } from "./model-usage.js";
 
 export const EveBindingStatusSchema = z.enum([
   "creating",
@@ -17,6 +18,7 @@ export const EveUsageSchema = z
     cacheReadTokens: z.number().int().nonnegative(),
     cacheWriteTokens: z.number().int().nonnegative(),
     costMicros: z.number().int().nonnegative(),
+    accounting: EveUsageAccountingSchema.optional(),
   })
   .strict();
 export type EveUsage = z.infer<typeof EveUsageSchema>;

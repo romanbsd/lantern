@@ -27,6 +27,7 @@ export * from "./experiment-decision-store.js";
 export * from "./growthbook-experiment-store.js";
 export * from "./eve-fleet-store.js";
 export * from "./eve-run-binding-store.js";
+export * from "./model-usage-store.js";
 export * from "./external-action-store.js";
 export * from "./github-issue-intent-store.js";
 export * from "./github-issue-receipt-store.js";

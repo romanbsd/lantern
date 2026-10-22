@@ -51,6 +51,7 @@ import {
   PostgresApplicationStore,
   PostgresAccountAccessStore,
   PostgresAccountApplicationStore,
+  PostgresModelUsageStore,
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
@@ -143,8 +144,10 @@ import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveOperatorSession } from "./auth.js";
 import { AccountAccessService } from "./account-access-service.js";
 import { AccountApplicationService } from "./account-application-service.js";
+import { AccountUsageService } from "./account-usage-service.js";
 import { createAccountWorkspaceRouter } from "./routes/account-workspace.js";
 import { createAccountApplicationsRouter } from "./routes/account-applications.js";
+import { createAccountUsageRouter } from "./routes/account-usage.js";
 import {
   corsForTrustedOrigins,
   operatorFrom,
@@ -490,6 +493,10 @@ export function createApp(options: {
     new PostgresAccountApplicationStore(options.database.sql),
     logger.child({ component: "account-applications" }),
   );
+  const accountUsageService = new AccountUsageService(
+    new PostgresModelUsageStore(options.database.sql),
+    logger.child({ component: "account-usage" }),
+  );
   const sessionResolver =
     options.sessionResolver ??
     (auth
@@ -558,6 +565,13 @@ export function createApp(options: {
       ...(auth ? { auth } : {}),
       service: accountApplicationService,
       trustedOrigins: options.trustedOrigins,
+    }),
+  );
+  app.use(
+    "/api/account/usage",
+    createAccountUsageRouter({
+      ...(auth ? { auth } : {}),
+      service: accountUsageService,
     }),
   );
 
