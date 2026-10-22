@@ -162,7 +162,22 @@ export class AccountRunService {
           });
         },
       });
-      return AccountResearchQueueResponseSchema.parse(result);
+      const response = AccountResearchQueueResponseSchema.parse(result);
+      // Store audit writes are transactional, not createAuditRecorder dual-writes.
+      // Emit the operational success only after that transaction commits.
+      this.logger.info(
+        {
+          eventType: response.replayed
+            ? "account.research_replayed"
+            : "account.research_queued",
+          applicationId: scope.applicationId,
+          runId: response.run.id,
+          actor: { kind: "human", id: scope.userId },
+          replayed: response.replayed,
+        },
+        "Private research request recorded",
+      );
+      return response;
     });
   }
 
@@ -182,6 +197,16 @@ export class AccountRunService {
         scope.applicationId,
         scope.runId,
       );
+      if (result.changed)
+        this.logger.warn(
+          {
+            eventType: "account.research_cancelled",
+            applicationId: scope.applicationId,
+            runId: scope.runId,
+            actor: { kind: "human", id: scope.userId },
+          },
+          "Private research cancellation recorded",
+        );
       // The store has committed. A cleanup failure must never undo cancellation.
       if (result.run.status === "cancelled") {
         if (!this.transport || !result.queueJobId)

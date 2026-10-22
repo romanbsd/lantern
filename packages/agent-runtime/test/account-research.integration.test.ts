@@ -392,6 +392,37 @@ describePostgres(
         allowed: true,
         reason: "ready",
       });
+      await database.sql`DELETE FROM workspace_spending_controls WHERE company_id = ${primary.companyId}`;
+      const missingControls = await httpRequest(
+        "GET",
+        `/api/account/applications/${primary.applicationId}/activity`,
+        { cookie: primary.cookie },
+      );
+      expect(missingControls.status).toBe(200);
+      expect(missingControls.body.readiness).toEqual({
+        allowed: false,
+        reason: "controls_missing",
+      });
+      expect(missingControls.body.spending).toMatchObject({
+        monthlyLimitMicros: null,
+        remainingMicros: null,
+      });
+      const unfunded = await httpRequest(
+        "POST",
+        `/api/account/applications/${primary.applicationId}/research`,
+        {
+          origin,
+          cookie: primary.cookie,
+          body: {
+            requestId: randomUUID(),
+            objective: "Must not dispatch without controls",
+          },
+        },
+      );
+      expect(unfunded.status).toBe(409);
+      expect(unfunded.body.reason).toBe("controls_missing");
+      expect(client.starts).toBe(0);
+      await activateAndFund(primary);
 
       expect(
         (

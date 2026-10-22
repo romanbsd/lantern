@@ -83,7 +83,12 @@ export class PostgresAccountRunStore {
         ORDER BY created_at DESC, id DESC LIMIT 26
       `;
       const hasMore = rows.length > 25;
-      const admission = readiness(policy.reason, remainingMicros);
+      const admission = readiness(
+        policy.allowed && spending.monthlyLimitMicros === null
+          ? "controls_missing"
+          : policy.reason,
+        remainingMicros,
+      );
       if (
         admission.allowed &&
         (await hasActiveResearch(tx, scope.companyId, userId))
