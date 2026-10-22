@@ -668,6 +668,7 @@ if (!databaseUrl) {
           rolePackVersions: { marketing: "v1" },
         }),
       }),
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     );
     expect(created.status).toBe("draft");
 

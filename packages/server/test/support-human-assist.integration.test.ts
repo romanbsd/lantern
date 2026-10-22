@@ -50,38 +50,44 @@ if (!databaseUrl) {
       .join("\n");
     await sql.unsafe(source);
     const applications = new PostgresApplicationStore(sql);
-    const primary = await applications.create({
-      slug: `assist-${randomBytes(3).toString("hex")}`,
-      name: "Assist",
-      monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
-      timezone: "UTC",
-      configuration: {
-        publicHost: null,
-        locale: "en",
-        productSummary: "Support assist test",
-        analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
-        contentPolicy: {
-          allowedTopics: ["support"],
-          forbiddenTopics: ["secrets"],
+    const primary = await applications.create(
+      {
+        slug: `assist-${randomBytes(3).toString("hex")}`,
+        name: "Assist",
+        monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
+        timezone: "UTC",
+        configuration: {
+          publicHost: null,
+          locale: "en",
+          productSummary: "Support assist test",
+          analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
+          contentPolicy: {
+            allowedTopics: ["support"],
+            forbiddenTopics: ["secrets"],
+          },
         },
       },
-    });
-    const other = await applications.create({
-      slug: `assist-other-${randomBytes(3).toString("hex")}`,
-      name: "Other",
-      monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
-      timezone: "UTC",
-      configuration: {
-        publicHost: null,
-        locale: "en",
-        productSummary: "Other application",
-        analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
-        contentPolicy: {
-          allowedTopics: ["support"],
-          forbiddenTopics: ["secrets"],
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    );
+    const other = await applications.create(
+      {
+        slug: `assist-other-${randomBytes(3).toString("hex")}`,
+        name: "Other",
+        monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
+        timezone: "UTC",
+        configuration: {
+          publicHost: null,
+          locale: "en",
+          productSummary: "Other application",
+          analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
+          contentPolicy: {
+            allowedTopics: ["support"],
+            forbiddenTopics: ["secrets"],
+          },
         },
       },
-    });
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    );
     applicationId = primary.id;
     otherApplicationId = other.id;
     const rows = await sql<Array<{ company_id: string }>>`

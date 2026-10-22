@@ -96,8 +96,9 @@ the idempotent workspace provision command; do not make a GET mutate state.
 Refactor shared application creation to accept explicit trusted company context.
 Customer list/get/create/configuration methods must apply ownership in SQL and
 the authoritative service. Retain staff use through an explicit staff context,
-not a missing-scope fallback. Tenant-local slugs need a reviewed compound
-uniqueness migration; UUID routes remain canonical. Preserve global host/domain
+not a missing-scope fallback. Use duplicate-friendly display names and unique
+server-generated internal slugs; UUID routes remain canonical. Tenant-local
+vanity slugs wait until Payload content relations use canonical IDs. Preserve global host/domain
 conflict checks and require domain ownership before activating hosted content.
 
 Customer-created applications start as drafts with all execution/publication
@@ -109,7 +110,7 @@ the unrestricted staff configuration schema. Reject server environment secret
 references, runtime paths, MCP URLs, model-price overrides and host activation.
 
 Exit: two real sessions can each create/list/configure their own apps, including
-the same friendly slug; every foreign app/child ID and spoofed company/role is
+the same display name; every foreign app/child ID and spoofed company/role is
 refused. No source change or redeployment is needed to add another application.
 No billed execution is enabled yet. Freeze exact owned paths before promotion.
 

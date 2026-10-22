@@ -3792,18 +3792,66 @@ export const authUsers = pgTable("user", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
 
-export const accountWorkspaces = pgTable("account_workspaces", {
-  userId: text("user_id")
-    .primaryKey()
-    .references(() => authUsers.id, { onDelete: "restrict" }),
-  companyId: uuid("company_id")
-    .notNull()
-    .unique()
-    .references(() => companies.id, { onDelete: "restrict" }),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const accountWorkspaces = pgTable(
+  "account_workspaces",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => authUsers.id, { onDelete: "restrict" }),
+    companyId: uuid("company_id")
+      .notNull()
+      .unique()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("account_workspaces_user_company_unique").on(
+      table.userId,
+      table.companyId,
+    ),
+  ],
+);
+
+export const accountApplicationRequests = pgTable(
+  "account_application_requests",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => authUsers.id, { onDelete: "restrict" }),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    requestId: uuid("request_id").notNull(),
+    inputSha256: text("input_sha256").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("account_application_requests_user_company_request_unique").on(
+      table.userId,
+      table.companyId,
+      table.requestId,
+    ),
+    foreignKey({
+      name: "account_application_requests_owner_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "account_application_requests_workspace_owner_fk",
+      columns: [table.userId, table.companyId],
+      foreignColumns: [accountWorkspaces.userId, accountWorkspaces.companyId],
+    }).onDelete("restrict"),
+    check(
+      "account_application_requests_input_sha256_format",
+      sql`${table.inputSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+  ],
+);
 
 export const platformOperatorGrants = pgTable("platform_operator_grants", {
   userId: text("user_id")

@@ -41,13 +41,16 @@ if (!databaseUrl) {
     }
     const applications = new PostgresApplicationStore(sql);
     for (const slug of ["budget-primary", "budget-other"]) {
-      const application = await applications.create({
-        slug: `${slug}-${randomBytes(3).toString("hex")}`,
-        name: slug,
-        monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
-        timezone: "UTC",
-        configuration: { productSummary: "Budget audit integration test" },
-      });
+      const application = await applications.create(
+        {
+          slug: `${slug}-${randomBytes(3).toString("hex")}`,
+          name: slug,
+          monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
+          timezone: "UTC",
+          configuration: { productSummary: "Budget audit integration test" },
+        },
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      );
       if (slug === "budget-primary") applicationId = application.id;
       else otherApplicationId = application.id;
     }
@@ -66,6 +69,7 @@ if (!databaseUrl) {
         logger: createLogger({ service: "test", level: "silent" }),
         service: "lantern-test",
       }),
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     );
 
     const amount = MoneyMicrosSchema.parse("5000000");

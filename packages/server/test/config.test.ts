@@ -31,6 +31,7 @@ describe("loadConfig", () => {
       openSoulSigningSecrets: [baseEnvironment.LANTERN_OPENSOUL_SIGNING_SECRET],
       openSoulServiceId: "opensoul",
       payloadPublicUrl: "http://127.0.0.1:3211",
+      operatorCompanyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     });
   });
 
@@ -79,6 +80,7 @@ describe("loadConfig", () => {
       LANTERN_PORT: "4321",
       LANTERN_HOST: "0.0.0.0",
       LANTERN_SIGNUP_ENABLED: "true",
+      LANTERN_OPERATOR_COMPANY_ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       LANTERN_METRICS_HOST: "0.0.0.0",
       LANTERN_METRICS_PORT: "9564",
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://collector:4318/v1/traces",
@@ -89,6 +91,7 @@ describe("loadConfig", () => {
       port: 4321,
       host: "0.0.0.0",
       signupEnabled: true,
+      operatorCompanyId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       metricsHost: "0.0.0.0",
       metricsPort: 9564,
       otlpTraceEndpoint: "http://collector:4318/v1/traces",

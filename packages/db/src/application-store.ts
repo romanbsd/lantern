@@ -20,6 +20,7 @@ import {
   type ApplicationReadiness,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { createApplicationRecord } from "./application-create.js";
 
 type OperatorApplicationRow = {
   id: string;
@@ -118,7 +119,10 @@ export class ApplicationHostConflictError extends Error {
 export interface ApplicationStore {
   list(): Promise<readonly OperatorApplication[]>;
   companyId(applicationId: ApplicationId): Promise<string | null>;
-  create(input: CreateApplicationRequest): Promise<OperatorApplication>;
+  create(
+    input: CreateApplicationRequest,
+    companyId: string,
+  ): Promise<OperatorApplication>;
   updateConfiguration(
     applicationId: ApplicationId,
     configuration: ApplicationConfiguration,
@@ -166,55 +170,20 @@ export class PostgresApplicationStore implements ApplicationStore {
     return rows.map(mapApplication);
   }
 
-  async create(raw: CreateApplicationRequest): Promise<OperatorApplication> {
+  async create(
+    raw: CreateApplicationRequest,
+    companyId: string,
+  ): Promise<OperatorApplication> {
     const input = CreateApplicationRequestSchema.parse(raw);
     const applicationId = ApplicationIdSchema.parse(randomUUID());
     try {
       return await this.sql.begin(async (transaction) => {
-        const applicationRows = await transaction<
-          Array<{ created_at: Date; updated_at: Date }>
-        >`
-          INSERT INTO applications (
-            id, slug, name, status, default_monthly_budget_micros, timezone
-          ) VALUES (
-            ${applicationId}, ${input.slug}, ${input.name}, 'draft',
-            ${input.monthlyLimitMicros}, ${input.timezone}
-          )
-          RETURNING created_at, updated_at
-        `;
-        const application = applicationRows[0];
-        if (!application)
-          throw new Error("Application insert returned no record");
-        await transaction`
-          INSERT INTO application_configurations (application_id, configuration)
-          VALUES (${applicationId}, ${transaction.json(input.configuration)})
-        `;
-        await transaction`
-          INSERT INTO application_controls (application_id) VALUES (${applicationId})
-        `;
-        await transaction`
-          INSERT INTO budget_limits (
-            application_id, scope, scope_id, monthly_limit_micros
-          ) VALUES (
-            ${applicationId}, 'application', ${applicationId}, ${input.monthlyLimitMicros}
-          )
-        `;
-        return OperatorApplicationSchema.parse({
-          id: applicationId,
-          slug: input.slug,
-          name: input.name,
-          status: "draft",
-          defaultMonthlyBudgetMicros: input.monthlyLimitMicros,
-          timezone: input.timezone,
-          createdAt: application.created_at.toISOString(),
-          updatedAt: application.updated_at.toISOString(),
-          controls: {
-            externalActionsEnabled: false,
-            modelActionsEnabled: false,
-            publishingEnabled: false,
-          },
-          configuration: input.configuration,
-        });
+        return createApplicationRecord(
+          transaction,
+          companyId,
+          input,
+          applicationId,
+        );
       });
     } catch (error) {
       if (
