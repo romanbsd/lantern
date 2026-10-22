@@ -6,6 +6,7 @@ import {
 } from "@lantern/contracts";
 import type { Sql, TransactionSql } from "postgres";
 import { recordBilledToolAdmission } from "./billed-tool-admission.js";
+import { lockWorkspaceSpending } from "./workspace-spending-store.js";
 
 type BilledToolCallRow = {
   application_id: string;
@@ -173,6 +174,8 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
 
   async dispatch(applicationId: string, id: string): Promise<BilledToolCall> {
     const result = await this.sql.begin(async (tx) => {
+      const workspace = await lockWorkspaceSpending(tx, applicationId);
+      if (!workspace) throw notFound(applicationId, id);
       // Serialize ledger/status mutations without blocking policy-command FK checks
       // while those commands hold the tuple/pause locks we acquire next.
       await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR NO KEY UPDATE`;
@@ -190,7 +193,7 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
         throw new BilledToolCallStateError(
           `Cannot dispatch billed tool call in ${current.state}`,
         );
-      const admission = await recordBilledToolAdmission(tx, current);
+      const admission = await recordBilledToolAdmission(tx, current, workspace);
       if (!admission.admitted) return { call: current, admission };
       const [updated] = await tx<
         BilledToolCallRow[]

@@ -412,6 +412,8 @@ if (!databaseUrl) {
       ]);
       const realBudget = createPostgresEveBudgetPort(sql);
       const failingBudget = {
+        admit: (input: Parameters<EveBudgetPort["admit"]>[0]) =>
+          realBudget.admit(input),
         reserve: (input: Parameters<EveBudgetPort["reserve"]>[0]) =>
           realBudget.reserve(input),
         settle: async () => {

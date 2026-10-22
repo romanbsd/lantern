@@ -64,6 +64,8 @@ export class PostgresAccountAccessStore {
       const createdAt = inserted[0]?.created_at;
       if (!createdAt) throw new Error("WorkspaceCompanyInsertFailed");
       await tx`INSERT INTO account_workspaces (user_id, company_id) VALUES (${userId}, ${companyId})`;
+      await tx`INSERT INTO workspace_spending_controls (company_id, monthly_limit_micros, revision)
+        VALUES (${companyId}, 0, ${randomUUID()})`;
       await new PostgresAuditStore(tx as unknown as Sql).record({
         eventType: "account.workspace_created",
         service: "lantern-server",

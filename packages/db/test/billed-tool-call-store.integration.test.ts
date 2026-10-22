@@ -14,6 +14,7 @@ import {
   BilledToolCallStateError,
   PostgresBilledToolCallStore,
   PostgresBudgetStore,
+  PostgresWorkspaceSpendingStore,
   BilledToolAdmissionDeniedError,
   PostgresCapabilityAutonomyStore,
   PostgresPlatformEmergencyStopStore,
@@ -143,6 +144,57 @@ afterAll(async () => {
 });
 
 describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
+  it("refuses dispatch after workspace pause and after lowering its ceiling, retaining the hold", async () => {
+    const spending = new PostgresWorkspaceSpendingStore(sql);
+    const { call, reservation } = await recoverableCall();
+    try {
+      await spending.setControl({
+        companyId,
+        monthlyLimitMicros: "1000000000",
+        active: false,
+        reason: "operator_pause",
+        actor: { kind: "service", id: "test" },
+      });
+      await expect(
+        store.dispatch(applicationId, call.id),
+      ).rejects.toBeInstanceOf(BilledToolAdmissionDeniedError);
+      await spending.setControl({
+        companyId,
+        monthlyLimitMicros: "0",
+        active: true,
+        reason: "operator_reduced_limit",
+        actor: { kind: "service", id: "test" },
+      });
+      await expect(
+        store.dispatch(applicationId, call.id),
+      ).rejects.toBeInstanceOf(BilledToolAdmissionDeniedError);
+      const decisions =
+        await sql`SELECT admitted, guards FROM billed_tool_admissions WHERE billed_tool_call_id = ${call.id}`;
+      expect(decisions).toHaveLength(2);
+      for (const item of decisions)
+        expect(item).toMatchObject({
+          admitted: false,
+          guards: {
+            workspaceSpendingAllowed: false,
+            supportedTool: true,
+            applicationActive: true,
+            runActive: true,
+            connectionAuthorized: true,
+            reservationHeld: true,
+          },
+        });
+      expect(
+        await sql`SELECT state FROM billed_tool_calls WHERE id = ${call.id}`,
+      ).toMatchObject([{ state: "authorized" }]);
+      expect(
+        await sql`SELECT status FROM budget_reservations WHERE id = ${reservation}`,
+      ).toMatchObject([{ status: "reserved" }]);
+    } finally {
+      // Restore the legacy fixture's initial uncapped company, not production policy.
+      await sql`DELETE FROM workspace_spending_controls WHERE company_id = ${companyId}`;
+      await sql`UPDATE companies SET status = 'active' WHERE id = ${companyId}`;
+    }
+  });
   async function recoverableCall(createdAt?: string, attach = true) {
     const call = await store.prepare({
       applicationId,

@@ -12,7 +12,11 @@ import {
   type EveClientPort,
   type EveStreamEvent,
 } from "@lantern/agent-runtime";
-import { createDatabaseClient, PostgresEveRunBindingStore } from "@lantern/db";
+import {
+  createDatabaseClient,
+  PostgresEveRunBindingStore,
+  PostgresWorkspaceSpendingStore,
+} from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createAuth } from "../src/auth.js";
@@ -112,6 +116,13 @@ if (!databaseUrl) {
 
   async function runFor(owner: Awaited<ReturnType<typeof customer>>) {
     const id = randomUUID();
+    await new PostgresWorkspaceSpendingStore(database.sql).setControl({
+      companyId: owner.companyId,
+      monthlyLimitMicros: "1000000",
+      active: true,
+      reason: "usage_fixture_funding",
+      actor: { kind: "service", id: "test-operator" },
+    });
     // Test-only staff activation; no customer endpoint can change these limits.
     await database.sql`UPDATE applications SET status = 'active', default_monthly_budget_micros = 1000000
       WHERE id = ${owner.applicationId}`;

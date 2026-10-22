@@ -16,6 +16,31 @@ import {
   type BudgetUsage,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { createLogger } from "@lantern/observability";
+import {
+  attributeWorkspaceReservation,
+  evaluateWorkspaceSpending,
+  lockWorkspaceSpending,
+  WorkspaceSpendingAdmissionError,
+} from "./workspace-spending-store.js";
+
+const budgetLogger = createLogger({ service: "lantern-budget" });
+function assertWorkspaceAdmission(
+  check: Awaited<ReturnType<typeof evaluateWorkspaceSpending>>,
+) {
+  if (check.allowed) return;
+  budgetLogger.warn(
+    {
+      eventType: "workspace.spending_reservation_denied",
+      companyId: check.companyId,
+      applicationId: check.applicationId,
+      actor: { kind: "service", id: "budget-store" },
+      reason: check.reason,
+    },
+    "Workspace spending reservation denied",
+  );
+  throw new WorkspaceSpendingAdmissionError(check);
+}
 
 type StoredReservationRow = {
   application_id: string;
@@ -275,6 +300,9 @@ export class PostgresBudgetStore {
     const digest = requestDigest(request);
 
     return this.sql.begin(async (tx) => {
+      const workspace = await lockWorkspaceSpending(tx, request.applicationId);
+      if (!workspace)
+        throw new ApplicationNotFoundError("Application not found");
       const application = await activeBudgetApplication(
         tx,
         request.applicationId,
@@ -303,6 +331,11 @@ export class PostgresBudgetStore {
         return mapReservation(existing[0]);
       }
 
+      const admission = await evaluateWorkspaceSpending(tx, workspace, {
+        kind: "reserve",
+        additionalEstimateMicros: request.estimatedCostMicros,
+      });
+      assertWorkspaceAdmission(admission);
       const { limits, usages } = await loadBudgetState(
         tx,
         request.applicationId,
@@ -324,6 +357,15 @@ export class PostgresBudgetStore {
       `;
       if (!inserted[0])
         throw new Error("Budget reservation insert returned no row");
+      await attributeWorkspaceReservation(tx, workspace, reservationId);
+      // The DB insert can cross UTC midnight after the first check. Validate
+      // the actual attributed hold as well, without adding its estimate twice.
+      const attributedAdmission = await evaluateWorkspaceSpending(
+        tx,
+        workspace,
+        { kind: "reserve" },
+      );
+      assertWorkspaceAdmission(attributedAdmission);
       if (request.billedToolAttribution) {
         const attribution = request.billedToolAttribution;
         await tx`
@@ -464,15 +506,18 @@ export class PostgresBudgetStore {
     status: "settled" | "released",
     actualCostMicros: string | null,
   ): Promise<StoredReservation> {
-    return this.sql.begin((tx) =>
-      this.changeStatusInTransaction(
+    return this.sql.begin(async (tx) => {
+      // Exposure and admission share the outer company lock. Paused or overrun
+      // workspaces must still be able to record truthful terminal accounting.
+      await lockWorkspaceSpending(tx, applicationId);
+      return this.changeStatusInTransaction(
         tx,
         applicationId,
         reservationId,
         status,
         actualCostMicros,
-      ),
-    );
+      );
+    });
   }
 
   private async changeStatusInTransaction(

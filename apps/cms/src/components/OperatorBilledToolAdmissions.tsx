@@ -14,6 +14,7 @@ const guardLabels = {
   runActive: "Parent run running",
   connectionAuthorized: "Connection enabled and scoped",
   reservationHeld: "Canonical reservation held",
+  workspaceSpendingAllowed: "Workspace spending admission",
 };
 
 export function OperatorBilledToolAdmissions({
@@ -163,9 +164,12 @@ export function OperatorBilledToolAdmissions({
                     {Object.entries(guardLabels).map(([key, label]) => (
                       <li key={key}>
                         {label}:{" "}
-                        {admission.guards[key as keyof typeof guardLabels]
-                          ? "passed"
-                          : "failed"}
+                        {admission.guards[key as keyof typeof guardLabels] ===
+                        undefined
+                          ? "not recorded (historical)"
+                          : admission.guards[key as keyof typeof guardLabels]
+                            ? "passed"
+                            : "failed"}
                       </li>
                     ))}
                   </ul>

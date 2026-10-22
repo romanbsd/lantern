@@ -36,6 +36,8 @@ export const BilledToolAdmissionSchema = z
         runActive: z.boolean(),
         connectionAuthorized: z.boolean(),
         reservationHeld: z.boolean(),
+        // Historical admissions predate workspace controls; new writes set it.
+        workspaceSpendingAllowed: z.boolean().optional(),
       })
       .strict(),
     admitted: z.boolean(),

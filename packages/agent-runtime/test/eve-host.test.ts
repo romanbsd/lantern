@@ -176,6 +176,12 @@ class FakeEveClient implements EveClientPort {
 }
 
 class FakeBudget implements EveBudgetPort {
+  readonly admissions: Array<Parameters<EveBudgetPort["admit"]>[0]> = [];
+  admissionError: Error | null = null;
+  async admit(input: Parameters<EveBudgetPort["admit"]>[0]) {
+    this.admissions.push(input);
+    if (this.admissionError) throw this.admissionError;
+  }
   readonly reservations: Array<Record<string, unknown>> = [];
   readonly settlements: Array<Record<string, unknown>> = [];
   settlementFailuresRemaining = 0;
@@ -199,6 +205,52 @@ class FakeBudget implements EveBudgetPort {
 }
 
 describe("EveHost", () => {
+  it("refuses model dispatch after reservation when the workspace admission fails", async () => {
+    const client = new FakeEveClient();
+    const bindings = new MemoryBindings();
+    const budget = new FakeBudget();
+    budget.admissionError = new Error("workspace paused");
+    await expect(
+      host(client, bindings, budget).invoke(invocation()),
+    ).rejects.toThrow("workspace paused");
+    expect(budget.reservations).toHaveLength(1);
+    expect(budget.admissions).toEqual([
+      { applicationId, runId, reservationId: "budget-1", kind: "start" },
+    ]);
+    expect(client.starts).toBe(0);
+    expect(budget.settlements).toEqual([]);
+    expect(bindings.binding).toMatchObject({
+      status: "creating",
+      sessionId: null,
+    });
+  });
+
+  it("rechecks resume admission without starting another provider turn on refusal", async () => {
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "input.requested", data: { requests: [{ requestId: "one" }] } },
+      { type: "session.waiting", data: {} },
+    ];
+    const bindings = new MemoryBindings();
+    const budget = new FakeBudget();
+    const runtime = host(client, bindings, budget);
+    await runtime.invoke(invocation());
+    budget.admissionError = new Error("managed resume unsupported");
+    await expect(
+      runtime.resume({
+        run: sampleRun(),
+        message: "continue",
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toThrow("managed resume unsupported");
+    expect(client.resumes).toBe(0);
+    expect(budget.admissions.map((item) => item.kind)).toEqual([
+      "start",
+      "resume",
+    ]);
+    expect(budget.settlements).toEqual([]);
+  });
   it("persists normalized observations and a labelled fallback before settlement", async () => {
     const bindings = new MemoryBindings();
     const checkpoint = bindings.checkpoint.bind(bindings);
