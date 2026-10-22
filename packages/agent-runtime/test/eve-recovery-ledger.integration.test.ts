@@ -44,7 +44,20 @@ const usageEvent: EveStreamEvent = {
     usage: { inputTokens: 10, outputTokens: 4, costUsd: 0.00125 },
   },
 };
-const boundary: EveStreamEvent = { type: "session.waiting" };
+// Known-cost recovery cases provide Eve's authoritative cumulative snapshot.
+// A missing snapshot is intentionally incomplete and uses the labelled floor.
+const boundary: EveStreamEvent = {
+  type: "session.waiting",
+  data: {
+    usage: {
+      inputTokens: 10,
+      outputTokens: 4,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0.00125,
+    },
+  },
+};
 const result: EveStreamEvent = {
   type: "result.completed",
   data: { result: output },

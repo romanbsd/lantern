@@ -109,7 +109,8 @@ runtime `model-usage.ts`, `eve-host.ts`; server `account-usage-service.ts`,
 contracts/persistence/reducer come first; financial/runtime and auth/read wiring
 follow serially. No incidental refactor or unapproved dependency changes.
 
-Tests: runtime `model-usage.test.ts`, `eve-host.test.ts`; DB binding unit and
+Tests: runtime `model-usage.test.ts`, `eve-host.test.ts` and the existing
+`eve-recovery-ledger.integration.test.ts` recovery fixture; DB binding unit and
 integration suites plus `model-usage-store.test.ts` for SQL bindings/projections;
 server usage service/route unit and `account-usage.integration.test.ts`.
 Focused manifest includes only ONE guarded PG file; run additional SQL suites
