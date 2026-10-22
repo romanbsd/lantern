@@ -79,7 +79,7 @@ describe("marketing role packs", () => {
       agentId: "director",
       model: "gpt-5.5",
       modelClass: "large",
-      estimatedCostMicros: 40_000,
+      estimatedCostMicros: 2_000_000,
     });
     for (const registration of registrations) {
       const pack = marketingRolePackRegistry.requireCapability(

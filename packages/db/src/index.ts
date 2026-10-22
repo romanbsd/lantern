@@ -3,6 +3,7 @@ export * from "./apptweak-credit-store.js";
 export * from "./attribution-confidence-store.js";
 export * from "./app-market-rank-store.js";
 export * from "./budget-store.js";
+export * from "./workspace-spending-store.js";
 export * from "./billed-tool-call-store.js";
 export * from "./billed-tool-admission-read-store.js";
 export * from "./external-action-admission-read-store.js";

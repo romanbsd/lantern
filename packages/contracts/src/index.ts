@@ -1,4 +1,5 @@
 export * from "./budgets.js";
+export * from "./workspace-spending.js";
 export * from "./application-economics.js";
 export * from "./store-proceeds.js";
 export * from "./economics-advertising.js";

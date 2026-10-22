@@ -1,9 +1,9 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { BudgetExceededError } from "@lantern/core";
 import {
@@ -20,6 +20,10 @@ import {
   ReservationStateError,
 } from "../src/budget-store.js";
 import { PostgresApplicationStore } from "../src/application-store.js";
+import {
+  PostgresWorkspaceSpendingStore,
+  WorkspaceSpendingAdmissionError,
+} from "../src/workspace-spending-store.js";
 
 const testDatabaseUrl = databaseUrlForTests();
 
@@ -30,14 +34,10 @@ if (!testDatabaseUrl) {
     });
   });
 } else {
-  const schemaName = `lantern_it_${randomBytes(6).toString("hex")}`;
-  const migrationSql = [
-    "0001_foundation.sql",
-    "0002_application_configurations.sql",
-    "0003_budget_reservations_occurred_at.sql",
-    "0004_approvals_pending_asset_unique.sql",
-    "0005_autonomous_company_foundation.sql",
-  ]
+  let schemaName: string;
+  const migrationSql = readdirSync(new URL("../migrations/", import.meta.url))
+    .filter((filename) => /^\d+_[a-z0-9_-]+\.sql$/.test(filename))
+    .sort()
     .map((filename) =>
       readFileSync(
         new URL(`../migrations/${filename}`, import.meta.url),
@@ -107,9 +107,12 @@ if (!testDatabaseUrl) {
     applicationId: string,
     experimentId: string,
   ) => {
+    const hypothesisId = randomUUID();
+    await sql`INSERT INTO hypotheses (application_id, id, specification)
+      VALUES (${applicationId}, ${hypothesisId}, '{}')`;
     await sql`
       INSERT INTO experiments (application_id, id, hypothesis_id, title, specification)
-      VALUES (${applicationId}, ${experimentId}, ${randomUUID()}, 'Experiment', '{}')
+      VALUES (${applicationId}, ${experimentId}, ${hypothesisId}, 'Experiment', '{}')
     `;
   };
 
@@ -134,7 +137,7 @@ if (!testDatabaseUrl) {
     estimatedCostMicros: string,
   ) => ({
     applicationId: ApplicationIdSchema.parse(applicationId),
-    agentRunId: AgentRunIdSchema.parse(randomUUID()),
+    agentRunId: AgentRunIdSchema.parse(applicationId),
     agentId: "agent-1",
     toolId: "tool-1",
     estimatedCostMicros: MoneyMicrosSchema.parse(estimatedCostMicros),
@@ -172,7 +175,8 @@ if (!testDatabaseUrl) {
     let sql: ReturnType<typeof postgres>;
     let store: PostgresBudgetStore;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
+      schemaName = `lantern_it_${randomBytes(6).toString("hex")}`;
       sql = postgres(testDatabaseUrl, { max: 1 });
       await setSearchPath(sql);
       await sql.unsafe(`CREATE SCHEMA ${quoteIdent(schemaName)}`);
@@ -191,17 +195,18 @@ if (!testDatabaseUrl) {
       await createApplication(sql, applicationId1);
       await createApplication(sql, applicationId2);
       await createApplication(sql, applicationId3);
+      for (const id of [applicationId1, applicationId2, applicationId3]) {
+        await sql`INSERT INTO agent_runs (id, company_id, application_id, capability, status,
+          input, trace_id, idempotency_key, role, requested_by_kind, requested_by_id)
+          VALUES (${id}, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ${id}, 'budget.fixture',
+            'running', '{}', ${randomUUID()}, ${`fixture:${id}`}, 'researcher', 'service', 'test')`;
+      }
       await resetApplicationData(sql);
 
       store = new PostgresBudgetStore(sql);
     });
 
-    beforeEach(async () => {
-      await setSearchPath(sql);
-      await resetApplicationData(sql);
-    });
-
-    afterAll(async () => {
+    afterEach(async () => {
       await sql.unsafe(
         `DROP SCHEMA IF EXISTS ${quoteIdent(schemaName)} CASCADE`,
       );
@@ -286,6 +291,100 @@ if (!testDatabaseUrl) {
           asIdempotencyKey("idem-over-cap-000000002"),
         ),
       ).rejects.toBeInstanceOf(BudgetExceededError);
+    });
+
+    it("serializes workspace admission across applications on separate connections", async () => {
+      const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      await new PostgresWorkspaceSpendingStore(sql).setControl({
+        companyId,
+        monthlyLimitMicros: "100",
+        active: true,
+        reason: "concurrency_test",
+        actor: { kind: "service", id: "test" },
+      });
+      const pool = postgres(testDatabaseUrl, {
+        max: 2,
+        prepare: false,
+        connection: { options: `-c search_path=${schemaName},public` },
+      });
+      try {
+        const concurrent = new PostgresBudgetStore(pool);
+        const outcomes = await Promise.allSettled([
+          concurrent.reserve(
+            reservationRequest(applicationId1, "60"),
+            asIdempotencyKey("workspace-concurrent-one"),
+          ),
+          concurrent.reserve(
+            reservationRequest(applicationId2, "60"),
+            asIdempotencyKey("workspace-concurrent-two"),
+          ),
+        ]);
+        expect(
+          outcomes.filter((item) => item.status === "fulfilled"),
+        ).toHaveLength(1);
+        const refusal = outcomes.find((item) => item.status === "rejected");
+        expect(refusal?.status === "rejected" && refusal.reason).toBeInstanceOf(
+          WorkspaceSpendingAdmissionError,
+        );
+        const status = await new PostgresWorkspaceSpendingStore(sql).getStatus(
+          companyId,
+        );
+        expect(status).toMatchObject({ committedMicros: "60" });
+        const [count] =
+          await sql`SELECT count(*)::int AS count FROM budget_reservations`;
+        expect(count?.count).toBe(1);
+      } finally {
+        await pool.end();
+      }
+    });
+
+    it("allows truthful late settlement after pause but refuses fresh reservations", async () => {
+      const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const spending = new PostgresWorkspaceSpendingStore(sql);
+      await spending.setControl({
+        companyId,
+        monthlyLimitMicros: "100",
+        active: true,
+        reason: "initial_limit",
+        actor: { kind: "service", id: "test" },
+      });
+      const held = await store.reserve(
+        reservationRequest(applicationId1, "60"),
+        asIdempotencyKey("workspace-late-settlement"),
+      );
+      await spending.setControl({
+        companyId,
+        monthlyLimitMicros: "100",
+        active: false,
+        reason: "operator_pause",
+        actor: { kind: "service", id: "test" },
+      });
+      await store.release(applicationId1, held.reservationId);
+      await expect(
+        store.settle(applicationId1, held.reservationId, "150"),
+      ).resolves.toMatchObject({ status: "settled", actualCostMicros: "150" });
+      expect(await spending.getStatus(companyId)).toMatchObject({
+        committedMicros: "150",
+      });
+      await expect(
+        store.reserve(
+          reservationRequest(applicationId2, "1"),
+          asIdempotencyKey("workspace-paused-denial"),
+        ),
+      ).rejects.toMatchObject({ check: { reason: "company_paused" } });
+      await spending.setControl({
+        companyId,
+        monthlyLimitMicros: "100",
+        active: true,
+        reason: "operator_unpause",
+        actor: { kind: "service", id: "test" },
+      });
+      await expect(
+        store.reserve(
+          reservationRequest(applicationId2, "1"),
+          asIdempotencyKey("workspace-overrun-denial"),
+        ),
+      ).rejects.toMatchObject({ check: { reason: "limit_exceeded" } });
     });
 
     it("applies portfolio cap across applications", async () => {

@@ -11,6 +11,7 @@ import { asoSkillGuidance } from "./aso-skill-guidance.js";
 
 export { MARKETING_EVE_FLEET_BASE_PORT };
 export { asoSkillGuidance };
+export { marketingSessionLimits } from "./marketing-session-limits.js";
 export const marketingRoleIds = MARKETING_EVE_FLEET_ROLES;
 export type MarketingRoleId = (typeof marketingRoleIds)[number];
 

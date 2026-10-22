@@ -11,7 +11,11 @@ import {
   IdempotencyKeySchema,
   MoneyMicrosSchema,
 } from "@lantern/contracts";
-import { canonicalSha256, PostgresBudgetStore } from "@lantern/db";
+import {
+  canonicalSha256,
+  PostgresBudgetStore,
+  PostgresWorkspaceSpendingStore,
+} from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import type { Sql } from "postgres";
 import { Client, type InputResponse, type SendTurnOptions } from "eve/client";
@@ -113,6 +117,12 @@ export interface EveRunBindingStore {
 }
 
 export interface EveBudgetPort {
+  admit(input: {
+    applicationId: string;
+    runId: string;
+    reservationId: string;
+    kind: "start" | "resume";
+  }): Promise<void>;
   reserve(input: {
     applicationId: string;
     agentRunId: string;
@@ -129,8 +139,12 @@ export interface EveBudgetPort {
 
 export function createPostgresEveBudgetPort(sql: Sql): EveBudgetPort {
   const store = new PostgresBudgetStore(sql);
+  const spending = new PostgresWorkspaceSpendingStore(sql);
   const logger = createLogger({ service: "eve-budget" });
   return {
+    admit: async (input) => {
+      await spending.admitEveDispatch(input);
+    },
     reserve: async (input) => {
       const reservation = await store.reserve(
         {
@@ -297,6 +311,12 @@ export class EveHost {
 
     const budget = await this.reserveBudget(input.run, agent);
     const abort = cancellationSignal();
+    await this.budget.admit({
+      applicationId: input.run.applicationId,
+      runId: input.run.id,
+      reservationId: budget.reservationId,
+      kind: "start",
+    });
     const stream = await this.client.start({
       agentId: agent.agentId,
       message: input.message,
@@ -355,6 +375,12 @@ export class EveHost {
     }
     const budget = await this.reserveBudget(input.run, agent);
     const abort = cancellationSignal();
+    await this.budget.admit({
+      applicationId: input.run.applicationId,
+      runId: input.run.id,
+      reservationId: budget.reservationId,
+      kind: "resume",
+    });
     const stream = await this.client.resume({
       agentId: agent.agentId,
       sessionId: binding.sessionId,

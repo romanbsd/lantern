@@ -149,6 +149,9 @@ bodies, keys or other tenants' activity. No invoicing or payment code.
 
 ### SaaS-S04 / #209 — aggregate managed-model spending admission
 
+Exact bounded specification and trusted-host operations:
+[workspace spending admission](saas-s04-workspace-spending.md).
+
 Depends on S03. Introduce server-controlled workspace ceilings, initially zero,
 and enforce both workspace and application limits before each billed dispatch.
 One customer's multiple apps, jobs and tool calls must not bypass a shared cap.

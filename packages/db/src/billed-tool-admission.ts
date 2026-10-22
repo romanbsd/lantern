@@ -12,6 +12,10 @@ import {
 import { evaluateCapabilityAutonomy } from "@lantern/core";
 import type { TransactionSql } from "postgres";
 import {
+  evaluateWorkspaceSpending,
+  type WorkspaceSpendingContext,
+} from "./workspace-spending-store.js";
+import {
   lockTuple,
   lockKill,
   readCapabilityAutonomyContext,
@@ -21,6 +25,7 @@ import {
 export async function recordBilledToolAdmission(
   tx: TransactionSql,
   call: BilledToolCall,
+  workspace: WorkspaceSpendingContext,
 ) {
   const capability = unifapiPublicDataCapability;
   await lockTuple(tx, call.applicationId, capability, "billed_tool_call");
@@ -47,6 +52,13 @@ export async function recordBilledToolAdmission(
       AND r.agent_run_id = ${call.runId} AND r.tool_id = ${call.toolId}
       AND r.estimated_cost_micros = ${call.estimatedCostMicros}::bigint FOR SHARE OF r, a`;
   const guards = {
+    workspaceSpendingAllowed: (
+      await evaluateWorkspaceSpending(tx, workspace, {
+        kind: "tool",
+        reservationId: call.budgetReservationId ?? undefined,
+        runId: call.runId,
+      })
+    ).allowed,
     supportedTool: call.toolId === unifapiPublicDataTool,
     applicationActive: app?.status === "active",
     runActive: run?.status === "running",

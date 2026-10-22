@@ -177,6 +177,28 @@ export const companies = pgTable("companies", {
     .defaultNow(),
 });
 
+export const workspaceSpendingControls = pgTable(
+  "workspace_spending_controls",
+  {
+    companyId: uuid("company_id")
+      .primaryKey()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    monthlyLimitMicros: bigint("monthly_limit_micros", {
+      mode: "bigint",
+    }).notNull(),
+    revision: uuid("revision").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "workspace_spending_controls_limit_nonnegative",
+      sql`${table.monthlyLimitMicros} >= 0`,
+    ),
+  ],
+);
+
 export const applications = pgTable(
   "applications",
   {
@@ -432,6 +454,40 @@ export const budgetReservations = pgTable(
     check(
       "budget_reservations_actual_nonnegative",
       sql`${table.actualCostMicros} IS NULL OR ${table.actualCostMicros} >= 0`,
+    ),
+  ],
+);
+
+export const workspaceSpendingAttributions = pgTable(
+  "workspace_spending_attributions",
+  {
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    reservationId: uuid("reservation_id").notNull(),
+    period: text("period").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.reservationId] }),
+    foreignKey({
+      name: "workspace_spending_attributions_company_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "workspace_spending_attributions_reservation_fk",
+      columns: [table.applicationId, table.reservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("restrict"),
+    index("workspace_spending_attributions_company_period_idx").on(
+      table.companyId,
+      table.period,
+    ),
+    check(
+      "workspace_spending_attributions_period",
+      sql`${table.period} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`,
     ),
   ],
 );
@@ -1359,6 +1415,7 @@ export const eveRunBindings = pgTable(
     streamIndex: integer("stream_index").notNull().default(0),
     pendingInputRequests: jsonb("pending_input_requests").notNull().default([]),
     usageAccounting: jsonb("usage_accounting"),
+    budgetAdmission: jsonb("budget_admission"),
     completedMessage: text("completed_message"),
     inputTokens: bigint("input_tokens", { mode: "number" })
       .notNull()

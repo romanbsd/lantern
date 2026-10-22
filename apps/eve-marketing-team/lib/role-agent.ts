@@ -3,6 +3,7 @@ import { defineAgent, type DefinedAgent } from "eve";
 import { defineInstructions } from "eve/instructions";
 import {
   marketingMemoryGuide,
+  marketingSessionLimits,
   marketingRolePackRegistry,
   type MarketingRoleId,
 } from "@lantern/agent-runtime/marketing-role-packs";
@@ -20,28 +21,7 @@ export function defineMarketingRoleAgent(
       : {}),
     description: pack.displayName,
     model: openai(modelName(pack.modelClass)),
-    modelContextWindowTokens: positiveInteger(
-      "LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS",
-      400_000,
-    ),
-    limits: {
-      sessionTimeoutMs: positiveInteger(
-        "LANTERN_EVE_SESSION_TIMEOUT_MS",
-        900_000,
-      ),
-      maxInputTokensPerSession: positiveInteger(
-        "LANTERN_EVE_MAX_INPUT_TOKENS",
-        100_000,
-      ),
-      maxOutputTokensPerSession: positiveInteger(
-        "LANTERN_OPENAI_MAX_OUTPUT_TOKENS",
-        4_000,
-      ),
-      maxTokenCostUsdPerSession: positiveNumber(
-        "LANTERN_EVE_MAX_TOKEN_COST_USD",
-        2,
-      ),
-    },
+    ...marketingSessionLimits(),
   });
 }
 
@@ -77,26 +57,6 @@ function modelName(modelClass: "default" | "large"): string {
     throw new Error(
       `${key} must be a direct OpenAI model id, not a gateway-qualified id`,
     );
-  }
-  return value;
-}
-
-function positiveInteger(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${name} must be a positive integer`);
-  }
-  return value;
-}
-
-function positiveNumber(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error(`${name} must be a positive number`);
   }
   return value;
 }

@@ -17,6 +17,7 @@ import {
   PostgresBilledToolCallStore,
 } from "./billed-tool-call-store.js";
 import { PostgresBudgetStore } from "./budget-store.js";
+import { lockWorkspaceSpending } from "./workspace-spending-store.js";
 
 type Snapshot = {
   application_id: string;
@@ -69,7 +70,8 @@ export class PostgresBilledToolRecoveryStore {
       actorId,
     });
     return this.sql.begin(async (tx) => {
-      // Same application -> call -> reservation ordering as dispatch/accounting.
+      await lockWorkspaceSpending(tx, app);
+      // Same company -> application -> call -> reservation order as dispatch.
       // Inactive applications and terminated Eve sessions may still free unused funds.
       await tx`SELECT id FROM applications WHERE id = ${app} FOR UPDATE`;
       const [prior] = await tx<{ request_sha256: string; receipt: unknown }[]>`

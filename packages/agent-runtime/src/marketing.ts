@@ -22,6 +22,7 @@ import { modelClassForMarketingCapability } from "./model-routing.js";
 import { AgentResultProcessor } from "./agent-result-processor.js";
 import type { AgentRunCoordinator } from "./coordinator.js";
 import { marketingRolePacks } from "./marketing-role-packs.js";
+import { marketingSessionLimits } from "./marketing-session-limits.js";
 import { RoleDelegationService } from "./role-delegation.js";
 import { type EveAgentRegistration, type EveHost } from "./eve-host.js";
 import { ContentReviewCritiqueProcessor } from "./content-review-critique.js";
@@ -52,7 +53,7 @@ export type ModelPriceConfig = {
 
 function safeCostRate(value: bigint, name: string, roleId: string): number {
   const rate = Number(value);
-  if (!Number.isSafeInteger(rate)) {
+  if (!Number.isSafeInteger(rate) || rate < 0) {
     throw new Error(`Eve ${name} cost rate is unsafe for ${roleId}`);
   }
   return rate;
@@ -64,14 +65,31 @@ export function createMarketingEveRegistrations(
   const outputSchema = companyDefinitionSchema(
     "AgentResult",
   ) as EveAgentRegistration["outputSchema"];
+  const { limits } = marketingSessionLimits();
+  const sessionCostMicros = Math.ceil(
+    limits.maxTokenCostUsdPerSession * 1_000_000,
+  );
+  if (!Number.isSafeInteger(sessionCostMicros))
+    throw new Error("Eve session cost estimate is unsafe");
   return marketingRolePacks.flatMap((rolePack) => {
     const modelConfig = config[`${rolePack.modelClass}Model`];
-    const estimatedCostMicros = Number(
-      (modelConfig.inputMicrosPerMillionTokens * 8_000n +
-        modelConfig.outputMicrosPerMillionTokens *
-          BigInt(config.maxOutputTokens) +
-        999_999n) /
-        1_000_000n,
+    // Reserve for a whole bounded session, not a single 8k-token prompt. Eve's
+    // limits are soft; this is conservative admission, not an invoice guarantee.
+    const estimatedCostMicros = Math.max(
+      sessionCostMicros,
+      Number(
+        (modelConfig.inputMicrosPerMillionTokens *
+          BigInt(limits.maxInputTokensPerSession) +
+          modelConfig.outputMicrosPerMillionTokens *
+            BigInt(
+              Math.max(
+                config.maxOutputTokens,
+                limits.maxOutputTokensPerSession,
+              ),
+            ) +
+          999_999n) /
+          1_000_000n,
+      ),
     );
     if (!Number.isSafeInteger(estimatedCostMicros)) {
       throw new Error(`Eve cost estimate is unsafe for ${rolePack.id}`);
