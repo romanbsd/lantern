@@ -71,6 +71,7 @@ import { submitLanternCommand } from "../lantern-command-endpoint";
 import {
   messageFromResponseBody,
   runOperatorCommand,
+  sendLanternCommand,
   type CommandStatus,
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
@@ -2525,13 +2526,7 @@ function asRunScheduleId(value: string): RunScheduleId {
 async function submitCheckedCommand(
   command: PayloadOperatorCommand,
 ): Promise<void> {
-  const response = await submitLanternCommand(command);
-  if (response.ok) return;
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    // Preserve the HTTP status when the upstream error body is malformed.
-  }
-  throw new Error(messageFromResponseBody(response.status, body));
+  const { ok, status, body } = await sendLanternCommand(command);
+  if (ok) return;
+  throw new Error(messageFromResponseBody(status, body));
 }

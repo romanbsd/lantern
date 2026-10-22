@@ -106,6 +106,24 @@ describe("runOperatorCommand", () => {
     });
   });
 
+  it("keeps readiness detail on a conflict", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json(
+        { readiness: { issues: [{ message: "Connect GA4 first" }] } },
+        { status: 409 },
+      ),
+    );
+    const { statuses, setStatus } = captureStatus();
+    const onConflict = vi.fn();
+
+    await runOperatorCommand(command, setStatus, { onConflict });
+    expect(onConflict).toHaveBeenCalledOnce();
+    expect(statuses.at(-1)).toEqual({
+      kind: "error",
+      message: "Connect GA4 first",
+    });
+  });
+
   it("reports transport failure without retrying", async () => {
     vi.mocked(submitLanternCommand).mockRejectedValue(new Error("offline"));
     const { statuses, setStatus } = captureStatus();
