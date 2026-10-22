@@ -7,7 +7,7 @@ import {
   type AccountApplication,
   type AccountWorkspace as Workspace,
   type CreateAccountApplicationInput,
-} from "../account-client.js";
+} from "../account-client";
 
 export function AccountWorkspace() {
   const [signedIn, setSignedIn] = useState(false);
