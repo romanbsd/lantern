@@ -2120,7 +2120,9 @@ function useRetainedCommand() {
       });
       return;
     }
-    const ok = await runOperatorCommand(command, setStatus);
+    const ok = await runOperatorCommand(command, setStatus, {
+      onConflict: () => router.refresh(),
+    });
     if (!ok) return;
     retained.current = null;
     setStatus({ kind: "success", message: successMessage });

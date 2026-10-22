@@ -44,6 +44,9 @@ export type CommandRunOptions = {
   onConflict?: () => void;
 };
 
+export type CommandOutcome =
+  { ok: true; status: number; body: unknown } | { ok: false };
+
 /**
  * Shared command lifecycle for operator forms: loading, transport failure,
  * optional conflict refresh, server error message, and success.
@@ -51,11 +54,11 @@ export type CommandRunOptions = {
  * Ambiguous outcomes stay with the caller's retained-command/idempotency
  * logic. This helper only classifies the response; it never retries.
  */
-export async function runOperatorCommand(
+export async function executeOperatorCommand(
   command: PayloadOperatorCommand,
   setStatus: (status: CommandStatus) => void,
   options: CommandRunOptions = {},
-): Promise<boolean> {
+): Promise<CommandOutcome> {
   setStatus({ kind: "loading" });
 
   let result: Awaited<ReturnType<typeof sendLanternCommand>>;
@@ -69,19 +72,26 @@ export async function runOperatorCommand(
           ? error.message
           : "Failed to submit command. Try again.",
     });
-    return false;
+    return { ok: false };
   }
 
   if (result.status === 409 && options.onConflict) {
     // A 409 is usually stale state, but readiness preconditions also use it.
-    // Preserve their actionable detail while keeping the retry hint.
+    // Preserve human-readable detail while keeping the retry hint.
+    const body =
+      typeof result.body === "object" && result.body !== null
+        ? (result.body as Record<string, unknown>)
+        : null;
     setStatus({
       kind: "error",
       message:
-        readinessMessageFromBody(result.body) ?? "State changed — refresh",
+        readinessMessageFromBody(result.body) ??
+        (typeof body?.message === "string"
+          ? body.message
+          : "State changed — refresh"),
     });
     options.onConflict();
-    return false;
+    return { ok: false };
   }
 
   if (!result.ok) {
@@ -89,9 +99,17 @@ export async function runOperatorCommand(
       kind: "error",
       message: messageFromResponseBody(result.status, result.body),
     });
-    return false;
+    return { ok: false };
   }
 
   setStatus({ kind: "success", message: "Command submitted successfully." });
-  return true;
+  return { ok: true, status: result.status, body: result.body };
+}
+
+export async function runOperatorCommand(
+  command: PayloadOperatorCommand,
+  setStatus: (status: CommandStatus) => void,
+  options: CommandRunOptions = {},
+): Promise<boolean> {
+  return (await executeOperatorCommand(command, setStatus, options)).ok;
 }
