@@ -94,7 +94,7 @@ describe("AccountAuthForms", () => {
         passwordRecoveryEnabled: false,
       },
     });
-    expect(container.textContent).toContain("Account access");
+    expect(container.textContent).toBe("");
     expect(container.querySelectorAll("button")).toHaveLength(0);
     expect(mocks.authRequest).not.toHaveBeenCalled();
   });

@@ -4,6 +4,47 @@ import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import type { AccountAuthCapabilities } from "@lantern/contracts";
 import { authRequest } from "../account-client";
 
+export function PasswordField({
+  label,
+  autoComplete,
+  value,
+  onChange,
+  minLength,
+}: {
+  label: string;
+  autoComplete: "current-password" | "new-password";
+  value: string;
+  onChange: (value: string) => void;
+  minLength?: number;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label className="block">
+      {label}
+      <span className="relative mt-1.5 block">
+        <input
+          className="block w-full pr-16"
+          type={visible ? "text" : "password"}
+          autoComplete={autoComplete}
+          minLength={minLength}
+          required
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          type="button"
+          className="absolute inset-y-1 right-1 min-h-0 border-0 bg-transparent px-2.5 text-xs text-lantern-moss shadow-none"
+          aria-label="Show password"
+          aria-pressed={visible}
+          onClick={() => setVisible((shown) => !shown)}
+        >
+          {visible ? "Hide" : "Show"}
+        </button>
+      </span>
+    </label>
+  );
+}
+
 export function AccountAuthForms({
   capabilities,
   signedIn = false,
@@ -96,76 +137,98 @@ export function AccountAuthForms({
   if (signedIn)
     return (
       <form onSubmit={(event) => void submit(event, "revoke")}>
-        <button disabled={busy} className="rounded border px-3 py-2">
-          Sign out all sessions
-        </button>
-        {message ? <p role="status">{message}</p> : null}
+        <button disabled={busy}>Sign out all sessions</button>
+        {message ? (
+          <p role="status" className="notice mt-2">
+            {message}
+          </p>
+        ) : null}
       </form>
     );
   if (!capabilities) return null;
   if (token && capabilities.passwordRecoveryEnabled)
     return (
       <form
-        className="max-w-lg space-y-4 rounded-xl border p-5"
+        className="space-y-5 rounded-xl border p-6"
         onSubmit={(event) => void submit(event, "reset")}
       >
-        <h2 className="text-xl font-semibold">Reset your password</h2>
-        <label className="block">
-          New password
-          <input
-            className="mt-1 block w-full rounded border p-2"
-            type="password"
-            autoComplete="new-password"
-            minLength={8}
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-        <button disabled={busy} className="rounded border px-4 py-2">
-          Reset password
+        <div>
+          <h2 className="text-lg font-semibold">Choose a new password</h2>
+          <p className="mt-1 text-sm text-lantern-muted">
+            Use at least 8 characters. Other sessions will be signed out.
+          </p>
+        </div>
+        <PasswordField
+          label="New password"
+          autoComplete="new-password"
+          minLength={8}
+          value={password}
+          onChange={setPassword}
+        />
+        <button disabled={busy} className="w-full bg-lantern-moss text-white">
+          {busy ? "Saving…" : "Reset password"}
         </button>
-        {message ? <p role="status">{message}</p> : null}
+        {message ? (
+          <p role="status" className="notice">
+            {message}
+          </p>
+        ) : null}
       </form>
     );
+  const status = message ? (
+    <p role="status" className="notice">
+      {message}
+    </p>
+  ) : null;
+  if (
+    !capabilities.passwordRecoveryEnabled &&
+    !capabilities.emailVerificationRequired
+  )
+    return status;
   return (
-    <section className="max-w-lg space-y-4 rounded-xl border p-5">
-      <h2 className="text-xl font-semibold">Account access</h2>
-      <form
-        className="space-y-4"
-        onSubmit={(event) => void submit(event, "recovery")}
-      >
-        <label className="block">
-          Account email
-          <input
-            className="mt-1 block w-full rounded border p-2"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </label>
-        {capabilities.passwordRecoveryEnabled ? (
-          <button disabled={busy} className="rounded border px-4 py-2">
-            Send password reset email
-          </button>
-        ) : null}
-        {capabilities.emailVerificationRequired ? (
-          <button
-            disabled={busy}
-            type="button"
-            className="rounded border px-4 py-2"
-            onClick={(event) => {
-              const form = event.currentTarget.form;
-              if (form?.reportValidity()) void submit(event, "verification");
-            }}
-          >
-            Resend verification email
-          </button>
-        ) : null}
-      </form>
-      {message ? <p role="status">{message}</p> : null}
-    </section>
+    <>
+      <details className="rounded-xl border px-6 py-4">
+        <summary className="text-sm font-semibold">Trouble signing in?</summary>
+        <form
+          className="mt-4 space-y-4"
+          onSubmit={(event) => void submit(event, "recovery")}
+        >
+          <p className="text-sm text-lantern-muted">
+            Enter your account email. We will send a link if the address is
+            eligible.
+          </p>
+          <label className="block">
+            Account email
+            <input
+              className="mt-1.5 block w-full"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {capabilities.passwordRecoveryEnabled ? (
+              <button disabled={busy}>Send password reset email</button>
+            ) : null}
+            {capabilities.emailVerificationRequired ? (
+              <button
+                disabled={busy}
+                type="button"
+                onClick={(event) => {
+                  const form = event.currentTarget.form;
+                  if (form?.reportValidity())
+                    void submit(event, "verification");
+                }}
+              >
+                Resend verification email
+              </button>
+            ) : null}
+          </div>
+        </form>
+      </details>
+      {status}
+    </>
   );
 }
