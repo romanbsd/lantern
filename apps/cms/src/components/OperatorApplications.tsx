@@ -25,7 +25,7 @@ export function OperatorApplications({
 
       {cards.length === 0 ? (
         <Card>
-          <p className="py-6 text-center text-sm text-lantern-ink/60">
+          <p className="py-6 text-center text-sm text-lantern-muted">
             No applications yet. Create the first draft above.
           </p>
         </Card>
@@ -54,7 +54,7 @@ function ApplicationPortfolioCard({
           <h2 className="truncate text-lg font-semibold tracking-tight">
             {application.name}
           </h2>
-          <p className="mt-1 truncate text-xs text-lantern-ink/50">
+          <p className="mt-1 truncate text-xs text-lantern-muted">
             {application.slug}
           </p>
         </div>
@@ -66,20 +66,20 @@ function ApplicationPortfolioCard({
 
       <dl className="mt-5 space-y-3 text-sm">
         <div className="flex justify-between gap-4">
-          <dt className="text-lantern-ink/55">Attention</dt>
+          <dt className="text-lantern-muted">Attention</dt>
           <dd className="font-semibold">
             {attentionLabel(application.attentionCount)}
           </dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-lantern-ink/55">Monthly spend</dt>
+          <dt className="text-lantern-muted">Monthly spend</dt>
           <dd className="text-right font-semibold tabular-nums">
             {formatMicrosAsUsd(application.spentMicros)} /{" "}
             {formatMicrosAsUsd(application.monthlyLimitMicros)}
           </dd>
         </div>
         <div>
-          <dt className="text-lantern-ink/55">Latest learning</dt>
+          <dt className="text-lantern-muted">Latest learning</dt>
           <dd className="mt-1 line-clamp-3 leading-5 text-lantern-ink">
             {application.latestLearning ?? <span>none</span>}
           </dd>

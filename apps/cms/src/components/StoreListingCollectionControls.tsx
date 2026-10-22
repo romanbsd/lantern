@@ -130,13 +130,13 @@ export function StoreListingCollectionControls({
 
   return (
     <section
-      className="space-y-3 rounded-xl border border-lantern-ink/15 p-5"
+      className="space-y-3 rounded-xl border border-lantern-line-strong p-5"
       aria-labelledby={`${id}-heading`}
     >
       <h2 id={`${id}-heading`} className="text-xl font-semibold">
         {copy.heading}
       </h2>
-      <p className="text-sm text-lantern-ink/65">
+      <p className="text-sm text-lantern-muted">
         Queue a read of the configured app. This does not publish or change its
         listing.
       </p>
@@ -201,7 +201,7 @@ export function StoreListingCollectionControls({
               authorization.
             </p>
           ) : null}
-          <p className="text-sm text-lantern-ink/65">{copy.footer}</p>
+          <p className="text-sm text-lantern-muted">{copy.footer}</p>
           <button
             type="submit"
             disabled={

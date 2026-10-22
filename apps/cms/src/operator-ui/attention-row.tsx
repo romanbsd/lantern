@@ -8,7 +8,7 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
     <li>
       <Link
         href={item.href}
-        className="group flex flex-col justify-between gap-3 rounded-xl border border-lantern-ink/10 bg-white/65 px-4 py-3 transition hover:border-lantern-moss/35 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss sm:flex-row sm:items-center"
+        className="group flex flex-col justify-between gap-3 rounded-xl border border-lantern-line bg-lantern-surface px-4 py-3 transition hover:border-lantern-moss/35 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss sm:flex-row sm:items-center"
       >
         <span className="min-w-0">
           <span className="flex flex-wrap items-center gap-2">
@@ -17,13 +17,13 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
               {item.title}
             </span>
           </span>
-          <span className="mt-1 block text-xs text-lantern-ink/55">
+          <span className="mt-1 block text-xs text-lantern-muted">
             {item.applicationName}
           </span>
         </span>
         <time
           dateTime={item.occurredAt}
-          className="shrink-0 text-xs text-lantern-ink/45"
+          className="shrink-0 text-xs text-lantern-muted"
         >
           {formatUtcDateTime(item.occurredAt)}
         </time>

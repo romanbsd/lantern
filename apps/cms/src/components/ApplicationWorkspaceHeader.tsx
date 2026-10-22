@@ -59,8 +59,8 @@ export function ApplicationWorkspaceHeader({
               tone={onboardingTone(overview.onboardingState)}
             />
           </div>
-          <p className="mt-2 text-sm text-lantern-ink/55">{overview.slug}</p>
-          <p className="mt-3 text-sm tabular-nums text-lantern-ink/70">
+          <p className="mt-2 text-sm text-lantern-muted">{overview.slug}</p>
+          <p className="mt-3 text-sm tabular-nums text-lantern-muted">
             {formatMicrosAsUsd(overview.spentMicros)} spent of{" "}
             {formatMicrosAsUsd(overview.monthlyLimitMicros)} this month
             {overview.reservedMicros !== "0"
@@ -91,7 +91,7 @@ export function ApplicationWorkspaceNav({
 
   return (
     <nav aria-label="Application workspace">
-      <ul className="flex flex-wrap gap-1 border-b border-lantern-ink/10 pb-px">
+      <ul className="-mx-5 flex gap-1 overflow-x-auto border-b border-lantern-line px-5 [scrollbar-width:thin]">
         {workspaceTabs.map(([label, segment]) => {
           const href = segment ? `${base}/${segment}` : base;
           const active =
@@ -103,10 +103,10 @@ export function ApplicationWorkspaceNav({
               <Link
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`block rounded-t-md px-3 py-2 text-sm font-medium ${
+                className={`block rounded-t-md px-3 py-2.5 text-sm font-medium whitespace-nowrap ${
                   active
                     ? "bg-white text-lantern-moss shadow-[inset_0_-2px_0_0_currentColor]"
-                    : "text-lantern-ink/70 hover:bg-lantern-moss/10 hover:text-lantern-moss"
+                    : "text-lantern-muted hover:bg-lantern-moss/10 hover:text-lantern-moss"
                 }`}
               >
                 {label}
@@ -139,7 +139,7 @@ function ApplicationSwitcher({
             `/applications/${encodeURIComponent(event.target.value)}`,
           );
         }}
-        className="w-full min-w-56 rounded-md border border-lantern-ink/15 bg-white px-3 py-2 text-sm font-medium text-lantern-ink focus:border-lantern-moss focus:outline-none"
+        className="w-full min-w-56 rounded-md border border-lantern-line-strong bg-white px-3 py-2 text-sm font-medium text-lantern-ink focus:border-lantern-moss focus:outline-none"
       >
         {applications.map((application) => (
           <option key={application.id} value={application.id}>
@@ -193,7 +193,7 @@ function WorkspaceLifecycle({ overview }: { overview: ApplicationOverview }) {
           data-command={`pause-${overview.id}`}
           disabled={status.kind === "loading"}
           onClick={() => void transition("pause")}
-          className="rounded-md border border-lantern-ink/15 bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10 disabled:cursor-not-allowed disabled:opacity-60"
+          className="rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10 disabled:cursor-not-allowed disabled:opacity-60"
         >
           Pause
         </button>
@@ -201,7 +201,7 @@ function WorkspaceLifecycle({ overview }: { overview: ApplicationOverview }) {
       <p
         role="status"
         aria-live="polite"
-        className="text-sm text-lantern-ink/65"
+        className="text-sm text-lantern-muted"
       >
         {status.kind === "success" || status.kind === "error"
           ? status.message
@@ -234,8 +234,8 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
   }
 
   return (
-    <fieldset className="rounded-2xl border border-lantern-ink/10 bg-white/75 px-4 py-3">
-      <legend className="px-1 text-xs font-semibold uppercase tracking-[0.14em] text-lantern-ink/55">
+    <fieldset className="rounded-2xl border border-lantern-line bg-lantern-surface px-4 py-3">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-[0.14em] text-lantern-muted">
         Kill switches
       </legend>
       <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1 text-sm">
@@ -270,7 +270,7 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
       <p
         role="status"
         aria-live="polite"
-        className="mt-2 text-sm text-lantern-ink/65"
+        className="mt-2 text-sm text-lantern-muted"
       >
         {status.kind === "success" || status.kind === "error"
           ? status.message
@@ -297,6 +297,7 @@ function KillSwitch({
     <label className="inline-flex items-center gap-2">
       <input
         type="checkbox"
+        role="switch"
         name={name}
         checked={checked}
         disabled={disabled}

@@ -38,7 +38,7 @@ export function OperatorReliability({
     <main className="space-y-5">
       <section className="space-y-2">
         <h2 className="text-xl font-semibold">Capability reliability</h2>
-        <p className="text-sm text-lantern-ink/70">
+        <p className="text-sm text-lantern-muted">
           Scorecards recommend promotion, hold, or downgrade. They never grant
           autonomy; capability kills are separate safety controls. Missing
           scorecards and insufficient coverage are not successful measurements.
@@ -73,7 +73,7 @@ export function OperatorReliability({
                         >
                           Review autonomy and pause controls
                         </Link>
-                        <p className="text-xs text-lantern-ink/60">
+                        <p className="text-xs text-lantern-muted">
                           Config v{config.version} · {config.config.windowDays}
                           -day window · config {config.id}
                         </p>
@@ -97,7 +97,7 @@ export function OperatorReliability({
                           ended {latestScorecard.windowEnd.slice(0, 16)} UTC ·
                           scorecard {latestScorecard.id}
                         </p>
-                        <p className="text-xs text-lantern-ink/70">
+                        <p className="text-xs text-lantern-muted">
                           Reasons:{" "}
                           {latestScorecard.evaluation.reasons.join(", ")}
                         </p>

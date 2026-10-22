@@ -23,7 +23,7 @@ function retryKeyFor(bindingId: string, lookbackDays: number): string {
   return `${bindingId}:${String(lookbackDays)}`;
 }
 const fieldClass =
-  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm";
+  "w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm";
 const buttonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-60";
 
@@ -181,7 +181,7 @@ export function OperatorPaidMediaControls({
         Account setup and collection
       </h3>
       <Card>
-        <p className="text-sm text-lantern-ink/70">
+        <p className="text-sm text-lantern-muted">
           Bindings only authorize reading reports. They do not spend money or
           create ads. Set up an application-scoped adport connection in{" "}
           <a
@@ -345,7 +345,7 @@ export function OperatorPaidMediaControls({
       <p
         role="status"
         aria-live="polite"
-        className="text-sm text-lantern-ink/70"
+        className="text-sm text-lantern-muted"
       >
         {message}
       </p>

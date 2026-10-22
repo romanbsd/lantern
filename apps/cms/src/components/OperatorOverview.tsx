@@ -73,7 +73,7 @@ function EmptyDraftCallout({ overview }: { overview: ApplicationOverview }) {
   return (
     <Card>
       <h2 className="text-xl font-semibold tracking-tight">Finish setup</h2>
-      <p className="mt-2 text-sm leading-6 text-lantern-ink/65">
+      <p className="mt-2 text-sm leading-6 text-lantern-muted">
         This draft has no learning and no collectors yet. Close the readiness
         gaps, then activate from the workspace header.
       </p>
@@ -106,12 +106,12 @@ function BeliefCard({ overview }: { overview: ApplicationOverview }) {
           <p className="font-medium">
             {overview.latestLearning.experimentTitle}
           </p>
-          <p className="text-lantern-ink/70">
+          <p className="text-lantern-muted">
             {overview.latestLearning.summary}
           </p>
         </div>
       ) : (
-        <p className="mt-3 text-sm text-lantern-ink/65">
+        <p className="mt-3 text-sm text-lantern-muted">
           No learning recorded.
         </p>
       )}
@@ -124,7 +124,7 @@ function OpportunitiesCard({ overview }: { overview: ApplicationOverview }) {
     <Card>
       <h3 className="font-semibold">Top opportunities</h3>
       {overview.topOpportunities.length === 0 ? (
-        <p className="mt-3 text-sm text-lantern-ink/65">
+        <p className="mt-3 text-sm text-lantern-muted">
           No ranked opportunities.
         </p>
       ) : (
@@ -136,7 +136,7 @@ function OpportunitiesCard({ overview }: { overview: ApplicationOverview }) {
                 className="flex items-baseline justify-between gap-3 text-sm hover:text-lantern-moss"
               >
                 <span>{opportunity.title}</span>
-                <span className="tabular-nums text-lantern-ink/50">
+                <span className="tabular-nums text-lantern-muted">
                   {opportunity.score.toFixed(2)}
                 </span>
               </Link>
@@ -157,7 +157,7 @@ function NextDecisionCard({ overview }: { overview: ApplicationOverview }) {
           <AttentionRow item={overview.nextDecision} />
         </ul>
       ) : (
-        <p className="mt-3 text-sm text-lantern-ink/65">No pending decision.</p>
+        <p className="mt-3 text-sm text-lantern-muted">No pending decision.</p>
       )}
     </Card>
   );
@@ -172,7 +172,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
       <Card>
         <h3 className="font-semibold">Collection health</h3>
         {overview.support.collections.length === 0 ? (
-          <p className="mt-3 text-sm text-lantern-ink/65">
+          <p className="mt-3 text-sm text-lantern-muted">
             No collectors configured.
           </p>
         ) : (
@@ -190,7 +190,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
             ))}
           </ul>
         )}
-        <p className="mt-3 text-xs text-lantern-ink/50">
+        <p className="mt-3 text-xs text-lantern-muted">
           {overview.support.staleOrFailedCollections} stale or failed
         </p>
       </Card>
@@ -209,7 +209,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
       </Card>
       <Card>
         <h3 className="font-semibold">Listing</h3>
-        <p className="mt-3 text-sm text-lantern-ink/70">
+        <p className="mt-3 text-sm text-lantern-muted">
           {overview.support.listingSummary ?? "No listing snapshot yet."}
         </p>
         <Link
@@ -255,7 +255,7 @@ function CollectorFreshness({
             <span>
               {collector.provider} · {collector.stream}
             </span>
-            <span className="text-xs text-lantern-ink/50">
+            <span className="text-xs text-lantern-muted">
               last success {collector.lastSuccessAt ?? "never"}
               {collector.freshUntil
                 ? ` · fresh until ${collector.freshUntil}`

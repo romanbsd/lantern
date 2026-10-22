@@ -70,11 +70,11 @@ export function GooglePlayReleaseLifecycleForm(props: {
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-lantern-ink/10 p-3">
+    <div className="space-y-2 rounded-lg border border-lantern-line p-3">
       <p className="text-sm font-medium">
         Google Play lifecycle: {props.lifecycleState ?? "not observed"}
       </p>
-      <p className="text-xs text-lantern-ink/65">
+      <p className="text-xs text-lantern-muted">
         {props.testerVisible
           ? "Official provider state reports this build as published to the testing track."
           : "Submission or review state does not yet prove tester availability."}
@@ -84,7 +84,7 @@ export function GooglePlayReleaseLifecycleForm(props: {
         data-action="observe-google-play-release-lifecycle"
         disabled={status.kind === "loading"}
         onClick={() => void observe()}
-        className="rounded-md border border-lantern-ink/20 bg-white px-3 py-2 text-sm font-semibold hover:border-lantern-moss disabled:cursor-not-allowed disabled:opacity-60"
+        className="rounded-md border border-lantern-line-strong bg-white px-3 py-2 text-sm font-semibold hover:border-lantern-moss disabled:cursor-not-allowed disabled:opacity-60"
       >
         {status.kind === "loading" ? "Queuing…" : "Observe lifecycle"}
       </button>
@@ -94,7 +94,7 @@ export function GooglePlayReleaseLifecycleForm(props: {
           className={
             status.kind === "error"
               ? "text-sm text-red-700"
-              : "text-sm text-lantern-ink/65"
+              : "text-sm text-lantern-muted"
           }
         >
           {status.message}
