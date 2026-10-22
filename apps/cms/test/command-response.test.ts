@@ -120,6 +120,22 @@ describe("runOperatorCommand", () => {
     });
   });
 
+  it("does not ask for a refresh on an idempotency conflict", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ error: "IdempotencyConflict" }, { status: 409 }),
+    );
+    const { statuses, setStatus } = captureStatus();
+    const onConflict = vi.fn();
+
+    await runOperatorCommand(command, setStatus, { onConflict });
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(statuses.at(-1)).toEqual({
+      kind: "error",
+      message:
+        "This request was already used with different content. Reload and retry the original request.",
+    });
+  });
+
   it("keeps readiness detail on a conflict", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       Response.json(
