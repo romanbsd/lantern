@@ -31,6 +31,7 @@ if (!databaseUrl) {
   let database: ReturnType<typeof createDatabaseClient>;
   let app: ReturnType<typeof createApp>;
   let fixtureReady = false;
+  let customerCount = 0;
 
   beforeAll(async () => {
     setup = postgres(databaseUrl, { max: 1, prepare: false });
@@ -77,6 +78,7 @@ if (!databaseUrl) {
     const signup = await request(app)
       .post("/api/auth/sign-up/email")
       .set("origin", origin)
+      .set("x-forwarded-for", `192.0.2.${String(++customerCount)}`)
       .send({
         name: "Usage fixture",
         email: `${randomUUID()}@example.test`,
@@ -260,6 +262,47 @@ if (!databaseUrl) {
       ).status,
     ).toBe(404);
     expect((await request(app).get("/api/account/usage")).status).toBe(401);
+  });
+
+  it("settles incomplete observed cost as an explicit pre-call estimate", async () => {
+    const owner = await customer();
+    const run = await runFor(owner);
+    const result = await runtime([
+      {
+        type: "step.completed",
+        data: { usage: { inputTokens: 10, outputTokens: 4, costUsd: 0.00125 } },
+      },
+      { type: "result.completed", data: { result: { answer: "retained" } } },
+      { type: "session.waiting" },
+    ]).invoke({
+      run,
+      message: "fixture",
+      isCancellationRequested: async () => false,
+    });
+    expect(result.output).toEqual({ answer: "retained" });
+    expect(result.usage).toMatchObject({
+      costMicros: 10_000,
+      accounting: {
+        costSource: "precall_estimate",
+        costComplete: true,
+        tokenCoverage: "partial",
+      },
+    });
+    const ledger =
+      await database.sql`SELECT actual_cost_micros::text AS cost, status
+      FROM budget_reservations WHERE agent_run_id = ${run.id}`;
+    expect(ledger).toMatchObject([{ cost: "10000", status: "settled" }]);
+    const response = await request(app)
+      .get("/api/account/usage")
+      .set("cookie", owner.cookie);
+    expect(response.status).toBe(200);
+    expect(response.body.workspace.costs).toMatchObject({
+      settledMicros: "10000",
+      settledByProvenance: {
+        precallEstimateMicros: "10000",
+        eveReportedMicros: "0",
+      },
+    });
   });
 
   it("labels legacy counters unknown, separates held amounts, and caps only the app projection", async () => {
