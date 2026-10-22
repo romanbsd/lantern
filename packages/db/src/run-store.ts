@@ -36,6 +36,42 @@ export class InvalidRunTransitionError extends Error {
   override readonly name = "InvalidRunTransitionError";
 }
 
+export async function createQueuedInTransaction(
+  transaction: Sql,
+  run: Run,
+  command: AgentMessage,
+  idempotencyKey: string,
+  enqueue: TransactionalEnqueue,
+): Promise<Run> {
+  parseCompanyDefinition<Run>("Run", run);
+  parseCompanyDefinition<AgentMessage>("AgentMessage", command);
+  if (run.status !== "queued" || command.kind !== "command")
+    throw new InvalidRunTransitionError(
+      "A new run must be queued with a command message",
+    );
+  if (run.id !== command.runId || run.applicationId !== command.applicationId)
+    throw new InvalidRunTransitionError(
+      "Run and command identifiers must use the same application scope",
+    );
+  await transaction`
+    INSERT INTO agent_runs (
+      id, company_id, application_id, parent_run_id, role, role_revision, capability,
+      status, input, idempotency_key, trace_id, causation_id,
+      correlation_id, requested_by_kind, requested_by_id, created_at
+    ) VALUES (
+      ${run.id}, ${run.companyId}, ${run.applicationId}, ${run.parentRunId},
+      ${run.role}, ${run.roleRevision ?? null}, ${run.capability}, 'queued',
+      ${transaction.json(toJsonValue(run.input))}, ${idempotencyKey}, ${run.traceId},
+      ${run.causationId}, ${run.correlationId}, ${run.createdBy.kind},
+      ${run.createdBy.id}, ${run.createdAt}
+    )
+  `;
+  await insertMessage(transaction, command);
+  const queueJobId = await enqueue(transaction);
+  await transaction`UPDATE agent_runs SET queue_job_id = ${queueJobId} WHERE id = ${run.id}`;
+  return run;
+}
+
 export class PostgresRunStore {
   constructor(private readonly sql: Sql) {}
 
@@ -45,43 +81,15 @@ export class PostgresRunStore {
     idempotencyKey: string,
     enqueue: TransactionalEnqueue,
   ): Promise<Run> {
-    parseCompanyDefinition<Run>("Run", run);
-    parseCompanyDefinition<AgentMessage>("AgentMessage", command);
-    if (run.status !== "queued" || command.kind !== "command") {
-      throw new InvalidRunTransitionError(
-        "A new run must be queued with a command message",
-      );
-    }
-    if (
-      run.id !== command.runId ||
-      run.applicationId !== command.applicationId
-    ) {
-      throw new InvalidRunTransitionError(
-        "Run and command identifiers must use the same application scope",
-      );
-    }
-
-    await this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as Sql;
-      await transaction`
-        INSERT INTO agent_runs (
-          id, company_id, application_id, parent_run_id, role, role_revision, capability,
-          status, input, idempotency_key, trace_id, causation_id,
-          correlation_id, requested_by_kind, requested_by_id, created_at
-        ) VALUES (
-          ${run.id}, ${run.companyId}, ${run.applicationId}, ${run.parentRunId},
-          ${run.role}, ${run.roleRevision ?? null}, ${run.capability}, 'queued',
-          ${transaction.json(toJsonValue(run.input))}, ${idempotencyKey}, ${run.traceId},
-          ${run.causationId}, ${run.correlationId}, ${run.createdBy.kind},
-          ${run.createdBy.id}, ${run.createdAt}
-        )
-      `;
-      await insertMessage(transaction, command);
-      const queueJobId = await enqueue(transaction);
-      await transaction`
-        UPDATE agent_runs SET queue_job_id = ${queueJobId} WHERE id = ${run.id}
-      `;
-    });
+    await this.sql.begin((rawTransaction) =>
+      createQueuedInTransaction(
+        rawTransaction as unknown as Sql,
+        run,
+        command,
+        idempotencyKey,
+        enqueue,
+      ),
+    );
     return run;
   }
 

@@ -123,6 +123,7 @@ async function main(): Promise<void> {
       trustedOrigins: config.trustedOrigins,
       runControl,
       logger,
+      accountRunTransport: runTransport,
       audit,
       payloadCommandSecrets: config.cmsCommandSecrets,
       payloadServiceId: config.cmsServiceId,

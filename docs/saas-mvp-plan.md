@@ -173,6 +173,8 @@ Sol owns this financial design and must freeze a bounded spec before todo.
 
 ### SaaS-S05 / #210 — customer dashboard and governed execution
 
+Exact specification: [private research workspace](saas-s05-customer-research-workspace.md).
+
 Depends on S02–S04. Expose owned apps, jobs, usage and remaining limits through
 bounded tenant projections. Allow only reviewed customer command types and
 allowlisted scoped integrations. Use existing canonical services and workers;

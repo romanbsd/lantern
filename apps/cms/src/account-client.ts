@@ -19,6 +19,24 @@ export type CreateAccountApplicationInput = {
   name: string;
   productSummary: string;
 };
+export function accountActivityPath(applicationId: string): string {
+  return `/api/account/applications/${encodeURIComponent(applicationId)}/activity`;
+}
+export function accountUsagePath(applicationId: string): string {
+  return `/api/account/usage?applicationId=${encodeURIComponent(applicationId)}`;
+}
+export function accountResearchPath(applicationId: string): string {
+  return `/api/account/applications/${encodeURIComponent(applicationId)}/research`;
+}
+export function accountRunPath(applicationId: string, runId: string): string {
+  return `/api/account/applications/${encodeURIComponent(applicationId)}/runs/${encodeURIComponent(runId)}`;
+}
+export function accountRunCancelPath(
+  applicationId: string,
+  runId: string,
+): string {
+  return `${accountRunPath(applicationId, runId)}/cancel`;
+}
 
 export async function accountRequest(
   path: string,

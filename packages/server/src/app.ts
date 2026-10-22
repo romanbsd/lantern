@@ -145,6 +145,12 @@ import { createAuthHandler, resolveOperatorSession } from "./auth.js";
 import { AccountAccessService } from "./account-access-service.js";
 import { AccountApplicationService } from "./account-application-service.js";
 import { AccountUsageService } from "./account-usage-service.js";
+import {
+  AccountRunService,
+  type AccountResearchTransport,
+} from "./account-run-service.js";
+import { PostgresAccountRunStore } from "@lantern/db";
+import { createAccountRunsRouter } from "./routes/account-runs.js";
 import { createAccountWorkspaceRouter } from "./routes/account-workspace.js";
 import { createAccountApplicationsRouter } from "./routes/account-applications.js";
 import { createAccountUsageRouter } from "./routes/account-usage.js";
@@ -324,6 +330,7 @@ export function createApp(options: {
   budgetStore?: BudgetReservationStore &
     Pick<BilledToolBudgetPort, "getBilledToolAttribution">;
   runControl?: RunControl;
+  accountRunTransport?: AccountResearchTransport;
   logger?: LanternLogger;
   audit?: AuditStore;
   payloadCommandSecrets?: readonly string[];
@@ -497,6 +504,11 @@ export function createApp(options: {
     new PostgresModelUsageStore(options.database.sql),
     logger.child({ component: "account-usage" }),
   );
+  const accountRunService = new AccountRunService(
+    new PostgresAccountRunStore(options.database.sql),
+    logger.child({ component: "account-research" }),
+    options.accountRunTransport,
+  );
   const sessionResolver =
     options.sessionResolver ??
     (auth
@@ -572,6 +584,16 @@ export function createApp(options: {
     createAccountUsageRouter({
       ...(auth ? { auth } : {}),
       service: accountUsageService,
+    }),
+  );
+
+  app.use(
+    "/api/account/applications",
+    createAccountRunsRouter({
+      ...(auth ? { auth } : {}),
+      service: accountRunService,
+      trustedOrigins: options.trustedOrigins,
+      logger,
     }),
   );
 

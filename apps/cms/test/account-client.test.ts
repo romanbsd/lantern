@@ -1,9 +1,36 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accountRequest, authRequest } from "../src/account-client.js";
+import {
+  accountActivityPath,
+  accountRequest,
+  accountResearchPath,
+  accountRunCancelPath,
+  accountRunPath,
+  accountUsagePath,
+  authRequest,
+} from "../src/account-client.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("same-origin account client", () => {
+  it("builds selected-application activity and safe lifecycle endpoints", () => {
+    const applicationId = "app/id";
+    const runId = "run/id";
+    expect(accountActivityPath(applicationId)).toBe(
+      "/api/account/applications/app%2Fid/activity",
+    );
+    expect(accountUsagePath(applicationId)).toBe(
+      "/api/account/usage?applicationId=app%2Fid",
+    );
+    expect(accountResearchPath(applicationId)).toBe(
+      "/api/account/applications/app%2Fid/research",
+    );
+    expect(accountRunPath(applicationId, runId)).toBe(
+      "/api/account/applications/app%2Fid/runs/run%2Fid",
+    );
+    expect(accountRunCancelPath(applicationId, runId)).toBe(
+      "/api/account/applications/app%2Fid/runs/run%2Fid/cancel",
+    );
+  });
   it("sends cookies and the exact owner-neutral create request", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);

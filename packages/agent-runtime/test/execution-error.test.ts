@@ -1,25 +1,46 @@
-import { BudgetExceededError } from "@lantern/core";
 import { describe, expect, it } from "vitest";
 import {
-  NonRetryableAgentError,
-  isNonRetryableAgentError,
-} from "../src/execution-error.js";
+  CustomerExecutionPolicyDeniedError,
+  CustomerRunNotDispatchableError,
+  WorkspaceSpendingAdmissionError,
+} from "@lantern/db";
+import { isNonRetryableAgentError } from "../src/execution-error.js";
 
-describe("deterministic worker refusal classification", () => {
-  it("does not retry budget denials or explicit policy refusals", () => {
-    expect(isNonRetryableAgentError(new BudgetExceededError([]))).toBe(true);
-    expect(isNonRetryableAgentError(new NonRetryableAgentError("policy"))).toBe(
-      true,
+describe("deterministic customer admission refusals", () => {
+  it("does not retry revoked authority or terminal run dispatch", () => {
+    expect(
+      isNonRetryableAgentError(
+        new CustomerExecutionPolicyDeniedError("authority_revoked"),
+      ),
+    ).toBe(true);
+    expect(
+      isNonRetryableAgentError(
+        new CustomerRunNotDispatchableError("cancelled"),
+      ),
+    ).toBe(true);
+    expect(isNonRetryableAgentError(new Error("temporary queue failure"))).toBe(
+      false,
     );
+    expect(
+      isNonRetryableAgentError({ name: "CustomerExecutionPolicyDeniedError" }),
+    ).toBe(false);
   });
-  it("keeps transport/database faults retryable and rejects forged error shapes", () => {
-    for (const error of [
-      new Error("database unavailable"),
-      new TypeError("network"),
-      { name: "BudgetExceededError" },
-      { retryable: false },
-      null,
-    ])
-      expect(isNonRetryableAgentError(error)).toBe(false);
+  it("does not retry a canonical budget refusal", () => {
+    expect(
+      isNonRetryableAgentError(
+        new WorkspaceSpendingAdmissionError({
+          version: 1,
+          companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          applicationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          managed: true,
+          period: "2026-10",
+          controlRevision: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          monthlyLimitMicros: "100",
+          committedMicros: "101",
+          allowed: false,
+          reason: "limit_exceeded",
+        }),
+      ),
+    ).toBe(true);
   });
 });

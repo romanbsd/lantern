@@ -72,6 +72,41 @@ function application(id: string, name: string, productSummary: string) {
   };
 }
 
+function accountUsage(id: string, name: string) {
+  const totals = {
+    eveRunCount: "0",
+    observedRunCount: "0",
+    unknownRunCount: "0",
+    tokenCoverage: "no_data" as const,
+    tokens: {
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+    },
+    costs: {
+      settledMicros: "0",
+      heldEstimateMicros: "0",
+      settledReservationCount: "0",
+      heldReservationCount: "0",
+      releasedReservationCount: "0",
+      settledByProvenance: {
+        eveReportedMicros: "0",
+        configuredRateEstimateMicros: "0",
+        precallEstimateMicros: "0",
+        unknownMicros: "0",
+        unknownReservationCount: "0",
+      },
+    },
+  };
+  return {
+    schemaVersion: "1.0.0",
+    workspace: totals,
+    applications: [{ applicationId: id, name, ...totals }],
+    hasMore: false,
+  };
+}
+
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   authenticated = false;
@@ -147,6 +182,31 @@ beforeEach(async () => {
       }
       if (path === "/api/account/applications")
         return response({ applications });
+      if (/^\/api\/account\/applications\/[^/]+\/activity$/.test(path)) {
+        const id = path.split("/").at(-2) ?? "";
+        return response({
+          schemaVersion: "1.0.0",
+          applicationId: id,
+          readiness: { allowed: false, reason: "application_inactive" },
+          spending: {
+            period: "2026-10",
+            controlRevision: null,
+            monthlyLimitMicros: null,
+            committedMicros: "0",
+            remainingMicros: null,
+          },
+          runs: [],
+          hasMore: false,
+        });
+      }
+      if (path.startsWith("/api/account/usage?applicationId=")) {
+        const id = new URL(path, "http://localhost").searchParams.get(
+          "applicationId",
+        );
+        const selected = applications.find((item) => item.id === id);
+        if (!id || !selected) return response({}, 404);
+        return response(accountUsage(id, String(selected.name)));
+      }
       if (
         path.includes("/api/account/applications/") &&
         init?.method === "PATCH"
