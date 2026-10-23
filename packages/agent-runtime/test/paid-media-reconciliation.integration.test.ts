@@ -102,6 +102,7 @@ if (!databaseUrl) {
       grantedScopes: [paidMediaReadScope],
       accountIdentity: identity,
       manifestRevision: "v1",
+      enabled: true,
     };
     const connectionA = await connections.create(
       applicationA,

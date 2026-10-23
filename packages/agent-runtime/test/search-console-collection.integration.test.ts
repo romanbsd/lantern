@@ -77,6 +77,7 @@ if (!databaseUrl) {
         grantedScopes: [searchConsoleReadOnlyScope],
         accountIdentity: siteUrl,
         manifestRevision: "v1",
+        enabled: true,
       },
       "operator",
     );

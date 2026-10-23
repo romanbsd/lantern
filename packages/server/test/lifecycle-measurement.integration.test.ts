@@ -765,6 +765,7 @@ if (!databaseUrl) {
         manifestRevision: lifecycleMeasurementAdapterRevision(
           providerFor(planKey),
         ),
+        enabled: true,
       },
       operator.id,
     );
@@ -800,6 +801,7 @@ if (!databaseUrl) {
         manifestRevision: lifecycleMeasurementAdapterRevision(
           providerFor(planKey),
         ),
+        enabled: true,
       },
       operator.id,
     );
