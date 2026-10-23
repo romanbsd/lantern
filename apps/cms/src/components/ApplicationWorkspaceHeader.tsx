@@ -432,7 +432,10 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
   // `undetermined` holds fields an unconfirmed update may have changed; they
   // stay so across further unknown outcomes until a confirmed write or fresh
   // server state. Both live in one state so updates compare current values.
-  const [view, setView] = useState({
+  const [view, setView] = useState<{
+    controls: Controls;
+    undetermined: ReadonlySet<keyof Controls>;
+  }>({
     controls: overview.controls,
     undetermined: new Set<keyof Controls>(),
   });
