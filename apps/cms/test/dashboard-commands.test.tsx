@@ -590,6 +590,62 @@ describe("DashboardCommands", () => {
     expect(refreshMock).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the Run now request id across a lost response until success", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    const { container } = await renderSetup(
+      setupForAlpha({
+        schedules: [
+          {
+            id: "71717171-7171-4717-8717-717171717171",
+            name: "Daily research",
+            capability: "marketing.research",
+            cronExpression: "0 9 * * *",
+            timezone: "UTC",
+            enabled: true,
+            version: 3,
+            nextRunAt: "2026-09-05T09:00:00.000Z",
+            lastRunId: null,
+            skippedOccurrences: "0",
+          },
+        ],
+      }),
+    );
+    const section = container.querySelector<HTMLElement>(
+      'section[aria-label="Application schedules"]',
+    )!;
+    const byText = (text: string) =>
+      Array.from(section.querySelectorAll("button")).find(
+        (button) => button.textContent === text,
+      )!;
+    const runOnce = async () => {
+      await clickButton(byText("Run now…"));
+      await clickButton(byText("Confirm run"));
+    };
+    const requestIdOf = (call: number) =>
+      (
+        vi.mocked(submitLanternCommand).mock.calls[call]?.[0] as {
+          input: { requestId: string };
+        }
+      ).input.requestId;
+
+    await runOnce();
+    expect(section.textContent).toContain("Failed to fetch");
+    expect(refreshMock).not.toHaveBeenCalled();
+    await runOnce();
+    await runOnce();
+
+    expect(submitLanternCommand).toHaveBeenCalledTimes(3);
+    // The retry after the lost response reuses the id the server dedupes on.
+    expect(requestIdOf(1)).toBe(requestIdOf(0));
+    // After confirmed success, the next Run now is a new logical run.
+    expect(requestIdOf(2)).not.toBe(requestIdOf(0));
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+  });
+
   it("confirms before resuming a paused schedule and allows cancel", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {

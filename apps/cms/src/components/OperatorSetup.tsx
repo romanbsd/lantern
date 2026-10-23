@@ -620,17 +620,27 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
     if (ok) router.refresh();
   }
 
+  // The server dedupes manual runs by request id, so one logical "Run now"
+  // keeps its id across failed or ambiguous attempts and drops it only after
+  // confirmed success. A retry after a lost response cannot start a second run.
+  const runRequestIds = useRef(new Map<string, string>());
+
   async function runNow(scheduleId: string) {
+    const requestId =
+      runRequestIds.current.get(scheduleId) ?? crypto.randomUUID();
+    runRequestIds.current.set(scheduleId, requestId);
     const ok = await runOperatorCommand(
       {
         type: "schedule.run_now",
         applicationId: asApplicationId(setup.id),
         scheduleId: asRunScheduleId(scheduleId),
-        input: { requestId: crypto.randomUUID() },
+        input: { requestId },
       },
       setStatus,
     );
-    if (ok) router.refresh();
+    if (!ok) return;
+    runRequestIds.current.delete(scheduleId);
+    router.refresh();
   }
 
   return (
