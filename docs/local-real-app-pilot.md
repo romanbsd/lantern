@@ -75,7 +75,7 @@ complete file. Keep `LANTERN_SIGNUP_ENABLED=false`. Never run bare
 The four `*_MICROS_PER_MILLION_TOKENS` fields in the example are intentionally
 nominal (`1`), not billing prices. Doctor refuses those values. Before paid
 execution, review the provider's current standard input/output rates for the
-configured `gpt-5-mini` and `gpt-5.5` (or explicit overrides), convert dollars per
+configured `gpt-6-luna` and `gpt-6.1-sol` (or explicit overrides), convert dollars per
 million tokens to integer micro-dollars per million tokens, and record the
 source/date in the private launch receipt. Do not silently substitute a model or
 claim exact billed spend from estimates. No pricing lookup calls a model.
@@ -83,6 +83,21 @@ claim exact billed spend from estimates. No pricing lookup calls a model.
 Configuration-ready, infrastructure-ready, provider-tested and authorized-to-run
 are different states. A doctor exit code of 2 is an explicit configuration blocker;
 even exit 0 does not authorize a call.
+
+The user-selected defaults are `gpt-6-luna` for most tasks and `gpt-6.1-sol`
+for complicated reasoning. Official model pages reviewed on 2026-10-23 list
+standard short-context input/output rates of USD 0.10/0.50 per million for
+[Luna](https://developers.openai.com/api/docs/models/gpt-6-luna), and USD 2/10 for
+[Sol](https://developers.openai.com/api/docs/models/gpt-6.1-sol). Both have a
+1.25x cache-write input rate and higher prices for long context/service tiers.
+For this pilot's existing aggregate-token accounting, use conservative input
+rates of `125000` / `2500000` micros per million and output rates `500000` /
+`10000000`. These intentionally do not claim exact invoices or cache discounts.
+Keep the existing maximum input at 100,000 tokens, below the 272K long-context
+threshold, and use standard/global processing only. Review rates again for
+another tier, region, context limit or model override; never use these estimates
+as a guarantee of the provider's final bill. Credential/model access remains
+unverified until the user authorizes a real call.
 
 ## 2. Start and check infrastructure without provider work
 

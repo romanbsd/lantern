@@ -84,8 +84,8 @@ describe("loadWorkerConfig", () => {
     expect(loadWorkerConfig(baseEnvironment)).toEqual({
       nodeEnv: "development",
       databaseUrl: baseEnvironment.DATABASE_URL,
-      defaultModel: "gpt-5-mini",
-      largeModel: "gpt-5.5",
+      defaultModel: "gpt-6-luna",
+      largeModel: "gpt-6.1-sol",
       inputPrice: 1_000_000n,
       outputPrice: 2_000_000n,
       largeInputPrice: 3_000_000n,

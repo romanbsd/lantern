@@ -59,8 +59,8 @@ const EnvironmentSchema = z
       .enum(["development", "test", "production"])
       .default("development"),
     DATABASE_URL: z.url(),
-    LANTERN_OPENAI_MODEL: z.string().trim().min(1).default("gpt-5-mini"),
-    LANTERN_OPENAI_LARGE_MODEL: z.string().trim().min(1).default("gpt-5.5"),
+    LANTERN_OPENAI_MODEL: z.string().trim().min(1).default("gpt-6-luna"),
+    LANTERN_OPENAI_LARGE_MODEL: z.string().trim().min(1).default("gpt-6.1-sol"),
     LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: PositiveBigIntSchema,
     LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS: PositiveBigIntSchema,
     LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS: PositiveBigIntSchema,

@@ -144,8 +144,8 @@ write_service_files() {
 		PAYLOAD_PUBLIC_URL "$origin"
 	write_env /etc/lantern/eve-fleet.env root lantern 640 \
 		LANTERN_ROOT /opt/lantern/current \
-		LANTERN_OPENAI_MODEL gpt-5-mini \
-		LANTERN_OPENAI_LARGE_MODEL gpt-5.5 \
+		LANTERN_OPENAI_MODEL gpt-6-luna \
+		LANTERN_OPENAI_LARGE_MODEL gpt-6.1-sol \
 		LANTERN_OPENAI_MAX_OUTPUT_TOKENS 4000 \
 		LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS 400000 \
 		LANTERN_EVE_MAX_INPUT_TOKENS 100000 \

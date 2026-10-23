@@ -93,6 +93,33 @@ const staticRunner = async (
 };
 
 describe("bounded task scope and preflight", () => {
+  it.each([".env.example", ".env.compose.example"])(
+    "allows only the public root template %s",
+    (publicTemplate) => {
+      const f = fixture();
+      f.manifest.ownedPaths.push(publicTemplate);
+      writeFileSync(f.path, JSON.stringify(f.manifest));
+      expect(readTaskManifest(f.root, f.path).ownedPaths).toContain(
+        publicTemplate,
+      );
+    },
+  );
+
+  it.each([
+    ".env",
+    ".env.pilot",
+    ".env.production",
+    "nested/.env.example",
+    ".env.example/secret",
+    ".git/config",
+  ])("still refuses private or nested environment paths: %s", (privatePath) => {
+    const f = fixture();
+    f.manifest.ownedPaths.push(privatePath);
+    writeFileSync(f.path, JSON.stringify(f.manifest));
+    expect(() => readTaskManifest(f.root, f.path)).toThrow(
+      "Use an exact repository source path",
+    );
+  });
   it("measures explicit changed paths and conservatively raises safety risks", () => {
     const f = fixture();
     expect(
