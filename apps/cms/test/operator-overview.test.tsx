@@ -645,6 +645,38 @@ describe("ApplicationWorkspaceHeader", () => {
     root.unmount();
   });
 
+  it("keeps a switch undetermined across chained unknown and rejected outcomes", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 502 }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ error: "busy" }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const { container, root } = renderHeader(draftOverview);
+    const publishing = switchInput(container, "publishing");
+    flushSync(() => publishing.click());
+    await click(buttonByText(container, "Turn on publishing"));
+    // Turning it off also ends unknown, then a definite rejection follows.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      flushSync(() => publishing.click());
+      await nextTick();
+      await nextTick();
+      expect(publishing.checked).toBe(true);
+      expect(publishing.disabled).toBe(false);
+      expect(publishing.parentElement?.textContent).toContain("Unknown");
+    }
+
+    flushSync(() => publishing.click());
+    await nextTick();
+    await nextTick();
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(4);
+    for (const call of calls.slice(1))
+      expect(call[0]).toMatchObject({ input: { publishingEnabled: false } });
+    expect(publishing.checked).toBe(false);
+    expect(publishing.parentElement?.textContent).toContain("Off");
+    root.unmount();
+  });
+
   it("shows a non-JSON error body instead of discarding it", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response("Too many requests from this operator", { status: 429 }),

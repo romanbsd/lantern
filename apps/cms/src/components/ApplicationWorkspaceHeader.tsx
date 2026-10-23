@@ -25,10 +25,12 @@ type CommandStatus =
 
 type Controls = ApplicationOverview["controls"];
 
+type Outcome = "ok" | "rejected" | "unknown";
+
 type Operation = {
   command: PayloadOperatorCommand;
   key: IdempotencyKey;
-  onSuccess: (() => void) | undefined;
+  onOutcome: ((outcome: Outcome) => void) | undefined;
 };
 
 // Ordered along the operator journey: configure, gather evidence, decide,
@@ -55,6 +57,12 @@ const workspaceTabGroups = [
     ["Reliability", "reliability"],
   ],
 ] as const;
+
+const controlFields = [
+  "modelActionsEnabled",
+  "externalActionsEnabled",
+  "publishingEnabled",
+] as const satisfies readonly (keyof Controls)[];
 
 const controlCopy: Record<
   keyof Controls,
@@ -215,7 +223,7 @@ function useWorkspaceCommand() {
 
   async function submit(
     command: PayloadOperatorCommand,
-    onSuccess?: () => void,
+    onOutcome?: (outcome: Outcome) => void,
     key: IdempotencyKey = IdempotencyKeySchema.parse(crypto.randomUUID()),
   ): Promise<void> {
     if (status.kind === "loading") return;
@@ -224,20 +232,22 @@ function useWorkspaceCommand() {
     try {
       response = await submitLanternCommand(command, key);
     } catch {
-      setRetained({ command, key, onSuccess });
+      setRetained({ command, key, onOutcome });
       setStatus({
         kind: "unknown",
         message:
           "No response from Lantern, so the outcome is unknown. Retry sends the same request; reload shows the current state.",
       });
+      onOutcome?.("unknown");
       return;
     }
     if (response.status >= 500) {
-      setRetained({ command, key, onSuccess });
+      setRetained({ command, key, onOutcome });
       setStatus({
         kind: "unknown",
         message: `Lantern returned ${String(response.status)}, so the outcome is unknown. Retry sends the same request; reload shows the current state.`,
       });
+      onOutcome?.("unknown");
       return;
     }
     setRetained(null);
@@ -248,21 +258,21 @@ function useWorkspaceCommand() {
         kind: "error",
         message: messageFromResponseBody(response.status, body),
       });
+      onOutcome?.("rejected");
       return;
     }
     setStatus({ kind: "success", message: "Saved." });
-    onSuccess?.();
+    onOutcome?.("ok");
     router.refresh();
   }
 
   return {
     status,
-    retained,
     busy: status.kind === "loading" || retained !== null,
     submit,
     retry: () =>
       retained
-        ? submit(retained.command, retained.onSuccess, retained.key)
+        ? submit(retained.command, retained.onOutcome, retained.key)
         : undefined,
     discard: () => {
       setRetained(null);
@@ -425,12 +435,18 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
   // Switches show server-confirmed state only, never an optimistic guess.
   const [controls, setControls] = useState(overview.controls);
   const [synced, setSynced] = useState(overview.controls);
+  // Fields an unconfirmed update may have changed. They stay undetermined
+  // across further unknown outcomes until a confirmed write or fresh state.
+  const [undetermined, setUndetermined] = useState<ReadonlySet<keyof Controls>>(
+    new Set(),
+  );
   const [pendingEnable, setPendingEnable] = useState<keyof Controls | null>(
     null,
   );
   if (synced !== overview.controls) {
     setSynced(overview.controls);
     setControls(overview.controls);
+    setUndetermined(new Set());
   }
 
   async function update(next: Controls) {
@@ -441,25 +457,39 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
         applicationId: overview.id as ApplicationId,
         input: next,
       },
-      () => setControls(next),
+      (outcome) => {
+        if (outcome === "ok") {
+          // A full controls write: every field is now confirmed.
+          setControls(next);
+          setUndetermined(new Set());
+        } else if (outcome === "unknown") {
+          setUndetermined(
+            (previous) =>
+              new Set([
+                ...previous,
+                ...controlFields.filter(
+                  (field) => next[field] !== controls[field],
+                ),
+              ]),
+          );
+        }
+      },
     );
   }
 
-  const fields = Object.keys(controlCopy) as (keyof Controls)[];
-  const retained = command.retained?.command;
-  const patch =
-    retained?.type === "application.controls.update" ? retained.input : null;
-  // While an outcome is unknown, a field that update would change may be in
-  // either state. Show it as possibly on, so it can still be turned off, and
-  // send it as off in any further update, so nothing is re-enabled.
-  const unknown = (field: keyof Controls) =>
-    patch?.[field] !== undefined && patch[field] !== controls[field];
+  // Show an undetermined field as possibly on, so it can still be turned
+  // off, and send it as off in any further update, so nothing re-enables.
+  const unknown = (field: keyof Controls) => undetermined.has(field);
   const mayBeOn = (field: keyof Controls) => controls[field] || unknown(field);
   const offBase = () =>
     Object.fromEntries(
-      fields.map((field) => [field, controls[field] && !unknown(field)]),
+      controlFields.map((field) => [field, controls[field] && !unknown(field)]),
     ) as Controls;
-  const allOff = fields.every((field) => !mayBeOn(field));
+  const allOff = controlFields.every((field) => !mayBeOn(field));
+  function controlState(field: keyof Controls): "On" | "Off" | "Unknown" {
+    if (unknown(field)) return "Unknown";
+    return controls[field] ? "On" : "Off";
+  }
 
   return (
     <fieldset className="rounded-2xl border border-lantern-line bg-lantern-surface px-4 py-3">
@@ -472,13 +502,13 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
           : "Turning a switch off takes effect immediately. Turning one on asks for confirmation."}
       </p>
       <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-sm">
-        {fields.map((field) => (
+        {controlFields.map((field) => (
           <KillSwitch
             key={field}
             label={controlCopy[field].label}
             name={`command-control-${controlCopy[field].slug}-${overview.id}`}
             checked={mayBeOn(field)}
-            state={unknown(field) ? "Unknown" : controls[field] ? "On" : "Off"}
+            state={controlState(field)}
             // Off is the safe direction, so it stays usable even while an
             // earlier outcome is unknown; enabling waits for that to resolve.
             disabled={
@@ -498,7 +528,7 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
           detail={`${controlCopy[pendingEnable].effect} Budgets and approvals still apply.`}
           confirmLabel={`Turn on ${controlCopy[pendingEnable].label.toLowerCase()}`}
           disabled={command.busy}
-          onConfirm={() => void update({ ...controls, [pendingEnable]: true })}
+          onConfirm={() => void update({ ...offBase(), [pendingEnable]: true })}
           onCancel={() => setPendingEnable(null)}
         />
       ) : null}
