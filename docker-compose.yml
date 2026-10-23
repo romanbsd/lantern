@@ -348,6 +348,7 @@ services:
       LANTERN_CMS_COMMAND_SECRET: ${LANTERN_CMS_COMMAND_SECRET:?Set LANTERN_CMS_COMMAND_SECRET}
       LANTERN_CMS_SERVICE_ID: ${LANTERN_CMS_SERVICE_ID:-payload-cms}
       LANTERN_COMMAND_URL: http://runwisp:3210
+      LANTERN_OPERATIONS_HOST: runwisp
       PAYLOAD_SERVER_URL: ${PAYLOAD_SERVER_URL:-http://localhost:8080}
       PAYLOAD_DB_PUSH: "false"
       LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
@@ -375,7 +376,7 @@ services:
       target: gateway
     user: "101:101"
     ports:
-      - "${LANTERN_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${LANTERN_HTTP_PORT:-8080}:8080"
     depends_on:
       server:
         condition: service_healthy
