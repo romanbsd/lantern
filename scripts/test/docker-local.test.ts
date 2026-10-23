@@ -17,7 +17,7 @@ describe("Compose local harness", () => {
     const cmsRoutes = nginx
       .split(/location\s/)
       .filter((block) => block.includes("proxy_pass http://cms:3211;"));
-    expect(cmsRoutes).toHaveLength(7);
+    expect(cmsRoutes).toHaveLength(8);
     for (const block of cmsRoutes) {
       expect(block).toContain("proxy_set_header Host $http_host;");
       expect(block).toContain("proxy_set_header X-Forwarded-Host $http_host;");
