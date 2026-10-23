@@ -142,8 +142,8 @@ LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS
 LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS
 ```
 
-Routine work defaults to `gpt-5-mini`; strategy and quality work defaults to
-`gpt-5.5`. Override the model variables only when the deployed provider offers
+Routine work defaults to `gpt-6-luna`; complicated reasoning work defaults to
+`gpt-6.1-sol`. Override the model variables only when the deployed provider offers
 the configured model and the price values match it.
 
 ### Launch and inspect the services
