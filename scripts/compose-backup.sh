@@ -15,6 +15,9 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "$1 is required"; }
 compose() { docker compose -p "$project" --env-file "$env_file" -f "$root/docker-compose.yml" "$@"; }
 hash_file() { shasum -a 256 "$1" | awk '{print $1}'; }
+mode_of() {
+  node -e 'process.stdout.write((require("node:fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$1"
+}
 
 [[ $# -ge 1 ]] || fail "usage: compose-backup.sh backup | rehearse <archive>"
 action=$1
@@ -28,13 +31,13 @@ prepare_paths() {
   fi
   [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || fail "backup directory is missing or unsafe"
   backup_dir=$(cd -- "$backup_dir" && pwd -P)
-  [[ $(stat -f '%Lp' "$backup_dir") == 700 ]] || fail "backup directory must have mode 0700"
+  [[ $(mode_of "$backup_dir") == 700 ]] || fail "backup directory must have mode 0700"
   identity_parent=$(dirname -- "$identity_file")
   [[ ! -L "$identity_parent" ]] || fail "identity directory must not be a symlink"
   if [[ "$action" == backup ]]; then mkdir -m 700 -p "$identity_parent"; fi
   [[ -d "$identity_parent" && ! -L "$identity_parent" ]] || fail "identity directory is missing or unsafe"
   identity_parent=$(cd -- "$identity_parent" && pwd -P)
-  [[ $(stat -f '%Lp' "$identity_parent") == 700 ]] || fail "identity directory must have mode 0700"
+  [[ $(mode_of "$identity_parent") == 700 ]] || fail "identity directory must have mode 0700"
   identity="$identity_parent/$(basename -- "$identity_file")"
   case "$identity" in "$backup_dir"/*) fail "backup identity must be outside the archive directory";; esac
 }
@@ -46,7 +49,7 @@ backup)
   [[ ! -L "$identity" ]] || fail "backup identity path is unsafe"
   if [[ -e "$identity" || -L "$identity" ]]; then
     [[ -f "$identity" && ! -L "$identity" ]] || fail "backup identity path is unsafe"
-    [[ $(stat -f '%Lp' "$identity") == 600 ]] || fail "backup identity must have mode 0600"
+    [[ $(mode_of "$identity") == 600 ]] || fail "backup identity must have mode 0600"
   else
     key_tmp=$(mktemp "$identity_parent/.identity.XXXXXX")
     age-keygen >"$key_tmp" 2>/dev/null || { rm -f -- "$key_tmp"; fail "could not create backup identity"; }
@@ -86,7 +89,7 @@ rehearse)
   [[ $# == 2 && -f "$2" && ! -L "$2" ]] || fail "usage: compose-backup.sh rehearse <archive>"
   archive=$(cd -- "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")
   prepare_paths
-  [[ -f "$identity" && ! -L "$identity" && $(stat -f '%Lp' "$identity") == 600 ]] || fail "backup identity is missing or unsafe"
+  [[ -f "$identity" && ! -L "$identity" && $(mode_of "$identity") == 600 ]] || fail "backup identity is missing or unsafe"
   staging=$(mktemp -d "${TMPDIR:-/tmp}/lantern-compose-rehearse.XXXXXX")
   project="lantern-restore-test-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
   started=0

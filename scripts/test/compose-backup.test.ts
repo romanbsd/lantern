@@ -45,6 +45,7 @@ if [ "$1" = ps ] && [ "\${FAIL_OWNERSHIP:-}" = yes ] && [ -s '${started}' ]; the
 if [ "$1" = ps ] || [ "$1" = volume ]; then exit 0; fi
 exit 0`,
   );
+  await put("stat", "exit 99");
   await put(
     "age-keygen",
     `if [ "$1" = -o ]; then [ -e "$2" ] && exit 1; printf 'AGE-SECRET-KEY-TEST\\n' > "$2"; exit 0; fi
