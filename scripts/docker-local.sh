@@ -8,6 +8,13 @@ command=${1:-up}
 
 cd "$repository_root"
 
+case "$command" in
+  init|doctor)
+    shift
+    exec node scripts/pilot-local.mjs "$command" --config "$environment_file" "$@"
+    ;;
+esac
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker is required." >&2
   exit 1
@@ -17,31 +24,37 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ ! -f "$environment_file" ]; then
-  cp .env.compose.example "$environment_file"
-  echo "Created $environment_file from .env.compose.example."
-  echo "The placeholder OpenAI key cannot execute model calls; replace it when needed."
-fi
-
 compose() {
   docker compose -p "$project_name" --env-file "$environment_file" "$@"
 }
 
 case "$command" in
   up)
+    if [ ! -f "$environment_file" ]; then
+      node scripts/pilot-local.mjs init --config "$environment_file"
+    fi
     compose config --quiet
-    compose up --build -d --wait
+    compose up --build -d --wait --wait-timeout 300
     http_port=${LANTERN_HTTP_PORT:-$(sed -n 's/^LANTERN_HTTP_PORT=//p' "$environment_file" | tail -n 1)}
     echo "Lantern is ready at http://localhost:${http_port:-8080}"
+    echo "Service health is not live-provider readiness. Open /operations after operator sign-in."
+    ;;
+  check)
+    compose config --quiet
+    compose exec -T server node -e 'fetch("http://127.0.0.1:3210/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
+    compose exec -T worker node -e 'fetch("http://127.0.0.1:3212/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
+    compose exec -T cms node -e 'fetch("http://127.0.0.1:3211/internal/readyz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ready") process.exit(1)}).catch(() => process.exit(1))'
+    compose exec -T runwisp node -e 'Promise.all(Array.from({length:8}, (_,i) => fetch(`http://127.0.0.1:${20200+i}/eve/v1/health`, {signal: AbortSignal.timeout(5000)}).then(r => {if (!r.ok) throw new Error("unavailable")}))).catch(() => process.exit(1))'
+    echo "API, worker/queue, CMS schema and eight Eve HTTP health checks passed (no provider calls)."
     ;;
   down)
     compose down
     ;;
   logs)
     if [ "$#" -ge 2 ]; then
-      compose logs -f "$2"
+      compose logs --tail 100 -f "$2"
     else
-      compose logs -f
+      compose logs --tail 100 -f
     fi
     ;;
   status)
@@ -52,7 +65,7 @@ case "$command" in
     echo "Compose configuration is valid."
     ;;
   *)
-    echo "Usage: $0 [up|down|logs [service]|status|config]" >&2
+    echo "Usage: $0 [init [--source-env path]|doctor|up|down|check|logs [service]|status|config]" >&2
     exit 2
     ;;
 esac

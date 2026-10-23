@@ -1,0 +1,91 @@
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  chmodSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+
+describe("Compose local harness", () => {
+  it("pins published gateway to loopback and routes operations to authenticated CMS", () => {
+    expect(readFileSync("docker-compose.yml", "utf8")).toContain(
+      '"127.0.0.1:${LANTERN_HTTP_PORT:-8080}:8080"',
+    );
+    expect(readFileSync("deploy/docker/nginx.conf", "utf8")).toContain(
+      "account|approvals|applications|agents|operations",
+    );
+  });
+
+  it("bounds startup, checks internal health only and never deletes volumes on down", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-local-harness-"));
+    const log = join(root, "calls");
+    const envFile = join(root, "pilot.env");
+    mkdirSync(join(root, "bin"));
+    const docker = join(root, "bin", "docker");
+    writeFileSync(
+      docker,
+      '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANTERN_TEST_CALLS"\nexit 0\n',
+    );
+    chmodSync(docker, 0o700);
+    writeFileSync(envFile, "LANTERN_HTTP_PORT=18080\n", { mode: 0o600 });
+    const invoke = (command: string) =>
+      spawnSync("sh", [resolve("scripts/docker-local.sh"), command], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${join(root, "bin")}:${process.env.PATH}`,
+          LANTERN_TEST_CALLS: log,
+          LANTERN_COMPOSE_ENV_FILE: envFile,
+          LANTERN_COMPOSE_PROJECT: "lantern-private-test",
+        },
+      });
+    try {
+      expect(invoke("up").status).toBe(0);
+      expect(invoke("check").status).toBe(0);
+      expect(invoke("down").status).toBe(0);
+      const calls = readFileSync(log, "utf8");
+      expect(calls).toContain("up --build -d --wait --wait-timeout 300");
+      expect(calls).toContain(
+        `-p lantern-private-test --env-file ${envFile} config --quiet`,
+      );
+      expect(calls).toContain("exec -T cms node -e");
+      expect(calls).toContain("exec -T worker node -e");
+      expect(calls).toContain("/eve/v1/health");
+      expect(calls).toContain(" down");
+      expect(calls).not.toContain("--volumes");
+      expect(calls).not.toContain("down -v");
+      expect(calls).not.toContain("https://");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stops on a failed health check rather than announcing readiness", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-local-refusal-"));
+    const docker = join(root, "docker");
+    writeFileSync(
+      docker,
+      '#!/bin/sh\ncase "$*" in *"exec -T worker"*) exit 1;; esac\nexit 0\n',
+    );
+    chmodSync(docker, 0o700);
+    try {
+      const result = spawnSync(
+        "sh",
+        [resolve("scripts/docker-local.sh"), "check"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+        },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stdout).not.toContain("passed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

@@ -25,6 +25,11 @@ control plane or a production-readiness certificate.
 
 Requirements: Docker with Compose v2.
 
+For the private real-app pilot on this Mac (USD 20 per app, execution paused
+until approved), use the [local pilot runbook](docs/local-real-app-pilot.md).
+The gateway binds only to loopback. Signed-in staff can monitor local service
+health at `/operations`, alongside portfolio attention and fleet views.
+
 For a staged first-use checklist, safe Mycologist pilot, and production
 promotion criteria, follow the
 [operational pilot launch plan](docs/operational-pilot-launch-plan.md).
@@ -35,7 +40,15 @@ promotion criteria, follow the
 
 On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the operator shell at <http://localhost:8080/>. Unauthenticated visits go to Payload login at `/admin`. Payload asks you to create the first operator on an empty database.
 
-The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Each Eve role host reads the key from its environment; the Lantern HTTP server and worker never receive it.
+The generated file has independent random DB/auth secrets and imports only an
+explicitly approved existing `OPENAI_API_KEY` from the invoking environment.
+Run `./scripts/docker-local.sh doctor` for offline configuration checks and
+`./scripts/docker-local.sh check` for local service/schema/fleet checks. Review
+the nominal example model prices before enabling any model actions. Routine work
+defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are
+overridable. Each Eve role host reads the key from its environment; the Lantern
+HTTP server and worker never receive it. Passing health is not permission to run
+or evidence of live-provider success.
 
 The worker also owns durable application schedules. Configure polling, leases,
 and bounded batch size with `LANTERN_SCHEDULER_POLL_MS`,

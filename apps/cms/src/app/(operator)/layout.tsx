@@ -8,6 +8,7 @@ const navigation = [
   ["Approvals", "/approvals"],
   ["Applications", "/applications"],
   ["Agents", "/agents"],
+  ["Operations", "/operations"],
   ["Content", "/admin"],
 ] as const;
 
