@@ -278,7 +278,7 @@ function parseBody(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    return { message: text };
+    return { message: text.slice(0, 300) };
   }
 }
 
@@ -446,26 +446,20 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
   }
 
   const fields = Object.keys(controlCopy) as (keyof Controls)[];
-
-  // With an unknown outcome either state may be live. Base a turn-off on the
-  // more restrictive of the two so it can never re-enable anything. Fields the
-  // retained update omitted were left unchanged by it.
-  function safeBase(): Controls {
-    const retained = command.retained?.command;
-    if (retained?.type !== "application.controls.update") return controls;
-    return {
-      modelActionsEnabled:
-        controls.modelActionsEnabled &&
-        retained.input.modelActionsEnabled !== false,
-      externalActionsEnabled:
-        controls.externalActionsEnabled &&
-        retained.input.externalActionsEnabled !== false,
-      publishingEnabled:
-        controls.publishingEnabled &&
-        retained.input.publishingEnabled !== false,
-    };
-  }
-  const allOff = fields.every((field) => !controls[field]);
+  const retained = command.retained?.command;
+  const patch =
+    retained?.type === "application.controls.update" ? retained.input : null;
+  // While an outcome is unknown, a field that update would change may be in
+  // either state. Show it as possibly on, so it can still be turned off, and
+  // send it as off in any further update, so nothing is re-enabled.
+  const unknown = (field: keyof Controls) =>
+    patch?.[field] !== undefined && patch[field] !== controls[field];
+  const mayBeOn = (field: keyof Controls) => controls[field] || unknown(field);
+  const offBase = () =>
+    Object.fromEntries(
+      fields.map((field) => [field, controls[field] && !unknown(field)]),
+    ) as Controls;
+  const allOff = fields.every((field) => !mayBeOn(field));
 
   return (
     <fieldset className="rounded-2xl border border-lantern-line bg-lantern-surface px-4 py-3">
@@ -483,16 +477,17 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
             key={field}
             label={controlCopy[field].label}
             name={`command-control-${controlCopy[field].slug}-${overview.id}`}
-            checked={controls[field]}
+            checked={mayBeOn(field)}
+            state={unknown(field) ? "Unknown" : controls[field] ? "On" : "Off"}
             // Off is the safe direction, so it stays usable even while an
             // earlier outcome is unknown; enabling waits for that to resolve.
             disabled={
               command.status.kind === "loading" ||
-              (!controls[field] && command.busy)
+              (!mayBeOn(field) && command.busy)
             }
             onChange={(checked) => {
               if (checked) setPendingEnable(field);
-              else void update({ ...safeBase(), [field]: false });
+              else void update({ ...offBase(), [field]: false });
             }}
           />
         ))}
@@ -518,12 +513,14 @@ function KillSwitch({
   label,
   name,
   checked,
+  state,
   disabled,
   onChange,
 }: {
   label: string;
   name: string;
   checked: boolean;
+  state: "On" | "Off" | "Unknown";
   disabled: boolean;
   onChange: (checked: boolean) => void;
 }) {
@@ -538,9 +535,7 @@ function KillSwitch({
         onChange={(event) => onChange(event.target.checked)}
       />
       {label}
-      <span className="text-xs font-semibold text-lantern-muted">
-        {checked ? "On" : "Off"}
-      </span>
+      <span className="text-xs font-semibold text-lantern-muted">{state}</span>
     </label>
   );
 }
