@@ -54,6 +54,7 @@ if (!databaseUrl) {
       "application",
       "fake-preparation",
     );
+    expect(_enabled).toBe(true);
     const created = await store.create(applicationId, draft, "operator-1");
     expect(created.enabled).toBe(false);
     const persisted =
