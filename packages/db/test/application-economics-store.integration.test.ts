@@ -187,6 +187,7 @@ if (!databaseUrl) {
         grantedScopes: ["https://www.googleapis.com/auth/devstorage.read_only"],
         accountIdentity: identity,
         manifestRevision: "v1",
+        enabled: true,
       },
       "fixture",
     );
@@ -633,6 +634,7 @@ if (!databaseUrl) {
         grantedScopes: ["paid_media:read"],
         accountIdentity: "adport://google/accounts/12345",
         manifestRevision: "v1",
+        enabled: true,
       },
       "fixture",
     );

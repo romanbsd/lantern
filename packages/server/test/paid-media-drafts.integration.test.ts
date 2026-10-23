@@ -223,6 +223,7 @@ if (!databaseUrl) {
       grantedScopes: [paidMediaReadScope],
       accountIdentity: identity,
       manifestRevision: "v1",
+      enabled: true,
     };
     const bind = async (applicationId: string) => {
       const connection = await connections.create(
@@ -802,6 +803,7 @@ if (!databaseUrl) {
         grantedScopes: [paidMediaReadScope],
         accountIdentity: identity,
         manifestRevision: "v1",
+        enabled: true,
       },
       "operator",
     );

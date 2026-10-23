@@ -74,6 +74,7 @@ if (!databaseUrl) {
         grantedScopes: [ga4ReadOnlyScope],
         accountIdentity: "properties/508823119",
         manifestRevision: "v1",
+        enabled: true,
       },
       "operator",
     );
