@@ -11,7 +11,10 @@ import {
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
-import { messageFromResponseBody } from "../operator-ui/command-response";
+import {
+  isOutcomeUnknown,
+  messageFromResponseBody,
+} from "../operator-ui/command-response";
 import { formatMicrosAsUsd } from "../operator-ui/money";
 import { ConfirmPanel } from "../operator-ui/confirm-panel";
 import { onboardingStateDisplay } from "../operator-ui/onboarding-state";
@@ -208,7 +211,7 @@ function ApplicationSwitcher({
 }
 
 /**
- * One logical operation per idempotency key. A definite response (2xx/4xx)
+ * One logical operation per idempotency key. A definite response (2xx/4xx except 408)
  * ends the operation; a transport failure or 5xx leaves its outcome unknown,
  * so the exact command and key are retained and only an explicit retry of
  * that same request (or a reload that discards it) is offered.
@@ -238,7 +241,10 @@ function useWorkspaceCommand() {
       onOutcome?.("unknown");
       return;
     }
-    if (response.status >= 500) {
+    if (
+      isOutcomeUnknown({ ok: false, status: response.status }) &&
+      !response.ok
+    ) {
       setRetained({ command, key, onOutcome });
       setStatus({
         kind: "unknown",

@@ -554,41 +554,44 @@ describe("ApplicationWorkspaceHeader", () => {
     root.unmount();
   });
 
-  it("retains the exact command and key when the outcome is unknown", async () => {
-    vi.mocked(submitLanternCommand)
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ ok: true }));
-    const { container, root } = renderHeader(draftOverview);
-    const model = switchInput(container, "model");
-    flushSync(() => model.click());
-    await nextTick();
-    await nextTick();
+  it.each([408, 503])(
+    "retains the exact command and key when the outcome is unknown (%s)",
+    async (status) => {
+      vi.mocked(submitLanternCommand)
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(Response.json({ error: "boom" }, { status }))
+        .mockResolvedValueOnce(Response.json({ ok: true }));
+      const { container, root } = renderHeader(draftOverview);
+      const model = switchInput(container, "model");
+      flushSync(() => model.click());
+      await nextTick();
+      await nextTick();
 
-    expect(container.textContent).toContain("outcome is unknown");
-    expect(model.checked).toBe(true);
-    // Enabling waits for the unknown outcome; turning off stays available.
-    expect(switchInput(container, "external").disabled).toBe(true);
-    expect(switchInput(container, "publishing").disabled).toBe(true);
-    expect(model.disabled).toBe(false);
+      expect(container.textContent).toContain("outcome is unknown");
+      expect(model.checked).toBe(true);
+      // Enabling waits for the unknown outcome; turning off stays available.
+      expect(switchInput(container, "external").disabled).toBe(true);
+      expect(switchInput(container, "publishing").disabled).toBe(true);
+      expect(model.disabled).toBe(false);
 
-    // Recovery buttons sit outside the live region so they are not re-announced.
-    const live = container.querySelector('fieldset [role="status"]')!;
-    expect(live.textContent).toContain("outcome is unknown");
-    expect(live.querySelector("button")).toBeNull();
+      // Recovery buttons sit outside the live region so they are not re-announced.
+      const live = container.querySelector('fieldset [role="status"]')!;
+      expect(live.textContent).toContain("outcome is unknown");
+      expect(live.querySelector("button")).toBeNull();
 
-    await click(buttonByText(container, "Retry same request"));
-    expect(container.textContent).toContain("returned 503");
-    await click(buttonByText(container, "Retry same request"));
+      await click(buttonByText(container, "Retry same request"));
+      expect(container.textContent).toContain(`returned ${String(status)}`);
+      await click(buttonByText(container, "Retry same request"));
 
-    const calls = vi.mocked(submitLanternCommand).mock.calls;
-    expect(calls).toHaveLength(3);
-    expect(calls[1]).toEqual(calls[0]);
-    expect(calls[2]).toEqual(calls[0]);
-    expect(model.checked).toBe(false);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    root.unmount();
-  });
+      const calls = vi.mocked(submitLanternCommand).mock.calls;
+      expect(calls).toHaveLength(3);
+      expect(calls[1]).toEqual(calls[0]);
+      expect(calls[2]).toEqual(calls[0]);
+      expect(model.checked).toBe(false);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      root.unmount();
+    },
+  );
 
   it("never re-enables a switch when turning another off during an unknown outcome", async () => {
     vi.mocked(submitLanternCommand)
