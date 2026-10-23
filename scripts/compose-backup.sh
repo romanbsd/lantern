@@ -7,6 +7,9 @@ project=${LANTERN_COMPOSE_PROJECT:-lantern-local}
 env_file=${LANTERN_COMPOSE_ENV_FILE:-.env.compose}
 [[ "$env_file" = /* ]] || env_file="$root/$env_file"
 backup_dir=${LANTERN_COMPOSE_BACKUP_DIR:-$root/.lantern-dev/pilot-backups}
+identity_file=${LANTERN_COMPOSE_BACKUP_IDENTITY_FILE:-$root/.lantern-dev/pilot-secrets/backup-age-identity.txt}
+[[ "$backup_dir" = /* ]] || backup_dir="$root/$backup_dir"
+[[ "$identity_file" = /* ]] || identity_file="$root/$identity_file"
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "$1 is required"; }
@@ -18,15 +21,29 @@ action=$1
 [[ -f "$env_file" && ! -L "$env_file" ]] || fail "compose environment file is missing or unsafe"
 need docker; need age; need age-keygen; need tar; need node; need shasum
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required"
+prepare_paths() {
+  if [[ "$action" == backup ]]; then
+    [[ ! -L "$backup_dir" ]] || fail "backup directory is unsafe"
+    mkdir -m 700 -p "$backup_dir"
+  fi
+  [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || fail "backup directory is missing or unsafe"
+  backup_dir=$(cd -- "$backup_dir" && pwd -P)
+  [[ $(stat -f '%Lp' "$backup_dir") == 700 ]] || fail "backup directory must have mode 0700"
+  identity_parent=$(dirname -- "$identity_file")
+  [[ ! -L "$identity_parent" ]] || fail "identity directory must not be a symlink"
+  if [[ "$action" == backup ]]; then mkdir -m 700 -p "$identity_parent"; fi
+  [[ -d "$identity_parent" && ! -L "$identity_parent" ]] || fail "identity directory is missing or unsafe"
+  identity_parent=$(cd -- "$identity_parent" && pwd -P)
+  [[ $(stat -f '%Lp' "$identity_parent") == 700 ]] || fail "identity directory must have mode 0700"
+  identity="$identity_parent/$(basename -- "$identity_file")"
+  case "$identity" in "$backup_dir"/*) fail "backup identity must be outside the archive directory";; esac
+}
 
 case "$action" in
 backup)
   [[ $# == 1 ]] || fail "usage: compose-backup.sh backup"
-  [[ ! -L "$backup_dir" ]] || fail "backup directory is unsafe"
-  mkdir -p "$backup_dir"
-  [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || fail "backup directory is unsafe"
-  chmod 700 "$backup_dir"
-  identity="$backup_dir/age-identity.txt"
+  prepare_paths
+  [[ ! -L "$identity" ]] || fail "backup identity path is unsafe"
   if [[ -e "$identity" || -L "$identity" ]]; then
     [[ -f "$identity" && ! -L "$identity" ]] || fail "backup identity path is unsafe"
     [[ $(stat -f '%Lp' "$identity") == 600 ]] || fail "backup identity must have mode 0600"
@@ -68,8 +85,7 @@ NODE
 rehearse)
   [[ $# == 2 && -f "$2" && ! -L "$2" ]] || fail "usage: compose-backup.sh rehearse <archive>"
   archive=$(cd -- "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")
-  [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || fail "backup directory is missing or unsafe"
-  identity="$backup_dir/age-identity.txt"
+  prepare_paths
   [[ -f "$identity" && ! -L "$identity" && $(stat -f '%Lp' "$identity") == 600 ]] || fail "backup identity is missing or unsafe"
   staging=$(mktemp -d "${TMPDIR:-/tmp}/lantern-compose-rehearse.XXXXXX")
   project="lantern-restore-test-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
