@@ -46,8 +46,17 @@ export type CommandRunOptions = {
 
 // `status` is absent when no response arrived (transport failure).
 export type CommandOutcome =
-  | { ok: true; status: number; body: unknown }
-  | { ok: false; status?: number };
+  { ok: true; status: number; body: unknown } | { ok: false; status?: number };
+
+/**
+ * Only a 2xx or 4xx is a definite outcome. No response, 5xx, or any other
+ * status (e.g. 0 from an opaque/error response) leaves it unknown, so the
+ * caller must keep the same request id for a retry.
+ */
+export function isOutcomeUnknown(outcome: CommandOutcome): boolean {
+  if (outcome.ok || outcome.status === undefined) return !outcome.ok;
+  return outcome.status < 400 || outcome.status >= 500;
+}
 
 /**
  * Shared command lifecycle for operator forms: loading, transport failure,

@@ -70,6 +70,7 @@ import {
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import {
   executeOperatorCommand,
+  isOutcomeUnknown,
   messageFromResponseBody,
   runOperatorCommand,
   sendLanternCommand,
@@ -640,8 +641,7 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
       },
       setStatus,
     );
-    const unknown = !outcome.ok && (outcome.status ?? 500) >= 500;
-    if (!unknown) runRequestIds.current.delete(scheduleId);
+    if (!isOutcomeUnknown(outcome)) runRequestIds.current.delete(scheduleId);
     if (outcome.ok) router.refresh();
   }
 
