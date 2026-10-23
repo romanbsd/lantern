@@ -247,6 +247,11 @@ not required unless requested.
 
 ## Logging
 
+During supervised operation, create a canonical kanban story for actionable
+friction or improvements. Prioritize verified bugs/crashes: contain unsafe work,
+preserve sanitized evidence, fix/test/review the production path, then repair.
+Never replay an ambiguous external action or expand launch authority to recover.
+
 Operational logs (`createLogger` / pino) and durable audit (`AuditRecorder` →
 PostgreSQL) are complementary. `createAuditRecorder` dual-writes every audit
 event to the operational logger at the same level, so audited mutations are
