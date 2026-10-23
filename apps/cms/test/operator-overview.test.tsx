@@ -174,7 +174,12 @@ describe("OperatorOverview", () => {
     );
 
     expect(html).toContain("Finish Setup");
-    expect(html).toContain("./setup");
+    // Absolute: a relative "./setup" from /applications/<id> resolves to
+    // /applications/setup.
+    expect(html).toContain(
+      `href="/applications/${applicationId}/setup?section=profile"`,
+    );
+    expect(html).not.toContain('href="./');
     expect(html).toContain("At least one platform is required for activation");
     expect(html).not.toContain("recharts");
     expect(html).not.toContain("data-chart");
@@ -330,6 +335,9 @@ describe("OperatorOverview", () => {
     expect(html).toContain("Activation improved without harming retention.");
     expect(html).toContain("publisher.write awaits approval");
     expect(html).toContain("ga4 · daily-users");
+    // Stale collection is labelled and toned, not a raw neutral enum.
+    expect(html).toMatch(/bg-amber-100[^"]*">Stale</);
+    expect(html).toContain(`href="/applications/${applicationId}/campaigns"`);
     expect(html).toContain("Apple App Store v3 · 1 open proposal");
     expect(html).toContain("1 unready deliverable");
     expect(html).toContain("Did spend stay inside the ceiling?");
