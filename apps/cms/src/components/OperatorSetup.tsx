@@ -69,6 +69,7 @@ import {
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import {
+  executeOperatorCommand,
   messageFromResponseBody,
   runOperatorCommand,
   sendLanternCommand,
@@ -621,15 +622,16 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   // The server dedupes manual runs by request id, so one logical "Run now"
-  // keeps its id across failed or ambiguous attempts and drops it only after
-  // confirmed success. A retry after a lost response cannot start a second run.
+  // keeps its id while the outcome is unknown (no response or 5xx). A 2xx or
+  // 4xx is definite and ends it; replaying a rejected id would only repeat
+  // the rejection. A retry after a lost response cannot start a second run.
   const runRequestIds = useRef(new Map<string, string>());
 
   async function runNow(scheduleId: string) {
     const requestId =
       runRequestIds.current.get(scheduleId) ?? crypto.randomUUID();
     runRequestIds.current.set(scheduleId, requestId);
-    const ok = await runOperatorCommand(
+    const outcome = await executeOperatorCommand(
       {
         type: "schedule.run_now",
         applicationId: asApplicationId(setup.id),
@@ -638,9 +640,9 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
       },
       setStatus,
     );
-    if (!ok) return;
-    runRequestIds.current.delete(scheduleId);
-    router.refresh();
+    const unknown = !outcome.ok && (outcome.status ?? 500) >= 500;
+    if (!unknown) runRequestIds.current.delete(scheduleId);
+    if (outcome.ok) router.refresh();
   }
 
   return (
