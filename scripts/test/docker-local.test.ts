@@ -38,7 +38,7 @@ describe("Compose local harness", () => {
         encoding: "utf8",
         env: {
           ...process.env,
-          PATH: `${join(root, "bin")}:${process.env.PATH}`,
+          PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
           LANTERN_TEST_CALLS: log,
           LANTERN_COMPOSE_ENV_FILE: envFile,
           LANTERN_COMPOSE_PROJECT: "lantern-private-test",
@@ -79,7 +79,7 @@ describe("Compose local harness", () => {
         [resolve("scripts/docker-local.sh"), "check"],
         {
           encoding: "utf8",
-          env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+          env: { ...process.env, PATH: `${root}:${process.env.PATH ?? ""}` },
         },
       );
       expect(result.status).toBe(1);
