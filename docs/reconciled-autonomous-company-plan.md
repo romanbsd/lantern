@@ -11,20 +11,21 @@ communication, and persistent memory.
 
 ## Decisions
 
-| Concern         | Decision                                                          | Reason                                                                  |
-| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Domain model    | Canonical JSON Schema with generated TypeScript and Python types  | Adapters and future agents can agree without importing one runtime      |
-| Work execution  | Separate TypeScript worker with pg-boss and PostgreSQL            | Durable jobs and atomic enqueue fit the existing VPS stack              |
-| Agent framework | Latest reviewed, exactly pinned lowercase `eve`                   | Reuse durable agent authoring, tools, connections, schedules, and evals |
-| Company control | OpenSoul adapter/fork; Lantern authoritative for execution        | Reuse organization/auth UX without duplicating policy or ledgers        |
-| Authentication  | Maintained OIDC when supplied; otherwise maintained user/password | Avoid writing authentication code                                       |
-| Memory          | PostgreSQL authoritative, in-house Mnemon as derived index        | Auditability and rebuildability precede semantic convenience            |
-| Models          | `gpt-5-mini` normally; `gpt-5.5` for strategy/quality by default  | Economical routine work with an explicit larger-model tier              |
-| Integrations    | Versioned manifests and bounded adapters, including MCP           | Subprojects can evolve without leaking their models into Lantern        |
-| Applications    | Generic records; Spore and Mycologist seeded first                | New applications should be configuration, not source branches           |
+| Concern         | Decision                                                                  | Reason                                                                  |
+| --------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Domain model    | Canonical JSON Schema with generated TypeScript and Python types          | Adapters and future agents can agree without importing one runtime      |
+| Work execution  | Separate TypeScript worker with pg-boss and PostgreSQL                    | Durable jobs and atomic enqueue fit the existing VPS stack              |
+| Agent framework | Latest reviewed, exactly pinned lowercase `eve`                           | Reuse durable agent authoring, tools, connections, schedules, and evals |
+| Company control | OpenSoul adapter/fork; Lantern authoritative for execution                | Reuse organization/auth UX without duplicating policy or ledgers        |
+| Authentication  | Maintained OIDC when supplied; otherwise maintained user/password         | Avoid writing authentication code                                       |
+| Memory          | PostgreSQL authoritative, in-house Mnemon as derived index                | Auditability and rebuildability precede semantic convenience            |
+| Models          | `gpt-6-luna` normally; `gpt-6.1-sol` for complicated reasoning by default | Economical routine work with an explicit larger-model tier              |
+| Integrations    | Versioned manifests and bounded adapters, including MCP                   | Subprojects can evolve without leaking their models into Lantern        |
+| Applications    | Generic records; Spore and Mycologist seeded first                        | New applications should be configuration, not source branches           |
 
 Both model names and each tier's reviewed token prices are environment/config
-values. `OPENAI_API_KEY` exists only in the worker environment.
+values. `OPENAI_API_KEY` exists only in RunWisp/Eve role-host environments,
+not in the Lantern HTTP server or queue worker.
 
 ## Phase 1 — shared foundation
 
