@@ -50,6 +50,8 @@ const IntegrationConnectionInputObjectSchema = z
     grantedScopes: UniqueStringsSchema,
     accountIdentity: z.string().trim().min(1).max(500),
     manifestRevision: z.string().trim().min(1).max(200),
+    // Preparation is inert unless the authenticated caller explicitly enables it.
+    enabled: z.boolean().optional(),
   })
   .strict();
 
@@ -68,6 +70,7 @@ export const IntegrationConnectionPatchSchema =
     scope: true,
     provider: true,
     manifestRevision: true,
+    enabled: true,
   })
     .partial()
     .strict()

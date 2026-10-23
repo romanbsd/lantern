@@ -62,6 +62,25 @@ const input = {
 };
 
 describe("PostgresIntegrationConnectionStore", () => {
+  it.each([undefined, false, true])(
+    "persists explicit initial enablement (%s), defaulting preparation to disabled",
+    async (enabled) => {
+      const sql = taggedSql(async (statement, values) => {
+        expect(statement).toContain("created_by, enabled");
+        expect(values.at(-2)).toBe(enabled ?? false);
+        expect(values.at(-1)).toBe(applicationId);
+        return [row({ enabled: values.at(-2) })];
+      });
+      const created = await new PostgresIntegrationConnectionStore(sql).create(
+        applicationId,
+        { ...input, ...(enabled === undefined ? {} : { enabled }) },
+        "operator-1",
+      );
+      expect(created.enabled).toBe(enabled ?? false);
+      expect(created.health.status).toBe("unchecked");
+    },
+  );
+
   it("maps visible application and explicit portfolio connections", async () => {
     const sql = taggedSql(async (statement) => {
       expect(statement).toContain("connection.company_id = context.company_id");

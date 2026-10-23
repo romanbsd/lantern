@@ -112,14 +112,14 @@ export class PostgresIntegrationConnectionStore implements IntegrationConnection
       const rows = await this.sql<ConnectionRow[]>`
         INSERT INTO integration_connections (
           company_id, application_id, scope, provider, display_name, capabilities,
-          secret_ref, granted_scopes, account_identity, manifest_revision, created_by
+          secret_ref, granted_scopes, account_identity, manifest_revision, created_by, enabled
         )
         SELECT company_id,
                CASE WHEN ${input.scope} = 'application' THEN id ELSE NULL END,
                ${input.scope}, ${input.provider}, ${input.displayName},
                ${this.sql.json(input.capabilities)}, ${input.secretRef},
                ${this.sql.json(input.grantedScopes)}, ${input.accountIdentity},
-               ${input.manifestRevision}, ${actorId}
+          ${input.manifestRevision}, ${actorId}, ${input.enabled ?? false}
           FROM applications WHERE id = ${applicationId}
         RETURNING *
       `;
