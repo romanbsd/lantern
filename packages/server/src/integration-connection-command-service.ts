@@ -12,6 +12,7 @@ import type {
 } from "@lantern/contracts";
 import {
   IntegrationConnectionNotFoundError,
+  IntegrationConnectionStateError,
   type IntegrationConnectionStore,
   type SupportEventStore,
 } from "@lantern/db";
@@ -119,6 +120,10 @@ export class IntegrationConnectionCommandService {
     if (!connection)
       throw new IntegrationConnectionNotFoundError(
         "Integration connection not found",
+      );
+    if (!connection.enabled)
+      throw new IntegrationConnectionStateError(
+        "Disabled connection cannot be checked",
       );
     const run = await this.runControl.create({
       companyId: connection.companyId,
