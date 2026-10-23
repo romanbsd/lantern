@@ -166,10 +166,11 @@ describe("runOperatorCommand", () => {
 });
 
 describe("isOutcomeUnknown", () => {
-  it("treats only 2xx and 4xx as definite", () => {
+  it("treats only 2xx and non-timeout 4xx as definite", () => {
     expect(isOutcomeUnknown({ ok: true, status: 200, body: null })).toBe(false);
     expect(isOutcomeUnknown({ ok: false, status: 400 })).toBe(false);
     expect(isOutcomeUnknown({ ok: false, status: 409 })).toBe(false);
+    expect(isOutcomeUnknown({ ok: false, status: 408 })).toBe(true);
     expect(isOutcomeUnknown({ ok: false })).toBe(true);
     expect(isOutcomeUnknown({ ok: false, status: 0 })).toBe(true);
     expect(isOutcomeUnknown({ ok: false, status: 302 })).toBe(true);
