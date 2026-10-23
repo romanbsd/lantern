@@ -25,6 +25,16 @@ const prices = [
   "LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS",
   "LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS",
 ];
+const safeErrorCodes = new Set([
+  "CLI_USAGE",
+  "ENV_ALREADY_EXISTS",
+  "ENV_CREATE_FAILED",
+  "TEMPLATE_UNAVAILABLE",
+  "SOURCE_ENV_UNREADABLE",
+  "SOURCE_ENV_MALFORMED",
+  "SOURCE_ENV_INVALID",
+  "OPENAI_API_KEY_UNSAFE",
+]);
 
 function parseEnvironment(contents) {
   for (const line of contents.split(/\r?\n/)) {
@@ -98,7 +108,7 @@ export async function initEnvironment({ envFile = ".env.compose", sourceEnv } = 
     contents = renderEntry(contents, "OPENAI_API_KEY", sourceKey ?? "");
     contents = renderEntry(contents, "LANTERN_HTTP_PORT", "8080");
     contents = renderEntry(contents, "LANTERN_PUBLIC_URL", "http://localhost:8080");
-    contents = renderEntry(contents, "PAYLOAD_PUBLIC_URL", "http://localhost:8080");
+    contents = renderEntry(contents, "PAYLOAD_SERVER_URL", "http://localhost:8080");
     contents = renderEntry(contents, "LANTERN_SIGNUP_ENABLED", "false");
     await handle.writeFile(contents, { encoding: "utf8" });
     await handle.sync();
@@ -141,12 +151,12 @@ export function inspectEnvironment(values) {
   if (!/^[0-9]+$/.test(port ?? "") || Number(port) < 1 || Number(port) > 65535) {
     add("LANTERN_HTTP_PORT", "HTTP_PORT_INVALID");
   } else {
-    for (const name of ["LANTERN_PUBLIC_URL", "PAYLOAD_PUBLIC_URL"]) {
+    for (const name of ["LANTERN_PUBLIC_URL", "PAYLOAD_SERVER_URL"]) {
       if (!isLoopbackUrl(values[name], Number(port))) add(name, "PUBLIC_URL_NOT_MATCHING_LOOPBACK_PORT");
     }
     try {
-      if (new URL(values.LANTERN_PUBLIC_URL).origin !== new URL(values.PAYLOAD_PUBLIC_URL).origin) {
-        add("PAYLOAD_PUBLIC_URL", "PUBLIC_ORIGIN_CONFLICT");
+      if (new URL(values.LANTERN_PUBLIC_URL).origin !== new URL(values.PAYLOAD_SERVER_URL).origin) {
+        add("PAYLOAD_SERVER_URL", "PUBLIC_ORIGIN_CONFLICT");
       }
     } catch {
       // The URL-specific blockers above cover malformed values without exposing them.
@@ -198,10 +208,10 @@ function parseArgs(args) {
   const options = { command: args[0], envFile: ".env.compose" };
   for (let index = 1; index < args.length; index += 1) {
     const option = args[index];
-    if (option !== "--env-file" && option !== "--source-env") throw new Error("CLI_USAGE");
+    if (option !== "--config" && option !== "--source-env") throw new Error("CLI_USAGE");
     const value = args[index + 1];
     if (!value || value.startsWith("--")) throw new Error("CLI_USAGE");
-    if (option === "--env-file") options.envFile = value;
+    if (option === "--config") options.envFile = value;
     else if (options.command === "init") options.sourceEnv = value;
     else throw new Error("CLI_USAGE");
     index += 1;
@@ -222,7 +232,8 @@ async function main(args) {
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return result.status === "blocked" ? 2 : 0;
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ status: "error", reason: error?.message || "CLI_FAILED" })}\n`);
+    const reason = safeErrorCodes.has(error?.message) ? error.message : "CLI_FAILED";
+    process.stderr.write(`${JSON.stringify({ status: "error", reason })}\n`);
     return 2;
   }
 }
