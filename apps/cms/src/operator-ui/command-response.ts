@@ -44,8 +44,10 @@ export type CommandRunOptions = {
   onConflict?: () => void;
 };
 
+// `status` is absent when no response arrived (transport failure).
 export type CommandOutcome =
-  { ok: true; status: number; body: unknown } | { ok: false };
+  | { ok: true; status: number; body: unknown }
+  | { ok: false; status?: number };
 
 /**
  * Shared command lifecycle for operator forms: loading, transport failure,
@@ -96,7 +98,7 @@ export async function executeOperatorCommand(
             : "State changed — refresh"),
     });
     if (!idempotencyConflict) options.onConflict();
-    return { ok: false };
+    return { ok: false, status: result.status };
   }
 
   if (!result.ok) {
@@ -104,7 +106,7 @@ export async function executeOperatorCommand(
       kind: "error",
       message: messageFromResponseBody(result.status, result.body),
     });
-    return { ok: false };
+    return { ok: false, status: result.status };
   }
 
   setStatus({ kind: "success", message: "Command submitted successfully." });

@@ -590,9 +590,19 @@ describe("DashboardCommands", () => {
     expect(refreshMock).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the Run now request id across a lost response until success", async () => {
+  it("keeps the Run now request id only while the outcome is unknown", async () => {
     vi.mocked(submitLanternCommand)
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Upstream unavailable" }), {
+          status: 503,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Kill switch is off" }), {
+          status: 409,
+        }),
+      )
       .mockResolvedValue(
         new Response(JSON.stringify({ ok: true }), { status: 200 }),
       );
@@ -634,15 +644,22 @@ describe("DashboardCommands", () => {
 
     await runOnce();
     expect(section.textContent).toContain("Failed to fetch");
+    await runOnce();
+    expect(section.textContent).toContain("Upstream unavailable");
+    await runOnce();
+    expect(section.textContent).toContain("Kill switch is off");
     expect(refreshMock).not.toHaveBeenCalled();
     await runOnce();
     await runOnce();
 
-    expect(submitLanternCommand).toHaveBeenCalledTimes(3);
-    // The retry after the lost response reuses the id the server dedupes on.
+    expect(submitLanternCommand).toHaveBeenCalledTimes(5);
+    // Unknown outcomes (lost response, 5xx) reuse the id the server dedupes on.
     expect(requestIdOf(1)).toBe(requestIdOf(0));
-    // After confirmed success, the next Run now is a new logical run.
-    expect(requestIdOf(2)).not.toBe(requestIdOf(0));
+    expect(requestIdOf(2)).toBe(requestIdOf(0));
+    // A 4xx is definite; the next Run now is a new logical run.
+    expect(requestIdOf(3)).not.toBe(requestIdOf(0));
+    // So is confirmed success.
+    expect(requestIdOf(4)).not.toBe(requestIdOf(3));
     expect(refreshMock).toHaveBeenCalledTimes(2);
   });
 
