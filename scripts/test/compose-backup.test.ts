@@ -6,6 +6,7 @@ import {
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -65,6 +66,11 @@ cp "$input" "$out"`,
       LANTERN_COMPOSE_PROJECT: "pilot-special",
       LANTERN_COMPOSE_ENV_FILE: path.join(dir, "compose.env"),
       LANTERN_COMPOSE_BACKUP_DIR: path.join(dir, "private"),
+      LANTERN_COMPOSE_BACKUP_IDENTITY_FILE: path.join(
+        dir,
+        "secrets",
+        "age-identity.txt",
+      ),
     },
   };
 }
@@ -99,12 +105,27 @@ describe("compose-backup CLI", () => {
       "exec -T payload-db pg_dump --format=custom --no-owner --no-acl -U lantern_payload -d lantern_payload",
     );
     expect(calls).not.toMatch(/-p\s+.*--publish|ports:/);
+    expect(await readdir(path.join(f.dir, "private"))).not.toContain(
+      "age-identity.txt",
+    );
     expect(
-      await import("node:fs/promises").then(({ readdir }) =>
-        readdir(path.join(f.dir, "private")),
-      ),
-    ).toEqual(expect.arrayContaining(["age-identity.txt"]));
-  });
+      await readFile(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE, "utf8"),
+    ).toContain("AGE-SECRET-KEY-TEST");
+    expect(
+      (await stat(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE)).mode & 0o777,
+    ).toBe(0o600);
+    expect(
+      (await stat(path.dirname(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE)))
+        .mode & 0o777,
+    ).toBe(0o700);
+    const archivePath = result.stdout
+      .split("Backup succeeded: ")[1]
+      .split(" (")[0];
+    const archiveMembers = execFileSync("tar", ["-tf", archivePath], {
+      encoding: "utf8",
+    });
+    expect(archiveMembers).not.toContain("identity");
+  }, 20_000);
 
   it("does not publish a partial archive when either database dump fails", async () => {
     const f = await fixture();
@@ -124,11 +145,8 @@ describe("compose-backup CLI", () => {
   it("refuses to replace an existing backup identity with unsafe permissions", async () => {
     const f = await fixture();
     await writeFile(path.join(f.dir, "compose.env"), "x");
-    await mkdir(f.env.LANTERN_COMPOSE_BACKUP_DIR, { recursive: true });
-    const identity = path.join(
-      f.env.LANTERN_COMPOSE_BACKUP_DIR,
-      "age-identity.txt",
-    );
+    const identity = f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE;
+    await mkdir(path.dirname(identity), { recursive: true, mode: 0o700 });
     await writeFile(identity, "keep");
     await chmod(identity, 0o644);
     const result = run(f, "backup");
@@ -136,16 +154,44 @@ describe("compose-backup CLI", () => {
     expect(await readFile(identity, "utf8")).toBe("keep");
   });
 
+  it("refuses to place the identity inside the archive directory", async () => {
+    const f = await fixture();
+    await writeFile(path.join(f.dir, "compose.env"), "x");
+    f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE = path.join(
+      f.env.LANTERN_COMPOSE_BACKUP_DIR,
+      "age-identity.txt",
+    );
+    const result = run(f, "backup");
+    expect(result.status).not.toBe(0);
+    await expect(
+      readdir(f.env.LANTERN_COMPOSE_BACKUP_DIR),
+    ).resolves.not.toContain("age-identity.txt");
+  });
+
+  it("refuses a symlink identity parent without writing through it", async () => {
+    const f = await fixture();
+    await writeFile(path.join(f.dir, "compose.env"), "x");
+    const outside = path.join(f.dir, "outside-secrets");
+    await mkdir(outside, { mode: 0o700 });
+    await symlink(
+      outside,
+      path.dirname(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE),
+    );
+    const result = run(f, "backup");
+    expect(result.status).not.toBe(0);
+    await expect(readdir(outside)).resolves.toEqual([]);
+  });
+
   it("refuses an identity symlink and removes staging after decryption fails", async () => {
     const f = await fixture();
     await writeFile(path.join(f.dir, "compose.env"), "x");
-    await mkdir(f.env.LANTERN_COMPOSE_BACKUP_DIR, { recursive: true });
+    await mkdir(path.dirname(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE), {
+      recursive: true,
+      mode: 0o700,
+    });
     const externalKey = path.join(f.dir, "external-key");
     await writeFile(externalKey, "AGE-SECRET-KEY-TEST\n");
-    await symlink(
-      externalKey,
-      path.join(f.env.LANTERN_COMPOSE_BACKUP_DIR, "age-identity.txt"),
-    );
+    await symlink(externalKey, f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE);
     const archive = path.join(f.dir, "broken.tar.age");
     await writeFile(archive, "not-a-real-archive");
     const before = await readdir(tmpdir());
@@ -168,11 +214,8 @@ describe("compose-backup CLI", () => {
   it("removes its plaintext staging directory when the identity cannot decrypt", async () => {
     const f = await fixture();
     await writeFile(path.join(f.dir, "compose.env"), "x");
-    await mkdir(f.env.LANTERN_COMPOSE_BACKUP_DIR, { recursive: true });
-    const identity = path.join(
-      f.env.LANTERN_COMPOSE_BACKUP_DIR,
-      "age-identity.txt",
-    );
+    const identity = f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE;
+    await mkdir(path.dirname(identity), { recursive: true, mode: 0o700 });
     await writeFile(identity, "AGE-SECRET-KEY-TEST\n");
     await chmod(identity, 0o600);
     const archive = path.join(f.dir, "input.tar.age");
@@ -195,9 +238,12 @@ describe("compose-backup CLI", () => {
 
   it("rehearses against a fresh random project and only tears down that project", async () => {
     const f = await fixture();
-    const privateDir = f.env.LANTERN_COMPOSE_BACKUP_DIR;
-    await mkdir(privateDir, { recursive: true });
-    const identity = path.join(privateDir, "age-identity.txt");
+    await mkdir(f.env.LANTERN_COMPOSE_BACKUP_DIR, {
+      recursive: true,
+      mode: 0o700,
+    });
+    const identity = f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE;
+    await mkdir(path.dirname(identity), { recursive: true, mode: 0o700 });
     await writeFile(identity, "AGE-SECRET-KEY-TEST\n");
     await chmod(identity, 0o600);
     await writeFile(path.join(f.dir, "compose.env"), "x");
@@ -301,5 +347,5 @@ describe("compose-backup CLI", () => {
     );
     expect(ownershipCalls).toContain(" up -d ");
     expect(ownershipCalls).not.toContain(" down --volumes ");
-  });
+  }, 20_000);
 });
