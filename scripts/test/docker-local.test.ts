@@ -12,6 +12,65 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 describe("Compose local harness", () => {
+  it.each([
+    "",
+    "build cms",
+    "up --no-deps -d --wait --wait-timeout 300 cms",
+    "restart gateway",
+  ])(
+    "refreshes only CMS/gateway and stops at a failed step (%s)",
+    (failure) => {
+      const root = mkdtempSync(join(tmpdir(), "lantern-cms-patch-"));
+      const log = join(root, "calls");
+      const docker = join(root, "docker");
+      const config = join(root, "pilot.env");
+      writeFileSync(config, "LANTERN_HTTP_PORT=8080\n", { mode: 0o600 });
+      writeFileSync(
+        docker,
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANTERN_TEST_CALLS"\nif [ -n "$LANTERN_TEST_FAIL_MATCH" ]; then case "$*" in *"$LANTERN_TEST_FAIL_MATCH") exit 7;; esac; fi\nexit 0\n',
+      );
+      chmodSync(docker, 0o700);
+      try {
+        const result = spawnSync(
+          "sh",
+          [resolve("scripts/docker-local.sh"), "rebuild-cms"],
+          {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${root}:${process.env.PATH ?? ""}`,
+              LANTERN_TEST_CALLS: log,
+              LANTERN_TEST_FAIL_MATCH: failure,
+              LANTERN_COMPOSE_PROJECT: "lantern-private-test",
+              LANTERN_COMPOSE_ENV_FILE: config,
+            },
+          },
+        );
+        const steps = [
+          "config --quiet",
+          "build cms",
+          "up --no-deps -d --wait --wait-timeout 300 cms",
+          "restart gateway",
+          "up --no-deps -d --wait --wait-timeout 60 gateway",
+        ];
+        const expected = failure
+          ? steps.slice(0, steps.indexOf(failure) + 1)
+          : steps;
+        expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+          "compose version",
+          ...expected.map(
+            (step) =>
+              `compose -p lantern-private-test --env-file ${config} ${step}`,
+          ),
+        ]);
+        expect(result.status).toBe(failure ? 7 : 0);
+        expect(result.stdout.includes("CMS/gateway refreshed")).toBe(!failure);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("preserves the public port and overwrites forwarded host on every CMS route", () => {
     const nginx = readFileSync("deploy/docker/nginx.conf", "utf8");
     const cmsRoutes = nginx

@@ -39,6 +39,17 @@ case "$command" in
     echo "Lantern is ready at http://localhost:${http_port:-8080}"
     echo "Service health is not live-provider readiness. Open /operations after operator sign-in."
     ;;
+  rebuild-cms)
+    # Code-only, database-compatible CMS patches. Build before touching the live
+    # container; --no-deps deliberately skips migrations, provisioning and Eve.
+    compose config --quiet
+    compose build cms
+    compose up --no-deps -d --wait --wait-timeout 300 cms
+    # nginx resolves its static upstream on startup, so refresh it after CMS.
+    compose restart gateway
+    compose up --no-deps -d --wait --wait-timeout 60 gateway
+    echo "CMS/gateway refreshed. Verify signed-in navigation; provider controls were not changed."
+    ;;
   restart)
     compose config --quiet
     # Server and worker share RunWisp's network namespace. Stop dependents
@@ -73,7 +84,7 @@ case "$command" in
     echo "Compose configuration is valid."
     ;;
   *)
-    echo "Usage: $0 [init [--source-env path]|doctor|up|restart|down|check|logs [service]|status|config]" >&2
+    echo "Usage: $0 [init [--source-env path]|doctor|up|rebuild-cms|restart|down|check|logs [service]|status|config]" >&2
     exit 2
     ;;
 esac

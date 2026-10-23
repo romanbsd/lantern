@@ -222,6 +222,74 @@ codes, held/settled exposure and next action—not credentials or raw bodies.
 
 ## 6. Pause, recover and preserve data
 
+### Capture a safe diagnostic snapshot
+
+When a page fails, note the application/run/request IDs and the time, then capture
+container metadata without exporting raw logs or secrets. This works even if CMS
+is unavailable. Run from the accepted source checkout:
+
+```sh
+install -d -m 700 .lantern-dev/pilot-diagnostics
+node scripts/pilot-diagnostics.mjs \
+  --project lantern-pilot --config /Users/roman/projects/lantern/.env.pilot \
+  --output ".lantern-dev/pilot-diagnostics/snapshot-$(date -u +%Y%m%dT%H%M%SZ).json"
+```
+
+The target directory must be private; existing files and symlinks are refused.
+The receipt records source HEAD separately from immutable running image IDs,
+service health/state and restart counts. It does not establish which source built
+an old image, verify provider credentials, or authorize work. Missing/unhealthy
+services and failed/malformed Docker output produce an incomplete receipt and
+nonzero exit, not a green result. Only allowlisted metadata and fixed error codes
+are retained. Keep raw service logs local and share only a sanitized incident
+summary. The web interface must never receive a Docker socket or env-file dump.
+
+### Apply a small CMS-only patch
+
+First pause affected admission/schedules and preserve unknown provider outcomes.
+Capture the diagnostic receipt and encrypted backup below. Record the previous
+CMS image ID before rebuilding. After source tests and committed review pass:
+
+```sh
+./scripts/docker-local.sh rebuild-cms
+./scripts/docker-local.sh check
+```
+
+This builds CMS before changing its container, recreates only CMS with `--no-deps`,
+then restarts/waits for the gateway so nginx resolves the current CMS address.
+It does not run migrations/provisioning, restart Eve/workers/databases, or change
+application controls. It is only for database-compatible CMS-only changes, not
+shared API/contracts, schema or fleet changes. Any failure stops subsequent steps;
+a failed build leaves existing containers alone, while a failed recreation can
+leave CMS unavailable. Admission stays paused. Test signed-in `/applications`,
+Setup, `/operations`, reload and direct navigation before resuming.
+
+For rollback, use the exact previously captured local CMS image digest in a
+private, reviewed Compose override (`services.cms.image` set to that digest,
+`services.cms.pull_policy: never`). Apply the main Compose file plus that override
+using the same project/env, `up --no-deps --no-build -d --wait --wait-timeout 300 cms`,
+then restart/wait for the gateway and rerun checks. Never guess a mutable tag,
+automatically revert a DB migration, restore a backup over newer operational data,
+or replay an uncertain action. If the old image is missing or schema compatibility
+is uncertain, remain paused and investigate. Full runtime changes use the ordered
+restart path below after their own validation, not the CMS-only shortcut.
+
+### Record friction and reproduce authentication failures
+
+Create canonical kanban stories for actionable friction with sanitized steps,
+expected/actual behavior and acceptance. Verified bugs/crashes take priority:
+contain, preserve evidence, fix/test/review, then patch. Do not turn cosmetic
+improvements into an interruption of every run. See the
+[pre-launch improvement plan](pilot-onboarding-improvement-plan.md).
+
+After sign-in, test an in-app navigation, reload, then a direct application URL
+and direct `/operations` URL. A login redirect alone does not prove session loss.
+Compare the same browser session and record the safe request ID if present.
+Authentication-denial diagnostics expose only static reason codes, boolean header
+presence and a bounded fetch-site category; never copy cookies, auth headers or
+passwords. Keep Payload CSRF/cookie checks intact. Provider access and permission
+to launch remain separate checks.
+
 Pause schedules and disable model/external/publishing controls before maintenance.
 For an urgent complete local stop:
 
