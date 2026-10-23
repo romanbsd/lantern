@@ -76,6 +76,7 @@ import {
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
+import { ConfirmPanel } from "../operator-ui/confirm-panel";
 import { formatUtcDateTime } from "../operator-ui/date-time";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill } from "../operator-ui/status-pill";
@@ -696,47 +697,27 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
               </button>
             </div>
             {confirming?.scheduleId === schedule.id ? (
-              <div
-                role="group"
-                aria-label={`Confirm ${schedule.name}`}
-                className="w-full rounded-xl border border-amber-700/25 bg-amber-50 px-4 py-3"
-              >
-                <p className="font-semibold">
-                  {confirming.action === "resume"
+              <ConfirmPanel
+                question={
+                  confirming.action === "resume"
                     ? `Resume ${schedule.name}?`
-                    : `Run ${schedule.name} now?`}
-                </p>
-                <p className="mt-1 text-lantern-muted">
-                  Scheduled work can call models or external providers when this
-                  application&apos;s kill switches allow it. Budgets and
-                  approvals still apply.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className={primaryButtonClass}
-                    disabled={status.kind === "loading"}
-                    onClick={() => {
-                      setConfirming(null);
-                      if (confirming.action === "resume")
-                        void setEnabled(schedule, true);
-                      else void runNow(schedule.id);
-                    }}
-                  >
-                    {confirming.action === "resume"
-                      ? "Confirm resume"
-                      : "Confirm run"}
-                  </button>
-                  <button
-                    type="button"
-                    autoFocus
-                    className={secondaryButtonClass}
-                    onClick={() => setConfirming(null)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
+                    : `Run ${schedule.name} now?`
+                }
+                detail="Scheduled work can call models or external providers when this application's kill switches allow it. Budgets and approvals still apply."
+                confirmLabel={
+                  confirming.action === "resume"
+                    ? "Confirm resume"
+                    : "Confirm run"
+                }
+                disabled={status.kind === "loading"}
+                onConfirm={() => {
+                  setConfirming(null);
+                  if (confirming.action === "resume")
+                    void setEnabled(schedule, true);
+                  else void runNow(schedule.id);
+                }}
+                onCancel={() => setConfirming(null)}
+              />
             ) : null}
           </div>
         ))
