@@ -277,6 +277,49 @@ describe("ApplicationProfileForm", () => {
     expect(retryCall[1]).toBe(originalCall[1]);
   });
 
+  it.each([408, 503])(
+    "retains a frozen save after an ambiguous HTTP %s response",
+    async (status) => {
+      vi.mocked(submitLanternCommand)
+        .mockResolvedValueOnce(Response.json({ error: "timeout" }, { status }))
+        .mockResolvedValueOnce(Response.json({ ok: true }));
+      const { container } = renderForm();
+      const save = container.querySelector<HTMLButtonElement>(
+        `[data-command="update-configuration-${applicationId}"]`,
+      )!;
+      click(save);
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("previous outcome is unknown"),
+      );
+      expect(
+        container.querySelector<HTMLTextAreaElement>(
+          '[data-field="advanced-json"]',
+        )!.disabled,
+      ).toBe(true);
+      const first = vi.mocked(submitLanternCommand).mock.calls[0];
+      click(save);
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("Application profile saved."),
+      );
+      expect(vi.mocked(submitLanternCommand).mock.calls[1]).toEqual(first);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not silently restore or delete a cleared existing first goal", () => {
+    const next = applyApplicationProfileFields(configuration, {
+      ...applicationProfileFields(configuration),
+      goalSlug: "",
+      goalTitle: "",
+      goalDescription: "",
+      goalTargetMetric: "",
+    });
+    expect(ApplicationConfigurationSchema.safeParse(next).success).toBe(false);
+    expect((next as { goals: unknown[] }).goals[1]).toEqual(
+      configuration.goals[1],
+    );
+  });
+
   it("blocks duplicate submissions while the first command is in flight", async () => {
     let resolveRequest: ((response: Response) => void) | undefined;
     vi.mocked(submitLanternCommand).mockImplementation(

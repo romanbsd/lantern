@@ -68,7 +68,9 @@ export function applyApplicationProfileFields(
     fields.goalTitle.trim() !== "" ||
     fields.goalDescription.trim() !== "" ||
     fields.goalTargetMetric.trim() !== "";
-  if (hasGoalInput) {
+  // Clearing existing goal fields must validate as an invalid draft, not silently
+  // restore the old goal or delete/promote another one. Removal is explicit JSON.
+  if (hasGoalInput || goals.length > 0) {
     const goal = {
       slug: fields.goalSlug.trim(),
       title: fields.goalTitle.trim(),

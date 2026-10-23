@@ -4,7 +4,6 @@ import type { SubmitEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApplicationSetup } from "@lantern/db";
 import {
-  ApplicationConfigurationSchema,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   appTweakKeywordMetricsCapability,
@@ -83,6 +82,7 @@ import { formatUtcDateTime } from "../operator-ui/date-time";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill } from "../operator-ui/status-pill";
 import { AppTweakCredits } from "./AppTweakCredits";
+import { ApplicationProfileForm } from "./ApplicationProfileForm";
 
 type FormStatus = CommandStatus;
 
@@ -105,7 +105,7 @@ export function OperatorSetup({
   return (
     <main className="space-y-4">
       <SetupSection id="profile" title="Profile" open={section === "profile"}>
-        <ApplicationConfigurationForm setup={setup} />
+        <ApplicationProfileForm key={setup.id} setup={setup} />
         <ApplicationLifecycleControls setup={setup} />
         <MarketClaimControls applicationId={setup.id} />
       </SetupSection>
@@ -179,75 +179,6 @@ function SetupSection({
       </summary>
       <div className="mt-4 space-y-6">{children}</div>
     </details>
-  );
-}
-
-function ApplicationConfigurationForm({ setup }: { setup: ApplicationSetup }) {
-  const router = useRouter();
-  const [source, setSource] = useState(
-    JSON.stringify(setup.configuration, null, 2),
-  );
-  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
-
-  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (status.kind === "loading") return;
-    let configuration;
-    try {
-      configuration = ApplicationConfigurationSchema.parse(JSON.parse(source));
-    } catch (error) {
-      setStatus({
-        kind: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Invalid application profile",
-      });
-      return;
-    }
-    const ok = await runOperatorCommand(
-      {
-        type: "application.configuration.update",
-        applicationId: asApplicationId(setup.id),
-        input: { configuration },
-      },
-      setStatus,
-    );
-    if (ok) router.refresh();
-  }
-
-  return (
-    <form
-      className="space-y-3"
-      onSubmit={(event) => {
-        void onSubmit(event);
-      }}
-      data-section={`command-configuration-${setup.id}`}
-    >
-      {formLabel(
-        "Application profile (JSON)",
-        `command-configuration-${setup.id}`,
-      )}
-      <textarea
-        id={`command-configuration-${setup.id}`}
-        name={`command-configuration-${setup.id}`}
-        value={source}
-        onChange={(event) => setSource(event.target.value)}
-        rows={12}
-        spellCheck={false}
-        disabled={status.kind === "loading"}
-        className={fieldClass}
-      />
-      <button
-        type="submit"
-        className={primaryButtonClass}
-        data-command={`update-configuration-${setup.id}`}
-        disabled={status.kind === "loading"}
-      >
-        Validate and save profile
-      </button>
-      <StatusMessage status={status} />
-    </form>
   );
 }
 
