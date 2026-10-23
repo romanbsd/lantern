@@ -49,7 +49,8 @@ export function OperatorHome({ home }: { home: PortfolioHome }) {
         </div>
         {home.attention.length === 0 ? (
           <EmptyState>
-            Nothing needs you. Open an application to steer.
+            No open attention items. An empty queue is not proof of health:
+            check collector health and learning below.
           </EmptyState>
         ) : (
           <ul className="space-y-2">
