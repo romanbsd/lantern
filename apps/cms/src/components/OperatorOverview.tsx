@@ -3,7 +3,8 @@ import type { ApplicationChartWindow, ApplicationOverview } from "@lantern/db";
 import { AttentionRow } from "../operator-ui/attention-row";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
-import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { collectionStatusDisplay } from "../operator-ui/collection-status";
+import { StatusPill } from "../operator-ui/status-pill";
 
 export function OperatorOverview({
   overview,
@@ -161,17 +162,8 @@ function NextDecisionCard({ overview }: { overview: ApplicationOverview }) {
   );
 }
 
-const collectionStatus: Record<
-  ApplicationOverview["support"]["collections"][number]["status"],
-  { label: string; tone: StatusTone }
-> = {
-  healthy: { label: "Fresh", tone: "success" },
-  stale: { label: "Stale", tone: "warning" },
-  failed: { label: "Failed", tone: "error" },
-  never: { label: "Never collected", tone: "neutral" },
-};
-
 function SupportCards({ overview }: { overview: ApplicationOverview }) {
+  const base = `/applications/${encodeURIComponent(overview.id)}`;
   return (
     <section className="space-y-4" aria-labelledby="support-heading">
       <h2 id="support-heading" className="text-xl font-semibold tracking-tight">
@@ -193,7 +185,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
                 <span>
                   {collection.provider} · {collection.stream}
                 </span>
-                <StatusPill {...collectionStatus[collection.status]} />
+                <StatusPill {...collectionStatusDisplay(collection.status)} />
               </li>
             ))}
           </ul>
@@ -209,7 +201,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.unreadyDeliverables === 1 ? "" : "s"}
         </p>
         <Link
-          href={`/applications/${encodeURIComponent(overview.id)}/campaigns`}
+          href={`${base}/campaigns`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open campaigns
@@ -221,7 +213,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.listingSummary ?? "No listing snapshot yet."}
         </p>
         <Link
-          href={`/applications/${encodeURIComponent(overview.id)}/listing`}
+          href={`${base}/listing`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open listing
@@ -233,7 +225,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.untriagedFeedback} untriaged
         </p>
         <Link
-          href={`/applications/${encodeURIComponent(overview.id)}/learning`}
+          href={`${base}/learning`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open learning

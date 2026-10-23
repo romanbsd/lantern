@@ -13,6 +13,7 @@ import {
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import { messageFromResponseBody } from "../operator-ui/command-response";
 import { formatMicrosAsUsd } from "../operator-ui/money";
+import { ConfirmPanel } from "../operator-ui/confirm-panel";
 import { onboardingStateDisplay } from "../operator-ui/onboarding-state";
 import { StatusPill } from "../operator-ui/status-pill";
 
@@ -339,51 +340,6 @@ function CommandStatusLine({
           </button>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function ConfirmPanel({
-  question,
-  detail,
-  confirmLabel,
-  disabled,
-  onConfirm,
-  onCancel,
-}: {
-  question: string;
-  detail: string;
-  confirmLabel: string;
-  disabled: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label={question}
-      className="mt-3 rounded-xl border border-amber-700/25 bg-amber-50 px-4 py-3 text-sm"
-    >
-      <p className="font-semibold text-lantern-ink">{question}</p>
-      <p className="mt-1 text-lantern-muted">{detail}</p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={onConfirm}
-          className="rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {confirmLabel}
-        </button>
-        <button
-          type="button"
-          autoFocus
-          onClick={onCancel}
-          className="rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10"
-        >
-          Cancel
-        </button>
-      </div>
     </div>
   );
 }
