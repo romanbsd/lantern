@@ -477,7 +477,7 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
       </legend>
       <p className="text-sm text-lantern-muted">
         {allOff
-          ? "All off: no model, external or publishing work can run for this application."
+          ? "All off: no new model, external or publishing work can be admitted for this application. In-flight work may still complete."
           : "Turning a switch off takes effect immediately. Turning one on asks for confirmation."}
       </p>
       <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-sm">
