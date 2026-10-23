@@ -55,10 +55,11 @@ export type CommandOutcome =
  * caller must keep the same request id for a retry.
  */
 export function isOutcomeUnknown(outcome: CommandOutcome): boolean {
-  if (outcome.ok || outcome.status === undefined) return !outcome.ok;
-  return (
-    outcome.status < 400 || outcome.status >= 500 || outcome.status === 408
-  );
+  if (outcome.ok) return false;
+  const { status } = outcome;
+  const definite =
+    status !== undefined && status >= 400 && status < 500 && status !== 408;
+  return !definite;
 }
 
 /**
