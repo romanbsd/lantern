@@ -3,6 +3,7 @@ import type { ApplicationChartWindow, ApplicationOverview } from "@lantern/db";
 import { AttentionRow } from "../operator-ui/attention-row";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
+import { collectionStatusDisplay } from "../operator-ui/collection-status";
 import { StatusPill } from "../operator-ui/status-pill";
 
 export function OperatorOverview({
@@ -88,7 +89,7 @@ function EmptyDraftCallout({ overview }: { overview: ApplicationOverview }) {
         </ul>
       ) : null}
       <Link
-        href="./setup?section=profile"
+        href={`/applications/${encodeURIComponent(overview.id)}/setup?section=profile`}
         className="mt-5 inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink"
       >
         Finish Setup
@@ -162,6 +163,7 @@ function NextDecisionCard({ overview }: { overview: ApplicationOverview }) {
 }
 
 function SupportCards({ overview }: { overview: ApplicationOverview }) {
+  const base = `/applications/${encodeURIComponent(overview.id)}`;
   return (
     <section className="space-y-4" aria-labelledby="support-heading">
       <h2 id="support-heading" className="text-xl font-semibold tracking-tight">
@@ -183,7 +185,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
                 <span>
                   {collection.provider} · {collection.stream}
                 </span>
-                <StatusPill label={collection.status} />
+                <StatusPill {...collectionStatusDisplay(collection.status)} />
               </li>
             ))}
           </ul>
@@ -199,7 +201,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.unreadyDeliverables === 1 ? "" : "s"}
         </p>
         <Link
-          href="./campaigns"
+          href={`${base}/campaigns`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open campaigns
@@ -211,7 +213,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.listingSummary ?? "No listing snapshot yet."}
         </p>
         <Link
-          href="./listing"
+          href={`${base}/listing`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open listing
@@ -223,7 +225,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.untriagedFeedback} untriaged
         </p>
         <Link
-          href="./learning"
+          href={`${base}/learning`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open learning

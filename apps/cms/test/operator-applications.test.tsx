@@ -59,7 +59,18 @@ describe("OperatorApplications", () => {
     expect(html).toContain("2 items need attention");
     expect(html).toContain("Short onboarding improved activation.");
     expect(html).toContain("Latest learning");
-    expect(html).toContain(">none<");
+    expect(html).toContain("No learning recorded yet");
+    expect(html).toContain("Setup incomplete");
+    expect(html).toContain(">Active<");
+    expect(html).not.toContain(">draft<");
+    // Only the draft card points to setup as its next step.
+    expect(html.match(/>Continue setup</g)).toHaveLength(1);
+    expect(html).toContain(
+      'href="/applications/22222222-2222-4222-8222-222222222222/setup"',
+    );
+    expect(html).not.toContain(
+      'href="/applications/11111111-1111-4111-8111-111111111111/setup"',
+    );
     expect(html).toContain('data-section="command-create-application"');
   });
 

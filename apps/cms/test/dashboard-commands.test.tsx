@@ -569,8 +569,17 @@ describe("DashboardCommands", () => {
       input: { enabled: false },
     });
 
+    expect(scheduleSection.textContent).toContain("Enabled");
     await clickButton(
-      buttons.find((button) => button.textContent === "Run now")!,
+      buttons.find((button) => button.textContent === "Run now…")!,
+    );
+    // Run now asks first; nothing is queued until confirmed.
+    expect(vi.mocked(submitLanternCommand)).toHaveBeenCalledTimes(1);
+    expect(scheduleSection.textContent).toContain("Run Daily research now?");
+    await clickButton(
+      Array.from(scheduleSection.querySelectorAll("button")).find(
+        (button) => button.textContent === "Confirm run",
+      )!,
     );
     expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toMatchObject({
       type: "schedule.run_now",
@@ -579,6 +588,130 @@ describe("DashboardCommands", () => {
       input: { requestId: expect.any(String) as string },
     });
     expect(refreshMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the Run now request id only while the outcome is unknown", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Upstream unavailable" }), {
+          status: 503,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Kill switch is off" }), {
+          status: 409,
+        }),
+      )
+      .mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    const { container } = await renderSetup(
+      setupForAlpha({
+        schedules: [
+          {
+            id: "71717171-7171-4717-8717-717171717171",
+            name: "Daily research",
+            capability: "marketing.research",
+            cronExpression: "0 9 * * *",
+            timezone: "UTC",
+            enabled: true,
+            version: 3,
+            nextRunAt: "2026-09-05T09:00:00.000Z",
+            lastRunId: null,
+            skippedOccurrences: "0",
+          },
+        ],
+      }),
+    );
+    const section = container.querySelector<HTMLElement>(
+      'section[aria-label="Application schedules"]',
+    )!;
+    const byText = (text: string) =>
+      Array.from(section.querySelectorAll("button")).find(
+        (button) => button.textContent === text,
+      )!;
+    const runOnce = async () => {
+      await clickButton(byText("Run now…"));
+      await clickButton(byText("Confirm run"));
+    };
+    const requestIdOf = (call: number) =>
+      (
+        vi.mocked(submitLanternCommand).mock.calls[call]?.[0] as {
+          input: { requestId: string };
+        }
+      ).input.requestId;
+
+    await runOnce();
+    expect(section.textContent).toContain("Failed to fetch");
+    await runOnce();
+    expect(section.textContent).toContain("Upstream unavailable");
+    await runOnce();
+    expect(section.textContent).toContain("Kill switch is off");
+    expect(refreshMock).not.toHaveBeenCalled();
+    await runOnce();
+    await runOnce();
+
+    expect(submitLanternCommand).toHaveBeenCalledTimes(5);
+    // Unknown outcomes (lost response, 5xx) reuse the id the server dedupes on.
+    expect(requestIdOf(1)).toBe(requestIdOf(0));
+    expect(requestIdOf(2)).toBe(requestIdOf(0));
+    // A 4xx is definite; the next Run now is a new logical run.
+    expect(requestIdOf(3)).not.toBe(requestIdOf(0));
+    // So is confirmed success.
+    expect(requestIdOf(4)).not.toBe(requestIdOf(3));
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirms before resuming a paused schedule and allows cancel", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const { container } = await renderSetup(
+      setupForAlpha({
+        schedules: [
+          {
+            id: "71717171-7171-4717-8717-717171717171",
+            name: "Daily research",
+            capability: "marketing.research",
+            cronExpression: "0 9 * * *",
+            timezone: "UTC",
+            enabled: false,
+            version: 3,
+            nextRunAt: "2026-09-05T09:00:00.000Z",
+            lastRunId: null,
+            skippedOccurrences: "0",
+          },
+        ],
+      }),
+    );
+    const section = container.querySelector<HTMLElement>(
+      'section[aria-label="Application schedules"]',
+    )!;
+    const byText = (text: string) =>
+      Array.from(section.querySelectorAll("button")).find(
+        (button) => button.textContent === text,
+      )!;
+    expect(section.textContent).toContain("Paused");
+    expect(byText("Run now…").disabled).toBe(true);
+
+    await clickButton(byText("Resume…"));
+    await clickButton(byText("Cancel"));
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+
+    await clickButton(byText("Resume…"));
+    await clickButton(byText("Confirm resume"));
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "schedule.update",
+      applicationId: "app-1",
+      scheduleId: "71717171-7171-4717-8717-717171717171",
+      expectedVersion: 3,
+      input: { enabled: true },
+    });
   });
 
   it("queues a bounded GA4 conversion report with explicit coverage caveats", async () => {

@@ -29,22 +29,13 @@ import { useCollectionSubmission } from "../operator-ui/use-collection-submissio
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
 import { EmptyState } from "../operator-ui/empty-state";
-import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { collectionStatusDisplay } from "../operator-ui/collection-status";
+import { StatusPill } from "../operator-ui/status-pill";
 
 type FormStatus = CommandStatus;
 
 type CollectorConnection =
   ApplicationMeasurement["integrationConnections"][number];
-
-const collectionTone: Record<
-  ApplicationMeasurement["collections"][number]["status"],
-  StatusTone
-> = {
-  never: "info",
-  healthy: "success",
-  stale: "warning",
-  failed: "error",
-};
 
 const fieldClass =
   "w-full rounded-xl border border-lantern-line-strong bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
@@ -101,10 +92,7 @@ function CollectionsSection({
                         : ""}
                     </p>
                   </div>
-                  <StatusPill
-                    label={collection.status}
-                    tone={collectionTone[collection.status]}
-                  />
+                  <StatusPill {...collectionStatusDisplay(collection.status)} />
                 </div>
                 {collection.errorMessage ? (
                   <p className="mt-3 text-sm text-lantern-ink/80">

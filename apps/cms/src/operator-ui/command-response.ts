@@ -44,8 +44,23 @@ export type CommandRunOptions = {
   onConflict?: () => void;
 };
 
+// `status` is absent when no response arrived (transport failure).
 export type CommandOutcome =
-  { ok: true; status: number; body: unknown } | { ok: false };
+  { ok: true; status: number; body: unknown } | { ok: false; status?: number };
+
+/**
+ * Only a 2xx or a 4xx other than 408 is a definite outcome. No response, a
+ * 408 timeout (the server may already have committed), 5xx, or any other
+ * status (e.g. 0 from an opaque/error response) leaves it unknown, so the
+ * caller must keep the same request id for a retry.
+ */
+export function isOutcomeUnknown(outcome: CommandOutcome): boolean {
+  if (outcome.ok) return false;
+  const { status } = outcome;
+  const definite =
+    status !== undefined && status >= 400 && status < 500 && status !== 408;
+  return !definite;
+}
 
 /**
  * Shared command lifecycle for operator forms: loading, transport failure,
@@ -96,7 +111,7 @@ export async function executeOperatorCommand(
             : "State changed — refresh"),
     });
     if (!idempotencyConflict) options.onConflict();
-    return { ok: false };
+    return { ok: false, status: result.status };
   }
 
   if (!result.ok) {
@@ -104,7 +119,7 @@ export async function executeOperatorCommand(
       kind: "error",
       message: messageFromResponseBody(result.status, result.body),
     });
-    return { ok: false };
+    return { ok: false, status: result.status };
   }
 
   setStatus({ kind: "success", message: "Command submitted successfully." });

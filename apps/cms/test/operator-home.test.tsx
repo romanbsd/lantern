@@ -57,7 +57,9 @@ describe("OperatorHome", () => {
       <OperatorHome home={emptyPortfolioHome} />,
     );
 
-    expect(html).toContain("Nothing needs you. Open an application to steer.");
+    expect(html).toContain("No open attention items.");
+    expect(html).toContain("An empty queue is not proof of health");
+    expect(html).not.toContain("Nothing needs you");
     for (const label of [
       "Needs attention",
       "Pending approvals",

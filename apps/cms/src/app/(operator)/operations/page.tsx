@@ -1,13 +1,24 @@
 import Link from "next/link";
 import { createLogger, parseLogLevel } from "@lantern/observability";
 import { requireOperatorUser } from "../../../operator-auth";
-import { readOperationsHealth } from "../../../operations-health";
+import {
+  readOperationsHealth,
+  type OperationsProbe,
+} from "../../../operations-health";
 import { OperationsRefresh } from "../../../components/OperationsRefresh";
 import { Card } from "../../../operator-ui/card";
+import { formatUtcDateTime } from "../../../operator-ui/date-time";
 import { PageHeader } from "../../../operator-ui/page-header";
 import { StatusPill } from "../../../operator-ui/status-pill";
 
 export const dynamic = "force-dynamic";
+
+const reasonText: Record<OperationsProbe["reason"], string> = {
+  ok: "Responded and passed its database checks.",
+  http_failure: "Responded with an error status.",
+  invalid_response: "Responded, but not with the expected health report.",
+  unreachable: "Did not respond. It may be stopped or restarting.",
+};
 
 const logger = createLogger({
   service: "lantern-cms",
@@ -24,6 +35,7 @@ export default async function OperationsPage() {
         "Local infrastructure health check failed",
       ),
   });
+  const checkedAt = new Date().toISOString();
   return (
     <main className="space-y-6">
       <PageHeader
@@ -32,8 +44,10 @@ export default async function OperationsPage() {
         actions={<OperationsRefresh />}
       />
       <p role="status">
-        Checked {new Date().toISOString()}. Refreshes every 15 seconds while
-        this tab is visible; an old timestamp is stale, not proof of health.
+        Checked{" "}
+        <time dateTime={checkedAt}>{formatUtcDateTime(checkedAt)} UTC</time>.
+        Refreshes every 15 seconds while this tab is visible; an old timestamp
+        is stale, not proof of health.
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         {probes.map((probe) => (
@@ -43,13 +57,28 @@ export default async function OperationsPage() {
                 ? "API and operational database"
                 : "Worker, queue and operational database"}
             </h2>
-            <StatusPill
-              label={probe.status}
-              tone={probe.status === "ready" ? "success" : "error"}
-            />
-            <p>Reason: {probe.reason}</p>
+            <div className="mt-2">
+              <StatusPill
+                label={probe.status === "ready" ? "Ready" : "Unavailable"}
+                tone={probe.status === "ready" ? "success" : "error"}
+              />
+            </div>
+            <p className="mt-2">
+              {reasonText[probe.reason]}{" "}
+              <span className="text-xs text-lantern-muted">
+                ({probe.reason})
+              </span>
+            </p>
             {probe.queueDepth !== null ? (
               <p>Queue depth: {probe.queueDepth}</p>
+            ) : null}
+            {probe.status !== "ready" ? (
+              <p className="mt-2 text-sm">
+                Next: pause affected applications, then run{" "}
+                <code>./scripts/docker-local.sh status</code> and{" "}
+                <code>./scripts/docker-local.sh logs {probe.key}</code> on the
+                Mac.
+              </p>
             ) : null}
           </Card>
         ))}
