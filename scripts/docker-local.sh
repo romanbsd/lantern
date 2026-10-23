@@ -39,6 +39,14 @@ case "$command" in
     echo "Lantern is ready at http://localhost:${http_port:-8080}"
     echo "Service health is not live-provider readiness. Open /operations after operator sign-in."
     ;;
+  restart)
+    compose config --quiet
+    # Server and worker share RunWisp's network namespace. Stop dependents
+    # first so they join the new namespace only after its owner is ready.
+    compose stop gateway server worker cms
+    compose restart runwisp
+    compose up -d --wait --wait-timeout 300
+    ;;
   check)
     compose config --quiet
     compose exec -T server node -e 'fetch("http://127.0.0.1:3210/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
@@ -65,7 +73,7 @@ case "$command" in
     echo "Compose configuration is valid."
     ;;
   *)
-    echo "Usage: $0 [init [--source-env path]|doctor|up|down|check|logs [service]|status|config]" >&2
+    echo "Usage: $0 [init [--source-env path]|doctor|up|restart|down|check|logs [service]|status|config]" >&2
     exit 2
     ;;
 esac
