@@ -421,6 +421,9 @@ describe("ApplicationWorkspaceHeader", () => {
         `button[data-command="activate-${applicationId}"]`,
       )!,
     );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Activate Spore?");
+    await click(buttonByText(container, "Confirm activation"));
 
     expect(submitLanternCommand).toHaveBeenCalledWith(
       {
@@ -466,8 +469,11 @@ describe("ApplicationWorkspaceHeader", () => {
     )!;
     flushSync(() => publishing.click());
     await nextTick();
-    await nextTick();
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(publishing.checked).toBe(false);
+    await click(buttonByText(container, "Turn on publishing"));
 
+    expect(publishing.checked).toBe(true);
     expect(submitLanternCommand).toHaveBeenCalledWith(
       {
         type: "application.controls.update",
@@ -482,6 +488,159 @@ describe("ApplicationWorkspaceHeader", () => {
     );
     expect(refresh).toHaveBeenCalledTimes(1);
     root.unmount();
+  });
+
+  it("cancels a kill-switch enable without sending a command", async () => {
+    const { container, root } = renderHeader(draftOverview);
+    const external = switchInput(container, "external");
+    flushSync(() => external.click());
+    await click(buttonByText(container, "Cancel"));
+
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(external.checked).toBe(false);
+    expect(container.textContent).not.toContain("Turn on external actions");
+    root.unmount();
+  });
+
+  it("turns a kill switch off immediately without confirmation", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ ok: true }),
+    );
+    const { container, root } = renderHeader(draftOverview);
+    const model = switchInput(container, "model");
+    flushSync(() => model.click());
+    await nextTick();
+    await nextTick();
+
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      {
+        type: "application.controls.update",
+        applicationId,
+        input: {
+          modelActionsEnabled: false,
+          externalActionsEnabled: false,
+          publishingEnabled: false,
+        },
+      },
+      expect.any(String),
+    );
+    expect(model.checked).toBe(false);
+    expect(container.textContent).toContain("All off");
+    root.unmount();
+  });
+
+  it("keeps a rejected enable off and shows the server reason", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ message: "Budget is exhausted" }, { status: 422 }),
+    );
+    const { container, root } = renderHeader(draftOverview);
+    const publishing = switchInput(container, "publishing");
+    flushSync(() => publishing.click());
+    await click(buttonByText(container, "Turn on publishing"));
+
+    expect(publishing.checked).toBe(false);
+    expect(container.textContent).toContain("Budget is exhausted");
+    expect(refresh).not.toHaveBeenCalled();
+    expect(publishing.disabled).toBe(false);
+    root.unmount();
+  });
+
+  it("retains the exact command and key when the outcome is unknown", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const { container, root } = renderHeader(draftOverview);
+    const model = switchInput(container, "model");
+    flushSync(() => model.click());
+    await nextTick();
+    await nextTick();
+
+    expect(container.textContent).toContain("outcome is unknown");
+    expect(model.checked).toBe(true);
+    for (const field of ["model", "external", "publishing"])
+      expect(switchInput(container, field).disabled).toBe(true);
+
+    await click(buttonByText(container, "Retry same request"));
+    expect(container.textContent).toContain("returned 503");
+    await click(buttonByText(container, "Retry same request"));
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[2]).toEqual(calls[0]);
+    expect(model.checked).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    root.unmount();
+  });
+
+  it("discards an unknown outcome by reloading state, then uses a new key", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const { container, root } = renderHeader(draftOverview);
+    flushSync(() => switchInput(container, "model").click());
+    await nextTick();
+    await click(buttonByText(container, "Reload state"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(switchInput(container, "model").disabled).toBe(false);
+
+    flushSync(() => switchInput(container, "model").click());
+    await nextTick();
+    await nextTick();
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls[1]?.[1]).not.toBe(calls[0]?.[1]);
+    root.unmount();
+  });
+
+  it("uses a new idempotency key for each definite lifecycle operation", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(
+        Response.json({ error: "conflict" }, { status: 409 }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const { container, root } = renderHeader({
+      ...draftOverview,
+      onboardingState: "active",
+    });
+    const pause = container.querySelector<HTMLButtonElement>(
+      `button[data-command="pause-${applicationId}"]`,
+    )!;
+    await click(pause);
+    await click(pause);
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[1]).toEqual(expect.any(String));
+    expect(calls[1]?.[1]).not.toBe(calls[0]?.[1]);
+    root.unmount();
+  });
+
+  it("labels lifecycle state for operators and orders tabs along the journey", () => {
+    const html = renderToStaticMarkup(
+      <ApplicationWorkspaceHeader
+        overview={{ ...draftOverview, onboardingState: "valid" }}
+        applications={cards}
+      />,
+    );
+    expect(html).toContain("Ready to activate");
+    expect(html).not.toContain(">valid<");
+
+    const nav = renderToStaticMarkup(
+      <ApplicationWorkspaceNav applicationId={applicationId} />,
+    );
+    const order = [
+      "setup",
+      "measurement",
+      "learning",
+      "campaigns",
+      "economics",
+    ].map((segment) =>
+      nav.indexOf(`/applications/${applicationId}/${segment}"`),
+    );
+    expect(order.every((index) => index > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(nav.match(/<a /g)).toHaveLength(14);
   });
 });
 
@@ -569,6 +728,20 @@ function renderHeader(overview: ApplicationOverview) {
     ),
   );
   return { container, root };
+}
+
+function switchInput(container: HTMLElement, slug: string) {
+  return container.querySelector<HTMLInputElement>(
+    `input[name="command-control-${slug}-${applicationId}"]`,
+  )!;
+}
+
+function buttonByText(container: HTMLElement, text: string) {
+  const button = [...container.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent === text,
+  );
+  if (!button) throw new Error(`No button "${text}"`);
+  return button;
 }
 
 async function click(button: HTMLButtonElement) {

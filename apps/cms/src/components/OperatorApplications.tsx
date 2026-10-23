@@ -3,7 +3,11 @@ import type { ApplicationCard } from "@lantern/db";
 import { Card } from "../operator-ui/card";
 import { formatMicrosAsUsd } from "../operator-ui/money";
 import { PageHeader } from "../operator-ui/page-header";
-import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import {
+  needsSetup,
+  onboardingStateDisplay,
+} from "../operator-ui/onboarding-state";
+import { StatusPill } from "../operator-ui/status-pill";
 import { CreateApplicationControls } from "./CreateApplicationControls";
 
 export function OperatorApplications({
@@ -47,6 +51,8 @@ function ApplicationPortfolioCard({
 }: {
   application: ApplicationCard;
 }) {
+  const state = onboardingStateDisplay(application.onboardingState);
+  const href = `/applications/${encodeURIComponent(application.id)}`;
   return (
     <Card className="h-full">
       <div className="flex items-start justify-between gap-3">
@@ -58,10 +64,7 @@ function ApplicationPortfolioCard({
             {application.slug}
           </p>
         </div>
-        <StatusPill
-          label={application.onboardingState}
-          tone={onboardingTone(application.onboardingState)}
-        />
+        <StatusPill label={state.label} tone={state.tone} />
       </div>
 
       <dl className="mt-5 space-y-3 text-sm">
@@ -81,17 +84,35 @@ function ApplicationPortfolioCard({
         <div>
           <dt className="text-lantern-muted">Latest learning</dt>
           <dd className="mt-1 line-clamp-3 leading-5 text-lantern-ink">
-            {application.latestLearning ?? <span>none</span>}
+            {application.latestLearning ?? (
+              <span className="text-lantern-muted">
+                No learning recorded yet
+              </span>
+            )}
           </dd>
         </div>
       </dl>
 
-      <Link
-        href={`/applications/${encodeURIComponent(application.id)}`}
-        className="mt-5 inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
-      >
-        Open application
-      </Link>
+      <div className="mt-5 flex flex-wrap gap-2">
+        {needsSetup(application.onboardingState) ? (
+          <Link
+            href={`${href}/setup`}
+            className="inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
+          >
+            Continue setup
+          </Link>
+        ) : null}
+        <Link
+          href={href}
+          className={
+            needsSetup(application.onboardingState)
+              ? "inline-flex rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
+              : "inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
+          }
+        >
+          Open application
+        </Link>
+      </div>
     </Card>
   );
 }
@@ -99,15 +120,4 @@ function ApplicationPortfolioCard({
 function attentionLabel(count: number): string {
   if (count === 0) return "clear";
   return `${String(count)} ${count === 1 ? "item needs" : "items need"} attention`;
-}
-
-function onboardingTone(state: ApplicationCard["onboardingState"]): StatusTone {
-  const tones: Record<ApplicationCard["onboardingState"], StatusTone> = {
-    active: "success",
-    valid: "info",
-    draft: "warning",
-    paused: "warning",
-    archived: "neutral",
-  };
-  return tones[state];
 }
