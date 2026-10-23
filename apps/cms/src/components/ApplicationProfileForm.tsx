@@ -19,6 +19,7 @@ import {
 } from "../operator-ui/application-profile";
 import {
   messageFromResponseBody,
+  isOutcomeUnknown,
   type CommandStatus,
 } from "../operator-ui/command-response";
 
@@ -144,7 +145,7 @@ export function ApplicationProfileForm({ setup }: { setup: ApplicationSetup }) {
       );
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status >= 500) {
+        if (isOutcomeUnknown({ ok: false, status: response.status })) {
           attempt.frozen = true;
           retained.current = attempt;
         } else {
@@ -346,18 +347,25 @@ export function ApplicationProfileForm({ setup }: { setup: ApplicationSetup }) {
         </div>
       )}
 
-      <label className="block space-y-1 text-sm">
-        <span>Advanced profile JSON</span>
-        <textarea
-          value={advancedJson}
-          onChange={(event) => editAdvancedJson(event.target.value)}
-          rows={14}
-          spellCheck={false}
-          disabled={editingDisabled}
-          className={fieldClass}
-          data-field="advanced-json"
-        />
-      </label>
+      <details>
+        <summary className="cursor-pointer text-sm font-medium">
+          Advanced profile JSON
+        </summary>
+        <label className="block space-y-1 text-sm">
+          <span>Application profile (JSON)</span>
+          <textarea
+            id={`command-configuration-${setup.id}`}
+            name={`command-configuration-${setup.id}`}
+            value={advancedJson}
+            onChange={(event) => editAdvancedJson(event.target.value)}
+            rows={14}
+            spellCheck={false}
+            disabled={editingDisabled}
+            className={fieldClass}
+            data-field="advanced-json"
+          />
+        </label>
+      </details>
       {frozen ? (
         <p className="text-sm text-red-700" role="alert">
           The previous outcome is unknown. This profile is frozen so a retry

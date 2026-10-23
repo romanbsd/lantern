@@ -1694,9 +1694,12 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderSetup();
+    const profileApplicationId = "11111111-1111-4111-8111-111111111111";
+    const { container } = await renderSetup(
+      setupForAlpha({ id: profileApplicationId }),
+    );
     const profile = container.querySelector<HTMLTextAreaElement>(
-      'textarea[name="command-configuration-app-1"]',
+      `textarea[name="command-configuration-${profileApplicationId}"]`,
     )!;
     changeInput(
       profile,
@@ -1704,14 +1707,14 @@ describe("DashboardCommands", () => {
     );
     await submitForm(
       container.querySelector<HTMLFormElement>(
-        'form[data-section="command-configuration-app-1"]',
+        `form[data-section="command-configuration-${profileApplicationId}"]`,
       )!,
     );
     await waitForCommandCall();
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "application.configuration.update",
-      applicationId: "app-1",
+      applicationId: profileApplicationId,
       input: {
         configuration: ApplicationConfigurationSchema.parse({
           productSummary: "Updated generic profile.",
