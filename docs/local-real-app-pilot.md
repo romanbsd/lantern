@@ -233,17 +233,43 @@ This stops only the selected Compose project and preserves its named volumes.
 Never add `-v`. Stop is not proof an in-flight provider write did not complete;
 reconcile the retained action/result before any retry. Restart with `up`, then
 `check`, signed-in `/operations`, and inspect held reservations/uncertain work
-before reopening admission. Fleet desired state remains PostgreSQL-owned;
+before reopening admission. For a running stack, use `./scripts/docker-local.sh restart`
+then `check`: the ordered command stops runtime dependents before restarting
+RunWisp, then waits for health. Do not restart all services concurrently: the
+server and worker share RunWisp's network namespace and can fail to rejoin it.
+Fleet desired state remains PostgreSQL-owned;
 RunWisp supervises processes rather than a second per-role Compose control plane.
 
 Before the first authorized real collection, and before upgrades, preserve both
-databases using the existing encrypted [backup/restore procedure](VPS_DEPLOYMENT.md).
-`scripts/backup.sh` requires reachable approved DB URLs, PostgreSQL tools, `age`
-and an operator-owned encryption recipient; it is not automatically configured
-on this Mac by startup. A dump/restore rehearsal against a **different disposable
-Compose project** is a launch prerequisite, not permission to overwrite pilot
-volumes. Keep secrets, configuration and the encryption identity outside Git and
-outside the backup artifact itself.
+databases using the Mac Compose helper. Install the maintained `age` utility
+(`brew install age`); Docker supplies the matching PostgreSQL tools, so no
+database ports or host database URLs are needed.
+
+```sh
+export LANTERN_COMPOSE_BACKUP_DIR="$PWD/.lantern-dev/pilot-backups"
+export LANTERN_COMPOSE_BACKUP_IDENTITY_FILE="$PWD/.lantern-dev/pilot-secrets/backup-age-identity.txt"
+./scripts/compose-backup.sh backup
+# Use the exact archive path printed by backup; this never targets the pilot DB.
+./scripts/compose-backup.sh rehearse /absolute/path/to/lantern-compose-TIMESTAMP-RANDOM.tar.age
+```
+
+The helper creates a private age identity separately from the archive directory
+and refuses to overwrite it. Keep that identity recoverable and outside any
+copied/synced backup set; without it, archives cannot be decrypted. Never commit
+or publish the identity, environment file, or decrypted staging files. Backup
+directories are mode 0700 and key/archive files are mode 0600. Existing identity
+parents must already be private. Use absolute paths when invoking from a worktree
+so cleanup cannot remove the only retained identity.
+
+Rehearsal validates archive members and digests, creates a uniquely named
+**disposable Compose project**, starts only its two databases, restores both
+dumps, and checks application/user counts against the manifest. It removes only
+that generated project's resources after ownership checks; an uncertain ownership
+check fails and retains resources for inspection. Source databases are untouched.
+This is a database restore drill, not an external-provider recovery test or a
+complete disaster-recovery claim: separately preserve `.env.pilot`, release/image
+provenance and any required artifact/Eve volumes. The native Linux procedure
+remains in [VPS deployment](VPS_DEPLOYMENT.md).
 
 ## Acceptance and remaining operator inputs
 
@@ -257,5 +283,5 @@ publication or production gates based on this local proof.
 
 The only intended human inputs are: permission to copy the existing provider key,
 the one-time staff identity/password, confirmation of actual application/account
-IDs and least-privilege credentials, an encrypted-backup recipient, and the final
+IDs and least-privilege credentials, safe custody of the backup identity, and the final
 launch go-ahead. No paid/provider call is part of this preparation deliverable.

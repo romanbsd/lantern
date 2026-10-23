@@ -415,6 +415,7 @@ Common operations:
 ./scripts/docker-local.sh logs
 ./scripts/docker-local.sh logs server
 ./scripts/docker-local.sh logs worker
+./scripts/docker-local.sh restart
 ./scripts/docker-local.sh down
 ```
 

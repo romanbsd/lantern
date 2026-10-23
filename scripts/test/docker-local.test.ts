@@ -59,9 +59,16 @@ describe("Compose local harness", () => {
       });
     try {
       expect(invoke("up").status).toBe(0);
+      expect(invoke("restart").status).toBe(0);
       expect(invoke("check").status).toBe(0);
       expect(invoke("down").status).toBe(0);
       const calls = readFileSync(log, "utf8");
+      const stop = calls.indexOf("stop gateway server worker cms");
+      const restart = calls.indexOf("restart runwisp");
+      const ready = calls.indexOf("up -d --wait --wait-timeout 300");
+      expect(stop).toBeGreaterThanOrEqual(0);
+      expect(restart).toBeGreaterThan(stop);
+      expect(ready).toBeGreaterThan(restart);
       expect(calls).toContain("up --build -d --wait --wait-timeout 300");
       expect(calls).toContain(
         `-p lantern-private-test --env-file ${envFile} config --quiet`,
@@ -73,6 +80,16 @@ describe("Compose local harness", () => {
       expect(calls).not.toContain("--volumes");
       expect(calls).not.toContain("down -v");
       expect(calls).not.toContain("https://");
+      writeFileSync(log, "");
+      writeFileSync(
+        docker,
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANTERN_TEST_CALLS"\ncase "$*" in *"stop gateway server worker cms") exit 7;; esac\nexit 0\n',
+      );
+      expect(invoke("restart").status).toBe(7);
+      const failedRestart = readFileSync(log, "utf8");
+      expect(failedRestart).toContain("stop gateway server worker cms");
+      expect(failedRestart).not.toContain("restart runwisp");
+      expect(failedRestart).not.toContain("up -d");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
