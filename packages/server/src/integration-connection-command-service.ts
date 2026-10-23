@@ -55,6 +55,7 @@ export class IntegrationConnectionCommandService {
         connectionId: connection.id,
         provider: connection.provider,
         scope: connection.scope,
+        enabled: connection.enabled,
         secretRef: connection.secretRef,
       },
     });

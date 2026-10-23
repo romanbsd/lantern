@@ -1050,6 +1050,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
         type: "integration_connection.create",
         applicationId: asApplicationId(setup.id),
         input: {
+          enabled: false,
           scope: defaults.applicationOnly
             ? "application"
             : portfolio
@@ -1102,6 +1103,11 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
       aria-label={`Integrations for ${setup.name}`}
     >
       <h3 className="font-semibold">Provider connections</h3>
+      <p className="text-sm text-lantern-muted">
+        New connections are saved disabled. Saving does not check credentials or
+        contact the provider. Enable and check health only after launch
+        approval.
+      </p>
       {setup.integrationConnections.length === 0 ? (
         <EmptyState>No connections configured.</EmptyState>
       ) : (
@@ -1222,7 +1228,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           className={primaryButtonClass}
           disabled={status.kind === "loading"}
         >
-          Add connection
+          Save disabled connection
         </button>
       </form>
       <StatusMessage status={status} />

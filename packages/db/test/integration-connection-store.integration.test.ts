@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { IntegrationConnectionInputSchema } from "@lantern/contracts";
 import {
   IntegrationConnectionConflictError,
+  IntegrationConnectionStateError,
   PostgresIntegrationConnectionStore,
 } from "../src/integration-connection-store.js";
 
@@ -45,6 +46,34 @@ if (!databaseUrl) {
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
     await sql.end({ timeout: 5 });
+  });
+
+  it("creates inert preparation by default and enables only through an explicit command", async () => {
+    const store = new PostgresIntegrationConnectionStore(sql);
+    const { enabled: _enabled, ...draft } = input(
+      "application",
+      "fake-preparation",
+    );
+    const created = await store.create(applicationId, draft, "operator-1");
+    expect(created.enabled).toBe(false);
+    const persisted =
+      await sql`SELECT enabled, health_status FROM integration_connections WHERE id = ${created.id}`;
+    expect(persisted[0]).toMatchObject({
+      enabled: false,
+      health_status: "unchecked",
+    });
+    await expect(
+      store.markChecking(applicationId, created.id),
+    ).rejects.toBeInstanceOf(IntegrationConnectionStateError);
+    expect(await store.list(otherApplicationId)).toEqual([]);
+    expect(
+      (await store.setEnabled(applicationId, created.id, true)).enabled,
+    ).toBe(true);
+    expect((await store.get(applicationId, created.id))?.health.status).toBe(
+      "unchecked",
+    );
+    // Avoid changing later tests' list expectations.
+    await sql`DELETE FROM integration_connections WHERE id = ${created.id}`;
   });
 
   it("isolates application connections and shares only explicit portfolio connections", async () => {
@@ -115,5 +144,6 @@ function input(scope: "application" | "portfolio", provider: string) {
     grantedScopes: ["read"],
     accountIdentity: `${provider}-account`,
     manifestRevision: "v1",
+    enabled: true,
   });
 }

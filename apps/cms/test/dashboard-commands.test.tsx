@@ -280,6 +280,27 @@ afterEach(() => {
 });
 
 describe("DashboardCommands", () => {
+  it("stages an application connection disabled without dispatching a health check", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ ok: true }),
+    );
+    const { container, root } = await renderSetup();
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (entry) => entry.textContent?.trim() === "Save disabled connection",
+    );
+    expect(button).toBeDefined();
+    await submitForm(button!.closest("form")!);
+    await waitForCommandCall();
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "integration_connection.create",
+      applicationId: "app-1",
+      input: { enabled: false, scope: "application" },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    root.unmount();
+  });
+
   it("installs the standard weekly opportunity review cadence", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
