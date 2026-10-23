@@ -103,6 +103,7 @@ if (!databaseUrl) {
         grantedScopes: [],
         accountIdentity: "acct-1",
         manifestRevision: "1",
+        enabled: true,
       },
       "operator-1",
     );
@@ -421,6 +422,7 @@ if (!databaseUrl) {
         grantedScopes: [],
         accountIdentity: "acct-2",
         manifestRevision: "1",
+        enabled: true,
       },
       "operator-1",
     );

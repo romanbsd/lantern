@@ -116,6 +116,7 @@ if (!databaseUrl) {
         grantedScopes: ["lifecycle.delivery.write"],
         accountIdentity: "acct-1",
         manifestRevision: dittofeedAdapterRevision,
+        enabled: true,
       },
       "operator-1",
     );
