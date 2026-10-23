@@ -12,6 +12,19 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 describe("Compose local harness", () => {
+  it("preserves the public port and overwrites forwarded host on every CMS route", () => {
+    const nginx = readFileSync("deploy/docker/nginx.conf", "utf8");
+    const cmsRoutes = nginx
+      .split(/location\s/)
+      .filter((block) => block.includes("proxy_pass http://cms:3211;"));
+    expect(cmsRoutes).toHaveLength(7);
+    for (const block of cmsRoutes) {
+      expect(block).toContain("proxy_set_header Host $http_host;");
+      expect(block).toContain("proxy_set_header X-Forwarded-Host $http_host;");
+      expect(block).not.toContain("proxy_set_header Host $host;");
+    }
+  });
+
   it("pins published gateway to loopback and routes operations to authenticated CMS", () => {
     expect(readFileSync("docker-compose.yml", "utf8")).toContain(
       '"127.0.0.1:${LANTERN_HTTP_PORT:-8080}:8080"',
