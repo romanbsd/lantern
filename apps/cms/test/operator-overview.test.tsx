@@ -677,6 +677,48 @@ describe("ApplicationWorkspaceHeader", () => {
     root.unmount();
   });
 
+  it("marks a retried update against fresh server state, not stale state", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    // Confirmed model on; turning external off is a no-op diff that fails.
+    const { container, root } = renderHeader({
+      ...draftOverview,
+      controls: { ...draftOverview.controls, externalActionsEnabled: true },
+    });
+    flushSync(() => switchInput(container, "external").click());
+    await nextTick();
+    await nextTick();
+    // Fresh server state now reports model off.
+    flushSync(() =>
+      root.render(
+        <ApplicationWorkspaceHeader
+          overview={{
+            ...draftOverview,
+            controls: {
+              modelActionsEnabled: false,
+              externalActionsEnabled: false,
+              publishingEnabled: false,
+            },
+          }}
+          applications={cards}
+        />,
+      ),
+    );
+    await click(buttonByText(container, "Retry same request"));
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[1]?.[0]).toMatchObject({
+      input: { modelActionsEnabled: true },
+    });
+    const model = switchInput(container, "model");
+    expect(model.checked).toBe(true);
+    expect(model.parentElement?.textContent).toContain("Unknown");
+    expect(container.textContent).not.toContain("All off");
+    root.unmount();
+  });
+
   it("shows a non-JSON error body instead of discarding it", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response("Too many requests from this operator", { status: 429 }),
