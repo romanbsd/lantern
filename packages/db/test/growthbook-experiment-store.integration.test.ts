@@ -67,6 +67,7 @@ if (!databaseUrl) {
         grantedScopes: ["read"],
         accountIdentity: "prj_1/production",
         manifestRevision: "v1",
+        enabled: true,
       }),
       "operator-1",
     );

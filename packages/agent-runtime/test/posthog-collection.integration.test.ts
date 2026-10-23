@@ -104,6 +104,7 @@ if (!databaseUrl) {
         grantedScopes: ["query:read", "project:read"],
         accountIdentity: "12345",
         manifestRevision: "v1",
+        enabled: true,
       },
       "operator",
     );
