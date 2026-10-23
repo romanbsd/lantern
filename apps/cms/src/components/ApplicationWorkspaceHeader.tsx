@@ -58,12 +58,6 @@ const workspaceTabGroups = [
   ],
 ] as const;
 
-const controlFields = [
-  "modelActionsEnabled",
-  "externalActionsEnabled",
-  "publishingEnabled",
-] as const satisfies readonly (keyof Controls)[];
-
 const controlCopy: Record<
   keyof Controls,
   { slug: string; label: string; effect: string }
@@ -84,6 +78,8 @@ const controlCopy: Record<
     effect: "Approved content can be published.",
   },
 };
+
+const controlFields = Object.keys(controlCopy) as (keyof Controls)[];
 
 export function ApplicationWorkspaceHeader({
   overview,
@@ -433,21 +429,22 @@ function WorkspaceLifecycle({ overview }: { overview: ApplicationOverview }) {
 function KillSwitches({ overview }: { overview: ApplicationOverview }) {
   const command = useWorkspaceCommand();
   // Switches show server-confirmed state only, never an optimistic guess.
-  const [controls, setControls] = useState(overview.controls);
+  // `undetermined` holds fields an unconfirmed update may have changed; they
+  // stay so across further unknown outcomes until a confirmed write or fresh
+  // server state. Both live in one state so updates compare current values.
+  const [view, setView] = useState({
+    controls: overview.controls,
+    undetermined: new Set<keyof Controls>(),
+  });
   const [synced, setSynced] = useState(overview.controls);
-  // Fields an unconfirmed update may have changed. They stay undetermined
-  // across further unknown outcomes until a confirmed write or fresh state.
-  const [undetermined, setUndetermined] = useState<ReadonlySet<keyof Controls>>(
-    new Set(),
-  );
   const [pendingEnable, setPendingEnable] = useState<keyof Controls | null>(
     null,
   );
   if (synced !== overview.controls) {
     setSynced(overview.controls);
-    setControls(overview.controls);
-    setUndetermined(new Set());
+    setView({ controls: overview.controls, undetermined: new Set() });
   }
+  const { controls, undetermined } = view;
 
   async function update(next: Controls) {
     setPendingEnable(null);
@@ -460,18 +457,17 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
       (outcome) => {
         if (outcome === "ok") {
           // A full controls write: every field is now confirmed.
-          setControls(next);
-          setUndetermined(new Set());
+          setView({ controls: next, undetermined: new Set() });
         } else if (outcome === "unknown") {
-          setUndetermined(
-            (previous) =>
-              new Set([
-                ...previous,
-                ...controlFields.filter(
-                  (field) => next[field] !== controls[field],
-                ),
-              ]),
-          );
+          setView((current) => ({
+            controls: current.controls,
+            undetermined: new Set([
+              ...current.undetermined,
+              ...controlFields.filter(
+                (field) => next[field] !== current.controls[field],
+              ),
+            ]),
+          }));
         }
       },
     );
