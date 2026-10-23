@@ -558,8 +558,10 @@ describe("ApplicationWorkspaceHeader", () => {
 
     expect(container.textContent).toContain("outcome is unknown");
     expect(model.checked).toBe(true);
-    for (const field of ["model", "external", "publishing"])
-      expect(switchInput(container, field).disabled).toBe(true);
+    // Enabling waits for the unknown outcome; turning off stays available.
+    expect(switchInput(container, "external").disabled).toBe(true);
+    expect(switchInput(container, "publishing").disabled).toBe(true);
+    expect(model.disabled).toBe(false);
 
     await click(buttonByText(container, "Retry same request"));
     expect(container.textContent).toContain("returned 503");
@@ -571,6 +573,75 @@ describe("ApplicationWorkspaceHeader", () => {
     expect(calls[2]).toEqual(calls[0]);
     expect(model.checked).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(1);
+    root.unmount();
+  });
+
+  it("never re-enables a switch when turning another off during an unknown outcome", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const { container, root } = renderHeader(draftOverview);
+    // Confirmed: model on, publishing on.
+    flushSync(() => switchInput(container, "publishing").click());
+    await click(buttonByText(container, "Turn on publishing"));
+    // Turning model off has an unknown outcome; it may or may not be live.
+    flushSync(() => switchInput(container, "model").click());
+    await nextTick();
+    await nextTick();
+    expect(container.textContent).toContain("outcome is unknown");
+
+    flushSync(() => switchInput(container, "publishing").click());
+    await nextTick();
+    await nextTick();
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.[0]).toEqual({
+      type: "application.controls.update",
+      applicationId,
+      input: {
+        modelActionsEnabled: false,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+    });
+    expect(calls[2]?.[1]).not.toBe(calls[1]?.[1]);
+    expect(container.textContent).not.toContain("outcome is unknown");
+    expect(switchInput(container, "model").checked).toBe(false);
+    root.unmount();
+  });
+
+  it("shows a non-JSON error body instead of discarding it", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response("Too many requests from this operator", { status: 429 }),
+    );
+    const { container, root } = renderHeader(draftOverview);
+    flushSync(() => switchInput(container, "model").click());
+    await nextTick();
+    await nextTick();
+    expect(container.textContent).toContain(
+      "Too many requests from this operator",
+    );
+    root.unmount();
+  });
+
+  it("focuses Cancel and drops a pending confirmation when the application changes", async () => {
+    const { container, root } = renderHeader(draftOverview);
+    flushSync(() => switchInput(container, "publishing").click());
+    await nextTick();
+    expect(document.activeElement?.textContent).toBe("Cancel");
+
+    flushSync(() =>
+      root.render(
+        <ApplicationWorkspaceHeader
+          overview={{ ...draftOverview, id: otherApplicationId }}
+          applications={cards}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Turn on publishing");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
     root.unmount();
   });
 

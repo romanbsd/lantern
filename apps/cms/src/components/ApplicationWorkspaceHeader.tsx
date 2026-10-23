@@ -112,10 +112,11 @@ export function ApplicationWorkspaceHeader({
             currentId={overview.id}
             applications={applications}
           />
-          <WorkspaceLifecycle overview={overview} />
+          <WorkspaceLifecycle key={overview.id} overview={overview} />
         </div>
       </div>
-      <KillSwitches overview={overview} />
+      {/* Keyed so a pending confirmation never carries over to another app. */}
+      <KillSwitches key={overview.id} overview={overview} />
     </header>
   );
 }
@@ -240,7 +241,8 @@ function useWorkspaceCommand() {
       return;
     }
     setRetained(null);
-    const body: unknown = await response.json().catch(() => null);
+    const text = await response.text().catch(() => "");
+    const body = parseBody(text);
     if (!response.ok) {
       setStatus({
         kind: "error",
@@ -255,6 +257,7 @@ function useWorkspaceCommand() {
 
   return {
     status,
+    retained,
     busy: status.kind === "loading" || retained !== null,
     submit,
     retry: () =>
@@ -267,6 +270,16 @@ function useWorkspaceCommand() {
       router.refresh();
     },
   };
+}
+
+// Keep non-JSON error bodies (proxy pages, plain-text limits) as the message.
+function parseBody(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return { message: text };
+  }
 }
 
 function CommandStatusLine({
@@ -332,7 +345,6 @@ function ConfirmPanel({
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
-          autoFocus
           disabled={disabled}
           onClick={onConfirm}
           className="rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60"
@@ -341,6 +353,7 @@ function ConfirmPanel({
         </button>
         <button
           type="button"
+          autoFocus
           onClick={onCancel}
           className="rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10"
         >
@@ -395,7 +408,7 @@ function WorkspaceLifecycle({ overview }: { overview: ApplicationOverview }) {
       {canActivate && confirming ? (
         <ConfirmPanel
           question={`Activate ${overview.name}?`}
-          detail="Kill switches, budgets and approvals still apply after activation. Pause is available at any time."
+          detail="Kill switches, budgets and approvals still apply after activation. While it is active, Pause stays available here."
           confirmLabel="Confirm activation"
           disabled={command.busy}
           onConfirm={() => transition("activate")}
@@ -433,6 +446,25 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
   }
 
   const fields = Object.keys(controlCopy) as (keyof Controls)[];
+
+  // With an unknown outcome either state may be live. Base a turn-off on the
+  // more restrictive of the two so it can never re-enable anything. Fields the
+  // retained update omitted were left unchanged by it.
+  function safeBase(): Controls {
+    const retained = command.retained?.command;
+    if (retained?.type !== "application.controls.update") return controls;
+    return {
+      modelActionsEnabled:
+        controls.modelActionsEnabled &&
+        retained.input.modelActionsEnabled !== false,
+      externalActionsEnabled:
+        controls.externalActionsEnabled &&
+        retained.input.externalActionsEnabled !== false,
+      publishingEnabled:
+        controls.publishingEnabled &&
+        retained.input.publishingEnabled !== false,
+    };
+  }
   const allOff = fields.every((field) => !controls[field]);
 
   return (
@@ -452,10 +484,15 @@ function KillSwitches({ overview }: { overview: ApplicationOverview }) {
             label={controlCopy[field].label}
             name={`command-control-${controlCopy[field].slug}-${overview.id}`}
             checked={controls[field]}
-            disabled={command.busy}
+            // Off is the safe direction, so it stays usable even while an
+            // earlier outcome is unknown; enabling waits for that to resolve.
+            disabled={
+              command.status.kind === "loading" ||
+              (!controls[field] && command.busy)
+            }
             onChange={(checked) => {
               if (checked) setPendingEnable(field);
-              else void update({ ...controls, [field]: false });
+              else void update({ ...safeBase(), [field]: false });
             }}
           />
         ))}
