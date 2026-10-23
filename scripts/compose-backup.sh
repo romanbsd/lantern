@@ -48,7 +48,7 @@ backup)
     [[ -f "$identity" && ! -L "$identity" ]] || fail "backup identity path is unsafe"
     [[ $(stat -f '%Lp' "$identity") == 600 ]] || fail "backup identity must have mode 0600"
   else
-    key_tmp=$(mktemp "$backup_dir/.identity.XXXXXX")
+    key_tmp=$(mktemp "$identity_parent/.identity.XXXXXX")
     age-keygen >"$key_tmp" 2>/dev/null || { rm -f -- "$key_tmp"; fail "could not create backup identity"; }
     chmod 600 "$key_tmp"
     if ! ln "$key_tmp" "$identity" 2>/dev/null; then rm -f -- "$key_tmp"; fail "backup identity already exists"; fi

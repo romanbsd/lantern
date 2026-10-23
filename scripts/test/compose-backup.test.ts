@@ -21,6 +21,7 @@ async function fixture() {
   const bin = path.join(dir, "bin");
   await mkdir(bin);
   const log = path.join(dir, "calls.log");
+  const keygenLog = path.join(dir, "keygen-paths.log");
   const started = path.join(dir, "started-projects");
   const put = async (name: string, body: string) => {
     const file = path.join(bin, name);
@@ -47,7 +48,7 @@ exit 0`,
   await put(
     "age-keygen",
     `if [ "$1" = -o ]; then [ -e "$2" ] && exit 1; printf 'AGE-SECRET-KEY-TEST\\n' > "$2"; exit 0; fi
-if [ "$#" = 0 ]; then printf 'AGE-SECRET-KEY-TEST\\n'; printf '# public key: age1testrecipient\\n' >&2; exit 0; fi
+if [ "$#" = 0 ]; then for candidate in "$(dirname -- "$LANTERN_COMPOSE_BACKUP_IDENTITY_FILE")"/.identity.*; do [ -e "$candidate" ] && printf '%s\\n' "$candidate" >> "$FAKE_KEYGEN_LOG"; done; printf 'AGE-SECRET-KEY-TEST\\n'; printf '# public key: age1testrecipient\\n' >&2; exit 0; fi
 if [ "$1" = -y ]; then printf 'age1testrecipient\\n'; exit 0; fi`,
   );
   await put(
@@ -60,6 +61,7 @@ cp "$input" "$out"`,
     dir,
     bin,
     log,
+    keygenLog,
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
@@ -71,6 +73,7 @@ cp "$input" "$out"`,
         "secrets",
         "age-identity.txt",
       ),
+      FAKE_KEYGEN_LOG: keygenLog,
     },
   };
 }
@@ -118,6 +121,13 @@ describe("compose-backup CLI", () => {
       (await stat(path.dirname(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE)))
         .mode & 0o777,
     ).toBe(0o700);
+    const temporaryIdentityPath = (await readFile(f.keygenLog, "utf8")).trim();
+    expect(path.dirname(temporaryIdentityPath)).toBe(
+      path.dirname(f.env.LANTERN_COMPOSE_BACKUP_IDENTITY_FILE),
+    );
+    expect(temporaryIdentityPath).not.toContain(
+      f.env.LANTERN_COMPOSE_BACKUP_DIR,
+    );
     const archivePath = result.stdout
       .split("Backup succeeded: ")[1]
       .split(" (")[0];
