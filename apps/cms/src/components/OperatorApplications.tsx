@@ -10,6 +10,11 @@ import {
 import { StatusPill } from "../operator-ui/status-pill";
 import { CreateApplicationControls } from "./CreateApplicationControls";
 
+const primaryAction =
+  "inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss";
+const secondaryAction =
+  "inline-flex rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss";
+
 export function OperatorApplications({
   cards,
 }: {
@@ -53,6 +58,7 @@ function ApplicationPortfolioCard({
 }) {
   const state = onboardingStateDisplay(application.onboardingState);
   const href = `/applications/${encodeURIComponent(application.id)}`;
+  const setup = needsSetup(application.onboardingState);
   return (
     <Card className="h-full">
       <div className="flex items-start justify-between gap-3">
@@ -94,22 +100,12 @@ function ApplicationPortfolioCard({
       </dl>
 
       <div className="mt-5 flex flex-wrap gap-2">
-        {needsSetup(application.onboardingState) ? (
-          <Link
-            href={`${href}/setup`}
-            className="inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
-          >
+        {setup ? (
+          <Link href={`${href}/setup`} className={primaryAction}>
             Continue setup
           </Link>
         ) : null}
-        <Link
-          href={href}
-          className={
-            needsSetup(application.onboardingState)
-              ? "inline-flex rounded-md border border-lantern-line-strong bg-white px-3.5 py-2 text-sm font-semibold text-lantern-ink hover:bg-lantern-moss/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
-              : "inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
-          }
-        >
+        <Link href={href} className={setup ? secondaryAction : primaryAction}>
           Open application
         </Link>
       </div>

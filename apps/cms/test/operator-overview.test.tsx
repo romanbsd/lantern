@@ -434,6 +434,7 @@ describe("ApplicationWorkspaceHeader", () => {
       expect.any(String),
     );
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Application activated.");
     root.unmount();
   });
 
@@ -562,6 +563,11 @@ describe("ApplicationWorkspaceHeader", () => {
     expect(switchInput(container, "external").disabled).toBe(true);
     expect(switchInput(container, "publishing").disabled).toBe(true);
     expect(model.disabled).toBe(false);
+
+    // Recovery buttons sit outside the live region so they are not re-announced.
+    const live = container.querySelector('fieldset [role="status"]')!;
+    expect(live.textContent).toContain("outcome is unknown");
+    expect(live.querySelector("button")).toBeNull();
 
     await click(buttonByText(container, "Retry same request"));
     expect(container.textContent).toContain("returned 503");

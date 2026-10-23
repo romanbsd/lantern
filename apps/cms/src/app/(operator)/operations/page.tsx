@@ -76,11 +76,8 @@ export default async function OperationsPage() {
               <p className="mt-2 text-sm">
                 Next: pause affected applications, then run{" "}
                 <code>./scripts/docker-local.sh status</code> and{" "}
-                <code>
-                  ./scripts/docker-local.sh logs{" "}
-                  {probe.key === "server" ? "server" : "worker"}
-                </code>{" "}
-                on the Mac.
+                <code>./scripts/docker-local.sh logs {probe.key}</code> on the
+                Mac.
               </p>
             ) : null}
           </Card>

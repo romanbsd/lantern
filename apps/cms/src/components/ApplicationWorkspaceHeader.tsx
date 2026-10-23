@@ -257,7 +257,7 @@ function useWorkspaceCommand() {
       onOutcome?.("rejected");
       return;
     }
-    setStatus({ kind: "success", message: "Saved." });
+    setStatus({ kind: "success", message: successMessage(command) });
     onOutcome?.("ok");
     router.refresh();
   }
@@ -278,6 +278,14 @@ function useWorkspaceCommand() {
   };
 }
 
+function successMessage(command: PayloadOperatorCommand): string {
+  if (command.type === "application.lifecycle.transition")
+    return command.input.action === "activate"
+      ? "Application activated."
+      : "Application paused.";
+  return "Kill switches updated.";
+}
+
 // Keep non-JSON error bodies (proxy pages, plain-text limits) as the message.
 function parseBody(text: string): unknown {
   if (!text) return null;
@@ -294,17 +302,27 @@ function CommandStatusLine({
   command: ReturnType<typeof useWorkspaceCommand>;
 }) {
   const { status } = command;
+  const tone = {
+    idle: "",
+    loading: "text-lantern-muted",
+    success: "text-lantern-muted",
+    error: "text-red-800",
+    unknown: "text-amber-800",
+  }[status.kind];
+  // Only text sits in the live region; recovery buttons are siblings so a
+  // status change does not re-announce them.
   return (
-    <div role="status" aria-live="polite" className="text-sm">
-      {status.kind === "success" ? (
-        <p className="text-lantern-muted">{status.message}</p>
-      ) : null}
-      {status.kind === "error" ? (
-        <p className="text-red-800">{status.message}</p>
-      ) : null}
+    <div className="text-sm">
+      <p role="status" aria-live="polite" className={tone}>
+        {status.kind === "loading" ? "Sending…" : null}
+        {status.kind === "success" ||
+        status.kind === "error" ||
+        status.kind === "unknown"
+          ? status.message
+          : null}
+      </p>
       {status.kind === "unknown" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-amber-800">{status.message}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void command.retry()}
@@ -564,7 +582,11 @@ function KillSwitch({
         onChange={(event) => onChange(event.target.checked)}
       />
       {label}
-      <span className="text-xs font-semibold text-lantern-muted">{state}</span>
+      <span
+        className={`text-xs font-semibold ${state === "Unknown" ? "text-amber-800" : "text-lantern-muted"}`}
+      >
+        {state}
+      </span>
     </label>
   );
 }
