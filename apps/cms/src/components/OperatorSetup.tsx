@@ -69,6 +69,8 @@ import {
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import {
+  executeOperatorCommand,
+  isOutcomeUnknown,
   messageFromResponseBody,
   runOperatorCommand,
   sendLanternCommand,
@@ -76,7 +78,10 @@ import {
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
+import { ConfirmPanel } from "../operator-ui/confirm-panel";
+import { formatUtcDateTime } from "../operator-ui/date-time";
 import { EmptyState } from "../operator-ui/empty-state";
+import { StatusPill } from "../operator-ui/status-pill";
 import { AppTweakCredits } from "./AppTweakCredits";
 
 type FormStatus = CommandStatus;
@@ -578,6 +583,12 @@ function MemoryProjectionControls({
 function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   const router = useRouter();
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  // Resume and Run now can start provider/model work, so they confirm first;
+  // Pause is the safe direction and stays immediate.
+  const [confirming, setConfirming] = useState<{
+    scheduleId: string;
+    action: "resume" | "run";
+  } | null>(null);
   const opportunityReview = setup.schedules.find(
     (schedule) => schedule.capability === "marketing.opportunity_review",
   );
@@ -611,17 +622,27 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
     if (ok) router.refresh();
   }
 
+  // The server dedupes manual runs by request id, so one logical "Run now"
+  // keeps its id while the outcome is unknown (see isOutcomeUnknown). A
+  // definite 2xx or 4xx (not 408) ends it; replaying a rejected id would only repeat
+  // the rejection. A retry after a lost response cannot start a second run.
+  const runRequestIds = useRef(new Map<string, string>());
+
   async function runNow(scheduleId: string) {
-    const ok = await runOperatorCommand(
+    const requestId =
+      runRequestIds.current.get(scheduleId) ?? crypto.randomUUID();
+    runRequestIds.current.set(scheduleId, requestId);
+    const outcome = await executeOperatorCommand(
       {
         type: "schedule.run_now",
         applicationId: asApplicationId(setup.id),
         scheduleId: asRunScheduleId(scheduleId),
-        input: { requestId: crypto.randomUUID() },
+        input: { requestId },
       },
       setStatus,
     );
-    if (ok) router.refresh();
+    if (!isOutcomeUnknown(outcome)) runRequestIds.current.delete(scheduleId);
+    if (outcome.ok) router.refresh();
   }
 
   return (
@@ -646,27 +667,70 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
             key={schedule.id}
             className="flex flex-wrap items-center justify-between gap-2 text-sm"
           >
-            <span>
-              {schedule.name} · {schedule.cronExpression} {schedule.timezone}
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{schedule.name}</span>
+              <StatusPill
+                label={schedule.enabled ? "Enabled" : "Paused"}
+                tone={schedule.enabled ? "success" : "warning"}
+              />
+              <span className="text-lantern-muted">
+                {schedule.cronExpression} {schedule.timezone}
+                {schedule.enabled
+                  ? ` · next ${formatUtcDateTime(schedule.nextRunAt)} UTC`
+                  : ""}
+              </span>
             </span>
             <div className="flex gap-2">
               <button
                 type="button"
                 className={secondaryButtonClass}
                 disabled={status.kind === "loading"}
-                onClick={() => void setEnabled(schedule, !schedule.enabled)}
+                onClick={() => {
+                  setConfirming(null);
+                  if (schedule.enabled) void setEnabled(schedule, false);
+                  else
+                    setConfirming({
+                      scheduleId: schedule.id,
+                      action: "resume",
+                    });
+                }}
               >
-                {schedule.enabled ? "Pause" : "Resume"}
+                {schedule.enabled ? "Pause" : "Resume…"}
               </button>
               <button
                 type="button"
                 className={secondaryButtonClass}
                 disabled={status.kind === "loading" || !schedule.enabled}
-                onClick={() => void runNow(schedule.id)}
+                onClick={() =>
+                  setConfirming({ scheduleId: schedule.id, action: "run" })
+                }
               >
-                Run now
+                Run now…
               </button>
             </div>
+            {confirming?.scheduleId === schedule.id ? (
+              <ConfirmPanel
+                question={
+                  confirming.action === "resume"
+                    ? `Resume ${schedule.name}?`
+                    : `Run ${schedule.name} now?`
+                }
+                detail="Scheduled work can call models or external providers when this application's kill switches allow it. Budgets and approvals still apply."
+                confirmLabel={
+                  confirming.action === "resume"
+                    ? "Confirm resume"
+                    : "Confirm run"
+                }
+                disabled={status.kind === "loading"}
+                onConfirm={() => {
+                  setConfirming(null);
+                  if (confirming.action === "resume")
+                    void setEnabled(schedule, true);
+                  else void runNow(schedule.id);
+                }}
+                onCancel={() => setConfirming(null)}
+              />
+            ) : null}
           </div>
         ))
       )}

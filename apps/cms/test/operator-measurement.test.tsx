@@ -122,7 +122,7 @@ describe("OperatorMeasurement", () => {
     );
 
     expect(html).toContain("Provider timeout");
-    expect(html).toContain("failed");
+    expect(html).toMatch(/bg-orange-100[^"]*">Failed</);
     expect(html).toContain("last success never");
     expect(html).not.toContain("Redact from operational use");
     expect(html).not.toContain("Apply privacy request");

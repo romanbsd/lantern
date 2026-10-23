@@ -44,7 +44,12 @@ describe("operations page", () => {
       { key: "worker", status: "ready", reason: "ok", queueDepth: 2 },
     ]);
     const html = renderToStaticMarkup(await OperationsPage());
-    expect(html).toContain("unavailable");
+    expect(html).toContain("Unavailable");
+    expect(html).toContain("Did not respond");
+    expect(html).toContain("./scripts/docker-local.sh logs server");
+    // Only the failed probe gets a next step.
+    expect(html.match(/Next: pause affected applications/g)).toHaveLength(1);
+    expect(html).toMatch(/<time dateTime="[^"]+Z">[^<]+ UTC<\/time>/);
     expect(html).toContain("Queue depth: 2");
     expect(html).toContain("old timestamp is stale");
     for (const href of ["/agents", "/applications", "/approvals"])
