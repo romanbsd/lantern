@@ -612,6 +612,39 @@ describe("ApplicationWorkspaceHeader", () => {
     root.unmount();
   });
 
+  it("lets an operator turn off a switch whose enable outcome is unknown", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const { container, root } = renderHeader(draftOverview);
+    const publishing = switchInput(container, "publishing");
+    flushSync(() => publishing.click());
+    await click(buttonByText(container, "Turn on publishing"));
+
+    expect(container.textContent).toContain("outcome is unknown");
+    expect(publishing.checked).toBe(true);
+    expect(publishing.disabled).toBe(false);
+    expect(publishing.parentElement?.textContent).toContain("Unknown");
+    expect(container.textContent).not.toContain("All off");
+
+    flushSync(() => publishing.click());
+    await nextTick();
+    await nextTick();
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls[1]?.[0]).toEqual({
+      type: "application.controls.update",
+      applicationId,
+      input: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+    });
+    expect(publishing.checked).toBe(false);
+    expect(publishing.parentElement?.textContent).toContain("Off");
+    root.unmount();
+  });
+
   it("shows a non-JSON error body instead of discarding it", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response("Too many requests from this operator", { status: 429 }),
