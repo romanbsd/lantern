@@ -50,7 +50,7 @@ function modelName(modelClass: "default" | "large"): string {
     modelClass === "large"
       ? "LANTERN_OPENAI_LARGE_MODEL"
       : "LANTERN_OPENAI_MODEL";
-  const fallback = modelClass === "large" ? "gpt-5.5" : "gpt-5-mini";
+  const fallback = modelClass === "large" ? "gpt-6.1-sol" : "gpt-6-luna";
   const configured = process.env[key]?.trim();
   const value = configured?.length ? configured : fallback;
   if (value.includes("/")) {

@@ -45,7 +45,7 @@ explicitly approved existing `OPENAI_API_KEY` from the invoking environment.
 Run `./scripts/docker-local.sh doctor` for offline configuration checks and
 `./scripts/docker-local.sh check` for local service/schema/fleet checks. Review
 the nominal example model prices before enabling any model actions. Routine work
-defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are
+defaults to `gpt-6-luna`; strategy and quality default to `gpt-6.1-sol`. Both are
 overridable. Each Eve role host reads the key from its environment; the Lantern
 HTTP server and worker never receive it. Passing health is not permission to run
 or evidence of live-provider success.
