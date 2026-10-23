@@ -76,7 +76,9 @@ import {
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
 import { Confirm } from "../operator-ui/confirm";
+import { formatUtcDateTime } from "../operator-ui/date-time";
 import { EmptyState } from "../operator-ui/empty-state";
+import { StatusPill } from "../operator-ui/status-pill";
 import { AppTweakCredits } from "./AppTweakCredits";
 
 type FormStatus = CommandStatus;
@@ -578,6 +580,12 @@ function MemoryProjectionControls({
 function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   const router = useRouter();
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  // Resume and Run now can start provider/model work, so they confirm first;
+  // Pause is the safe direction and stays immediate.
+  const [confirming, setConfirming] = useState<{
+    scheduleId: string;
+    action: "resume" | "run";
+  } | null>(null);
   const opportunityReview = setup.schedules.find(
     (schedule) => schedule.capability === "marketing.opportunity_review",
   );
@@ -646,27 +654,90 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
             key={schedule.id}
             className="flex flex-wrap items-center justify-between gap-2 text-sm"
           >
-            <span>
-              {schedule.name} · {schedule.cronExpression} {schedule.timezone}
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{schedule.name}</span>
+              <StatusPill
+                label={schedule.enabled ? "Enabled" : "Paused"}
+                tone={schedule.enabled ? "success" : "warning"}
+              />
+              <span className="text-lantern-muted">
+                {schedule.cronExpression} {schedule.timezone}
+                {schedule.enabled
+                  ? ` · next ${formatUtcDateTime(schedule.nextRunAt)} UTC`
+                  : ""}
+              </span>
             </span>
             <div className="flex gap-2">
               <button
                 type="button"
                 className={secondaryButtonClass}
                 disabled={status.kind === "loading"}
-                onClick={() => void setEnabled(schedule, !schedule.enabled)}
+                onClick={() => {
+                  setConfirming(null);
+                  if (schedule.enabled) void setEnabled(schedule, false);
+                  else
+                    setConfirming({
+                      scheduleId: schedule.id,
+                      action: "resume",
+                    });
+                }}
               >
-                {schedule.enabled ? "Pause" : "Resume"}
+                {schedule.enabled ? "Pause" : "Resume…"}
               </button>
               <button
                 type="button"
                 className={secondaryButtonClass}
                 disabled={status.kind === "loading" || !schedule.enabled}
-                onClick={() => void runNow(schedule.id)}
+                onClick={() =>
+                  setConfirming({ scheduleId: schedule.id, action: "run" })
+                }
               >
-                Run now
+                Run now…
               </button>
             </div>
+            {confirming?.scheduleId === schedule.id ? (
+              <div
+                role="group"
+                aria-label={`Confirm ${schedule.name}`}
+                className="w-full rounded-xl border border-amber-700/25 bg-amber-50 px-4 py-3"
+              >
+                <p className="font-semibold">
+                  {confirming.action === "resume"
+                    ? `Resume ${schedule.name}?`
+                    : `Run ${schedule.name} now?`}
+                </p>
+                <p className="mt-1 text-lantern-muted">
+                  Scheduled work can call models or external providers when this
+                  application&apos;s kill switches allow it. Budgets and
+                  approvals still apply.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={primaryButtonClass}
+                    disabled={status.kind === "loading"}
+                    onClick={() => {
+                      setConfirming(null);
+                      if (confirming.action === "resume")
+                        void setEnabled(schedule, true);
+                      else void runNow(schedule.id);
+                    }}
+                  >
+                    {confirming.action === "resume"
+                      ? "Confirm resume"
+                      : "Confirm run"}
+                  </button>
+                  <button
+                    type="button"
+                    autoFocus
+                    className={secondaryButtonClass}
+                    onClick={() => setConfirming(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         ))
       )}

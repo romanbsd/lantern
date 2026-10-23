@@ -3,7 +3,7 @@ import type { ApplicationChartWindow, ApplicationOverview } from "@lantern/db";
 import { AttentionRow } from "../operator-ui/attention-row";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
-import { StatusPill } from "../operator-ui/status-pill";
+import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
 
 export function OperatorOverview({
   overview,
@@ -88,7 +88,7 @@ function EmptyDraftCallout({ overview }: { overview: ApplicationOverview }) {
         </ul>
       ) : null}
       <Link
-        href="./setup?section=profile"
+        href={`/applications/${encodeURIComponent(overview.id)}/setup?section=profile`}
         className="mt-5 inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink"
       >
         Finish Setup
@@ -161,6 +161,16 @@ function NextDecisionCard({ overview }: { overview: ApplicationOverview }) {
   );
 }
 
+const collectionStatus: Record<
+  ApplicationOverview["support"]["collections"][number]["status"],
+  { label: string; tone: StatusTone }
+> = {
+  healthy: { label: "Fresh", tone: "success" },
+  stale: { label: "Stale", tone: "warning" },
+  failed: { label: "Failed", tone: "error" },
+  never: { label: "Never collected", tone: "neutral" },
+};
+
 function SupportCards({ overview }: { overview: ApplicationOverview }) {
   return (
     <section className="space-y-4" aria-labelledby="support-heading">
@@ -183,7 +193,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
                 <span>
                   {collection.provider} · {collection.stream}
                 </span>
-                <StatusPill label={collection.status} />
+                <StatusPill {...collectionStatus[collection.status]} />
               </li>
             ))}
           </ul>
@@ -199,7 +209,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.unreadyDeliverables === 1 ? "" : "s"}
         </p>
         <Link
-          href="./campaigns"
+          href={`/applications/${encodeURIComponent(overview.id)}/campaigns`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open campaigns
@@ -211,7 +221,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.listingSummary ?? "No listing snapshot yet."}
         </p>
         <Link
-          href="./listing"
+          href={`/applications/${encodeURIComponent(overview.id)}/listing`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open listing
@@ -223,7 +233,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
           {overview.support.untriagedFeedback} untriaged
         </p>
         <Link
-          href="./learning"
+          href={`/applications/${encodeURIComponent(overview.id)}/learning`}
           className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
         >
           Open learning
