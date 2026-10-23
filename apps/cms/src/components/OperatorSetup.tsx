@@ -623,8 +623,8 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   }
 
   // The server dedupes manual runs by request id, so one logical "Run now"
-  // keeps its id while the outcome is unknown (no response or 5xx). A 2xx or
-  // 4xx is definite and ends it; replaying a rejected id would only repeat
+  // keeps its id while the outcome is unknown (see isOutcomeUnknown). A
+  // definite 2xx or 4xx ends it; replaying a rejected id would only repeat
   // the rejection. A retry after a lost response cannot start a second run.
   const runRequestIds = useRef(new Map<string, string>());
 
