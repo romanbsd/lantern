@@ -50,10 +50,15 @@ export function marketingSessionLimits(env: NodeJS.ProcessEnv = process.env) {
           costUsd?: number | undefined;
         };
       }) =>
+        !Number.isSafeInteger(window.inputTokens) ||
+        window.inputTokens < 0 ||
+        !Number.isSafeInteger(window.outputTokens) ||
+        window.outputTokens < 0 ||
         window.inputTokens >= budget.maxInputTokensPerSession ||
         window.outputTokens >= budget.maxOutputTokensPerSession ||
         (window.costUsd !== undefined &&
           (!Number.isFinite(window.costUsd) ||
+            window.costUsd < 0 ||
             window.costUsd >= budget.maxTokenCostUsdPerSession)),
     },
   };
