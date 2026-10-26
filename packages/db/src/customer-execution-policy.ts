@@ -61,7 +61,16 @@ export async function readCustomerExecutionPolicy(
   };
   let reason: AccountResearchReadiness["reason"] = "ready";
   if (!row) reason = "authority_revoked";
-  else if (input.actor.kind === "human" && !row.owned && !row.staff_grant)
+  // Payload staff identities are minted by the authenticated command relay in
+  // a separate namespace from Better Auth accounts. Customer ownership/grants
+  // cannot resolve those identities; the signed staff transport establishes
+  // their authority. All current execution controls below still apply.
+  else if (
+    input.actor.kind === "human" &&
+    !/^payload-user:[1-9]\d*$/.test(input.actor.id) &&
+    !row.owned &&
+    !row.staff_grant
+  )
     reason = "authority_revoked";
   else if (row.application_status !== "active") reason = "application_inactive";
   else if (row.company_status !== "active") reason = "company_paused";

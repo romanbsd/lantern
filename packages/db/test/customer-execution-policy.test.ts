@@ -121,4 +121,30 @@ describe("current customer execution policy", () => {
       }),
     ).toMatchObject({ allowed: true, reason: "ready", owned: false });
   });
+  it.each([
+    ["payload-user:1", {}, true, "ready"],
+    [
+      "payload-user:1",
+      { model_actions_enabled: false },
+      false,
+      "models_disabled",
+    ],
+    ["payload-user:1", { platform_stopped: true }, false, "platform_stopped"],
+    ["payload-user:1", { capability_killed: true }, false, "capability_killed"],
+    ["payload-user:invalid", {}, false, "authority_revoked"],
+    ["opaque-customer", {}, false, "authority_revoked"],
+  ] as const)(
+    "preserves staff realm and controls: %s %j",
+    async (id, patch, allowed, reason) => {
+      const query = vi
+        .fn()
+        .mockResolvedValue([{ ...ready, owned: false, ...patch }]);
+      expect(
+        await readCustomerExecutionPolicy(query as unknown as Sql, {
+          ...input,
+          actor: { kind: "human", id },
+        }),
+      ).toMatchObject({ allowed, reason });
+    },
+  );
 });

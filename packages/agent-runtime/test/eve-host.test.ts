@@ -218,7 +218,13 @@ describe("EveHost", () => {
       { applicationId, runId, reservationId: "budget-1", kind: "start" },
     ]);
     expect(client.starts).toBe(0);
-    expect(budget.settlements).toEqual([]);
+    expect(budget.settlements).toEqual([
+      {
+        application: applicationId,
+        reservationId: "budget-1",
+        actualCostMicros: "0",
+      },
+    ]);
     expect(bindings.binding).toMatchObject({
       status: "creating",
       sessionId: null,
@@ -230,7 +236,10 @@ describe("EveHost", () => {
     client.startEvents = [
       turnStarted("turn-1"),
       { type: "input.requested", data: { requests: [{ requestId: "one" }] } },
-      { type: "session.waiting", data: {} },
+      {
+        type: "turn.waiting",
+        data: { turnId: "turn-1", on: "input", usage: { costUsd: 0.002 } },
+      },
     ];
     const bindings = new MemoryBindings();
     const budget = new FakeBudget();
@@ -249,7 +258,28 @@ describe("EveHost", () => {
       "start",
       "resume",
     ]);
-    expect(budget.settlements).toEqual([]);
+    expect(budget.settlements).toEqual([
+      {
+        application: applicationId,
+        reservationId: "budget-1",
+        actualCostMicros: "2000",
+      },
+    ]);
+  });
+
+  it("preserves admission and accounting errors without dispatch when cleanup fails", async () => {
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    budget.admissionError = new Error("workspace paused");
+    budget.settlementFailuresRemaining = 1;
+    const error = await host(client, new MemoryBindings(), budget)
+      .invoke(invocation())
+      .catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect(
+      (error as AggregateError).errors.map((item: Error) => item.message),
+    ).toEqual(["workspace paused", "budget settlement unavailable"]);
+    expect(client.starts).toBe(0);
   });
   it("persists normalized observations and a labelled fallback before settlement", async () => {
     const bindings = new MemoryBindings();

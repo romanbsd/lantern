@@ -311,12 +311,7 @@ export class EveHost {
 
     const budget = await this.reserveBudget(input.run, agent);
     const abort = cancellationSignal();
-    await this.budget.admit({
-      applicationId: input.run.applicationId,
-      runId: input.run.id,
-      reservationId: budget.reservationId,
-      kind: "start",
-    });
+    await this.admitBudget(input.run, budget.reservationId, "start", "0");
     const stream = await this.client.start({
       agentId: agent.agentId,
       message: input.message,
@@ -375,12 +370,12 @@ export class EveHost {
     }
     const budget = await this.reserveBudget(input.run, agent);
     const abort = cancellationSignal();
-    await this.budget.admit({
-      applicationId: input.run.applicationId,
-      runId: input.run.id,
-      reservationId: budget.reservationId,
-      kind: "resume",
-    });
+    await this.admitBudget(
+      input.run,
+      budget.reservationId,
+      "resume",
+      String(binding.usage.costMicros),
+    );
     const stream = await this.client.resume({
       agentId: agent.agentId,
       sessionId: binding.sessionId,
@@ -406,6 +401,39 @@ export class EveHost {
         binding.pendingInputRequests,
       ),
     );
+  }
+
+  private async admitBudget(
+    run: Run,
+    reservationId: string,
+    kind: "start" | "resume",
+    accruedCostMicros: string,
+  ) {
+    try {
+      await this.budget.admit({
+        applicationId: run.applicationId,
+        runId: run.id,
+        reservationId,
+        kind,
+      });
+    } catch (error) {
+      // No new provider request has been sent. A refused start costs zero;
+      // a refused resume must retain the usage already recorded while waiting.
+      try {
+        await this.budget.settle(
+          run.applicationId,
+          reservationId,
+          accruedCostMicros,
+        );
+      } catch (accountingError) {
+        throw new AggregateError(
+          [error, accountingError],
+          `Eve admission and budget settlement both failed for run ${run.id}`,
+          { cause: accountingError },
+        );
+      }
+      throw error;
+    }
   }
 
   private async reserveBudget(run: Run, agent: EveAgentRegistration) {
