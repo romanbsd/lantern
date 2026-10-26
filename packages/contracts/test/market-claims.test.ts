@@ -17,6 +17,35 @@ const input = {
 };
 
 describe("market claim contracts", () => {
+  it("accepts only the canonical Google Play listing ID query", () => {
+    expect(
+      MarketClaimInputSchema.parse({
+        ...input,
+        sourceUrl:
+          "https://play.google.com/store/apps/details?id=com.demetermycolabs.hypha",
+      }).sourceUrl,
+    ).toBe(
+      "https://play.google.com/store/apps/details?id=com.demetermycolabs.hypha",
+    );
+  });
+
+  it.each([
+    "https://play.google.com/store/apps/details?id=com.example.app&hl=en",
+    "https://play.google.com/store/apps/details?id=com.example.app&id=com.other.app",
+    "https://play.google.com/store/apps/details?hl=en&id=com.example.app",
+    "https://play.google.com/store/apps/details?id=com%2Eexample.app",
+    "https://play.google.com/store/apps/details?id=invalid",
+    "https://play.google.com/store/apps/details?id=com.example.app#reviews",
+    "https://play.google.com/store/apps/details?id=com.example.app&token=secret",
+    "https://play.google.com/store/apps/details/?id=com.example.app",
+    "https://play.google.com.evil.example/store/apps/details?id=com.example.app",
+    "https://user:secret@play.google.com/store/apps/details?id=com.example.app",
+    "https://competitor.example/features?id=com.example.app",
+  ])("rejects noncanonical Play provenance URL %s", (sourceUrl) => {
+    expect(() =>
+      MarketClaimInputSchema.parse({ ...input, sourceUrl }),
+    ).toThrow();
+  });
   it("normalizes a bounded, explicitly sourced claim", () => {
     expect(
       MarketClaimInputSchema.parse({

@@ -14,17 +14,28 @@ export const MarketClaimSourceUrlSchema = z
       .refine((value) => {
         try {
           const url = new URL(value);
+          if (
+            url.protocol !== "https:" ||
+            url.username !== "" ||
+            url.password !== "" ||
+            url.hash !== ""
+          )
+            return false;
+          if (url.search === "") return true;
+          const packageName = url.searchParams.get("id");
           return (
-            url.protocol === "https:" &&
-            url.username === "" &&
-            url.password === "" &&
-            url.search === "" &&
-            url.hash === ""
+            url.origin === "https://play.google.com" &&
+            url.pathname === "/store/apps/details" &&
+            packageName !== null &&
+            /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(
+              packageName,
+            ) &&
+            url.search === `?id=${packageName}`
           );
         } catch {
           return false;
         }
-      }, "Source URL must be credential-free HTTPS without query parameters or fragments"),
+      }, "Source URL must be credential-free HTTPS without fragments or unsafe query parameters"),
   );
 
 export const MarketClaimInputSchema = z
