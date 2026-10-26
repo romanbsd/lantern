@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ApplicationOverview } from "@lantern/db";
 import {
   ApplicationIdSchema,
   OneOffResearchRunInputSchema,
+  PayloadOperatorCommandSchema,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import {
@@ -45,13 +46,45 @@ export function OperatorOneOffResearchRun({
   const [stage, setStage] = useState<Stage>("edit");
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
   const [queuedRun, setQueuedRun] = useState<QueuedRun | null>(null);
+  const [storageReady, setStorageReady] = useState(false);
   const [pending, setPending] = useState<Extract<
     PayloadOperatorCommand,
     { type: "research.run_once" }
   > | null>(null);
   const inFlight = useRef(false);
+  const storageKey = `lantern:research.run_once:${overview.id}`;
   const canQueue =
-    overview.status === "active" && overview.controls.modelActionsEnabled;
+    storageReady &&
+    overview.status === "active" &&
+    overview.controls.modelActionsEnabled;
+
+  useEffect(() => {
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      if (stored) {
+        const parsed = PayloadOperatorCommandSchema.safeParse(
+          JSON.parse(stored),
+        );
+        if (
+          !parsed.success ||
+          parsed.data.type !== "research.run_once" ||
+          parsed.data.applicationId !== overview.id
+        ) {
+          throw new Error("Saved research request is invalid");
+        }
+        setPending(parsed.data);
+        setObjective(parsed.data.input.objective);
+        setStage("uncertain");
+      }
+      setStorageReady(true);
+    } catch {
+      setStatus({
+        kind: "error",
+        message:
+          "Cannot recover the saved request in this tab. Check browser session storage before submitting again.",
+      });
+    }
+  }, [overview.id, storageKey]);
 
   function review() {
     const parsed = OneOffResearchRunInputSchema.safeParse({
@@ -82,6 +115,16 @@ export function OperatorOneOffResearchRun({
     inFlight.current = true;
     const command = pending;
     try {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(command));
+      } catch {
+        setStatus({
+          kind: "error",
+          message:
+            "Cannot save the request for safe retry. No run was submitted.",
+        });
+        return;
+      }
       const outcome = await executeOperatorCommand(command, setStatus);
       if (outcome.ok) {
         const run = runFromBody(outcome.body);
@@ -95,6 +138,11 @@ export function OperatorOneOffResearchRun({
           return;
         }
         setQueuedRun(run);
+        try {
+          sessionStorage.removeItem(storageKey);
+        } catch {
+          // The known run receipt remains visible; a stale saved command can only replay it.
+        }
         setPending(null);
         setStatus({ kind: "success", message: "Researcher run queued." });
         setStage("queued");
@@ -161,6 +209,15 @@ export function OperatorOneOffResearchRun({
             disabled={status.kind === "loading"}
             onConfirm={() => void dispatch()}
             onCancel={() => {
+              try {
+                sessionStorage.removeItem(storageKey);
+              } catch {
+                setStatus({
+                  kind: "error",
+                  message: "Could not clear the saved request.",
+                });
+                return;
+              }
               setPending(null);
               setStage("edit");
             }}
