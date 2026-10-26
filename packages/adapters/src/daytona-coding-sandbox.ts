@@ -18,11 +18,11 @@ import {
 } from "@lantern/contracts";
 
 /**
- * Targets @daytona/sdk 0.225.0. The adapter is the only place provider
+ * Targets @daytona/sdk 0.226.1. The adapter is the only place provider
  * shapes exist; Lantern sees CodingSandboxObservedState and
  * CodingSandboxProviderError only.
  */
-export const daytonaSdkVersion = "^0.225.0";
+export const daytonaSdkVersion = "^0.226.1";
 
 export type DaytonaCodingSandboxConfig = {
   apiKey: string;
