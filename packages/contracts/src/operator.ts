@@ -570,7 +570,25 @@ export const ApprovalResolutionSchema = z
   })
   .strict();
 
+export const OneOffResearchRunInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    objective: z.string().trim().min(20).max(1_000),
+    sourceEvidenceId: z.uuid().optional(),
+  })
+  .strict();
+export type OneOffResearchRunInput = z.infer<
+  typeof OneOffResearchRunInputSchema
+>;
+
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("research.run_once"),
+      applicationId: ApplicationIdSchema,
+      input: OneOffResearchRunInputSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("github_issue_create.propose"),

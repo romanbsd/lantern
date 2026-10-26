@@ -259,6 +259,7 @@ export type ApplicationOverview = {
   id: string;
   name: string;
   slug: string;
+  status: DashboardApplication["status"];
   onboardingState: DashboardApplication["onboardingState"];
   controls: DashboardApplication["controls"];
   monthlyLimitMicros: string;
@@ -970,6 +971,7 @@ export class PostgresDashboardStore {
       id: application.id,
       name: application.name,
       slug: application.slug,
+      status: identity.status,
       onboardingState: application.onboardingState,
       controls: {
         modelActionsEnabled: identity.model_actions_enabled,

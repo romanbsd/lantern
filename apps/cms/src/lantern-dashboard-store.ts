@@ -1,6 +1,7 @@
 import {
   createDatabaseClient,
   PostgresDashboardStore,
+  PostgresRunStore,
   PostgresApplicationEconomicsStore,
   PostgresExternalActionStore,
   PostgresCapabilityReliabilityStore,
@@ -36,6 +37,10 @@ const dashboardGlobal = globalThis as typeof globalThis & {
 
 export function getLanternDashboardStore(): PostgresDashboardStore {
   return getDashboardResources().store;
+}
+
+export function getLanternRunStore(): PostgresRunStore {
+  return new PostgresRunStore(getDashboardResources().database.sql);
 }
 export function getLanternGitHubIssueReceiptStore() {
   return new PostgresGitHubIssueReceiptStore(

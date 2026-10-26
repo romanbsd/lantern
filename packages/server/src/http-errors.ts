@@ -1,4 +1,5 @@
 import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
+import { OneOffResearchRunStateError } from "./one-off-research-run-service.js";
 import {
   CapabilityAutonomySimulationConflictError,
   ExternalActionAutonomyConflictError,
@@ -456,6 +457,7 @@ export function classifyHttpError(
     error instanceof OpenSoulApplicationNotActiveError ||
     error instanceof RunScheduleConflictError ||
     error instanceof RunScheduleStateError ||
+    error instanceof OneOffResearchRunStateError ||
     error instanceof RunIdempotencyConflictError ||
     error instanceof CustomerVoiceConflictError ||
     error instanceof OpportunityPlanningConflictError ||

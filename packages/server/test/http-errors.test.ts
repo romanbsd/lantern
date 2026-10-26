@@ -20,8 +20,20 @@ import {
   OpportunityPlanningNotFoundError,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
+import { OneOffResearchRunStateError } from "../src/one-off-research-run-service.js";
 
 describe("classifyHttpError", () => {
+  it("returns a policy refusal when one-off research is disabled", () => {
+    expect(
+      classifyHttpError(
+        new OneOffResearchRunStateError("Model actions are disabled"),
+      ),
+    ).toMatchObject({
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      body: { error: "OneOffResearchRunStateError" },
+    });
+  });
   it("maps GitHub issue admission refusals to a static policy response", () => {
     const classified = classifyHttpError(
       new GitHubIssueIntentAdmissionError(
