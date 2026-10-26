@@ -88,6 +88,25 @@ function accepted() {
 }
 
 describe("one-off researcher UI", () => {
+  it("does not show an old application's late receipt after switching applications", async () => {
+    let settle: ((value: ReturnType<typeof accepted>) => void) | undefined;
+    submitLanternCommand.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const container = await mount();
+    await click(container, "Review one-off run");
+    await click(container, "Queue researcher run");
+    await rerenderApplication?.(
+      "11111111-1111-4111-8111-111111111111",
+      "Spore",
+    );
+    await act(async () => settle!(accepted()));
+    expect(container.textContent).toContain("market evidence for Spore");
+    expect(container.textContent).not.toContain(`Run ${runId}`);
+  });
   it("clears a pending command when the application changes without remounting", async () => {
     const container = await mount();
     await click(container, "Review one-off run");

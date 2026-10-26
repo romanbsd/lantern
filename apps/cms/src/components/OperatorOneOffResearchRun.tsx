@@ -54,6 +54,7 @@ export function OperatorOneOffResearchRun({
     { type: "research.run_once" }
   > | null>(null);
   const inFlight = useRef(false);
+  const currentApplicationId = useRef(overview.id);
   const storageKey = `lantern:research.run_once:${overview.id}`;
   const canQueue =
     storageReady &&
@@ -61,6 +62,7 @@ export function OperatorOneOffResearchRun({
     overview.controls.modelActionsEnabled;
 
   useEffect(() => {
+    currentApplicationId.current = overview.id;
     setPending(null);
     setQueuedRun(null);
     setObjective(defaultObjective(overview.name));
@@ -142,7 +144,21 @@ export function OperatorOneOffResearchRun({
         });
         return;
       }
-      const outcome = await executeOperatorCommand(command, setStatus);
+      const outcome = await executeOperatorCommand(command, (nextStatus) => {
+        if (currentApplicationId.current === command.applicationId) {
+          setStatus(nextStatus);
+        }
+      });
+      if (currentApplicationId.current !== command.applicationId) {
+        if (outcome.ok && runFromBody(outcome.body)) {
+          try {
+            sessionStorage.removeItem(storageKey);
+          } catch {
+            // The known result can only replay the same scoped request.
+          }
+        }
+        return;
+      }
       if (outcome.ok) {
         const run = runFromBody(outcome.body);
         if (!run) {
