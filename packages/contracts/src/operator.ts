@@ -572,7 +572,6 @@ export const ApprovalResolutionSchema = z
 
 export const OneOffResearchRunInputSchema = z
   .object({
-    requestId: z.uuid(),
     objective: z.string().trim().min(20).max(1_000),
   })
   .strict();
@@ -585,6 +584,7 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("research.run_once"),
       applicationId: ApplicationIdSchema,
+      requestId: z.uuid(),
       input: OneOffResearchRunInputSchema,
     })
     .strict(),

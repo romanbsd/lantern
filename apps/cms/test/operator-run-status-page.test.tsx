@@ -22,6 +22,22 @@ const runId = "55555555-5555-4555-8555-555555555555";
 afterEach(() => vi.clearAllMocks());
 
 describe("staff run status page", () => {
+  it("shows a bounded failure code without leaking provider error text", async () => {
+    get.mockResolvedValueOnce({
+      id: runId,
+      role: "researcher",
+      capability: "marketing.research",
+      status: "failed",
+      createdAt: "2026-10-26T00:00:00.000Z",
+      completedAt: "2026-10-26T00:01:00.000Z",
+      error: { code: "provider.rate_limited", message: "secret provider text" },
+    });
+    const html = renderToStaticMarkup(
+      await RunPage({ params: Promise.resolve({ applicationId, runId }) }),
+    );
+    expect(html).toContain("provider.rate_limited");
+    expect(html).not.toContain("secret provider text");
+  });
   it("authenticates, reads only the requested application and escapes the result", async () => {
     get.mockResolvedValueOnce({
       id: runId,

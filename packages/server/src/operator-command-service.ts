@@ -240,7 +240,7 @@ function buildOperatorCommandHandlers(
       requireService(
         services.researchRuns,
         "One-off researcher runs are unavailable",
-      ).queue(command.applicationId, command.input, actorId),
+      ).queue(command.applicationId, command.input, command.requestId, actorId),
     "paid_media.draft.preview": (command) =>
       paidMediaDrafts().preview(command.applicationId, command.input),
     "paid_media.draft.provider_preview": (command, actorId) =>

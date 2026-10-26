@@ -45,7 +45,7 @@ export function OperatorOneOffResearchRun({
   const [stage, setStage] = useState<Stage>("edit");
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
   const [queuedRun, setQueuedRun] = useState<QueuedRun | null>(null);
-  const pending = useRef<Extract<
+  const [pending, setPending] = useState<Extract<
     PayloadOperatorCommand,
     { type: "research.run_once" }
   > | null>(null);
@@ -55,7 +55,6 @@ export function OperatorOneOffResearchRun({
 
   function review() {
     const parsed = OneOffResearchRunInputSchema.safeParse({
-      requestId: crypto.randomUUID(),
       objective,
     });
     if (!parsed.success) {
@@ -65,19 +64,23 @@ export function OperatorOneOffResearchRun({
       });
       return;
     }
-    pending.current = {
+    setPending({
       type: "research.run_once",
       applicationId: ApplicationIdSchema.parse(overview.id),
+      requestId:
+        pending?.input.objective === parsed.data.objective
+          ? pending.requestId
+          : crypto.randomUUID(),
       input: parsed.data,
-    };
+    });
     setStatus({ kind: "idle" });
     setStage("review");
   }
 
   async function dispatch() {
-    if (inFlight.current || !pending.current) return;
+    if (inFlight.current || !pending) return;
     inFlight.current = true;
-    const command = pending.current;
+    const command = pending;
     try {
       const outcome = await executeOperatorCommand(command, setStatus);
       if (outcome.ok) {
@@ -92,13 +95,12 @@ export function OperatorOneOffResearchRun({
           return;
         }
         setQueuedRun(run);
-        pending.current = null;
+        setPending(null);
         setStatus({ kind: "success", message: "Researcher run queued." });
         setStage("queued");
       } else if (isOutcomeUnknown(outcome)) {
         setStage("uncertain");
       } else {
-        pending.current = null;
         setStage("edit");
       }
     } finally {
@@ -147,10 +149,10 @@ export function OperatorOneOffResearchRun({
           </button>
         </div>
       ) : null}
-      {stage === "review" && pending.current ? (
+      {stage === "review" && pending ? (
         <div className="mt-4">
           <p className="text-sm text-lantern-muted">
-            Objective: {pending.current.input.objective}
+            Objective: {pending.input.objective}
           </p>
           <ConfirmPanel
             question={`Queue one researcher turn for ${overview.name}?`}
@@ -159,7 +161,7 @@ export function OperatorOneOffResearchRun({
             disabled={status.kind === "loading"}
             onConfirm={() => void dispatch()}
             onCancel={() => {
-              pending.current = null;
+              setPending(null);
               setStage("edit");
             }}
           />

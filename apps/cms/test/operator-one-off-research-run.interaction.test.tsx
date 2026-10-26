@@ -78,6 +78,22 @@ function accepted() {
 }
 
 describe("one-off researcher UI", () => {
+  it("reuses the request ID after a definite rejection when the objective is unchanged", async () => {
+    submitLanternCommand.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ message: "Model actions disabled" }),
+    });
+    const container = await mount();
+    await click(container, "Review one-off run");
+    await click(container, "Queue researcher run");
+    const first = submitLanternCommand.mock.calls[0]![0];
+    expect(container.textContent).toContain("Model actions disabled");
+    submitLanternCommand.mockResolvedValueOnce(accepted());
+    await click(container, "Review one-off run");
+    await click(container, "Queue researcher run");
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(first);
+  });
   it.each([
     ["draft", true],
     ["active", false],
@@ -104,7 +120,8 @@ describe("one-off researcher UI", () => {
     expect(submitLanternCommand.mock.calls[0]![0]).toMatchObject({
       type: "research.run_once",
       applicationId,
-      input: { requestId, objective: expect.stringContaining("Mycologist") },
+      requestId,
+      input: { objective: expect.stringContaining("Mycologist") },
     });
     expect(container.textContent).toContain(`Run ${runId}: queued`);
     expect(

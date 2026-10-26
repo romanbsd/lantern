@@ -10,6 +10,14 @@ function resultSummary(output: unknown): string | null {
   return typeof summary === "string" ? summary.slice(0, 4_000) : null;
 }
 
+function failureCode(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/.test(code)
+    ? code
+    : null;
+}
+
 export default async function RunPage({
   params,
 }: {
@@ -25,6 +33,7 @@ export default async function RunPage({
   const run = await getLanternRunStore().get(applicationId, runId);
   if (!run) notFound();
   const summary = resultSummary(run.output);
+  const errorCode = failureCode(run.error);
 
   return (
     <main className="space-y-5">
@@ -81,9 +90,9 @@ export default async function RunPage({
       ) : null}
       {run.status === "failed" || run.status === "dead_letter" ? (
         <p className="text-sm text-rose-700">
-          The run failed. Inspect the scoped recovery and operational logs
-          before retrying; do not start a new request while its provider outcome
-          is uncertain.
+          The run failed{errorCode ? ` (${errorCode})` : ""}. Inspect the scoped
+          recovery and operational logs before retrying; do not start a new
+          request while its provider outcome is uncertain.
         </p>
       ) : null}
     </main>

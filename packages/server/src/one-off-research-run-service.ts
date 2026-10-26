@@ -6,6 +6,7 @@ import {
 } from "@lantern/contracts";
 import type { ApplicationStore } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
+import { z } from "zod";
 import { queueCapabilityRunWithoutConnection } from "./capability-run-queue.js";
 import { missingApplication } from "./operator-command-helpers.js";
 import type { RunControl } from "./routes/runs.js";
@@ -25,10 +26,12 @@ export class OneOffResearchRunService {
   async queue(
     rawApplicationId: string,
     rawInput: OneOffResearchRunInput,
+    rawRequestId: string,
     actorId: string,
   ): Promise<Run> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const input = OneOffResearchRunInputSchema.parse(rawInput);
+    const requestId = z.uuid().parse(rawRequestId);
     const application = (await this.applications.list()).find(
       (candidate) => candidate.id === applicationId,
     );
@@ -57,11 +60,11 @@ export class OneOffResearchRunService {
       input: {
         objective: input.objective,
       },
-      idempotencyKey: `research:once:${input.requestId}`,
-      auditEventType: "research.run_once_queued",
-      auditMessage: "One-off researcher run queued",
+      idempotencyKey: `research:once:${requestId}`,
+      auditEventType: "research.run_once_requested",
+      auditMessage: "One-off researcher run request accepted",
       auditMetadata: {
-        requestId: input.requestId,
+        requestId,
       },
     });
   }

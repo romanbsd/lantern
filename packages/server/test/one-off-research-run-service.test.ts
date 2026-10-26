@@ -17,7 +17,6 @@ const otherApplicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const requestId = "33333333-3333-4333-8333-333333333333";
 const input = {
-  requestId,
   objective: "Identify evidence-backed US market opportunities for this app.",
 };
 
@@ -72,10 +71,16 @@ describe("one-off researcher command", () => {
     PayloadOperatorCommandSchema.parse({
       type: "research.run_once",
       applicationId,
+      requestId,
       input,
     });
     const { service, create, audit } = fixture();
-    const run = await service.queue(applicationId, input, "operator-1");
+    const run = await service.queue(
+      applicationId,
+      input,
+      requestId,
+      "operator-1",
+    );
     expect(run.status).toBe("queued");
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -93,7 +98,7 @@ describe("one-off researcher command", () => {
     );
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({
-        eventType: "research.run_once_queued",
+        eventType: "research.run_once_requested",
         applicationId,
         runId: run.id,
       }),
@@ -102,6 +107,7 @@ describe("one-off researcher command", () => {
       PayloadOperatorCommandSchema.parse({
         type: "research.run_once",
         applicationId,
+        requestId,
         input: { ...input, capability: "social.publish" },
       }),
     ).toThrow();
@@ -109,8 +115,18 @@ describe("one-off researcher command", () => {
 
   it("returns the same logical run when the exact request is replayed", async () => {
     const { service, create } = fixture();
-    const first = await service.queue(applicationId, input, "operator-1");
-    const replay = await service.queue(applicationId, input, "operator-1");
+    const first = await service.queue(
+      applicationId,
+      input,
+      requestId,
+      "operator-1",
+    );
+    const replay = await service.queue(
+      applicationId,
+      input,
+      requestId,
+      "operator-1",
+    );
     expect(replay.id).toBe(first.id);
     expect(
       create.mock.calls.map(([request]) => request.idempotencyKey),
@@ -120,22 +136,23 @@ describe("one-off researcher command", () => {
   it("refuses another application, draft status, disabled models and invalid objectives", async () => {
     const active = fixture();
     await expect(
-      active.service.queue(otherApplicationId, input, "operator-1"),
+      active.service.queue(otherApplicationId, input, requestId, "operator-1"),
     ).rejects.toThrow("not found");
     await expect(
       active.service.queue(
         applicationId,
         { ...input, objective: "short" },
+        requestId,
         "operator-1",
       ),
     ).rejects.toThrow();
     const draft = fixture({ status: "draft" });
     await expect(
-      draft.service.queue(applicationId, input, "operator-1"),
+      draft.service.queue(applicationId, input, requestId, "operator-1"),
     ).rejects.toBeInstanceOf(OneOffResearchRunStateError);
     const disabled = fixture({ modelEnabled: false });
     await expect(
-      disabled.service.queue(applicationId, input, "operator-1"),
+      disabled.service.queue(applicationId, input, requestId, "operator-1"),
     ).rejects.toBeInstanceOf(OneOffResearchRunStateError);
     expect(active.create).not.toHaveBeenCalled();
     expect(draft.create).not.toHaveBeenCalled();
@@ -146,7 +163,7 @@ describe("one-off researcher command", () => {
     const { service, create, audit } = fixture();
     create.mockRejectedValueOnce(new Error("queue unavailable"));
     await expect(
-      service.queue(applicationId, input, "operator-1"),
+      service.queue(applicationId, input, requestId, "operator-1"),
     ).rejects.toThrow("queue unavailable");
     expect(audit).not.toHaveBeenCalled();
   });
