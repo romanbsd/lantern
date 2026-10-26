@@ -11,6 +11,7 @@ import {
   symlinkSync,
   readdirSync,
   linkSync,
+  unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import {
@@ -18,6 +19,7 @@ import {
   verifyDelegateReview,
   writeDelegateAggregate,
 } from "../scripts/delegate-review.mjs";
+import { fingerprint } from "../scripts/review-lib.mjs";
 import {
   cleanupDelegateFixture,
   groupReport,
@@ -107,6 +109,71 @@ function legacyRecoveryProof(f) {
 }
 
 describe("provider-free explicit OCR delegate proof", () => {
+  it("binds a deleted regular file to its base content and current diff", () => {
+    const f = fixture();
+    authorizePrimary(f);
+    f.git("rm", "src/app.mjs");
+    f.git("commit", "-qm", "delete old source");
+    f.head = f.git("rev-parse", "HEAD");
+    f.inputSha256 = fingerprint(f.root);
+    const authorization = JSON.parse(readFileSync(f.authorizationPath, "utf8"));
+    authorization.range.head = f.head;
+    authorization.inputSha256 = f.inputSha256;
+    writeFileSync(f.authorizationPath, JSON.stringify(authorization), {
+      mode: 0o600,
+    });
+
+    const result = prepareDelegateReview({
+      root: f.root,
+      from: f.base,
+      to: f.head,
+      authorizationPath: f.authorizationPath,
+      contextPath: f.contextPath,
+      ocrBinary: f.ocrBinary,
+    });
+    const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+    const deleted = request.selected.find(
+      (item) => item.path === "src/app.mjs",
+    );
+    assert.ok(deleted);
+    assert.equal(
+      deleted.contentSha256,
+      createHash("sha256")
+        .update(
+          execFileSync("git", ["show", `${f.base}:src/app.mjs`], {
+            cwd: f.root,
+          }),
+        )
+        .digest("hex"),
+    );
+    const aggregate = primaryAggregate(f, result);
+    assert.equal(verifyFixtureProof(f, result, aggregate).status, "clean");
+  });
+
+  it("rejects a missing checkout file that still exists at HEAD", () => {
+    const f = fixture();
+    authorizePrimary(f);
+    unlinkSync(join(f.root, "src/app.mjs"));
+    f.inputSha256 = fingerprint(f.root);
+    const authorization = JSON.parse(readFileSync(f.authorizationPath, "utf8"));
+    authorization.inputSha256 = f.inputSha256;
+    writeFileSync(f.authorizationPath, JSON.stringify(authorization), {
+      mode: 0o600,
+    });
+    assert.throws(
+      () =>
+        prepareDelegateReview({
+          root: f.root,
+          from: f.base,
+          to: f.head,
+          authorizationPath: f.authorizationPath,
+          contextPath: f.contextPath,
+          ocrBinary: f.ocrBinary,
+        }),
+      /clean committed checkout/,
+    );
+  });
+
   it("accepts explicitly authorized primary Luna review without native attempts", () => {
     const f = fixture();
     authorizePrimary(f);
