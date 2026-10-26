@@ -1,14 +1,22 @@
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { Pool } from "pg";
 import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { databaseUrlForTests } from "../../test-support/database-url.js";
-import { prepareEveWorkflow } from "../prepare-eve-workflow.mjs";
+import {
+  assertPatchedWorkflowPackage,
+  prepareEveWorkflow,
+} from "../prepare-eve-workflow.mjs";
 
 const url = databaseUrlForTests();
 const require = createRequire(
   new URL("../../apps/eve-marketing-team/package.json", import.meta.url),
+);
+const workflowPackageDirectory = dirname(
+  dirname(require.resolve("@workflow/world-postgres")),
 );
 const loaded: unknown = await import(
   require.resolve("@workflow/world-postgres")
@@ -96,4 +104,40 @@ describe.skipIf(!url)("installed Workflow queue ownership", () => {
     },
     90_000,
   );
+  it("preserves a pre-existing staging table when patched migration 0008 runs", async () => {
+    if (!url) throw new Error("Guarded disposable database required");
+    const admin = postgres(url, { max: 1, prepare: false });
+    const name = `lantern_workflow_migration_${randomBytes(6).toString("hex")}`;
+    const target = new URL(url);
+    target.pathname = `/${name}`;
+    await admin.unsafe(`CREATE DATABASE "${name}"`);
+    const sql = postgres(target.toString(), { max: 1, prepare: false });
+    try {
+      await sql`create schema workflow`;
+      await sql`create schema pgboss`;
+      await sql`create table workflow._pgboss_pending_jobs (name text not null)`;
+      await sql`insert into workflow._pgboss_pending_jobs values ('legacy-request')`;
+      await sql`create table pgboss.job (name text not null)`;
+      await sql`insert into pgboss.job values ('lantern-request')`;
+      await assertPatchedWorkflowPackage(workflowPackageDirectory);
+      const migration = await readFile(
+        join(
+          workflowPackageDirectory,
+          "src/drizzle/migrations/0008_migrate_pgboss_to_graphile.sql",
+        ),
+        "utf8",
+      );
+      await sql.unsafe(migration);
+      expect(await sql`select name from workflow._pgboss_pending_jobs`).toEqual(
+        [{ name: "legacy-request" }],
+      );
+      expect(await sql`select name from pgboss.job`).toEqual([
+        { name: "lantern-request" },
+      ]);
+    } finally {
+      await sql.end({ timeout: 5 });
+      await admin.unsafe(`DROP DATABASE "${name}"`);
+      await admin.end({ timeout: 5 });
+    }
+  });
 });
