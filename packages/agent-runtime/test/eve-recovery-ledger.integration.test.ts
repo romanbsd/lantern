@@ -494,11 +494,10 @@ if (!databaseUrl) {
         deliver(run, first, 0, undefined, false, bindings),
       ).rejects.toThrow("checkpoint acknowledgement lost");
       const second = new ScriptedClient(first.sessionId, [boundary]);
-      await expect(deliver(run, second, 1)).rejects.toThrow(
-        "Eve session failed",
-      );
+      await expect(deliver(run, second, 1)).resolves.toBeUndefined();
       expect(await runs.get(run.applicationId, run.id)).toMatchObject({
         status: "dead_letter",
+        error: { code: "eve_turn_failed", retryable: false },
       });
       expect(
         await new PostgresEveRunBindingStore(sql).get(

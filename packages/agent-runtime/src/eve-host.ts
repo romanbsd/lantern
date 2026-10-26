@@ -19,7 +19,10 @@ import {
 import { createLogger } from "@lantern/observability";
 import type { Sql } from "postgres";
 import { Client, type InputResponse, type SendTurnOptions } from "eve/client";
-import { NonRetryableAgentError } from "./execution-error.js";
+import {
+  EveTurnFailedError,
+  NonRetryableAgentError,
+} from "./execution-error.js";
 import {
   finalizeEveUsage,
   normalizeEveUsageObservation,
@@ -626,8 +629,15 @@ export class EveHost {
         if (event.type === "authorization.completed")
           authorizationRequired = false;
         if (event.type === "turn.cancelled") sawCancellation = true;
-        if (event.type === "session.failed")
-          error = event.data ?? { message: "Eve session failed" };
+        if (event.type === "session.failed" || event.type === "turn.failed") {
+          const failureMessage = stringField(event.data, "message");
+          error = {
+            code: stringField(event.data, "code") ?? "EVE_TURN_FAILED",
+            ...(failureMessage
+              ? { message: failureMessage.slice(0, 1_000) }
+              : {}),
+          };
+        }
         const checkpoint = await this.bindings.checkpoint(
           run.applicationId,
           run.id,
@@ -702,7 +712,21 @@ export class EveHost {
     }
 
     if (error) {
-      usageState = finalizeEveUsage(usageState, agent.estimatedCostMicros);
+      const failureMessage =
+        typeof error === "object"
+          ? (stringField(error as Record<string, unknown>, "message") ?? "")
+          : "";
+      const quotaRejected =
+        typeof error === "object" &&
+        stringField(error as Record<string, unknown>, "code") ===
+          "MODEL_CALL_FAILED" &&
+        /no credits remaining|insufficient_quota/i.test(failureMessage);
+      // A quota rejection generated no new output. Keep any usage accumulated
+      // before it, without inventing a full-call fallback cost.
+      usageState = finalizeEveUsage(
+        usageState,
+        quotaRejected ? 0 : agent.estimatedCostMicros,
+      );
       await this.bindings.checkpoint(run.applicationId, run.id, {
         streamIndex: index,
         ...(turnId ? { turnId } : {}),
@@ -711,7 +735,10 @@ export class EveHost {
         pendingInputRequests: [...inputRequests.values()],
         error,
       });
-      throw new Error(`Eve session failed for run ${run.id}`);
+      throw new EveTurnFailedError(
+        run.id,
+        quotaRejected ? "provider_quota_exhausted" : "eve_turn_failed",
+      );
     }
     let status: EveInvocationResult["status"] = "completed";
     if (sawCancellation) status = "cancelled";
@@ -997,7 +1024,8 @@ function isSessionBoundary(type: string): boolean {
   return (
     type === "session.waiting" ||
     type === "session.completed" ||
-    type === "session.failed"
+    type === "session.failed" ||
+    type === "turn.failed"
   );
 }
 

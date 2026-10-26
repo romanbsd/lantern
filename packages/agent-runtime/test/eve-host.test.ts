@@ -1037,6 +1037,90 @@ describe("EveHost", () => {
     expect(budget.settlements).toHaveLength(2);
   });
 
+  it("checkpoints the recorded quota failure before waiting and never replays the turn", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    const message =
+      "You have no credits remaining. Add credits to continue using the API.";
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "step.started", data: { stepIndex: 0, modelId: "model" } },
+      { type: "step.failed", data: { code: "MODEL_CALL_FAILED", message } },
+      {
+        type: "turn.failed",
+        data: {
+          code: "MODEL_CALL_FAILED",
+          message,
+          terminal: true,
+          details: {
+            responseBodySnippet:
+              "must not be retained in the failure projection",
+          },
+        },
+      },
+      {
+        type: "session.waiting",
+        data: { usage: { inputTokens: 0, outputTokens: 0 } },
+      },
+    ];
+    const runtime = host(client, bindings, budget);
+    await expect(runtime.invoke(invocation())).rejects.toMatchObject({
+      name: "EveTurnFailedError",
+      code: "provider_quota_exhausted",
+      retryable: false,
+    });
+    expect(bindings.binding).toMatchObject({
+      status: "failed",
+      streamIndex: 4,
+      error: { code: "MODEL_CALL_FAILED", message },
+    });
+    expect(bindings.binding?.error).not.toHaveProperty("details");
+    expect(budget.settlements).toEqual([
+      {
+        application: applicationId,
+        reservationId: "budget-1",
+        actualCostMicros: "0",
+      },
+    ]);
+    await expect(runtime.invoke(invocation())).rejects.toThrow(
+      "Prior Eve invocation failed",
+    );
+    expect(client.starts).toBe(1);
+  });
+
+  it("retains earlier billable usage when a later step is quota-rejected", async () => {
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "step.completed",
+        data: {
+          stepIndex: 0,
+          usage: { inputTokens: 20, outputTokens: 10, costUsd: 0.003 },
+        },
+      },
+      {
+        type: "turn.failed",
+        data: {
+          code: "MODEL_CALL_FAILED",
+          message: "You have no credits remaining.",
+        },
+      },
+    ];
+    await expect(
+      host(client, new MemoryBindings(), budget).invoke(invocation()),
+    ).rejects.toMatchObject({ code: "provider_quota_exhausted" });
+    expect(budget.settlements).toEqual([
+      {
+        application: applicationId,
+        reservationId: "budget-1",
+        actualCostMicros: "3000",
+      },
+    ]);
+  });
+
   it("records a terminal Eve failure and does not swallow it", async () => {
     const bindings = new MemoryBindings();
     const client = new FakeEveClient();

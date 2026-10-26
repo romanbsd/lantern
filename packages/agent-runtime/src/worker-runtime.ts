@@ -6,7 +6,10 @@ import {
 } from "@lantern/company-model";
 import type { AgentJob, AgentTransport } from "./transport.js";
 import { schemaHash } from "./coordinator.js";
-import { isNonRetryableAgentError } from "./execution-error.js";
+import {
+  agentExecutionFailureCode,
+  isNonRetryableAgentError,
+} from "./execution-error.js";
 import type { AgentRunStore } from "./store.js";
 import {
   addTelemetryCounter,
@@ -276,7 +279,7 @@ export class AgentWorkerRuntime {
     } catch (error) {
       const nonRetryable = isNonRetryableAgentError(error);
       const failure = {
-        code: "agent_execution_failed",
+        code: agentExecutionFailureCode(error),
         message: error instanceof Error ? error.message : "Unknown agent error",
         retryable: !nonRetryable && job.retryCount < job.retryLimit,
       };
