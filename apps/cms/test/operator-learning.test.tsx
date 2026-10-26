@@ -308,6 +308,7 @@ const draftOverview = {
   id: applicationId,
   name: "Spore",
   slug: "spore",
+  status: "draft",
   onboardingState: "draft",
   controls: {
     modelActionsEnabled: true,

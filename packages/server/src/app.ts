@@ -191,6 +191,7 @@ import { OpportunityPlanningCommandService } from "./opportunity-planning-comman
 import { ProductFeedbackCommandService } from "./product-feedback-command-service.js";
 import { ReleaseTrainCommandService } from "./release-train-command-service.js";
 import { ScheduleCommandService } from "./schedule-command-service.js";
+import { OneOffResearchRunService } from "./one-off-research-run-service.js";
 import { SocialExportCommandService } from "./social-export-command-service.js";
 import type {
   CustomerVoicePrivacyCommands,
@@ -1032,6 +1033,15 @@ export function createApp(options: {
     productFeedback: productFeedbackCommands,
     releaseTrains: releaseTrainCommands,
     schedules: scheduleCommands,
+    ...(options.runControl
+      ? {
+          researchRuns: new OneOffResearchRunService(
+            applicationStore,
+            options.runControl,
+            recordAudit,
+          ),
+        }
+      : {}),
     socialExports: socialExportCommands,
     audit: recordAudit,
     ...(collectionQueues ? { collectionQueues } : {}),

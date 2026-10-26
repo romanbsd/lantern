@@ -5,6 +5,7 @@ import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
 import { collectionStatusDisplay } from "../operator-ui/collection-status";
 import { StatusPill } from "../operator-ui/status-pill";
+import { OperatorOneOffResearchRun } from "./OperatorOneOffResearchRun";
 
 export function OperatorOverview({
   overview,
@@ -40,6 +41,8 @@ export function OperatorOverview({
         </section>
         <SupportCards overview={overview} />
       </div>
+
+      <OperatorOneOffResearchRun overview={overview} />
 
       {emptyDraft ? null : (
         <section className="space-y-4" aria-labelledby="window-heading">

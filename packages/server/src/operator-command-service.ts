@@ -28,6 +28,7 @@ import type { ReleaseTrainCommandService } from "./release-train-command-service
 import type { CodingSandboxJobService } from "./coding-sandbox-job-service.js";
 import type { RepositoryBindingCommandService } from "./repository-binding-command-service.js";
 import type { ScheduleCommandService } from "./schedule-command-service.js";
+import type { OneOffResearchRunService } from "./one-off-research-run-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
 import type { ExperimentDecisionService } from "@lantern/agent-runtime";
 import type { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
@@ -76,6 +77,7 @@ export type OperatorCommandServices = {
   productFeedback: ProductFeedbackCommandService;
   releaseTrains: ReleaseTrainCommandService;
   schedules: ScheduleCommandService;
+  researchRuns?: OneOffResearchRunService;
   socialExports: SocialExportCommandService;
   audit: AuditRecorder;
   collectionQueues?: CollectionQueueService;
@@ -234,6 +236,11 @@ function buildOperatorCommandHandlers(
   };
 
   return {
+    "research.run_once": (command, actorId) =>
+      requireService(
+        services.researchRuns,
+        "One-off researcher runs are unavailable",
+      ).queue(command.applicationId, command.input, actorId),
     "paid_media.draft.preview": (command) =>
       paidMediaDrafts().preview(command.applicationId, command.input),
     "paid_media.draft.provider_preview": (command, actorId) =>
