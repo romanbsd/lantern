@@ -523,14 +523,13 @@ describe("DashboardCommands", () => {
       form.querySelector<HTMLInputElement>("#market-claim-title-app-1")!,
       "Features",
     );
-    changeInput(
-      form.querySelector<HTMLInputElement>("#market-claim-observed-app-1")!,
-      "2026-09-05T08:00",
-    );
-    changeInput(
-      form.querySelector<HTMLInputElement>("#market-claim-published-app-1")!,
-      "2026-09-04T08:00",
-    );
+    // datetime-local can hold a DOM value before React receives a change event.
+    form.querySelector<HTMLInputElement>(
+      "#market-claim-observed-app-1",
+    )!.value = "2026-09-05T08:00";
+    form.querySelector<HTMLInputElement>(
+      "#market-claim-published-app-1",
+    )!.value = "2026-09-04T08:00";
     await submitForm(form);
     await waitForCommandCall();
 
