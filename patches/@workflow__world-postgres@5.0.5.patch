@@ -1,8 +1,8 @@
 diff --git a/dist/queue.js b/dist/queue.js
-index 5e5cb427739bceffa7b9ce45545ef305a220425b..33a58b37933b62253e979422e906c5171f6cc779 100644
+index 4ddc987279488b361878d922bc9ba8bef00ea80a..30b3e78d55d3e514d9bf0ad0d4ac61cb7007b3b2 100644
 --- a/dist/queue.js
 +++ b/dist/queue.js
-@@ -456,44 +456,6 @@ export function createQueue(config, pool) {
+@@ -504,44 +504,6 @@ export function createQueue(config, pool) {
          catch { }
          return { type: 'completed' };
      }
@@ -47,13 +47,12 @@ index 5e5cb427739bceffa7b9ce45545ef305a220425b..33a58b37933b62253e979422e906c517
      async function startRunnerWhenExecutorIsReady() {
          if (closing || runner || runnerStart) {
              return;
-@@ -533,7 +495,8 @@ export function createQueue(config, pool) {
+@@ -581,7 +543,7 @@ export function createQueue(config, pool) {
                          logger: graphileLogger,
                      });
                      await workerUtils.migrate();
 -                    await migratePgBossJobs(workerUtils);
-+                    // Lantern's pg-boss and any legacy staging data are not ours
-+                    // to adopt. Only initialize this world's Graphile queue.
++                    // Lantern's pg-boss and legacy staging data are not owned here.
                      await startRunnerWhenExecutorIsReady();
                  }
                  catch (err) {
