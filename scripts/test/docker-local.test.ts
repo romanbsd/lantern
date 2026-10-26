@@ -178,3 +178,89 @@ describe("Compose local harness", () => {
     }
   });
 });
+
+describe("targeted code-only Compose rebuild", () => {
+  it.each([
+    { services: ["worker"], gateway: false },
+    { services: ["server", "cms"], gateway: true },
+  ])(
+    "rebuilds $services without touching dependencies",
+    ({ services, gateway }) => {
+      const root = mkdtempSync(join(tmpdir(), "lantern-code-patch-"));
+      const log = join(root, "calls");
+      const docker = join(root, "docker");
+      const config = join(root, "pilot.env");
+      writeFileSync(config, "LANTERN_HTTP_PORT=8080\n", { mode: 0o600 });
+      writeFileSync(
+        docker,
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANTERN_TEST_CALLS"\n',
+      );
+      chmodSync(docker, 0o700);
+      try {
+        const result = spawnSync(
+          "sh",
+          [resolve("scripts/docker-local.sh"), "rebuild-code", ...services],
+          {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${root}:${process.env.PATH ?? ""}`,
+              LANTERN_TEST_CALLS: log,
+              LANTERN_COMPOSE_ENV_FILE: config,
+              LANTERN_COMPOSE_PROJECT: "lantern-private-test",
+            },
+          },
+        );
+        expect(result.status).toBe(0);
+        const calls = readFileSync(log, "utf8");
+        expect(calls).toContain(`build ${services.join(" ")}`);
+        expect(calls).toContain(
+          `up --no-deps -d --wait --wait-timeout 300 ${services.join(" ")}`,
+        );
+        expect(calls.includes("restart gateway")).toBe(gateway);
+        expect(calls).toContain("exec -T worker node -e");
+        expect(calls).not.toContain(" down");
+        expect(calls).not.toContain("migrate");
+        expect(calls).not.toContain("provision");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rejects unknown targets and stops before recreation on build failure", () => {
+    const root = mkdtempSync(join(tmpdir(), "lantern-code-refusal-"));
+    const log = join(root, "calls");
+    const docker = join(root, "docker");
+    const config = join(root, "pilot.env");
+    writeFileSync(config, "LANTERN_HTTP_PORT=8080\n", { mode: 0o600 });
+    writeFileSync(
+      docker,
+      '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANTERN_TEST_CALLS"\ncase "$*" in *"build worker"*) exit 7;; esac\n',
+    );
+    chmodSync(docker, 0o700);
+    try {
+      const invoke = (...services: string[]) =>
+        spawnSync(
+          "sh",
+          [resolve("scripts/docker-local.sh"), "rebuild-code", ...services],
+          {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${root}:${process.env.PATH ?? ""}`,
+              LANTERN_TEST_CALLS: log,
+              LANTERN_COMPOSE_ENV_FILE: config,
+            },
+          },
+        );
+      expect(invoke("runwisp").status).toBe(2);
+      expect(invoke().status).toBe(2);
+      expect(readFileSync(log, "utf8")).not.toContain("config --quiet");
+      expect(invoke("worker").status).toBe(7);
+      expect(readFileSync(log, "utf8")).not.toContain(" up ");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
