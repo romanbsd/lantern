@@ -42,7 +42,6 @@ export function OperatorOneOffResearchRun({
   const [objective, setObjective] = useState(
     `Analyze current public market evidence for ${overview.name}. Separate source facts from inference, identify one falsifiable promotion hypothesis, and propose no external action.`,
   );
-  const [sourceEvidenceId, setSourceEvidenceId] = useState("");
   const [stage, setStage] = useState<Stage>("edit");
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
   const [queuedRun, setQueuedRun] = useState<QueuedRun | null>(null);
@@ -58,15 +57,11 @@ export function OperatorOneOffResearchRun({
     const parsed = OneOffResearchRunInputSchema.safeParse({
       requestId: crypto.randomUUID(),
       objective,
-      ...(sourceEvidenceId.trim()
-        ? { sourceEvidenceId: sourceEvidenceId.trim() }
-        : {}),
     });
     if (!parsed.success) {
       setStatus({
         kind: "error",
-        message:
-          "Enter a 20–1,000 character objective and a valid evidence UUID if supplied.",
+        message: "Enter a 20–1,000 character objective.",
       });
       return;
     }
@@ -142,19 +137,6 @@ export function OperatorOneOffResearchRun({
             onChange={(event) => setObjective(event.target.value)}
             className="w-full rounded-md border border-lantern-line bg-white p-2 text-sm"
           />
-          <label
-            className="block text-sm font-medium"
-            htmlFor={`research-evidence-${overview.id}`}
-          >
-            Source evidence ID (optional)
-          </label>
-          <input
-            id={`research-evidence-${overview.id}`}
-            value={sourceEvidenceId}
-            onChange={(event) => setSourceEvidenceId(event.target.value)}
-            placeholder="Evidence UUID from the market collection"
-            className="w-full rounded-md border border-lantern-line bg-white p-2 text-sm"
-          />
           <button
             type="button"
             disabled={!canQueue}
@@ -170,11 +152,6 @@ export function OperatorOneOffResearchRun({
           <p className="text-sm text-lantern-muted">
             Objective: {pending.current.input.objective}
           </p>
-          {pending.current.input.sourceEvidenceId ? (
-            <p className="mt-1 text-sm text-lantern-muted">
-              Source evidence: {pending.current.input.sourceEvidenceId}
-            </p>
-          ) : null}
           <ConfirmPanel
             question={`Queue one researcher turn for ${overview.name}?`}
             detail="Role researcher · marketing.research · one run only. Existing budget and kill switches still govern execution."

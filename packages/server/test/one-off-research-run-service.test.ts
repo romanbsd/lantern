@@ -16,11 +16,9 @@ const applicationId = "22222222-2222-4222-8222-222222222222";
 const otherApplicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const requestId = "33333333-3333-4333-8333-333333333333";
-const sourceEvidenceId = "44444444-4444-4444-8444-444444444444";
 const input = {
   requestId,
   objective: "Identify evidence-backed US market opportunities for this app.",
-  sourceEvidenceId,
 };
 
 function fixture(
@@ -90,7 +88,6 @@ describe("one-off researcher command", () => {
         requestedBy: { kind: "human", id: "operator-1" },
         input: {
           objective: input.objective,
-          sourceEvidenceId,
         },
       }),
     );
