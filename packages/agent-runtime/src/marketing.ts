@@ -22,7 +22,7 @@ import { modelClassForMarketingCapability } from "./model-routing.js";
 import { AgentResultProcessor } from "./agent-result-processor.js";
 import type { AgentRunCoordinator } from "./coordinator.js";
 import { marketingRolePacks } from "./marketing-role-packs.js";
-import { marketingSessionLimits } from "./marketing-session-limits.js";
+import { marketingSessionBudgetLimits } from "./marketing-session-limits.js";
 import { RoleDelegationService } from "./role-delegation.js";
 import { type EveAgentRegistration, type EveHost } from "./eve-host.js";
 import { ContentReviewCritiqueProcessor } from "./content-review-critique.js";
@@ -65,7 +65,7 @@ export function createMarketingEveRegistrations(
   const outputSchema = companyDefinitionSchema(
     "AgentResult",
   ) as EveAgentRegistration["outputSchema"];
-  const { limits } = marketingSessionLimits();
+  const limits = marketingSessionBudgetLimits();
   const sessionCostMicros = Math.ceil(
     limits.maxTokenCostUsdPerSession * 1_000_000,
   );

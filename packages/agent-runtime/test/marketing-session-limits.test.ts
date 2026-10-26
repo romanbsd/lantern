@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { marketingSessionLimits } from "../src/marketing-session-limits.js";
+import {
+  marketingSessionBudgetLimits,
+  marketingSessionLimits,
+} from "../src/marketing-session-limits.js";
 
 describe("trusted marketing session limits", () => {
   it("uses whole-session defaults shared with Eve agents", () => {
@@ -7,22 +10,45 @@ describe("trusted marketing session limits", () => {
       modelContextWindowTokens: 400_000,
       limits: {
         sessionTimeoutMs: 900_000,
-        maxInputTokensPerSession: 100_000,
-        maxOutputTokensPerSession: 4_000,
-        maxTokenCostUsdPerSession: 2,
+        sessionUsage: expect.any(Function),
       },
+    });
+    expect(marketingSessionBudgetLimits({})).toEqual({
+      maxInputTokensPerSession: 100_000,
+      maxOutputTokensPerSession: 4_000,
+      maxTokenCostUsdPerSession: 2,
     });
   });
   it("accepts explicit positive overrides without changing unrelated defaults", () => {
     expect(
-      marketingSessionLimits({
+      marketingSessionBudgetLimits({
         LANTERN_EVE_MAX_INPUT_TOKENS: "123456",
         LANTERN_EVE_MAX_TOKEN_COST_USD: "0.25",
-      }).limits,
+      }),
     ).toMatchObject({
       maxInputTokensPerSession: 123456,
       maxTokenCostUsdPerSession: 0.25,
     });
+  });
+  it("halts the next Eve call at token or reported-cost ceilings", () => {
+    const reached = marketingSessionLimits({}).limits.sessionUsage;
+    expect(
+      reached({ window: { inputTokens: 99_999, outputTokens: 3_999 } }),
+    ).toBe(false);
+    expect(reached({ window: { inputTokens: 100_000, outputTokens: 0 } })).toBe(
+      true,
+    );
+    expect(reached({ window: { inputTokens: 0, outputTokens: 4_000 } })).toBe(
+      true,
+    );
+    expect(
+      reached({ window: { inputTokens: 0, outputTokens: 0, costUsd: 2 } }),
+    ).toBe(true);
+    expect(
+      reached({
+        window: { inputTokens: 0, outputTokens: 0, costUsd: Number.NaN },
+      }),
+    ).toBe(true);
   });
   it.each(["0", "-1", "NaN", "Infinity", "1.5", "9007199254740992"])(
     "refuses unsafe token count %s",
