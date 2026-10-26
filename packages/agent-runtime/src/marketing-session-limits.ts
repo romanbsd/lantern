@@ -47,7 +47,7 @@ export function marketingSessionLimits(env: NodeJS.ProcessEnv = process.env) {
         window: {
           inputTokens: number;
           outputTokens: number;
-          costUsd?: number;
+          costUsd?: number | undefined;
         };
       }) =>
         window.inputTokens >= budget.maxInputTokensPerSession ||
