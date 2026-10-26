@@ -28,6 +28,9 @@ RUN pnpm fetch
 
 COPY . .
 RUN pnpm install --offline --frozen-lockfile
+RUN ./scripts/build.sh --runtime-only
+
+FROM build AS full-build
 
 # Payload validates these non-secret placeholders at build time; real values are
 # supplied only to the runtime container.
@@ -91,10 +94,13 @@ ENV NODE_ENV=production \
     LANTERN_APP_MARKET_MCP_COMMAND=/app/vendor/app-market-mcp/dist/index.js \
     LANTERN_ASO_CONNECT_COMMAND=/app/scripts/run-aso-connect-mcp.sh
 WORKDIR /app
+COPY --chown=node:node requirements ./requirements
+RUN python3 -m venv /opt/growth-os \
+    && /opt/growth-os/bin/pip install --no-cache-dir -r requirements/analytics.txt \
+    && rm -rf requirements
 COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
 COPY --from=build --chown=node:node /workspace/packages ./packages
-COPY --from=build --chown=node:node /workspace/requirements ./requirements
 COPY --from=google-play-mcp-build --chmod=755 \
   /source/google-play-mcp/target/release/google-play-mcp \
   /usr/local/bin/google-play-mcp
@@ -103,9 +109,6 @@ COPY --from=build --chown=node:node --chmod=755 \
 COPY --from=aso-connect-build --chown=node:node /source/aso-connect /app/vendor/aso-connect
 COPY --from=build --chown=node:node --chmod=755 \
     /workspace/scripts/run-aso-connect-mcp.sh /app/scripts/run-aso-connect-mcp.sh
-RUN python3 -m venv /opt/growth-os \
-    && /opt/growth-os/bin/pip install --no-cache-dir -r requirements/analytics.txt \
-    && rm -rf requirements
 USER node
 EXPOSE 3212
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
@@ -124,7 +127,7 @@ WORKDIR /opt/lantern/current
 COPY --from=build --chown=node:node /workspace/node_modules /opt/lantern/current/node_modules
 COPY --from=build --chown=node:node /workspace/package.json /opt/lantern/current/package.json
 COPY --from=build --chown=node:node /workspace/packages /opt/lantern/current/packages
-COPY --from=build --chown=node:node /workspace/apps/eve-marketing-team /opt/lantern/current/apps/eve-marketing-team
+COPY --from=full-build --chown=node:node /workspace/apps/eve-marketing-team /opt/lantern/current/apps/eve-marketing-team
 RUN for agent_dir in /opt/lantern/current/apps/eve-marketing-team/agents/*; do \
       role="$(basename "$agent_dir")"; \
       rm -rf "$agent_dir/.eve"; \
@@ -156,7 +159,7 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3211
 WORKDIR /app
-COPY --from=build --chown=node:node /workspace/apps/cms/.next/standalone/ ./
+COPY --from=full-build --chown=node:node /workspace/apps/cms/.next/standalone/ ./
 # Payload migrates from the source config and TypeScript migration files.
 # Keep that tree beside the standalone server so the traced server modules
 # stay intact. The one-shot job runs scripts/migrate-payload.sh before CMS.

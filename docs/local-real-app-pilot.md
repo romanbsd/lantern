@@ -275,6 +275,12 @@ Use the full `up`/migration path instead for schema, startup dependency, fleet,
 environment, or Compose changes; this shortcut cannot establish those changes
 are compatible or production-ready.
 
+Server/worker images use `scripts/build.sh --runtime-only`: compiled packages,
+tool adapters, and fleet seed validation. Eve bundles and Next/Payload builds
+run in the separate full-build stage consumed by RunWisp and CMS. Python tool
+dependencies are cached independently of application source. The default
+`scripts/build.sh` still builds the complete application.
+
 For rollback, use the exact previously captured local CMS image digest in a
 private, reviewed Compose override (`services.cms.image` set to that digest,
 `services.cms.pull_policy: never`). Apply the main Compose file plus that override
