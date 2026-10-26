@@ -1844,16 +1844,35 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
 
   async function record(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    const observedValue =
+      event.currentTarget.querySelector<HTMLInputElement>(
+        `#market-claim-observed-${applicationId}`,
+      )?.value ?? observedAt;
+    const publishedValue =
+      event.currentTarget.querySelector<HTMLInputElement>(
+        `#market-claim-published-${applicationId}`,
+      )?.value ?? sourcePublishedAt;
+    const observedDate = new Date(observedValue);
+    const publishedDate = publishedValue ? new Date(publishedValue) : null;
+    if (
+      !observedValue ||
+      Number.isNaN(observedDate.getTime()) ||
+      (publishedDate !== null && Number.isNaN(publishedDate.getTime()))
+    ) {
+      setStatus({
+        kind: "error",
+        message: "Enter a valid observation and publication date.",
+      });
+      return;
+    }
     const input: MarketClaimInput = {
       competitorName,
       productName: productName.trim() || null,
       claim,
       sourceUrl,
       sourceTitle: sourceTitle.trim() || null,
-      observedAt: new Date(observedAt).toISOString(),
-      sourcePublishedAt: sourcePublishedAt
-        ? new Date(sourcePublishedAt).toISOString()
-        : null,
+      observedAt: observedDate.toISOString(),
+      sourcePublishedAt: publishedDate?.toISOString() ?? null,
       confidence: Number(confidence),
       freshnessDays: Number(freshnessDays),
     };
@@ -1879,8 +1898,8 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
       <strong>Record competitor source claim</strong>
       <p className="text-sm text-lantern-muted">
         This stores what a source claims as untrusted evidence, not as a
-        verified company fact. Submit a clean public URL without query
-        parameters.
+        verified company fact. Use a clean public URL; Google Play listing URLs
+        may include only their canonical app ID query.
       </p>
       {formLabel("Competitor", `market-claim-competitor-${applicationId}`)}
       <input
