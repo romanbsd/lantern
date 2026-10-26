@@ -337,17 +337,25 @@ function sourceFileEvidence(root, range, paths) {
     let stat;
     try {
       stat = lstatSync(absolute);
-    } catch {
-      fail(`Changed path is missing from the checked-out source: ${path}`);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const headEntry = git(root, ["ls-tree", range.head, "--", path]);
+      const baseEntry = git(root, ["ls-tree", range.base, "--", path]);
+      if (headEntry || !/^100(?:644|755) blob /.test(baseEntry))
+        fail(`Changed path is missing from the checked-out source: ${path}`);
     }
-    if (!stat.isFile() || stat.isSymbolicLink())
+    if (stat && (!stat.isFile() || stat.isSymbolicLink()))
       fail(`Changed path is not a regular checked-out file: ${path}`);
-    const content = execFileSync("git", ["show", `${range.head}:${path}`], {
-      cwd: root,
-      encoding: "buffer",
-      stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: MAX_ARTIFACT_BYTES,
-    });
+    const content = execFileSync(
+      "git",
+      ["show", `${stat ? range.head : range.base}:${path}`],
+      {
+        cwd: root,
+        encoding: "buffer",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: MAX_ARTIFACT_BYTES,
+      },
+    );
     if (content.length > MAX_ARTIFACT_BYTES)
       fail(`Changed source exceeds the per-file bound: ${path}`);
     const diff = execFileSync(
