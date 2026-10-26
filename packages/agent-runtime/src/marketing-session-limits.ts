@@ -24,7 +24,13 @@ export function marketingSessionBudgetLimits(
   };
 }
 
-/** Eve 0.83 replaces the old token fields with a sessionUsage predicate. */
+type Usage = {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd?: number | undefined;
+};
+
+/** Eve 0.83 uses a soft usage prompt; total survives approved window resets. */
 export function marketingSessionLimits(env: NodeJS.ProcessEnv = process.env) {
   const budget = marketingSessionBudgetLimits(env);
   return {
@@ -41,27 +47,26 @@ export function marketingSessionLimits(env: NodeJS.ProcessEnv = process.env) {
         900_000,
         true,
       ),
-      sessionUsage: ({
-        window,
-      }: {
-        window: {
-          inputTokens: number;
-          outputTokens: number;
-          costUsd?: number | undefined;
-        };
-      }) =>
-        !Number.isSafeInteger(window.inputTokens) ||
-        window.inputTokens < 0 ||
-        !Number.isSafeInteger(window.outputTokens) ||
-        window.outputTokens < 0 ||
-        window.inputTokens >= budget.maxInputTokensPerSession ||
-        window.outputTokens >= budget.maxOutputTokensPerSession ||
-        (window.costUsd !== undefined &&
-          (!Number.isFinite(window.costUsd) ||
-            window.costUsd < 0 ||
-            window.costUsd >= budget.maxTokenCostUsdPerSession)),
+      sessionUsage: ({ total, window }: { total: Usage; window: Usage }) =>
+        invalidUsage(total) ||
+        invalidUsage(window) ||
+        total.inputTokens >= budget.maxInputTokensPerSession ||
+        total.outputTokens >= budget.maxOutputTokensPerSession ||
+        (total.costUsd !== undefined &&
+          total.costUsd >= budget.maxTokenCostUsdPerSession),
     },
   };
+}
+
+function invalidUsage(usage: Usage): boolean {
+  return (
+    !Number.isSafeInteger(usage.inputTokens) ||
+    usage.inputTokens < 0 ||
+    !Number.isSafeInteger(usage.outputTokens) ||
+    usage.outputTokens < 0 ||
+    (usage.costUsd !== undefined &&
+      (!Number.isFinite(usage.costUsd) || usage.costUsd < 0))
+  );
 }
 
 function positive(

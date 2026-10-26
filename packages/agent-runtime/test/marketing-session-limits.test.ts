@@ -4,6 +4,12 @@ import {
   marketingSessionLimits,
 } from "../src/marketing-session-limits.js";
 
+type Usage = { inputTokens: number; outputTokens: number; costUsd?: number };
+
+function reached({ window, total = window }: { window: Usage; total?: Usage }) {
+  return marketingSessionLimits({}).limits.sessionUsage({ total, window });
+}
+
 describe("trusted marketing session limits", () => {
   it("uses whole-session defaults shared with Eve agents", () => {
     expect(marketingSessionLimits({})).toEqual({
@@ -31,7 +37,6 @@ describe("trusted marketing session limits", () => {
     });
   });
   it("halts the next Eve call at token or reported-cost ceilings", () => {
-    const reached = marketingSessionLimits({}).limits.sessionUsage;
     expect(
       reached({ window: { inputTokens: 99_999, outputTokens: 3_999 } }),
     ).toBe(false);
@@ -53,7 +58,6 @@ describe("trusted marketing session limits", () => {
   it.each([Number.NaN, -1, 0.5, Number.POSITIVE_INFINITY, 2 ** 53])(
     "halts on malformed input or output usage %s",
     (tokens) => {
-      const reached = marketingSessionLimits({}).limits.sessionUsage;
       expect(
         reached({ window: { inputTokens: tokens, outputTokens: 0 } }),
       ).toBe(true);
@@ -63,10 +67,30 @@ describe("trusted marketing session limits", () => {
     },
   );
   it("halts on negative reported cost", () => {
-    const reached = marketingSessionLimits({}).limits.sessionUsage;
     expect(
       reached({ window: { inputTokens: 0, outputTokens: 0, costUsd: -0.01 } }),
     ).toBe(true);
+  });
+  it("keeps whole-session ceilings after a continuation resets the window", () => {
+    const window = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    expect(
+      reached({ total: { inputTokens: 100_000, outputTokens: 0 }, window }),
+    ).toBe(true);
+    expect(
+      reached({ total: { inputTokens: 0, outputTokens: 4_000 }, window }),
+    ).toBe(true);
+    expect(
+      reached({
+        total: { inputTokens: 0, outputTokens: 0, costUsd: 2 },
+        window,
+      }),
+    ).toBe(true);
+    expect(
+      reached({
+        total: { inputTokens: 99_999, outputTokens: 3_999, costUsd: 1.99 },
+        window,
+      }),
+    ).toBe(false);
   });
   it.each(["0", "-1", "NaN", "Infinity", "1.5", "9007199254740992"])(
     "refuses unsafe token count %s",
