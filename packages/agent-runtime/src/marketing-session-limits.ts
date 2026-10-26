@@ -1,5 +1,32 @@
-/** One trusted limit configuration for both Eve agents and budget estimates. */
+/** One trusted numeric limit configuration for Eve and budget admission. */
+export function marketingSessionBudgetLimits(
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  return {
+    maxInputTokensPerSession: positive(
+      env,
+      "LANTERN_EVE_MAX_INPUT_TOKENS",
+      100_000,
+      true,
+    ),
+    maxOutputTokensPerSession: positive(
+      env,
+      "LANTERN_OPENAI_MAX_OUTPUT_TOKENS",
+      4_000,
+      true,
+    ),
+    maxTokenCostUsdPerSession: positive(
+      env,
+      "LANTERN_EVE_MAX_TOKEN_COST_USD",
+      2,
+      false,
+    ),
+  };
+}
+
+/** Eve 0.83 replaces the old token fields with a sessionUsage predicate. */
 export function marketingSessionLimits(env: NodeJS.ProcessEnv = process.env) {
+  const budget = marketingSessionBudgetLimits(env);
   return {
     modelContextWindowTokens: positive(
       env,
@@ -14,24 +41,20 @@ export function marketingSessionLimits(env: NodeJS.ProcessEnv = process.env) {
         900_000,
         true,
       ),
-      maxInputTokensPerSession: positive(
-        env,
-        "LANTERN_EVE_MAX_INPUT_TOKENS",
-        100_000,
-        true,
-      ),
-      maxOutputTokensPerSession: positive(
-        env,
-        "LANTERN_OPENAI_MAX_OUTPUT_TOKENS",
-        4_000,
-        true,
-      ),
-      maxTokenCostUsdPerSession: positive(
-        env,
-        "LANTERN_EVE_MAX_TOKEN_COST_USD",
-        2,
-        false,
-      ),
+      sessionUsage: ({
+        window,
+      }: {
+        window: {
+          inputTokens: number;
+          outputTokens: number;
+          costUsd?: number;
+        };
+      }) =>
+        window.inputTokens >= budget.maxInputTokensPerSession ||
+        window.outputTokens >= budget.maxOutputTokensPerSession ||
+        (window.costUsd !== undefined &&
+          (!Number.isFinite(window.costUsd) ||
+            window.costUsd >= budget.maxTokenCostUsdPerSession)),
     },
   };
 }
