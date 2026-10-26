@@ -16,6 +16,7 @@ const runId = "55555555-5555-4555-8555-555555555555";
 let dispose: (() => Promise<void>) | undefined;
 
 beforeEach(() => {
+  sessionStorage.clear();
   vi.stubGlobal("crypto", { randomUUID: () => requestId });
 });
 afterEach(async () => {
@@ -78,6 +79,22 @@ function accepted() {
 }
 
 describe("one-off researcher UI", () => {
+  it("restores an ambiguous request after reload and replays the same command", async () => {
+    submitLanternCommand.mockRejectedValueOnce(new Error("connection dropped"));
+    let container = await mount();
+    await click(container, "Review one-off run");
+    await click(container, "Queue researcher run");
+    const first = submitLanternCommand.mock.calls[0]![0];
+    expect(container.textContent).toContain("Queue outcome is unknown");
+    await dispose?.();
+    dispose = undefined;
+    container = await mount();
+    expect(container.textContent).toContain("Queue outcome is unknown");
+    submitLanternCommand.mockResolvedValueOnce(accepted());
+    await click(container, "Retry same request");
+    expect(submitLanternCommand.mock.calls[1]![0]).toEqual(first);
+    expect(sessionStorage.length).toBe(0);
+  });
   it("reuses the request ID after a definite rejection when the objective is unchanged", async () => {
     submitLanternCommand.mockResolvedValueOnce({
       ok: false,
