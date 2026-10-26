@@ -56,18 +56,12 @@ export class OneOffResearchRunService {
       capability: "marketing.research",
       input: {
         objective: input.objective,
-        ...(input.sourceEvidenceId
-          ? { sourceEvidenceId: input.sourceEvidenceId }
-          : {}),
       },
       idempotencyKey: `research:once:${input.requestId}`,
       auditEventType: "research.run_once_queued",
       auditMessage: "One-off researcher run queued",
       auditMetadata: {
         requestId: input.requestId,
-        ...(input.sourceEvidenceId
-          ? { sourceEvidenceId: input.sourceEvidenceId }
-          : {}),
       },
     });
   }

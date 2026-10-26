@@ -389,6 +389,7 @@ if (!databaseUrl) {
     expect(overview).toMatchObject({
       id: applicationId,
       name: "Spore",
+      status: "active",
       onboardingState: "active",
       controls: {
         modelActionsEnabled: true,

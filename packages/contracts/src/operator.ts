@@ -574,7 +574,6 @@ export const OneOffResearchRunInputSchema = z
   .object({
     requestId: z.uuid(),
     objective: z.string().trim().min(20).max(1_000),
-    sourceEvidenceId: z.uuid().optional(),
   })
   .strict();
 export type OneOffResearchRunInput = z.infer<

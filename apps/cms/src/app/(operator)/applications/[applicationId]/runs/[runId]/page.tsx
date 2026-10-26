@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { z } from "zod";
+import { AgentRunIdSchema, ApplicationIdSchema } from "@lantern/contracts";
 import { requireOperatorUser } from "../../../../../../operator-auth";
 import { getLanternRunStore } from "../../../../../../lantern-dashboard-store";
 
 function resultSummary(output: unknown): string | null {
   if (!output || typeof output !== "object") return null;
   const summary = (output as { summary?: unknown }).summary;
-  return typeof summary === "string" ? summary : null;
+  return typeof summary === "string" ? summary.slice(0, 4_000) : null;
 }
 
 export default async function RunPage({
@@ -17,8 +17,8 @@ export default async function RunPage({
 }) {
   const { applicationId, runId } = await params;
   if (
-    !z.uuid().safeParse(applicationId).success ||
-    !z.uuid().safeParse(runId).success
+    !ApplicationIdSchema.safeParse(applicationId).success ||
+    !AgentRunIdSchema.safeParse(runId).success
   )
     notFound();
   await requireOperatorUser(`/applications/${applicationId}/runs/${runId}`);
