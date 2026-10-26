@@ -2167,7 +2167,8 @@ describe("Payload command boundary", () => {
       competitorName: "Cap Club",
       productName: "Daily Dose",
       claim: "The source says users can track daily microdoses.",
-      sourceUrl: "https://competitor.example/features",
+      sourceUrl:
+        "https://play.google.com/store/apps/details?id=com.demetermycolabs.hypha",
       sourceTitle: "Features",
       observedAt: "2026-09-05T08:00:00.000Z",
       sourcePublishedAt: "2026-09-04T08:00:00.000Z",
@@ -2219,7 +2220,8 @@ describe("Payload command boundary", () => {
           input: {
             competitorName: "Cap Club",
             claim: "Claim",
-            sourceUrl: "https://competitor.example/features?token=secret",
+            sourceUrl:
+              "https://play.google.com/store/apps/details?id=com.demetermycolabs.hypha&token=secret",
             observedAt: "2026-09-05T08:00:00.000Z",
             confidence: 0.7,
           },
