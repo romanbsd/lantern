@@ -209,7 +209,7 @@ describe("owned process cleanup preserves failure evidence", () => {
     directories.push(directory);
     await writeFile(
       join(directory, "host.log"),
-      "eve: workflow shutdown failed (Error)",
+      "eve: workflow shutdown failed",
     );
     const emit = vi.fn();
     await expect(

@@ -119,12 +119,15 @@ describe("pinned Eve Workflow shutdown patch", () => {
   it("logs closure faults without leaking their credential-bearing message", async () => {
     const log = vi.fn();
     await runSandboxShutdown(log, () => {
-      throw new Error("secret-database-password");
+      const failure = new Error("secret-database-password");
+      failure.name = "secret-error-name";
+      throw failure;
     });
-    expect(log).toHaveBeenCalledWith("eve: workflow shutdown failed (Error)");
+    expect(log).toHaveBeenCalledWith("eve: workflow shutdown failed");
     expect(JSON.stringify(log.mock.calls)).not.toContain(
       "secret-database-password",
     );
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret-error-name");
   });
   it("retains the existing bounded shutdown and reports a hung world", async () => {
     vi.useFakeTimers();
