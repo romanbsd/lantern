@@ -1,6 +1,11 @@
 // Shared implementation lives in the versioned opencodereview skill package.
 import { reviewDependencies } from "./opencodereview-skill.mjs";
 import { repositoryRoot, isMain, resolveRange } from "./development-lib.mjs";
+import {
+  assertPreflight,
+  assertTaskScope,
+  readTaskManifest,
+} from "./development-task.mjs";
 import * as shared from "../skills/opencodereview/scripts/review-slice.mjs";
 export {
   createReviewContext,
@@ -23,8 +28,6 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   try {
     if (!args.includes("--help")) {
-      const { assertPreflight, assertTaskScope, readTaskManifest } =
-        await import("./development-task.mjs");
       const manifestPath = ".lantern-dev/task.json";
       const manifest = readTaskManifest(repositoryRoot, manifestPath);
       const scope = assertTaskScope(repositoryRoot, manifest);
