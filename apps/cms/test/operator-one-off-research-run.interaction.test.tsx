@@ -14,6 +14,8 @@ const applicationId = "22222222-2222-4222-8222-222222222222";
 const requestId = "33333333-3333-4333-8333-333333333333";
 const runId = "55555555-5555-4555-8555-555555555555";
 let dispose: (() => Promise<void>) | undefined;
+let rerenderApplication:
+  ((id: string, name: string) => Promise<void>) | undefined;
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -22,6 +24,7 @@ beforeEach(() => {
 afterEach(async () => {
   await dispose?.();
   dispose = undefined;
+  rerenderApplication = undefined;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -33,21 +36,27 @@ async function mount(
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
+  const overview = (id: string, name: string) => ({
+    id,
+    name,
+    status,
+    controls: {
+      modelActionsEnabled: modelEnabled,
+      externalActionsEnabled: false,
+      publishingEnabled: false,
+    },
+    monthlyLimitMicros: "20000000",
+    spentMicros: "0",
+  });
+  rerenderApplication = async (id, name) => {
+    await act(async () =>
+      root.render(<OperatorOneOffResearchRun overview={overview(id, name)} />),
+    );
+  };
   await act(async () =>
     root.render(
       <OperatorOneOffResearchRun
-        overview={{
-          id: applicationId,
-          name: "Mycologist",
-          status,
-          controls: {
-            modelActionsEnabled: modelEnabled,
-            externalActionsEnabled: false,
-            publishingEnabled: false,
-          },
-          monthlyLimitMicros: "20000000",
-          spentMicros: "0",
-        }}
+        overview={overview(applicationId, "Mycologist")}
       />,
     ),
   );
@@ -79,6 +88,23 @@ function accepted() {
 }
 
 describe("one-off researcher UI", () => {
+  it("clears a pending command when the application changes without remounting", async () => {
+    const container = await mount();
+    await click(container, "Review one-off run");
+    await rerenderApplication?.(
+      "11111111-1111-4111-8111-111111111111",
+      "Spore",
+    );
+    expect(container.textContent).not.toContain("Queue researcher run");
+    expect(container.textContent).toContain("market evidence for Spore");
+    await click(container, "Review one-off run");
+    submitLanternCommand.mockResolvedValueOnce(accepted());
+    await click(container, "Queue researcher run");
+    expect(submitLanternCommand.mock.calls[0]![0]).toMatchObject({
+      applicationId: "11111111-1111-4111-8111-111111111111",
+      input: { objective: expect.stringContaining("Spore") },
+    });
+  });
   it("restores an ambiguous request after reload and replays the same command", async () => {
     submitLanternCommand.mockRejectedValueOnce(new Error("connection dropped"));
     let container = await mount();

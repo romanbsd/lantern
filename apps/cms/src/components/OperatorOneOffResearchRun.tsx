@@ -25,6 +25,10 @@ type ResearchOverview = Pick<
 type Stage = "edit" | "review" | "uncertain" | "queued";
 type QueuedRun = { id: string; status: string };
 
+function defaultObjective(name: string): string {
+  return `Analyze current public market evidence for ${name}. Separate source facts from inference, identify one falsifiable promotion hypothesis, and propose no external action.`;
+}
+
 function runFromBody(body: unknown): QueuedRun | null {
   if (!body || typeof body !== "object") return null;
   const result = (body as { result?: unknown }).result;
@@ -40,9 +44,7 @@ export function OperatorOneOffResearchRun({
 }: {
   overview: ResearchOverview;
 }) {
-  const [objective, setObjective] = useState(
-    `Analyze current public market evidence for ${overview.name}. Separate source facts from inference, identify one falsifiable promotion hypothesis, and propose no external action.`,
-  );
+  const [objective, setObjective] = useState(defaultObjective(overview.name));
   const [stage, setStage] = useState<Stage>("edit");
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
   const [queuedRun, setQueuedRun] = useState<QueuedRun | null>(null);
@@ -59,6 +61,11 @@ export function OperatorOneOffResearchRun({
     overview.controls.modelActionsEnabled;
 
   useEffect(() => {
+    setPending(null);
+    setQueuedRun(null);
+    setObjective(defaultObjective(overview.name));
+    setStage("edit");
+    setStorageReady(false);
     try {
       const stored = sessionStorage.getItem(storageKey);
       if (stored) {
@@ -84,7 +91,7 @@ export function OperatorOneOffResearchRun({
           "Cannot recover the saved request in this tab. Check browser session storage before submitting again.",
       });
     }
-  }, [overview.id, storageKey]);
+  }, [overview.id, overview.name, storageKey]);
 
   function review() {
     const parsed = OneOffResearchRunInputSchema.safeParse({
@@ -112,6 +119,16 @@ export function OperatorOneOffResearchRun({
 
   async function dispatch() {
     if (inFlight.current || !pending) return;
+    if (pending.applicationId !== overview.id) {
+      setStatus({
+        kind: "error",
+        message:
+          "Application changed. Review this application before submitting.",
+      });
+      setPending(null);
+      setStage("edit");
+      return;
+    }
     inFlight.current = true;
     const command = pending;
     try {
