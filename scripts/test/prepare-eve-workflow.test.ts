@@ -65,7 +65,7 @@ describe("Workflow bootstrap refuses unverified targets", () => {
   });
   it.each([
     ["{broken", "WORKFLOW_INSTALLATION_INVALID"],
-    ['{"version":"5.0.3"}', "WORKFLOW_PATCH_MISSING"],
+    ['{"version":"5.0.5"}', "WORKFLOW_PATCH_MISSING"],
   ])("classifies malformed or missing artifacts", async (manifest, code) => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-workflow-test-"));
     try {
@@ -77,7 +77,7 @@ describe("Workflow bootstrap refuses unverified targets", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
-  it.each(["5.0.2", "5.0.3"])(
+  it.each(["5.0.3", "5.0.5"])(
     "refuses an unpatched or unverified version (%s)",
     async (version) => {
       const directory = await mkdtemp(join(tmpdir(), "lantern-workflow-test-"));
@@ -89,7 +89,7 @@ describe("Workflow bootstrap refuses unverified targets", () => {
         await mkdir(join(directory, "dist"));
         await writeFile(join(directory, "dist/queue.js"), "unpatched queue");
         await expect(assertPatchedWorkflowPackage(directory)).rejects.toThrow(
-          version === "5.0.3"
+          version === "5.0.5"
             ? "queue ownership patch is missing"
             : "Unverified PostgreSQL Workflow package version",
         );

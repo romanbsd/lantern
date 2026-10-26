@@ -85,7 +85,7 @@ describe.skipIf(!url)("installed Workflow queue ownership", () => {
         ).toEqual([]);
         expect(
           await sql`select count(*)::int as count from workflow_drizzle.workflow_migrations`,
-        ).toEqual([{ count: 26 }]);
+        ).toEqual([{ count: 28 }]);
       } finally {
         await world.close();
         await pool.end();
