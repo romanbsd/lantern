@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdtempSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   assertPreflight,
   assertTaskScope,
@@ -26,6 +27,22 @@ import { runPhase } from "../development-lib.mjs";
 import { artifactBase } from "../../skills/opencodereview/scripts/review-lib.mjs";
 
 const roots: string[] = [];
+it("loads the OCR wrapper preflight without a top-level await cycle", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../review-slice.mjs", import.meta.url)),
+      "--from",
+      "HEAD~1",
+      "--preview",
+    ],
+    { encoding: "utf8", timeout: 5_000 },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status).not.toBe(13);
+  expect(result.stderr).not.toContain("unsettled top-level await");
+});
+
 afterEach(() => {
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
