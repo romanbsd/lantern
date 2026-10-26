@@ -27,6 +27,13 @@ fi
 compose() {
   docker compose -p "$project_name" --env-file "$environment_file" "$@"
 }
+check_health() {
+  compose exec -T server node -e 'fetch("http://127.0.0.1:3210/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
+  compose exec -T worker node -e 'fetch("http://127.0.0.1:3212/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
+  compose exec -T cms node -e 'fetch("http://127.0.0.1:3211/internal/readyz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ready") process.exit(1)}).catch(() => process.exit(1))'
+  compose exec -T runwisp node -e 'Promise.all(Array.from({length:8}, (_,i) => fetch(`http://127.0.0.1:${20200+i}/eve/v1/health`, {signal: AbortSignal.timeout(5000)}).then(r => {if (!r.ok) throw new Error("unavailable")}))).catch(() => process.exit(1))'
+  echo "API, worker/queue, CMS schema and eight Eve HTTP health checks passed (no provider calls)."
+}
 
 case "$command" in
   up)
@@ -50,6 +57,31 @@ case "$command" in
     compose up --no-deps -d --wait --wait-timeout 60 gateway
     echo "CMS/gateway refreshed. Verify signed-in navigation; provider controls were not changed."
     ;;
+  rebuild-code)
+    shift
+    if [ "$#" -eq 0 ]; then
+      echo "Specify one or more of: server worker cms." >&2
+      exit 2
+    fi
+    refresh_gateway=false
+    for service do
+      case "$service" in
+        server|cms) refresh_gateway=true ;;
+        worker) ;;
+        *) echo "Unsupported code-only service: $service" >&2; exit 2 ;;
+      esac
+    done
+    # Only for database-compatible code changes. Build all selected images
+    # before recreating anything; no dependency, migration or fleet startup.
+    compose config --quiet
+    compose build "$@"
+    compose up --no-deps -d --wait --wait-timeout 300 "$@"
+    if [ "$refresh_gateway" = true ]; then
+      compose restart gateway
+      compose up --no-deps -d --wait --wait-timeout 60 gateway
+    fi
+    check_health
+    ;;
   restart)
     compose config --quiet
     # Server and worker share RunWisp's network namespace. Stop dependents
@@ -60,11 +92,7 @@ case "$command" in
     ;;
   check)
     compose config --quiet
-    compose exec -T server node -e 'fetch("http://127.0.0.1:3210/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
-    compose exec -T worker node -e 'fetch("http://127.0.0.1:3212/healthz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ok") process.exit(1)}).catch(() => process.exit(1))'
-    compose exec -T cms node -e 'fetch("http://127.0.0.1:3211/internal/readyz", {signal: AbortSignal.timeout(5000)}).then(async r => {if (!r.ok || (await r.json()).status !== "ready") process.exit(1)}).catch(() => process.exit(1))'
-    compose exec -T runwisp node -e 'Promise.all(Array.from({length:8}, (_,i) => fetch(`http://127.0.0.1:${20200+i}/eve/v1/health`, {signal: AbortSignal.timeout(5000)}).then(r => {if (!r.ok) throw new Error("unavailable")}))).catch(() => process.exit(1))'
-    echo "API, worker/queue, CMS schema and eight Eve HTTP health checks passed (no provider calls)."
+    check_health
     ;;
   down)
     compose down
@@ -84,7 +112,7 @@ case "$command" in
     echo "Compose configuration is valid."
     ;;
   *)
-    echo "Usage: $0 [init [--source-env path]|doctor|up|rebuild-cms|restart|down|check|logs [service]|status|config]" >&2
+    echo "Usage: $0 [init [--source-env path]|doctor|up|rebuild-cms|rebuild-code <server|worker|cms>...|restart|down|check|logs [service]|status|config]" >&2
     exit 2
     ;;
 esac

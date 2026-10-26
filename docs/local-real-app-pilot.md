@@ -264,6 +264,17 @@ a failed build leaves existing containers alone, while a failed recreation can
 leave CMS unavailable. Admission stays paused. Test signed-in `/applications`,
 Setup, `/operations`, reload and direct navigation before resuming.
 
+For a database-compatible code-only patch affecting the server, worker, or CMS,
+use `./scripts/docker-local.sh rebuild-code server worker cms` with only the
+changed service names (for example, `rebuild-code worker`). It validates the
+allowlist, builds selected images before recreating containers with `--no-deps`,
+refreshes nginx when server or CMS changed, and runs local health checks. It
+does not migrate, provision, restart RunWisp, or authorize provider calls.
+Pause affected admissions first and preserve ambiguous provider outcomes.
+Use the full `up`/migration path instead for schema, startup dependency, fleet,
+environment, or Compose changes; this shortcut cannot establish those changes
+are compatible or production-ready.
+
 For rollback, use the exact previously captured local CMS image digest in a
 private, reviewed Compose override (`services.cms.image` set to that digest,
 `services.cms.pull_policy: never`). Apply the main Compose file plus that override
