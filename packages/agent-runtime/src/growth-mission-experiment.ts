@@ -42,7 +42,8 @@ export async function loadGrowthMissionConversionBaseline(
         ON series.application_id = observation.application_id AND series.id = observation.series_id
       WHERE observation.application_id = ${applicationId}
         AND series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate'
-        AND series.unit = 'ratio' AND series.dimensions = '{}'::jsonb
+        AND series.unit = 'ratio'
+        AND series.dimensions IN ('{}'::jsonb, '{"store":"google_play"}'::jsonb)
         AND observation.fresh_until > now() AND observation.window_end <= now()
       ORDER BY observation.window_end DESC, observation.normalized_at DESC, observation.id DESC LIMIT 2`;
   const baseline = baselines[0];
