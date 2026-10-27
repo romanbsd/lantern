@@ -30,7 +30,7 @@ export type TransactionalEnqueue = (transaction: Sql) => Promise<string>;
 export type TransactionalReplay = (transaction: Sql) => Promise<boolean>;
 export type CompletedRunSummary = Pick<
   Run,
-  "id" | "applicationId" | "completedAt" | "output"
+  "id" | "applicationId" | "completedAt" | "output" | "capability"
 >;
 
 export class RunNotFoundError extends Error {
@@ -154,6 +154,34 @@ export class PostgresRunStore {
        WHERE application_id = ${scope} AND capability = ${capability} AND status = 'completed'
        ORDER BY completed_at DESC, id DESC
        LIMIT 5
+    `;
+    return rows.map(mapRun);
+  }
+
+  async listRecent(applicationId: string, capability: string): Promise<Run[]> {
+    const scope = ApplicationIdSchema.parse(applicationId);
+    if (!capability.trim()) throw new TypeError("Capability is required");
+    const rows = await this.sql<RunRow[]>`
+      SELECT * FROM agent_runs
+       WHERE application_id = ${scope} AND capability = ${capability}
+       ORDER BY created_at DESC, id DESC LIMIT 5
+    `;
+    return rows.map(mapRun);
+  }
+
+  /** Stable scoped child operations; active jobs sort first so a new cycle cannot overlap. */
+  async listMissionRuns(
+    applicationId: string,
+    missionId: string,
+  ): Promise<Run[]> {
+    const scope = ApplicationIdSchema.parse(applicationId);
+    const mission = ApplicationIdSchema.parse(missionId);
+    const rows = await this.sql<RunRow[]>`
+      SELECT * FROM agent_runs
+       WHERE application_id = ${scope}
+         AND idempotency_key LIKE ${`mission:${mission}:%`}
+       ORDER BY (status <> 'completed') DESC, created_at DESC, id DESC
+       LIMIT 100
     `;
     return rows.map(mapRun);
   }

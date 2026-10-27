@@ -39,22 +39,30 @@ export const ScheduleRunTemplateSchema = z
   .strict();
 export type ScheduleRunTemplate = z.infer<typeof ScheduleRunTemplateSchema>;
 
-export const RunScheduleInputSchema = z
+const RunScheduleFieldsSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     cronExpression: z.string().trim().min(9).max(120),
     timezone: z.string().trim().min(1).max(100),
-    jitterSeconds: z.number().int().min(0).max(3_600).default(0),
-    misfirePolicy: ScheduleMisfirePolicySchema.default("latest"),
-    misfireGraceSeconds: z.number().int().min(60).max(86_400).default(300),
-    maxCatchUpRuns: z.number().int().min(1).max(24).default(1),
-    enabled: z.boolean().default(true),
+    jitterSeconds: z.number().int().min(0).max(3_600),
+    misfirePolicy: ScheduleMisfirePolicySchema,
+    misfireGraceSeconds: z.number().int().min(60).max(86_400),
+    maxCatchUpRuns: z.number().int().min(1).max(24),
+    enabled: z.boolean(),
     template: ScheduleRunTemplateSchema,
   })
   .strict();
+export const RunScheduleInputSchema = RunScheduleFieldsSchema.extend({
+  jitterSeconds: RunScheduleFieldsSchema.shape.jitterSeconds.default(0),
+  misfirePolicy: RunScheduleFieldsSchema.shape.misfirePolicy.default("latest"),
+  misfireGraceSeconds:
+    RunScheduleFieldsSchema.shape.misfireGraceSeconds.default(300),
+  maxCatchUpRuns: RunScheduleFieldsSchema.shape.maxCatchUpRuns.default(1),
+  enabled: RunScheduleFieldsSchema.shape.enabled.default(true),
+});
 export type RunScheduleInput = z.infer<typeof RunScheduleInputSchema>;
 
-export const RunSchedulePatchSchema = RunScheduleInputSchema.partial()
+export const RunSchedulePatchSchema = RunScheduleFieldsSchema.partial()
   .strict()
   .refine((value) => Object.keys(value).length > 0, "Patch must not be empty");
 export type RunSchedulePatch = z.infer<typeof RunSchedulePatchSchema>;

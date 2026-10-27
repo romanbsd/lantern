@@ -1,4 +1,6 @@
 import {
+  growthMissionCapability,
+  publicPlayEvidenceCapability,
   appMarketCollectionCapability,
   googlePlayReleaseLifecycleCollectionCapability,
   lifecycleMeasurementCollectionCapability,
@@ -29,6 +31,7 @@ export type MarketingModelClass = "default" | "large";
 // against this instead of a single provider's list, so adding a provider here
 // extends the accepted run-capability set without touching the router.
 export const evidenceCollectionCapabilities = [
+  publicPlayEvidenceCapability,
   "evidence.collect.pagespeed",
   "evidence.collect.customer_voice",
   "evidence.record.market_claim",
@@ -51,6 +54,7 @@ export const memoryMaintenanceCapabilities = [
 ] as const;
 
 export const knownCapabilities = [
+  growthMissionCapability,
   experimentEvaluationCapability,
   mastodonRecoveryReadCapability,
   ...marketingCapabilities,

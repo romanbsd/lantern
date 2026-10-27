@@ -39,3 +39,4 @@ export * from "./github-issue-auth.js";
 export * from "./github-issue-write.js";
 export * from "./adport.js";
 export * from "./google-play-screenshots.js";
+export * from "./google-play-public.js";

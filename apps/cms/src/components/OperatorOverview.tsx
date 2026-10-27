@@ -4,6 +4,11 @@ import type {
   ApplicationOverview,
   CompletedRunSummary,
 } from "@lantern/db";
+import type { RunSchedule } from "@lantern/contracts";
+import {
+  OperatorGrowthMission,
+  type MissionRun,
+} from "./OperatorGrowthMission";
 import { AttentionRow } from "../operator-ui/attention-row";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
@@ -15,10 +20,14 @@ export function OperatorOverview({
   overview,
   chartWindow,
   researchRuns = [],
+  missionRun = null,
+  missionSchedule = null,
 }: {
   overview: ApplicationOverview;
   chartWindow: ApplicationChartWindow;
   researchRuns?: readonly CompletedRunSummary[];
+  missionRun?: MissionRun | null;
+  missionSchedule?: RunSchedule | null;
 }) {
   const emptyDraft = isEmptyDraft(overview);
   const scopedResearchRuns = researchRuns.filter(
@@ -35,6 +44,12 @@ export function OperatorOverview({
   return (
     <main className="space-y-8">
       {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
+      <OperatorGrowthMission
+        key={overview.id}
+        applicationId={overview.id}
+        schedule={missionSchedule}
+        run={missionRun}
+      />
 
       <section className="space-y-4" aria-labelledby="research-results-heading">
         <h2
@@ -59,7 +74,9 @@ export function OperatorOverview({
             return (
               <Card key={run.id}>
                 <h3 className="font-semibold">
-                  Market research completed
+                  {"capability" in run && run.capability === "marketing.aso"
+                    ? "ASO draft completed"
+                    : "Market research completed"}
                   {run.completedAt
                     ? ` · ${new Date(run.completedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`
                     : ""}

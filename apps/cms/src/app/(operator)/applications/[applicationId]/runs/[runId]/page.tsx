@@ -44,7 +44,13 @@ export default async function RunPage({
         >
           ← Application overview
         </Link>
-        <h1 className="mt-3 text-2xl font-semibold">Researcher run</h1>
+        <h1 className="mt-3 text-2xl font-semibold">
+          {run.capability === "marketing.research"
+            ? "Researcher run"
+            : run.capability === "marketing.aso"
+              ? "ASO draft run"
+              : "Mission stage run"}
+        </h1>
       </header>
       <section className="rounded-xl border border-lantern-line bg-white p-5 text-sm">
         <dl className="grid gap-3 sm:grid-cols-2">

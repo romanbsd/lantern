@@ -32,6 +32,10 @@ import {
   projectPromptContent,
 } from "./marketing-prompt.js";
 import { loadApplicationExecutionState } from "./application-execution-state.js";
+import {
+  constrainGrowthMissionResult,
+  growthMissionEvidenceIds,
+} from "./growth-mission-policy.js";
 
 const readOnlyActionCapabilities = new Set(["analytics.read"]);
 
@@ -205,11 +209,14 @@ export function registerMarketingCapabilities(
           );
           const missingCitedEvidenceIds = [
             ...new Set(
-              citedObservations.flatMap((observation) =>
-                observation.evidenceIds.filter(
-                  (evidenceId) => !presentEvidenceIds.has(evidenceId),
+              [
+                ...growthMissionEvidenceIds(run),
+                ...citedObservations.flatMap((observation) =>
+                  observation.evidenceIds.filter(
+                    (evidenceId) => !presentEvidenceIds.has(evidenceId),
+                  ),
                 ),
-              ),
+              ].filter((id) => !presentEvidenceIds.has(id)),
             ),
           ];
           const citedEvidence =
@@ -266,10 +273,18 @@ export function registerMarketingCapabilities(
           if (execution.status === "cancelled") {
             throw new Error(`Eve cancelled run ${run.id}`);
           }
-          const value = parseCompanyDefinition<AgentResult>(
+          const parsedResult = parseCompanyDefinition<AgentResult>(
             "AgentResult",
             execution.output,
           );
+          const value = constrainGrowthMissionResult(run, parsedResult);
+          if (value !== parsedResult) {
+            await progress({
+              stage: "mission_result_constrained",
+              omittedActionCount: parsedResult.proposedActions.length,
+              omittedDelegationCount: parsedResult.delegationCandidates.length,
+            });
+          }
           const responseId = `eve:${execution.sessionId}:${execution.turnId ?? "completed"}`;
           const actualCostMicros = String(execution.usage.costMicros);
           const model = config[`${modelClass}Model`].model;

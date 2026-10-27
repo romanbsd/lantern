@@ -90,6 +90,47 @@ if (!databaseUrl) {
     await expect(store.getById(rolledBack.id)).resolves.toBeNull();
   });
 
+  it("recovers scoped mission children after a new store instance without matching other missions", async () => {
+    const mission = randomUUID();
+    const selected = sampleRun(randomUUID());
+    const unrelated = sampleRun(randomUUID());
+    await store.createQueued(
+      selected,
+      commandFor(selected),
+      `mission:${mission}:0:collect`,
+      async () => selected.id,
+    );
+    await store.createQueued(
+      unrelated,
+      commandFor(unrelated),
+      `mission:${randomUUID()}:0:collect`,
+      async () => unrelated.id,
+    );
+    const restarted = new PostgresRunStore(sql);
+    expect(
+      (await restarted.listMissionRuns(applicationId, mission)).map(
+        (r) => r.id,
+      ),
+    ).toEqual([selected.id]);
+    expect(await restarted.listMissionRuns(randomUUID(), mission)).toEqual([]);
+    expect(
+      await restarted.getByIdempotency(
+        applicationId,
+        selected.capability,
+        `mission:${mission}:0:collect`,
+      ),
+    ).toMatchObject({ id: selected.id });
+    await expect(restarted.listMissionRuns("", mission)).rejects.toThrow();
+    await expect(
+      restarted.listMissionRuns(applicationId, "%"),
+    ).rejects.toThrow();
+    expect(
+      (await restarted.listRecent(applicationId, selected.capability)).every(
+        (r) => r.applicationId === applicationId,
+      ),
+    ).toBe(true);
+  });
+
   it("lists only the five latest completed runs for the requested application and capability", async () => {
     const foreignId = randomUUID();
     await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)

@@ -5,6 +5,8 @@ import {
   type ServerResponse,
 } from "node:http";
 import { registerMastodonRecoveryReadCapability } from "./mastodon-recovery-read.js";
+import { registerGrowthMission } from "./growth-mission.js";
+import { registerPublicPlayCollection } from "./public-play-collection.js";
 import {
   createDatabaseClient,
   PostgresAuditStore,
@@ -502,6 +504,17 @@ async function main(): Promise<void> {
     runCoordinator,
     marketingHost,
     companyMemory,
+  );
+  registerPublicPlayCollection(
+    runtime,
+    database,
+    logger.child({ component: "public-play" }),
+  );
+  registerGrowthMission(
+    runtime,
+    database,
+    runCoordinator,
+    logger.child({ component: "growth-mission" }),
   );
   registerEvidenceCollectionCapabilities(
     runtime,

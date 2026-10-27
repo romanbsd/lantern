@@ -515,6 +515,12 @@ function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "growth_mission.start": (command, actorId) =>
+      services.schedules.installGrowthMission(
+        command.applicationId,
+        command.input.requestId,
+        actorId,
+      ),
     "opportunity_review_cadence.install": (command, actorId) =>
       services.schedules.installOpportunityReviewCadence(
         command.applicationId,

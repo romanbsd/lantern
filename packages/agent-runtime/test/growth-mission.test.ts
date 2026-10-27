@@ -1,0 +1,268 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  parseCompanyDefinition,
+  type Run,
+  type AgentResult,
+} from "@lantern/company-model";
+import {
+  growthMissionCapability,
+  publicPlayEvidenceCapability,
+} from "@lantern/contracts";
+import { createLogger } from "@lantern/observability";
+import { randomUUID } from "node:crypto";
+import { createGrowthMissionHandler } from "../src/growth-mission.js";
+import {
+  constrainGrowthMissionResult,
+  growthMissionEvidenceIds,
+} from "../src/growth-mission-policy.js";
+import type { ApplicationExecutionState } from "../src/application-execution-state.js";
+import type { AgentExecutionContext } from "../src/worker-runtime.js";
+import type { CreateRunRequest } from "../src/coordinator.js";
+
+const appId = "22222222-2222-4222-8222-222222222222";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const missionId = "44444444-4444-4444-8444-444444444444";
+const now = new Date("2026-10-27T09:00:00.000Z");
+const input = {
+  missionId,
+  startedAt: now.toISOString(),
+  intervalDays: 7,
+  objective: "Improve verified Mycologist Google Play positioning",
+};
+const logger = createLogger({ service: "mission-test", level: "silent" });
+
+function run(extra: Partial<Run> = {}): Run {
+  return parseCompanyDefinition<Run>("Run", {
+    id: randomUUID(),
+    type: "run",
+    schemaVersion: "1.0.0",
+    applicationId: appId,
+    companyId,
+    createdAt: now.toISOString(),
+    createdBy: { kind: "service", id: "growth-mission" },
+    traceId: missionId,
+    causationId: missionId,
+    correlationId: missionId,
+    provenance: [],
+    role: "growth-mission",
+    capability: growthMissionCapability,
+    status: "running",
+    input,
+    output: null,
+    error: null,
+    parentRunId: null,
+    roleRevision: null,
+    startedAt: now.toISOString(),
+    completedAt: null,
+    ...extra,
+  });
+}
+
+function harness() {
+  let clock = now;
+  const rows = new Map<string, Run>();
+  const app = {
+    id: appId,
+    companyId,
+    status: "active",
+    controls: {
+      modelActionsEnabled: true,
+      externalActionsEnabled: true,
+      publishingEnabled: false,
+    },
+    configuration: { stores: { googlePlayPackage: "org.gugl.mycologist" } },
+  } as ApplicationExecutionState;
+  const create = vi.fn(async (request: CreateRunRequest) => {
+    const prior = rows.get(request.idempotencyKey);
+    if (prior) return prior;
+    const child = run({
+      input: request.input,
+      role: request.role,
+      capability: request.capability,
+      parentRunId: request.parentRunId,
+      id: randomUUID(),
+      status: "queued",
+      createdBy: request.requestedBy,
+    });
+    rows.set(request.idempotencyKey, child);
+    return child;
+  });
+  const runs = {
+    listMissionRuns: vi.fn(async () => [...rows.values()]),
+    getByIdempotency: vi.fn(
+      async (_app: string, _cap: string, key: string) => rows.get(key) ?? null,
+    ),
+  };
+  const dependencies = {
+    runs,
+    coordinator: { create },
+    loadApplication: vi.fn(async () => app),
+    measurements: vi.fn(async () => ({ count: 0, signature: "none" })),
+    isStopped: vi.fn(async () => false),
+    logger,
+    now: () => clock,
+  };
+  const context: AgentExecutionContext = {
+    run: run(),
+    progress: vi.fn(),
+    isCancellationRequested: vi.fn(async () => false),
+  };
+  const tick = () => createGrowthMissionHandler(dependencies)(context);
+  const finish = (stage: string, output: unknown) => {
+    const child = rows.get(`mission:${missionId}:0:${stage}`)!;
+    child.status = "completed";
+    child.output = output;
+  };
+  return {
+    tick,
+    rows,
+    app,
+    create,
+    runs,
+    context,
+    dependencies,
+    finish,
+    setClock: (value: Date) => {
+      clock = value;
+    },
+  };
+}
+
+describe("persistent growth mission", () => {
+  it("advances from real evidence to research to concrete draft across reconstructed handlers, without publishing", async () => {
+    const h = harness();
+    expect(await h.tick()).toMatchObject({ state: "collecting" });
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(await h.tick()).toMatchObject({ state: "collecting" });
+    expect(h.create).toHaveBeenCalledTimes(1);
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    expect(await h.tick()).toMatchObject({ state: "researching" });
+    h.finish("research", {
+      summary: "Evidence-backed production listing research",
+    });
+    expect(await h.tick()).toMatchObject({ state: "drafting" });
+    expect(h.create.mock.calls[2]?.[0]).toMatchObject({
+      capability: "marketing.aso",
+      input: { research: "Evidence-backed production listing research" },
+      parentRunId: null,
+      correlationId: missionId,
+    });
+    h.finish("draft", {
+      summary: "Current and proposed copy with prerequisites",
+    });
+    expect(await h.tick()).toMatchObject({
+      state: "draft_ready",
+      blockers: [expect.stringContaining("No canonical measurement")],
+    });
+    expect(h.create).toHaveBeenCalledTimes(3);
+    expect([...h.rows.values()].map((r) => r.capability)).toEqual([
+      publicPlayEvidenceCapability,
+      "marketing.research",
+      "marketing.aso",
+    ]);
+  });
+
+  it("refreshes evidence next week but does not repeat paid work on unchanged signals", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    await h.tick();
+    h.finish("research", { summary: "research" });
+    await h.tick();
+    h.finish("draft", { summary: "draft" });
+    h.setClock(new Date(now.getTime() + 7 * 86_400_000));
+    expect(await h.tick()).toMatchObject({ state: "collecting", cycle: 1 });
+    const fresh = h.rows.get(`mission:${missionId}:1:collect`)!;
+    fresh.status = "completed";
+    fresh.output = { evidenceId: randomUUID(), signalSha256: "a".repeat(64) };
+    expect(await h.tick()).toMatchObject({ state: "observing", cycle: 1 });
+    expect(h.create).toHaveBeenCalledTimes(4);
+    h.dependencies.measurements.mockResolvedValue({
+      count: 1,
+      signature: "new-measurement",
+    });
+    expect(await h.tick()).toMatchObject({ state: "researching" });
+    expect(h.create).toHaveBeenCalledTimes(5);
+  });
+
+  it.each(["failed", "dead_letter", "cancelled", "waiting"] as const)(
+    "does not replay a %s child in a later cycle",
+    async (status) => {
+      const h = harness();
+      await h.tick();
+      const child = [...h.rows.values()][0]!;
+      child.status = status;
+      h.setClock(new Date(now.getTime() + 8 * 86_400_000));
+      expect(await h.tick()).toMatchObject({
+        state: "blocked",
+        runIds: [child.id],
+      });
+      expect(h.create).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("refuses foreign children and a mismatched company before dispatch", async () => {
+    const h = harness();
+    h.runs.listMissionRuns.mockResolvedValue([
+      run({ applicationId: randomUUID() }),
+    ]);
+    await expect(h.tick()).rejects.toThrow("child scope mismatch");
+    h.app.companyId = randomUUID();
+    await expect(h.tick()).rejects.toThrow("application scope mismatch");
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("honors kill switches, platform stop, cancellation and missing package without I/O", async () => {
+    const h = harness();
+    h.app.controls.externalActionsEnabled = false;
+    expect(await h.tick()).toMatchObject({ state: "paused" });
+    h.app.controls.externalActionsEnabled = true;
+    h.dependencies.isStopped.mockResolvedValue(true);
+    expect(await h.tick()).toMatchObject({ state: "paused" });
+    h.dependencies.isStopped.mockResolvedValue(false);
+    h.context.isCancellationRequested = async () => true;
+    expect(await h.tick()).toMatchObject({ state: "paused" });
+    h.context.isCancellationRequested = async () => false;
+    h.app.configuration.stores.googlePlayPackage = null;
+    expect(await h.tick()).toMatchObject({ state: "blocked" });
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("preserves collection but does not admit a model with the model switch off", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.app.controls.modelActionsEnabled = false;
+    expect(await h.tick()).toMatchObject({ state: "paused" });
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops mutation/delegation proposals deterministically and requires valid pinned evidence", () => {
+    const child = run({ input: { evidenceIds: [appId] } });
+    const modelResult = {
+      proposedActions: [{ capability: "publish" }],
+      delegationCandidates: [{ role: "director" }],
+      summary: "Draft",
+    } as unknown as AgentResult;
+    expect(constrainGrowthMissionResult(child, modelResult)).toMatchObject({
+      proposedActions: [],
+      delegationCandidates: [],
+      summary: "Draft",
+    });
+    expect(growthMissionEvidenceIds(child)).toEqual([appId]);
+    expect(() => growthMissionEvidenceIds(run({ input: {} }))).toThrow();
+    const humanRun = run({ createdBy: { kind: "human", id: "operator" } });
+    expect(constrainGrowthMissionResult(humanRun, modelResult)).toBe(
+      modelResult,
+    );
+  });
+});
