@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import type { ApplicationLearning } from "@lantern/db";
 import {
   DefaultOpportunityRankingWeights,
@@ -70,6 +71,7 @@ export function OperatorLearning({
 
   return (
     <main className="space-y-8">
+      <DraftExperimentsSection learning={learning} />
       <OutcomesSection learning={learning} />
       <ExperimentDecisionControls learning={learning} />
       <ExperimentDecisionsSection learning={learning} />
@@ -555,6 +557,110 @@ function MemoryQualitySection({ learning }: { learning: ApplicationLearning }) {
 
 function formatRate(value: number | null): string {
   return value === null ? "No data" : `${String(Math.round(value * 100))}%`;
+}
+
+function DraftExperimentsSection({
+  learning,
+}: {
+  learning: ApplicationLearning;
+}) {
+  const drafts = learning.decisionWorkspace.experiments.filter(
+    (item) =>
+      item.status === "draft" &&
+      (!item.specification || item.specification.applicationId === learning.id),
+  );
+  if (drafts.length === 0) return null;
+  return (
+    <section
+      className="space-y-4"
+      aria-labelledby="draft-experiments-heading"
+      id="draft-experiments"
+    >
+      <h2 id="draft-experiments-heading" className="text-xl font-semibold">
+        Review draft experiments
+      </h2>
+      <p className="max-w-prose text-sm text-lantern-muted">
+        Review the proposed change, success criteria and limits before deciding
+        whether to proceed. Reviewing does not approve publication or launch an
+        experiment.
+      </p>
+      {drafts.map(({ id, title, specification: draft, binding }) => (
+        <Card key={id}>
+          <article className="space-y-3 break-words">
+            <h3 className="font-semibold">{title}</h3>
+            <StatusPill label="Draft — not launched" />
+            {draft ? (
+              <>
+                <p className="text-sm">Proposed wording: {draft.message}</p>
+                <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-lantern-muted">Primary metric</dt>
+                    <dd>{draft.primaryMetric.replaceAll("_", " ")}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-lantern-muted">Audience</dt>
+                    <dd>{draft.audience}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-lantern-muted">Baseline → target</dt>
+                    <dd>
+                      {draft.baseline === null
+                        ? "Not recorded"
+                        : draft.primaryMetric ===
+                            "store_listing_conversion_rate"
+                          ? `${Number((draft.baseline * 100).toFixed(4))}%`
+                          : draft.baseline}
+                      {" → "}
+                      {draft.primaryMetric === "store_listing_conversion_rate"
+                        ? `${Number((draft.target * 100).toFixed(4))}%`
+                        : draft.target}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-lantern-muted">
+                      Minimum sample / timebox
+                    </dt>
+                    <dd>
+                      {draft.minimumSample} / {draft.timeboxDays} days
+                    </dd>
+                  </div>
+                </dl>
+                <p className="max-w-prose text-sm text-lantern-muted">
+                  {draft.mechanism}
+                </p>
+                <h4 className="text-sm font-semibold">
+                  Guardrails and stop conditions
+                </h4>
+                <ul className="list-disc space-y-1 pl-5 text-sm">
+                  {draft.guardrails.map((guardrail, index) => (
+                    <li key={`${index}:${guardrail}`}>{guardrail}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="text-sm text-lantern-muted">
+                Draft details are unavailable. Do not approve based on a title
+                alone; refresh or inspect the saved experiment first.
+              </p>
+            )}
+            {!binding ? (
+              <p className="text-sm">
+                Before launch, choose a measurement plan in the binding form
+                below. If none is available,{" "}
+                <Link
+                  className="underline"
+                  href={`/applications/${learning.id}/measurement`}
+                >
+                  create a measurement plan in Measurement
+                </Link>{" "}
+                first. Publishing the listing is a separate approval.
+              </p>
+            ) : null}
+          </article>
+        </Card>
+      ))}
+    </section>
+  );
 }
 
 function OutcomesSection({ learning }: { learning: ApplicationLearning }) {
