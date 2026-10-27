@@ -463,6 +463,10 @@ export class PostgresLifecycleStore implements LifecycleStore {
     options?: { idempotent?: boolean },
   ): Promise<Experiment> {
     const value = ExperimentSchema.parse(raw);
+    if (value.storeConversionPlan)
+      throw new LifecycleConflictError(
+        "Observed measurement plans can only be attached through the canonical plan service",
+      );
     if (value.status !== "draft" || value.decision !== "pending") {
       throw new LifecycleConflictError(
         "New experiments must start as draft with a pending decision",

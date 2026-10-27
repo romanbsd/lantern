@@ -36,6 +36,7 @@ import {
   IdempotencyConflictError,
   ReservationStateError,
   LifecycleConflictError,
+  StoreConversionPlanError,
   LifecycleNotFoundError,
   LifecycleReferenceError,
   IntegrationConnectionConflictError,
@@ -446,6 +447,7 @@ export function classifyHttpError(
     error instanceof ExternalActionApprovalStateError ||
     error instanceof AssetApprovalStateError ||
     error instanceof LifecycleConflictError ||
+    error instanceof StoreConversionPlanError ||
     error instanceof LifecycleReferenceError ||
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||

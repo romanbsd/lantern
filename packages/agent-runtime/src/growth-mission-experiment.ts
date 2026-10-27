@@ -9,9 +9,12 @@ import {
   canonicalSha256,
   PostgresStoreListingStore,
   PostgresLifecycleStore,
+  PostgresStoreConversionPlanStore,
+  StoreConversionPlanError,
+  loadStoreConversionBaseline,
   type DatabaseClient,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 import type { ApplicationExecutionState } from "./application-execution-state.js";
 import { deterministicUuid } from "./deterministic-id.js";
 
@@ -34,27 +37,7 @@ export async function loadGrowthMissionConversionBaseline(
   db: DatabaseClient,
   applicationId: string,
 ) {
-  const baselines = await db.sql<
-    Array<{ id: string; value: string; series_id: string }>
-  >`
-    SELECT observation.id::text, observation.value::text, observation.series_id::text
-      FROM metric_observations observation JOIN metric_series series
-        ON series.application_id = observation.application_id AND series.id = observation.series_id
-      WHERE observation.application_id = ${applicationId}
-        AND series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate'
-        AND series.unit = 'ratio'
-        AND series.dimensions IN ('{}'::jsonb, '{"store":"google_play"}'::jsonb)
-        AND observation.fresh_until > now() AND observation.window_end <= now()
-      ORDER BY observation.window_end DESC, observation.normalized_at DESC, observation.id DESC LIMIT 2`;
-  const baseline = baselines[0];
-  const ratio = baseline ? Number(baseline.value) : NaN;
-  return !baseline ||
-    !Number.isFinite(ratio) ||
-    ratio < 0 ||
-    ratio >= 1 ||
-    (baselines[1] && baselines[1].series_id !== baseline.series_id)
-    ? null
-    : baseline;
+  return loadStoreConversionBaseline(db.sql, applicationId);
 }
 
 /** Draft-only application service. Provider publication and experiment launch are separate approvals. */
@@ -78,6 +61,53 @@ export async function prepareGrowthMissionExperiment(
     throw new Error("Mission preparation research scope/state mismatch");
   const listings = new PostgresStoreListingStore(db.sql);
   const lifecycle = new PostgresLifecycleStore(db.sql);
+  async function preparePlan(experimentId: string): Promise<boolean> {
+    try {
+      await new PostgresStoreConversionPlanStore(db.sql).prepare(
+        app.id,
+        experimentId,
+        {
+          type: "system",
+          id: "growth-mission",
+          requestId: deterministicUuid(`${experimentId}:observed-plan:v1`),
+        },
+      );
+      logger.info(
+        {
+          eventType: "growth_mission.measurement_plan_prepared",
+          applicationId: app.id,
+          companyId: app.companyId,
+          missionId,
+          experimentId,
+          actor: { kind: "service", id: "growth-mission" },
+        },
+        "Observed measurement plan available for review; no binding or launch",
+      );
+      return true;
+    } catch (error) {
+      if (!(error instanceof StoreConversionPlanError)) throw error;
+      logger.warn(
+        {
+          eventType: "growth_mission.measurement_plan_unavailable",
+          applicationId: app.id,
+          companyId: app.companyId,
+          missionId,
+          experimentId,
+          err: normalizeError(error),
+          actor: { kind: "service", id: "growth-mission" },
+        },
+        "Observed measurement plan cannot yet be prepared",
+      );
+      result.requests.push({
+        key: "measurement_baseline",
+        action: "measurement",
+        question:
+          "Complete the observed Play baseline before preparing the measurement plan.",
+        reason: error.message,
+      });
+      return false;
+    }
+  }
   const snapshot = await listings.latestSnapshot(
     app.id,
     "google_play",
@@ -207,6 +237,7 @@ export async function prepareGrowthMissionExperiment(
       return result;
     }
     result.experimentId = existing.id;
+    if (!(await preparePlan(existing.id))) return result;
     result.requests.push(approvalRequest);
     return result;
   }
@@ -268,6 +299,7 @@ export async function prepareGrowthMissionExperiment(
     { idempotent: true },
   );
   result.experimentId = experimentId;
+  if (!(await preparePlan(experimentId))) return result;
   result.requests.push(approvalRequest);
   logger.info(
     {

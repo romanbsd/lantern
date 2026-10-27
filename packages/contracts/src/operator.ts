@@ -1034,6 +1034,19 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({
+      type: z.literal("experiment.store_conversion_plan.bind"),
+      applicationId: ApplicationIdSchema,
+      experimentId: ExperimentIdSchema,
+      input: z
+        .object({
+          requestId: z.uuid(),
+          planSha256: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("experiment.measurement.bind"),
       applicationId: ApplicationIdSchema,
       experimentId: ExperimentIdSchema,

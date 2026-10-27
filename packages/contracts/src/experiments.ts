@@ -119,6 +119,57 @@ export const ExperimentDecisionSchema = z.enum([
 ]);
 export type ExperimentDecision = z.infer<typeof ExperimentDecisionSchema>;
 
+/** Exploratory pre/post measurement, never a randomized assignment certificate. */
+export const StoreConversionMeasurementPlanSchema = z
+  .object({
+    revision: z.literal(1),
+    method: z.literal("observed_store_conversion_pre_post"),
+    applicationId: ApplicationIdSchema,
+    experimentId: ExperimentIdSchema,
+    experimentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    planSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    provider: z.literal("google-play-cloud-storage"),
+    normalizationRevision: z.literal("google-play-cloud-storage-v4"),
+    rawArtifactId: z.uuid(),
+    baseline: z
+      .object({
+        ratioObservationId: z.uuid(),
+        ratioSeriesId: z.uuid(),
+        visitorsObservationId: z.uuid(),
+        visitorsSeriesId: z.uuid(),
+        acquisitionsObservationId: z.uuid(),
+        acquisitionsSeriesId: z.uuid(),
+        visitors: z.string().regex(/^[1-9]\d*$/),
+        acquisitions: z.string().regex(/^\d+$/),
+        ratio: z.number().min(0).lt(1),
+        windowStart: IsoDateTimeSchema,
+        windowEnd: IsoDateTimeSchema,
+        freshUntil: IsoDateTimeSchema,
+      })
+      .strict(),
+    target: z.number().min(0).max(1),
+    minimumVisitors: z.number().int().positive(),
+    durationDays: z.number().int().positive().max(365),
+    guardrails: z.array(z.string().min(1).max(500)),
+    windowStartsAfter: z.literal("separately_approved_verified_publication"),
+    coverage: z.literal(
+      "Observed exported country buckets only, including privacy-grouped Other. Omitted populations remain unknown; pre/post differences do not establish causal lift.",
+    ),
+    preparedAt: IsoDateTimeSchema,
+    binding: z
+      .object({
+        requestId: z.uuid(),
+        boundAt: IsoDateTimeSchema,
+        boundBy: z.string().min(1).max(500),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type StoreConversionMeasurementPlan = z.infer<
+  typeof StoreConversionMeasurementPlanSchema
+>;
+
 export const ExperimentSchema = z
   .object({
     id: ExperimentIdSchema,
@@ -132,6 +183,7 @@ export const ExperimentSchema = z
     mechanism: z.string().min(1).max(2_000),
     assetIds: z.array(AssetIdSchema),
     primaryMetric: z.string().min(1).max(300),
+    storeConversionPlan: StoreConversionMeasurementPlanSchema.optional(),
     guardrails: z.array(z.string().min(1).max(500)),
     baseline: z.number().nullable(),
     target: z.number(),
