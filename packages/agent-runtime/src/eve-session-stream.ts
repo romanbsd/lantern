@@ -1,5 +1,10 @@
 import type { SessionStreamEvent } from "eve/client";
 import type { EveStreamEvent } from "./eve-host.js";
+import { NonRetryableAgentError } from "./execution-error.js";
+
+export class EveStreamProtocolError extends NonRetryableAgentError {
+  override readonly name = "EveStreamProtocolError";
+}
 
 // Bindings store an opaque integer cursor, not an event count. Reserve space for
 // each fact in an atomic source line, so reconnecting mid-commit cannot skip facts.
@@ -11,7 +16,7 @@ export function eveSourceCursor(cursor: number): {
   offset: number;
 } {
   if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > MAX_CURSOR)
-    throw new Error("Invalid Eve source cursor");
+    throw new EveStreamProtocolError("Invalid Eve source cursor");
   return {
     line: Math.floor(cursor / FACTS_PER_LINE),
     offset: cursor % FACTS_PER_LINE,
@@ -36,7 +41,7 @@ export async function* normalizeEveSessionStream(
       index >= FACTS_PER_LINE ||
       (index === FACTS_PER_LINE - 1 && event.meta.endOfLine === false)
     )
-      throw new Error("Unsupported Eve source position");
+      throw new EveStreamProtocolError("Unsupported Eve source position");
     const normalized = normalizeFact(event, models);
     if (event.type === "turn.paused") boundary = "input";
     if (event.type === "delivery.settled")
@@ -47,6 +52,12 @@ export async function* normalizeEveSessionStream(
       continue;
     }
     const endOfLine = event.meta.endOfLine !== false;
+    if (
+      endOfLine &&
+      event.meta.next !== undefined &&
+      (!Number.isSafeInteger(event.meta.next) || event.meta.next <= line)
+    )
+      throw new EveStreamProtocolError("Invalid Eve source coverage");
     const cursor = endOfLine
       ? (event.meta.next ?? line + 1) * FACTS_PER_LINE
       : line * FACTS_PER_LINE + index + 1;
@@ -94,7 +105,9 @@ function normalizeFact(
         return wrap("provider.content_observed");
       if (event.data.kind === "result") {
         if (event.data.value === undefined)
-          throw new Error("Eve result requires unavailable referenced content");
+          throw new EveStreamProtocolError(
+            "Eve result requires unavailable referenced content",
+          );
         return wrap("result.completed", { result: event.data.value });
       }
       return event.data.kind === "text" && typeof event.data.value === "string"

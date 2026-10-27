@@ -64,7 +64,12 @@ export async function seedSupportAcknowledgementFixture(
     options.messageId ?? String(300 + Number.parseInt(suffix.slice(6, 9), 16));
   const externalAccountId = "42";
   const accountIdentity = `https://chatwoot.example.com/api/v1/accounts/${externalAccountId}`;
-  const receivedAt = options.receivedAt ?? new Date().toISOString();
+  // Policy compares against PostgreSQL time. Keep otherwise-valid fixtures in
+  // its recent past, independent of small host/VM clock skew.
+  const [clock] = await sql<
+    { now: Date }[]
+  >`SELECT clock_timestamp() - interval '1 second' AS now`;
+  const receivedAt = options.receivedAt ?? clock!.now.toISOString();
   const context: WebsiteAcknowledgementContext = {
     accountIdentity,
     inboxId,

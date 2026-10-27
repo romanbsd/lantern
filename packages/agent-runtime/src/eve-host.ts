@@ -26,6 +26,7 @@ import { Client, parseAnswers, type SendTurnOptions } from "eve/client";
 import type { Answer as InputResponse } from "eve/events";
 import {
   eveSourceCursor,
+  EveStreamProtocolError,
   normalizeEveSessionStream,
 } from "./eve-session-stream.js";
 import {
@@ -716,7 +717,10 @@ export class EveHost {
         }
       }
     } catch (caught) {
-      if (caught instanceof EveInvocationPolicyError) {
+      if (
+        caught instanceof EveInvocationPolicyError ||
+        caught instanceof EveStreamProtocolError
+      ) {
         await this.client.cancel(
           agent.agentId,
           stream.sessionId,
@@ -729,7 +733,13 @@ export class EveHost {
           status: "failed",
           usage: usageWithAccounting(usageState),
           pendingInputRequests: [...inputRequests.values()],
-          error: { code: "eve_policy_violation", message: caught.message },
+          error: {
+            code:
+              caught instanceof EveStreamProtocolError
+                ? "eve_protocol_violation"
+                : "eve_policy_violation",
+            message: caught.message,
+          },
         });
       }
       throw caught;
