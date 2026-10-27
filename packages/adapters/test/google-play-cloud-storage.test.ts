@@ -106,7 +106,7 @@ describe("GooglePlayCloudStorageCollector", () => {
         ),
       ),
     ).collect(request("discovery"));
-    expect(report.points).toHaveLength(6);
+    expect(report.points).toHaveLength(9);
     expect(report.points).toContainEqual(
       point(
         "2026-09-01",
@@ -146,7 +146,7 @@ describe("GooglePlayCloudStorageCollector", () => {
     expect(report).toMatchObject({
       provider: "google-play-cloud-storage",
       rowCount: 2,
-      normalizationRevision: "google-play-cloud-storage-v2",
+      normalizationRevision: "google-play-cloud-storage-v3",
       sensitivity: "internal",
       sourceUpdatedAt: "2026-09-04T10:00:00.000Z",
     });
@@ -242,7 +242,15 @@ describe("GooglePlayCloudStorageCollector", () => {
       const report = await collector(exportFetch(name, utf16(body))).collect(
         request(kind),
       );
-      expect(report.points).toEqual(expected);
+      expect(report.points.slice(0, expected.length)).toEqual(expected);
+      if (kind === "discovery") {
+        expect(
+          report.points.slice(expected.length).map((p) => p.value),
+        ).toEqual(["100", "20", "0.2"]);
+        expect(JSON.parse(report.rawBody).normalization.method).toBe(
+          "sum_disjoint_country_counts_then_divide_v1",
+        );
+      } else expect(report.points).toHaveLength(expected.length);
     },
   );
 
