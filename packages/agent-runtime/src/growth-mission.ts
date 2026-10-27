@@ -29,6 +29,7 @@ import { NonRetryableAgentError } from "./execution-error.js";
 import { planGrowthMissionPrerequisites } from "./growth-mission-readiness.js";
 import {
   prepareGrowthMissionExperiment,
+  loadGrowthMissionConversionBaseline,
   type MissionPreparation,
 } from "./growth-mission-experiment.js";
 import type {
@@ -433,26 +434,26 @@ export function registerGrowthMission(
         };
       },
       readiness: async (app) => {
-        const [connections, snapshot, rows] = await Promise.all([
+        const [connections, snapshot, rows, baseline] = await Promise.all([
           new PostgresIntegrationConnectionStore(db.sql).list(app.id),
           new PostgresStoreListingStore(db.sql).latestSnapshot(
             app.id,
             "google_play",
             app.configuration.stores.googlePlayPackage ?? "",
           ),
-          db.sql<Array<{ count: string; conversion: string }>>`SELECT
-              count(*) FILTER (WHERE series.provider = 'google-analytics-data')::text AS count,
-              count(*) FILTER (WHERE series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate')::text AS conversion
+          db.sql<Array<{ count: string }>>`SELECT
+              count(*) FILTER (WHERE series.provider = 'google-analytics-data')::text AS count
             FROM metric_observations observation JOIN metric_series series
               ON series.application_id = observation.application_id AND series.id = observation.series_id
             WHERE observation.application_id = ${app.id}
               AND observation.fresh_until > now()`,
+          loadGrowthMissionConversionBaseline(db, app.id),
         ]);
         return planGrowthMissionPrerequisites({
           app,
           connections,
           hasMeasurements: Number(rows[0]?.count ?? 0) > 0,
-          hasConversionBaseline: Number(rows[0]?.conversion ?? 0) > 0,
+          hasConversionBaseline: baseline !== null,
           hasCurrentListing:
             snapshot !== null &&
             Date.parse(snapshot.collectedAt) >= Date.now() - dayMs,

@@ -134,6 +134,24 @@ describe("growth mission operator controls", () => {
     expect(html).toContain("A check is not a new model call");
     expect(html).toContain("Private metrics missing");
     expect(html).toContain("separate approval");
+    for (const capability of [
+      "measurement.collect.ga4",
+      "store_listing.collect.google_play",
+    ]) {
+      const collecting = renderToStaticMarkup(
+        <OperatorGrowthMission
+          {...props}
+          stages={stages.map((stage) =>
+            stage.capability === capability
+              ? { ...stage, status: "running" as const }
+              : stage,
+          )}
+        />,
+      );
+      expect(collecting).toContain("running");
+      expect(collecting).not.toContain("Draft ready — waiting");
+      expect(collecting).not.toContain("Refresh public Play Store evidence on");
+    }
     const paused = renderToStaticMarkup(
       <OperatorGrowthMission
         {...props}
