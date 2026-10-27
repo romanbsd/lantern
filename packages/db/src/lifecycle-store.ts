@@ -480,13 +480,27 @@ export class PostgresLifecycleStore implements LifecycleStore {
           SpecificationRow[]
         >`SELECT specification FROM experiments WHERE application_id = ${value.applicationId} AND id = ${value.id}`;
         if (existing) {
+          const stored = ExperimentSchema.parse(existing.specification);
+          // Canonical plan preparation enriches the specification after creation.
+          // A concurrent create retry still represents the same original intent.
+          const creationIntent = (experiment: Experiment) =>
+            Object.fromEntries(
+              Object.entries(experiment).filter(
+                ([key]) => key !== "storeConversionPlan" && key !== "updatedAt",
+              ),
+            );
           if (
-            canonicalSha256(existing.specification) !== canonicalSha256(value)
+            canonicalSha256(
+              stored.storeConversionPlan ? creationIntent(stored) : stored,
+            ) !==
+            canonicalSha256(
+              stored.storeConversionPlan ? creationIntent(value) : value,
+            )
           )
             throw new LifecycleConflictError(
               "Experiment retry changed its immutable specification",
             );
-          return ExperimentSchema.parse(existing.specification);
+          return stored;
         }
       }
       await requireIds(

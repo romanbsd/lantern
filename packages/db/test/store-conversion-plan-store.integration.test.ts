@@ -112,6 +112,36 @@ suite("observed conversion plan production SQL", () => {
       prepare: () => store.prepare(applicationId, id, actor),
     };
   }
+  it("replays original creation after canonical enrichment but rejects changed intent", async () => {
+    const h = await seed();
+    const prepared = await h.prepare();
+    const lifecycle = new PostgresLifecycleStore(sql);
+    await expect(
+      lifecycle.createExperiment(h.experiment, h.actor, { idempotent: true }),
+    ).resolves.toEqual(prepared);
+    await expect(
+      lifecycle.createExperiment({ ...h.experiment, target: 0.5 }, h.actor, {
+        idempotent: true,
+      }),
+    ).rejects.toThrow("immutable specification");
+    const [stored] =
+      await sql`SELECT specification FROM experiments WHERE application_id=${h.applicationId} AND id=${h.id}`;
+    expect(stored?.specification).toEqual(prepared);
+  });
+
+  it("revalidates source freshness on preparation receipt replay without writing another event", async () => {
+    const h = await seed();
+    const prepared = await h.prepare();
+    await sql`UPDATE metric_observations SET fresh_until=now()-interval '1second' WHERE application_id=${h.applicationId}`;
+    await expect(h.prepare()).rejects.toThrow("missing or stale");
+    const events =
+      await sql`SELECT detail FROM experiment_events WHERE application_id=${h.applicationId}`;
+    expect(events).toHaveLength(1);
+    const [stored] =
+      await sql`SELECT specification FROM experiments WHERE application_id=${h.applicationId} AND id=${h.id}`;
+    expect(stored?.specification).toEqual(prepared);
+  });
+
   it("prepares exact immutable provenance, binds concurrently once and preserves draft status", async () => {
     const h = await seed();
     const prepared = await h.prepare(),

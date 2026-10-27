@@ -110,7 +110,10 @@ export class PostgresStoreConversionPlanStore {
           throw new StoreConversionPlanError(
             "Plan request identity reused with different content",
           );
-        return ExperimentSchema.parse(receipt.detail.experiment);
+        // Binding receipts describe a completed mutation. Preparation is also a
+        // readiness check: revalidate current sources on every mission tick.
+        if (operation === "store_conversion_plan.bind")
+          return ExperimentSchema.parse(receipt.detail.experiment);
       }
       const [row] = await tx<
         Array<{ specification: unknown }>
@@ -289,6 +292,7 @@ export class PostgresStoreConversionPlanStore {
         storeConversionPlan: plan,
         updatedAt: changed ? now : experiment.updatedAt,
       });
+      if (receipt) return updated;
       if (changed)
         await tx`UPDATE experiments SET specification=${tx.json(updated)}, version=version+1, updated_at=${now} WHERE application_id=${applicationId} AND id=${experimentId}`;
       await tx`INSERT INTO experiment_events (application_id,experiment_id,from_status,to_status,actor_type,actor_id,request_id,occurred_at,detail) VALUES (${applicationId},${experimentId},'draft','draft',${actor.type},${actor.id},${actor.requestId},${now},${tx.json({ requestSha256, operation, experiment: updated })})`;
