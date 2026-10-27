@@ -1,5 +1,6 @@
 import type { AgentMessage, Run } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
+import { ApplicationIdSchema } from "@lantern/contracts";
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 
@@ -27,6 +28,10 @@ type RunRow = {
 
 export type TransactionalEnqueue = (transaction: Sql) => Promise<string>;
 export type TransactionalReplay = (transaction: Sql) => Promise<boolean>;
+export type CompletedRunSummary = Pick<
+  Run,
+  "id" | "applicationId" | "completedAt" | "output"
+>;
 
 export class RunNotFoundError extends Error {
   override readonly name = "RunNotFoundError";
@@ -132,6 +137,25 @@ export class PostgresRunStore {
         FROM agent_runs WHERE id = ${runId}
     `;
     return rows[0] ? mapRun(rows[0]) : null;
+  }
+
+  async listRecentCompleted(
+    applicationId: string,
+    capability: string,
+  ): Promise<Run[]> {
+    const scope = ApplicationIdSchema.parse(applicationId);
+    if (!capability.trim()) throw new TypeError("Capability is required");
+    const rows = await this.sql<RunRow[]>`
+      SELECT id, company_id, application_id, parent_run_id, role, role_revision, capability,
+             status, input, output, error, trace_id, causation_id,
+             correlation_id, requested_by_kind, requested_by_id, created_at,
+             started_at, completed_at
+        FROM agent_runs
+       WHERE application_id = ${scope} AND capability = ${capability} AND status = 'completed'
+       ORDER BY completed_at DESC, id DESC
+       LIMIT 5
+    `;
+    return rows.map(mapRun);
   }
 
   async listChildren(

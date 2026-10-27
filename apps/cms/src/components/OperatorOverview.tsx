@@ -1,5 +1,9 @@
 import Link from "next/link";
-import type { ApplicationChartWindow, ApplicationOverview } from "@lantern/db";
+import type {
+  ApplicationChartWindow,
+  ApplicationOverview,
+  CompletedRunSummary,
+} from "@lantern/db";
 import { AttentionRow } from "../operator-ui/attention-row";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
@@ -10,11 +14,16 @@ import { OperatorOneOffResearchRun } from "./OperatorOneOffResearchRun";
 export function OperatorOverview({
   overview,
   chartWindow,
+  researchRuns = [],
 }: {
   overview: ApplicationOverview;
   chartWindow: ApplicationChartWindow;
+  researchRuns?: readonly CompletedRunSummary[];
 }) {
   const emptyDraft = isEmptyDraft(overview);
+  const scopedResearchRuns = researchRuns.filter(
+    (run) => run.applicationId === overview.id,
+  );
   const metricSeries = chartWindow.metrics.filter(
     (series) => series.points.length > 0,
   );
@@ -26,6 +35,52 @@ export function OperatorOverview({
   return (
     <main className="space-y-8">
       {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
+
+      <section className="space-y-4" aria-labelledby="research-results-heading">
+        <h2
+          id="research-results-heading"
+          className="text-xl font-semibold tracking-tight"
+        >
+          Research results
+        </h2>
+        {scopedResearchRuns.length === 0 ? (
+          <p className="text-sm text-lantern-muted">
+            No completed research yet. Finished runs will appear here.
+          </p>
+        ) : (
+          scopedResearchRuns.map((run) => {
+            const summary =
+              run.output &&
+              typeof run.output === "object" &&
+              "summary" in run.output &&
+              typeof run.output.summary === "string"
+                ? run.output.summary
+                : null;
+            return (
+              <Card key={run.id}>
+                <h3 className="font-semibold">
+                  Market research completed
+                  {run.completedAt
+                    ? ` · ${new Date(run.completedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`
+                    : ""}
+                </h3>
+                {summary ? (
+                  <p className="mt-2 whitespace-pre-wrap text-sm text-lantern-muted">
+                    {summary.slice(0, 500)}
+                    {summary.length > 500 ? "…" : ""}
+                  </p>
+                ) : null}
+                <Link
+                  className="mt-3 inline-block text-sm font-medium underline"
+                  href={`/applications/${overview.id}/runs/${run.id}`}
+                >
+                  Read full research result
+                </Link>
+              </Card>
+            );
+          })
+        )}
+      </section>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <section className="space-y-4" aria-labelledby="decision-heading">
