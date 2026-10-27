@@ -325,6 +325,47 @@ function ProposalCard({
           <StatusPill label={proposal.status} tone={tone} />
         </header>
         <FieldDiff entries={proposal.diff} />
+        {proposal.status === "current" ? (
+          <section
+            className="space-y-2 text-sm"
+            aria-label="How to continue with this proposal"
+          >
+            <h4 className="font-semibold">What to do next</h4>
+            <p>
+              Review the changed fields above before requesting publication.
+            </p>
+            {connectionId ? (
+              <p className="text-lantern-muted">
+                “Stage for approval” creates a request in the approvals inbox.
+                It does not publish this listing. Review the exact request there
+                before granting approval. Launching an experiment is separate.
+              </p>
+            ) : (
+              <>
+                <p className="text-lantern-muted">
+                  Approval staging is unavailable: this application has no
+                  configured{" "}
+                  {proposal.platform === "google_play"
+                    ? "Google Play"
+                    : "App Store"}{" "}
+                  publication connection. The read-only pilot can continue
+                  without one.
+                </p>
+                <p>
+                  To publish later,{" "}
+                  <Link
+                    className="underline"
+                    href={`/applications/${applicationId}/setup`}
+                  >
+                    review publication setup
+                  </Link>
+                  , then return here to stage the proposal for approval.
+                  Configuring access is not approval to publish.
+                </p>
+              </>
+            )}
+          </section>
+        ) : null}
         <LinkedIds
           applicationId={applicationId}
           evidenceIds={proposal.evidenceIds}

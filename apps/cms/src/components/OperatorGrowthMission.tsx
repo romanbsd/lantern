@@ -106,6 +106,16 @@ export function OperatorGrowthMission({
           stage.status === "completed",
       ),
   );
+  const readyForReview =
+    mission?.state === "approval_ready" &&
+    Boolean(mission.listingProposalId && mission.experimentId) &&
+    !paused &&
+    !needsInspection &&
+    !unfinishedStage;
+  const remainingRequests =
+    mission?.requests.filter(
+      (request) => !readyForReview || request.key !== "experiment_approval",
+    ) ?? [];
   const now = paused
     ? "Mission is not running automatically"
     : needsInspection
@@ -220,6 +230,53 @@ export function OperatorGrowthMission({
       </p>
       {mission ? (
         <>
+          {readyForReview ? (
+            <section
+              className="mt-5 space-y-3"
+              aria-labelledby="mission-review-heading"
+            >
+              <h3 id="mission-review-heading" className="text-lg font-semibold">
+                Your next step: review the proposed listing
+              </h3>
+              <p className="max-w-prose text-sm text-lantern-muted">
+                Lantern saved a listing change and an experiment draft for
+                review. Opening either does not publish or launch anything.
+              </p>
+              <Link
+                className="inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss"
+                href={`/applications/${applicationId}/listing`}
+              >
+                Review listing changes
+              </Link>
+              <ol className="list-decimal space-y-2 pl-5 text-sm">
+                <li>
+                  Check the proposed wording against the current listing. Only
+                  verified product features should be claimed.
+                </li>
+                <li>
+                  <Link
+                    className="underline"
+                    href={`/applications/${applicationId}/learning`}
+                  >
+                    Review the draft experiment
+                  </Link>{" "}
+                  for its baseline, target, traffic requirement and stop
+                  conditions. A small baseline is not evidence of improvement.
+                </li>
+                <li>
+                  If you decide to publish, use “Stage for approval” on the
+                  listing proposal. If unavailable, that page explains the
+                  missing setup. Staging requests approval; it does not publish.
+                </li>
+              </ol>
+              <p className="max-w-prose text-sm text-lantern-muted">
+                You do not need to restart the mission. Worker checks do not
+                grant approval or start the experiment. Publication requires a
+                separate exact approval; experiment launch also requires its
+                measurement plan.
+              </p>
+            </section>
+          ) : null}
           <ol
             className="mt-4 space-y-2 text-sm"
             aria-label="Current evidence cycle progress"
@@ -254,16 +311,18 @@ export function OperatorGrowthMission({
               ? "None while paused. Resume the mission to allow worker checks."
               : needsInspection
                 ? "Inspect the saved check or failed stage. No automatic retry of failed mission work."
-                : needsInput && !unfinishedStage
-                  ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
-                  : waitingForObservation
-                    ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
-                    : unfinishedStage
-                      ? "Wait for the current stage to finish; the next worker check will decide the following stage."
-                      : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
+                : readyForReview
+                  ? "Waiting for your review. No automatic publication or experiment launch; follow the review steps above."
+                  : needsInput && !unfinishedStage
+                    ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
+                    : waitingForObservation
+                      ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
+                      : unfinishedStage
+                        ? "Wait for the current stage to finish; the next worker check will decide the following stage."
+                        : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
           </p>
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
-          {mission.listingProposalId ? (
+          {mission.listingProposalId && !readyForReview ? (
             <p className="mt-3 text-sm">
               <Link
                 className="underline"
@@ -274,7 +333,7 @@ export function OperatorGrowthMission({
               · {mission.listingProposalId}
             </p>
           ) : null}
-          {mission.experimentId ? (
+          {mission.experimentId && !readyForReview ? (
             <p className="mt-2 text-sm">
               <Link
                 className="underline"
@@ -285,7 +344,7 @@ export function OperatorGrowthMission({
               · {mission.experimentId}
             </p>
           ) : null}
-          {needsInput ? (
+          {remainingRequests.length > 0 ? (
             <section
               className="mt-5 space-y-4"
               aria-labelledby={`mission-input-${applicationId}`}
@@ -296,7 +355,7 @@ export function OperatorGrowthMission({
               >
                 Your input is needed
               </h3>
-              {mission.requests.map((request) => (
+              {remainingRequests.map((request) => (
                 <div key={request.key}>
                   <p className="text-sm font-medium">{request.question}</p>
                   <p className="mt-1 text-sm text-lantern-muted">

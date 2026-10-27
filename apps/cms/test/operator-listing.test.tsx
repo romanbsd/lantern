@@ -225,6 +225,11 @@ describe("OperatorListing", () => {
     expect(html).toContain("current");
     expect(html).not.toContain(">stale<");
     expect(html).not.toContain("Submit to store");
+    expect(html).toContain("Approval staging is unavailable");
+    expect(html).toContain("publication connection");
+    expect(html).toContain(`href="/applications/${applicationId}/setup"`);
+    expect(html).toContain("access is not approval to publish");
+    expect(html).not.toContain('data-action="stage-google_play-publication"');
   });
 
   it("offers approval staging only for a current Apple proposal with a publisher connection", () => {
@@ -244,6 +249,8 @@ describe("OperatorListing", () => {
     );
     expect(html).toContain("Stage for approval");
     expect(html).toContain('data-action="stage-apple_app_store-publication"');
+    expect(html).toContain("It does not publish this listing");
+    expect(html).not.toContain("Approval staging is unavailable");
 
     const staleHtml = renderToStaticMarkup(
       <OperatorListing
