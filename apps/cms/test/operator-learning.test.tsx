@@ -428,6 +428,10 @@ describe("OperatorLearning", () => {
     expect(html).toContain(draft.guardrails[0]);
     expect(html).toContain(draft.mechanism);
     expect(html).toContain(`href="/applications/${applicationId}/measurement"`);
+    expect(html).toContain(
+      "Experiment launch is blocked: no measurement plan is configured",
+    );
+    expect(html).not.toContain("create a measurement plan in Measurement");
     expect(submitLanternCommand).not.toHaveBeenCalled();
     const foreign = {
       ...learning,
