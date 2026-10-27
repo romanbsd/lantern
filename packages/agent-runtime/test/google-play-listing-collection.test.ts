@@ -62,7 +62,12 @@ const run: Run = {
   role: "aso-release-manager",
   capability: googlePlayListingCollectionCapability,
   status: "running",
-  input: { connectionId, expectedAccountIdentity: accountIdentity },
+  input: {
+    connectionId,
+    expectedAccountIdentity: accountIdentity,
+    missionId: "44444444-4444-4444-8444-444444444444",
+    cycle: 0,
+  },
   parentRunId: null,
   roleRevision: null,
   startedAt: "2026-09-08T10:00:00Z",
