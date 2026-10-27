@@ -8,7 +8,9 @@ import type { RunSchedule } from "@lantern/contracts";
 import {
   OperatorGrowthMission,
   type MissionRun,
+  type MissionStage,
 } from "./OperatorGrowthMission";
+import { RunFailureHistoryPanel } from "./RunFailureHistoryPanel";
 import { AttentionRow } from "../operator-ui/attention-row";
 import { Card } from "../operator-ui/card";
 import { Chart } from "../operator-ui/chart";
@@ -22,12 +24,14 @@ export function OperatorOverview({
   researchRuns = [],
   missionRun = null,
   missionSchedule = null,
+  missionStages = [],
 }: {
   overview: ApplicationOverview;
   chartWindow: ApplicationChartWindow;
   researchRuns?: readonly CompletedRunSummary[];
   missionRun?: MissionRun | null;
   missionSchedule?: RunSchedule | null;
+  missionStages?: readonly MissionStage[];
 }) {
   const emptyDraft = isEmptyDraft(overview);
   const scopedResearchRuns = researchRuns.filter(
@@ -49,6 +53,10 @@ export function OperatorOverview({
         applicationId={overview.id}
         schedule={missionSchedule}
         run={missionRun}
+        stages={missionStages}
+      />
+      <RunFailureHistoryPanel
+        records={overview.runFailureHistory ? [overview.runFailureHistory] : []}
       />
 
       <section className="space-y-4" aria-labelledby="research-results-heading">

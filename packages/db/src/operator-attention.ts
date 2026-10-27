@@ -42,7 +42,30 @@ export type AttentionApplication = Pick<
   | "measurement"
   | "lifecycle"
   | "lastActivityAt"
->;
+> & { lastFailedRunAt?: string | null; lastFailedRunId?: string | null };
+
+export type RunFailureHistory = {
+  applicationId: string;
+  applicationName: string;
+  count: number;
+  lastFailedAt: string | null;
+  lastFailedRunId: string | null;
+};
+
+/** Terminal run records are history, not the current execution/decision state. */
+export function deriveRunFailureHistory(
+  input: AttentionSources,
+): RunFailureHistory[] {
+  return input.applications
+    .filter((app) => app.work.failedRuns > 0)
+    .map((app) => ({
+      applicationId: app.id,
+      applicationName: app.name,
+      count: app.work.failedRuns,
+      lastFailedAt: app.lastFailedRunAt ?? null,
+      lastFailedRunId: app.lastFailedRunId ?? null,
+    }));
+}
 
 export type AttentionCampaign = {
   id: string;
@@ -157,11 +180,9 @@ export function deriveAttention(input: AttentionSources): AttentionItem[] {
       });
     }
 
-    const failures =
-      application.work.failedRuns + application.work.failedActions;
+    const failures = application.work.failedActions;
     if (failures > 0 || application.work.reconcilingActions > 0) {
       const details = [
-        countLabel(application.work.failedRuns, "failed run"),
         countLabel(application.work.failedActions, "failed action"),
         countLabel(application.work.reconcilingActions, "action reconciling"),
       ].filter((value): value is string => value !== null);

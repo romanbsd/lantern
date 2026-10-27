@@ -42,7 +42,7 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
 
 export function getLanternRunStore(): Pick<
   PostgresRunStore,
-  "get" | "listRecentCompleted" | "listRecent"
+  "get" | "listRecentCompleted" | "listRecent" | "listMissionRuns"
 > {
   const store = new PostgresRunStore(getDashboardResources().database.sql);
   return {
@@ -51,6 +51,8 @@ export function getLanternRunStore(): Pick<
       store.listRecentCompleted(applicationId, capability),
     listRecent: (applicationId, capability) =>
       store.listRecent(applicationId, capability),
+    listMissionRuns: (applicationId, missionId) =>
+      store.listMissionRuns(applicationId, missionId),
   };
 }
 

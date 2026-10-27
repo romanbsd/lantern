@@ -96,7 +96,7 @@ if (!databaseUrl) {
       idempotency_key, trace_id, requested_by_kind, requested_by_id, completed_at
     ) VALUES ('33333333-3333-4333-8333-333333333333', ${companyId}, ${applicationId},
       'analyst', 'analytics.read', 'failed', '{}', 'dashboard-failed-run',
-      '33333333-3333-4333-8333-333333333333', 'human', 'operator', now())`;
+      '33333333-3333-4333-8333-333333333333', 'human', 'operator', '2026-09-01T08:00:00.000Z')`;
     const alerts = new PostgresOperationalAlertStore(sql);
     const alert = {
       fingerprint: `agent-run:${runId}:failed`,
@@ -326,6 +326,17 @@ if (!databaseUrl) {
       days: 7,
     });
     const overview = await store.applicationOverview(applicationId);
+
+    expect(home.runFailureHistory).toEqual([
+      {
+        applicationId,
+        applicationName: "Spore",
+        count: 1,
+        lastFailedAt: "2026-09-01T08:00:00.000Z",
+        lastFailedRunId: "33333333-3333-4333-8333-333333333333",
+      },
+    ]);
+    expect(overview?.runFailureHistory).toEqual(home.runFailureHistory?.[0]);
 
     expect(home.strip).toEqual({
       attentionCount: 5,

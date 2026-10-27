@@ -56,7 +56,11 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
-  getLanternRunStore: () => ({ listRecentCompleted, listRecent }),
+  getLanternRunStore: () => ({
+    listRecentCompleted,
+    listRecent,
+    listMissionRuns: vi.fn().mockResolvedValue([]),
+  }),
   getLanternScheduleStore: () => ({ list: listSchedules }),
   getLanternDashboardStore: () => ({
     applicationOverview,

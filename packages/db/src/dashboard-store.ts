@@ -72,6 +72,8 @@ import { PostgresReleaseArtifactStore } from "./release-artifact-store.js";
 import { PostgresExternalActionStore } from "./external-action-store.js";
 import {
   deriveAttention,
+  deriveRunFailureHistory,
+  type RunFailureHistory,
   type AttentionApplication,
   type AttentionItem,
   type AttentionKind,
@@ -226,6 +228,7 @@ export type PortfolioHome = {
     criticalAlerts: number;
   };
   attention: ReturnType<typeof deriveAttention>;
+  runFailureHistory?: readonly RunFailureHistory[];
   charts: {
     attentionByKind: readonly { kind: AttentionKind; count: number }[];
     spendByApplication: readonly {
@@ -275,6 +278,7 @@ export type ApplicationOverview = {
     score: number;
   }[];
   nextDecision: AttentionItem | null;
+  runFailureHistory?: RunFailureHistory | null;
   support: {
     staleOrFailedCollections: number;
     unreadyDeliverables: number;
@@ -579,6 +583,8 @@ type PortfolioApplicationRow = {
   spent_micros: string;
   reserved_micros: string;
   failed_runs: number;
+  last_failed_run_at: Date | null;
+  last_failed_run_id: string | null;
   reconciling_actions: number;
   failed_actions: number;
   collection_freshness: DashboardApplication["measurement"]["collections"];
@@ -849,6 +855,7 @@ export class PostgresDashboardStore {
         ).length,
       },
       attention,
+      runFailureHistory: deriveRunFailureHistory(sources),
       charts: {
         attentionByKind: attentionKindOrder.flatMap((kind) => {
           const count = attentionCounts.get(kind) ?? 0;
@@ -996,6 +1003,10 @@ export class PostgresDashboardStore {
       })),
       nextDecision:
         deriveAttention(sources).find(
+          (item) => item.applicationId === applicationId,
+        ) ?? null,
+      runFailureHistory:
+        deriveRunFailureHistory(sources).find(
           (item) => item.applicationId === applicationId,
         ) ?? null,
       support: {
@@ -1809,6 +1820,8 @@ export class PostgresDashboardStore {
                COALESCE(budget.spent_micros, 0)::text AS spent_micros,
                COALESCE(budget.reserved_micros, 0)::text AS reserved_micros,
                COALESCE(runs.failed_runs, 0)::int AS failed_runs,
+               runs.last_failed_run_at,
+               runs.last_failed_run_id,
                COALESCE(actions.reconciling, 0)::int AS reconciling_actions,
                COALESCE(actions.failed, 0)::int AS failed_actions,
                COALESCE(measurement.collection_freshness, '[]'::jsonb)
@@ -1836,7 +1849,11 @@ export class PostgresDashboardStore {
           ) budget ON true
           LEFT JOIN LATERAL (
             SELECT count(*) FILTER (WHERE status IN ('failed', 'dead_letter'))
-                     AS failed_runs
+                     AS failed_runs,
+                   max(COALESCE(completed_at, started_at, created_at))
+                     FILTER (WHERE status IN ('failed', 'dead_letter')) AS last_failed_run_at,
+                   (array_agg(id ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC)
+                     FILTER (WHERE status IN ('failed', 'dead_letter')))[1] AS last_failed_run_id
               FROM agent_runs WHERE application_id = app.id
           ) runs ON true
           LEFT JOIN LATERAL (
@@ -2069,6 +2086,8 @@ function mapPortfolioApplication(
     monthlyLimitMicros: row.monthly_limit_micros,
     spentMicros: row.spent_micros,
     reservedMicros: row.reserved_micros,
+    lastFailedRunAt: row.last_failed_run_at?.toISOString() ?? null,
+    lastFailedRunId: row.last_failed_run_id,
     work: {
       queuedRuns: 0,
       activeRuns: 0,
