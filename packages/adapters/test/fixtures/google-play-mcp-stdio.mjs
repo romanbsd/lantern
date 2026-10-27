@@ -10,6 +10,9 @@ const tools = [
   "edits_listings_list",
   "edits_delete",
 ].map((name) => ({ name, description: name, inputSchema: { type: "object" } }));
+if (process.argv.includes("--large-catalog")) {
+  for (const tool of tools) tool.description = "x".repeat(400_000);
+}
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of lines) {
