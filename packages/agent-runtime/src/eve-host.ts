@@ -22,7 +22,12 @@ import {
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import type { Sql } from "postgres";
-import { Client, type InputResponse, type SendTurnOptions } from "eve/client";
+import { Client, parseAnswers, type SendTurnOptions } from "eve/client";
+import type { Answer as InputResponse } from "eve/events";
+import {
+  eveSourceCursor,
+  normalizeEveSessionStream,
+} from "./eve-session-stream.js";
 import {
   EveTurnFailedError,
   NonRetryableAgentError,
@@ -60,6 +65,9 @@ export type EveConnectionGrantResolver = (
 export type EveStreamEvent = {
   type: string;
   data?: Record<string, unknown>;
+  cursor?: number;
+  endOfLine?: boolean;
+  boundary?: "input" | "settled";
 };
 
 export type EveTurnStream = {
@@ -372,6 +380,7 @@ export class EveHost {
     assertBindingAgent(binding, baseAgent);
     const agent = freezeRegistration({
       ...baseAgent,
+      toolGrants: binding.toolGrants,
       connectionGrants: binding.connectionGrants,
     });
     if (
@@ -554,7 +563,8 @@ export class EveHost {
 
     try {
       for await (const event of stream.events) {
-        index += 1;
+        if (event.cursor !== undefined && event.cursor <= index) continue;
+        index = event.cursor ?? index + 1;
         const eventTurnId = stringField(event.data, "turnId");
         if (eventTurnId) turnId = eventTurnId;
         if (event.type === "turn.started") {
@@ -582,8 +592,8 @@ export class EveHost {
         let usageObservation: EveUsageObservation | undefined;
         if (
           event.type === "step.completed" ||
-          event.type === "turn.waiting" ||
-          isSessionBoundary(event.type)
+          (event.cursor === undefined &&
+            (event.type === "turn.waiting" || isSessionBoundary(event.type)))
         ) {
           usageObservation = normalizeEveUsageObservation({
             kind: event.type === "step.completed" ? "step" : "cumulative",
@@ -592,7 +602,7 @@ export class EveHost {
             observedModel:
               event.type === "step.completed"
                 ? validStepIndex === null
-                  ? currentStepModel
+                  ? (stringField(event.data, "modelId") ?? currentStepModel)
                   : (stepModels.get(validStepIndex) ?? null)
                 : null,
             stepIndex: validStepIndex,
@@ -640,7 +650,14 @@ export class EveHost {
         if (event.type === "authorization.completed")
           authorizationRequired = false;
         if (event.type === "turn.cancelled") sawCancellation = true;
-        if (event.type === "session.failed" || event.type === "turn.failed") {
+        if (
+          event.type === "session.failed" ||
+          event.type === "turn.failed" ||
+          (!error &&
+            !sawCancellation &&
+            (event.type === "provider.delivery_failed" ||
+              event.type === "provider.session_failed"))
+        ) {
           const failureMessage = stringField(event.data, "message");
           error = {
             code: stringField(event.data, "code") ?? "EVE_TURN_FAILED",
@@ -670,7 +687,8 @@ export class EveHost {
         // keep locally added amounts that the atomic store did not accept.
         usageState = usageStateFor(checkpoint.usage);
         const inputWait =
-          event.type === "turn.waiting" && event.data?.on === "input";
+          event.boundary === "input" ||
+          (event.type === "turn.waiting" && event.data?.on === "input");
         if (
           event.type === "turn.waiting" &&
           event.data?.on !== "input" &&
@@ -687,7 +705,12 @@ export class EveHost {
               : "Eve reported an input wait without a resumable request",
           );
         }
-        if (isSessionBoundary(event.type) || inputWait) {
+        if (
+          (isSessionBoundary(event.type) ||
+            inputWait ||
+            event.boundary === "settled") &&
+          event.endOfLine !== false
+        ) {
           reachedBoundary = true;
           break;
         }
@@ -817,14 +840,19 @@ export class EveHttpClientPort implements EveClientPort {
   async start(
     input: Parameters<EveClientPort["start"]>[0],
   ): Promise<EveTurnStream> {
-    const { response } = await this.client(input.agentId).sessions.create({
+    const { delivery } = await this.client(input.agentId).sessions.create({
       message: input.message,
       clientContext: input.context,
       ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
       headers: input.headers,
       signal: input.signal,
     });
-    return { sessionId: response.sessionId, events: response };
+    return {
+      sessionId: delivery.sessionId,
+      events: normalizeEveSessionStream(
+        delivery.stream({ signal: input.signal }),
+      ),
+    };
   }
 
   async resume(
@@ -839,24 +867,35 @@ export class EveHttpClientPort implements EveClientPort {
     };
     const response =
       input.message === undefined
-        ? await session.respond(input.inputResponses ?? [], options)
+        ? await session.respond(
+            parseAnswers(input.inputResponses ?? []),
+            options,
+          )
         : await session.send(input.message, options);
-    return { sessionId: response.sessionId, events: response };
+    return {
+      sessionId: response.sessionId,
+      events: normalizeEveSessionStream(
+        response.stream({ signal: input.signal }),
+      ),
+    };
   }
 
   continue(input: Parameters<EveClientPort["continue"]>[0]): EveTurnStream {
     const session = this.client(input.agentId).sessions.attach(
       input.sessionId,
       {
-        streamIndex: input.streamIndex,
+        streamIndex: eveSourceCursor(input.streamIndex).line,
       },
     );
     return {
       sessionId: input.sessionId,
-      events: session.stream({
-        startIndex: input.streamIndex,
-        signal: input.signal,
-      }),
+      events: normalizeEveSessionStream(
+        session.stream({
+          startIndex: eveSourceCursor(input.streamIndex).line,
+          signal: input.signal,
+        }),
+        input.streamIndex,
+      ),
     };
   }
 
