@@ -129,7 +129,11 @@ export function reduceEveUsage(
   const estimatedStep =
     valid.inputTokens !== null &&
     valid.outputTokens !== null &&
-    valid.observedModel === valid.pricing.model
+    (valid.observedModel === valid.pricing.model ||
+      // Eve qualifies OpenAI model IDs with its provider namespace. Keep the
+      // raw observation, and accept only this explicit transport prefix.
+      (!valid.pricing.model.includes("/") &&
+        valid.observedModel === `openai/${valid.pricing.model}`))
       ? price(valid.inputTokens, valid.outputTokens, valid)
       : null;
   let costMicros: number;
