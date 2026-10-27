@@ -56,6 +56,61 @@ function mount(existing: RunSchedule | null = null) {
 }
 
 describe("growth mission operator controls", () => {
+  it("makes approval-ready review actionable without implying automatic publication", () => {
+    const run = {
+      id: missionId,
+      applicationId: appId,
+      status: "completed",
+      output: {
+        missionId,
+        cycle: 0,
+        state: "approval_ready",
+        summary: "Review saved drafts.",
+        runIds: [],
+        nextObservationAt: "2026-11-03T00:00:00.000Z",
+        blockers: [],
+        listingProposalId: stageId,
+        experimentId: stageId,
+        requests: [
+          {
+            key: "experiment_approval",
+            action: "listing",
+            question: "Review the listing",
+            reason: "Exact approval is required.",
+          },
+        ],
+      },
+    } as MissionRun;
+    const props = { applicationId: appId, schedule, run };
+    const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+    expect(html).toContain("Your next step: review the proposed listing");
+    expect(html).toContain("Review listing changes");
+    expect(html).toContain(`href="/applications/${appId}/listing"`);
+    expect(html).toContain(`href="/applications/${appId}/learning"`);
+    expect(html).toContain(
+      "Waiting for your review. No automatic publication or experiment launch",
+    );
+    expect(html).toContain("measurement plan");
+    expect(html).not.toContain("Answer the requests below");
+    expect(html).not.toContain("Refresh public Play Store evidence on");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    for (const blocked of [
+      { ...props, schedule: { ...schedule, enabled: false } },
+      { ...props, run: { ...run, status: "failed" } as MissionRun },
+      { ...props, run: { ...run, applicationId: stageId } },
+      {
+        ...props,
+        run: {
+          ...run,
+          output: { ...(run.output as object), experimentId: null },
+        },
+      },
+    ]) {
+      expect(
+        renderToStaticMarkup(<OperatorGrowthMission {...blocked} />),
+      ).not.toContain("Your next step: review the proposed listing");
+    }
+  });
   it("proactively asks specific questions and explains automatic resumption instead of weekly waiting", () => {
     const html = renderToStaticMarkup(
       <OperatorGrowthMission
