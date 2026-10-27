@@ -645,15 +645,17 @@ function DraftExperimentsSection({
             )}
             {!binding ? (
               <p className="text-sm">
-                Before launch, choose a measurement plan in the binding form
-                below. If none is available,{" "}
+                {learning.decisionWorkspace.measurementPlans.length > 0
+                  ? "Before launch, choose a measurement plan in the binding form below. "
+                  : "Experiment launch is blocked: no measurement plan is configured. Plan creation currently requires operator setup; this page cannot create one. "}
                 <Link
                   className="underline"
                   href={`/applications/${learning.id}/measurement`}
                 >
-                  create a measurement plan in Measurement
+                  Inspect measurement coverage
                 </Link>{" "}
-                first. Publishing the listing is a separate approval.
+                while planning the experiment. Publishing the listing is a
+                separate approval.
               </p>
             ) : null}
           </article>
