@@ -56,6 +56,43 @@ function mount(existing: RunSchedule | null = null) {
 }
 
 describe("growth mission operator controls", () => {
+  it("proactively asks specific questions and explains automatic resumption instead of weekly waiting", () => {
+    const html = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={schedule}
+        run={
+          {
+            id: missionId,
+            applicationId: appId,
+            status: "completed",
+            output: {
+              missionId,
+              cycle: 0,
+              state: "awaiting_input",
+              summary: "Safe research is saved.",
+              runIds: [],
+              nextObservationAt: "2026-11-03T00:00:00.000Z",
+              blockers: [],
+              requests: [
+                {
+                  key: "analytics_access",
+                  question: "Connect Mycologist analytics",
+                  reason: "Missing baseline",
+                  action: "setup",
+                },
+              ],
+            },
+          } as MissionRun
+        }
+      />,
+    );
+    expect(html).toContain("Your input is needed");
+    expect(html).toContain("Connect Mycologist analytics");
+    expect(html).toContain(`/applications/${appId}/setup`);
+    expect(html).toContain("do not need to restart");
+    expect(html).not.toContain("Refresh public Play Store evidence on");
+  });
   it("shows persisted cycle progress and separates the observation date from worker polling", () => {
     const output = {
       missionId,
@@ -67,6 +104,8 @@ describe("growth mission operator controls", () => {
       blockers: ["Private metrics missing"],
     };
     const stages = [
+      "measurement.collect.ga4",
+      "store_listing.collect.google_play",
       "evidence.collect.google_play_public",
       "marketing.research",
       "marketing.aso",

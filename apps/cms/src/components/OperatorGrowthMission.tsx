@@ -27,6 +27,11 @@ export type MissionStage = Pick<
 > & { missionId: unknown; cycle: unknown };
 
 const stageDefinitions = [
+  { capability: "measurement.collect.ga4", label: "Analytics baseline" },
+  {
+    capability: "store_listing.collect.google_play",
+    label: "Verified current Play listing",
+  },
   {
     capability: publicPlayEvidenceCapability,
     label: "Public Play Store evidence",
@@ -57,6 +62,7 @@ export function OperatorGrowthMission({
   const scopedRun = run?.applicationId === applicationId ? run : null;
   const parsed = GrowthMissionStatusSchema.safeParse(scopedRun?.output);
   const mission = parsed.success ? parsed.data : null;
+  const needsInput = (mission?.requests.length ?? 0) > 0;
   const currentStages = stages.filter(
     (stage) =>
       stage.applicationId === applicationId &&
@@ -69,13 +75,19 @@ export function OperatorGrowthMission({
   const unfinishedStage = currentStages.find(
     (stage) => stage.status !== "completed",
   );
-  const allStagesComplete = stageDefinitions.every((definition) =>
-    currentStages.some(
-      (stage) =>
-        stage.capability === definition.capability &&
-        stage.status === "completed",
-    ),
-  );
+  const allStagesComplete = stageDefinitions
+    .filter(
+      (definition) =>
+        !definition.capability.startsWith("measurement.") &&
+        !definition.capability.startsWith("store_listing."),
+    )
+    .every((definition) =>
+      currentStages.some(
+        (stage) =>
+          stage.capability === definition.capability &&
+          stage.status === "completed",
+      ),
+    );
   const paused = !scopedSchedule?.enabled || mission?.state === "paused";
   const needsInspection =
     Boolean(failedStage) ||
@@ -84,7 +96,8 @@ export function OperatorGrowthMission({
       ["failed", "dead_letter", "cancelled"].includes(scopedRun.status));
   const checkInProgress =
     scopedRun != null && scopedRun.status !== "completed" && !needsInspection;
-  const waitingForObservation = allStagesComplete && !needsInspection;
+  const waitingForObservation =
+    allStagesComplete && !needsInspection && !needsInput;
   const nextStage = stageDefinitions.find(
     (definition) =>
       !currentStages.some(
@@ -97,15 +110,19 @@ export function OperatorGrowthMission({
     ? "Mission is not running automatically"
     : needsInspection
       ? "Mission needs inspection"
-      : waitingForObservation
-        ? "Draft ready — waiting for the next evidence cycle"
-        : checkInProgress
-          ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
-          : unfinishedStage
-            ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
-            : mission
-              ? "Waiting for the next worker check"
-              : "Waiting for a saved mission status";
+      : needsInput && !unfinishedStage
+        ? mission?.state === "approval_ready"
+          ? "Listing proposal and draft experiment ready for review"
+          : "Your input is needed to prepare the experiment"
+        : waitingForObservation
+          ? "Draft ready — waiting for the next evidence cycle"
+          : checkInProgress
+            ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
+            : unfinishedStage
+              ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
+              : mission
+                ? "Waiting for the next worker check"
+                : "Waiting for a saved mission status";
 
   useEffect(() => {
     try {
@@ -237,13 +254,74 @@ export function OperatorGrowthMission({
               ? "None while paused. Resume the mission to allow worker checks."
               : needsInspection
                 ? "Inspect the saved check or failed stage. No automatic retry of failed mission work."
-                : waitingForObservation
-                  ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
-                  : unfinishedStage
-                    ? "Wait for the current stage to finish; the next worker check will decide the following stage."
-                    : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
+                : needsInput && !unfinishedStage
+                  ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
+                  : waitingForObservation
+                    ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
+                    : unfinishedStage
+                      ? "Wait for the current stage to finish; the next worker check will decide the following stage."
+                      : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
           </p>
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
+          {mission.listingProposalId ? (
+            <p className="mt-3 text-sm">
+              <Link
+                className="underline"
+                href={`/applications/${applicationId}/listing`}
+              >
+                Review saved listing proposal
+              </Link>{" "}
+              · {mission.listingProposalId}
+            </p>
+          ) : null}
+          {mission.experimentId ? (
+            <p className="mt-2 text-sm">
+              <Link
+                className="underline"
+                href={`/applications/${applicationId}/learning`}
+              >
+                Review draft experiment
+              </Link>{" "}
+              · {mission.experimentId}
+            </p>
+          ) : null}
+          {needsInput ? (
+            <section
+              className="mt-5 space-y-4"
+              aria-labelledby={`mission-input-${applicationId}`}
+            >
+              <h3
+                id={`mission-input-${applicationId}`}
+                className="font-semibold"
+              >
+                Your input is needed
+              </h3>
+              {mission.requests.map((request) => (
+                <div key={request.key}>
+                  <p className="text-sm font-medium">{request.question}</p>
+                  <p className="mt-1 text-sm text-lantern-muted">
+                    {request.reason}
+                  </p>
+                  <Link
+                    className="mt-1 inline-block text-sm underline"
+                    href={
+                      request.action === "run" && mission.runIds[0]
+                        ? `/applications/${applicationId}/runs/${mission.runIds[0]}`
+                        : `/applications/${applicationId}/${request.action === "run" ? "autonomy/recovery" : request.action}${request.key === "verified_claims" ? "?section=profile" : ""}`
+                    }
+                  >
+                    {request.action === "run"
+                      ? "Inspect saved work"
+                      : request.action === "setup"
+                        ? "Complete setup"
+                        : request.action === "listing"
+                          ? "Review listing proposal"
+                          : "Check measurement coverage"}
+                  </Link>
+                </div>
+              ))}
+            </section>
+          ) : null}
           {mission.blockers.length > 0 ? (
             <div className="mt-4">
               <h3 className="font-semibold">Gaps and prerequisites</h3>

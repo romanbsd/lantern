@@ -1,6 +1,7 @@
 import {
   ApplicationIdSchema,
   ApplicationConfigurationSchema,
+  GrowthMissionStatusSchema,
   type AppTweakCreditSummary,
   HostnamePattern,
   type ApplicationConfiguration,
@@ -585,6 +586,8 @@ type PortfolioApplicationRow = {
   failed_runs: number;
   last_failed_run_at: Date | null;
   last_failed_run_id: string | null;
+  mission_status: unknown;
+  mission_assessed_at: Date | null;
   reconciling_actions: number;
   failed_actions: number;
   collection_freshness: DashboardApplication["measurement"]["collections"];
@@ -1822,6 +1825,7 @@ export class PostgresDashboardStore {
                COALESCE(runs.failed_runs, 0)::int AS failed_runs,
                runs.last_failed_run_at,
                runs.last_failed_run_id,
+               mission.output AS mission_status, mission.completed_at AS mission_assessed_at,
                COALESCE(actions.reconciling, 0)::int AS reconciling_actions,
                COALESCE(actions.failed, 0)::int AS failed_actions,
                COALESCE(measurement.collection_freshness, '[]'::jsonb)
@@ -1856,6 +1860,11 @@ export class PostgresDashboardStore {
                      FILTER (WHERE status IN ('failed', 'dead_letter')))[1] AS last_failed_run_id
               FROM agent_runs WHERE application_id = app.id
           ) runs ON true
+          LEFT JOIN LATERAL (
+            SELECT output, completed_at FROM agent_runs
+              WHERE application_id = app.id AND capability = 'growth.mission.tick' AND status = 'completed'
+              ORDER BY created_at DESC, id DESC LIMIT 1
+          ) mission ON true
           LEFT JOIN LATERAL (
             SELECT count(*) FILTER (WHERE status = 'reconciling') AS reconciling,
                    count(*) FILTER (WHERE status = 'failed') AS failed
@@ -2071,6 +2080,7 @@ const attentionKindOrder: readonly AttentionKind[] = [
   "dead_letter",
   "ready_to_activate",
   "product_feedback",
+  "mission_input",
 ];
 
 function mapPortfolioApplication(
@@ -2078,6 +2088,7 @@ function mapPortfolioApplication(
 ): AttentionApplication {
   const configuration = ApplicationConfigurationSchema.parse(row.configuration);
   const activation = evaluateApplicationReadiness(configuration, "activation");
+  const mission = GrowthMissionStatusSchema.safeParse(row.mission_status);
   return {
     id: row.id,
     slug: row.slug,
@@ -2088,6 +2099,17 @@ function mapPortfolioApplication(
     reservedMicros: row.reserved_micros,
     lastFailedRunAt: row.last_failed_run_at?.toISOString() ?? null,
     lastFailedRunId: row.last_failed_run_id,
+    ...(mission.success &&
+    mission.data.requests.length > 0 &&
+    row.mission_assessed_at
+      ? {
+          missionInput: {
+            missionId: mission.data.missionId,
+            count: mission.data.requests.length,
+            assessedAt: row.mission_assessed_at.toISOString(),
+          },
+        }
+      : {}),
     work: {
       queuedRuns: 0,
       activeRuns: 0,

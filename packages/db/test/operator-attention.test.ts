@@ -10,6 +10,33 @@ const applicationId = "11111111-1111-4111-8111-111111111111";
 const generatedAt = "2026-09-07T12:00:00.000Z";
 
 describe("deriveAttention", () => {
+  it("surfaces one stable application-scoped attention item for mission input requests", () => {
+    const input = sources({
+      applications: [
+        application({
+          missionInput: {
+            missionId: "mission-1",
+            count: 3,
+            assessedAt: generatedAt,
+          },
+        }),
+      ],
+    });
+    const request = deriveAttention(input).find(
+      (item) => item.kind === "mission_input",
+    );
+    expect(request).toMatchObject({
+      id: `mission-input:${applicationId}:mission-1`,
+      applicationId,
+      title: "Growth mission needs your input (3 requests)",
+      href: `/applications/${applicationId}`,
+      occurredAt: generatedAt,
+    });
+    input.applications[0]!.missionInput!.count = 0;
+    expect(
+      deriveAttention(input).some((item) => item.kind === "mission_input"),
+    ).toBe(false);
+  });
   it("keeps terminal run history separate and never re-dates it after successful activity", () => {
     const input = sources({
       applications: [

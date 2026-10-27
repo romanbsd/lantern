@@ -337,6 +337,21 @@ if (!databaseUrl) {
       },
     ]);
     expect(overview?.runFailureHistory).toEqual(home.runFailureHistory?.[0]);
+    await sql`INSERT INTO agent_runs (id, company_id, application_id, role, capability, status, input, output, idempotency_key, trace_id, requested_by_kind, requested_by_id, completed_at)
+      VALUES ('45454545-4545-4545-8545-454545454545', ${companyId}, ${applicationId}, 'growth-mission', 'growth.mission.tick', 'completed', '{}', ${sql.json({ missionId: "46464646-4646-4646-8646-464646464646", cycle: 0, state: "awaiting_input", summary: "Need access", runIds: [], nextObservationAt: "2026-11-03T00:00:00.000Z", blockers: [], requests: [{ key: "analytics_access", action: "setup", question: "Connect analytics", reason: "Missing access" }] })}, 'dashboard-mission-input', '45454545-4545-4545-8545-454545454545', 'service', 'growth-mission', now())`;
+    const withRequests = await store.portfolioHome();
+    expect(
+      withRequests.attention.filter((item) => item.kind === "mission_input"),
+    ).toEqual([
+      expect.objectContaining({
+        applicationId,
+        title: "Growth mission needs your input (1 request)",
+        href: `/applications/${applicationId}`,
+      }),
+    ]);
+    expect(withRequests.strip.attentionCount).toBe(
+      home.strip.attentionCount + 1,
+    );
 
     expect(home.strip).toEqual({
       attentionCount: 5,

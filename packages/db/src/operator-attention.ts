@@ -14,7 +14,8 @@ export type AttentionKind =
   | "stale_listing_proposal"
   | "dead_letter"
   | "ready_to_activate"
-  | "product_feedback";
+  | "product_feedback"
+  | "mission_input";
 
 export type AttentionSeverity = "critical" | "error" | "warning" | "info";
 
@@ -42,7 +43,11 @@ export type AttentionApplication = Pick<
   | "measurement"
   | "lifecycle"
   | "lastActivityAt"
-> & { lastFailedRunAt?: string | null; lastFailedRunId?: string | null };
+> & {
+  lastFailedRunAt?: string | null;
+  lastFailedRunId?: string | null;
+  missionInput?: { missionId: string; count: number; assessedAt: string };
+};
 
 export type RunFailureHistory = {
   applicationId: string;
@@ -127,6 +132,19 @@ const severityRank: Readonly<Record<AttentionSeverity, number>> = {
 export function deriveAttention(input: AttentionSources): AttentionItem[] {
   const applications = new Map(input.applications.map((app) => [app.id, app]));
   const items: AttentionItem[] = [];
+  for (const app of input.applications) {
+    if (!app.missionInput || app.missionInput.count === 0) continue;
+    items.push({
+      id: `mission-input:${app.id}:${app.missionInput.missionId}`,
+      applicationId: app.id,
+      applicationName: app.name,
+      kind: "mission_input",
+      severity: "warning",
+      title: `Growth mission needs your input (${countLabel(app.missionInput.count, "request") ?? "requests"})`,
+      href: applicationHref(app.id),
+      occurredAt: app.missionInput.assessedAt,
+    });
+  }
 
   for (const approval of input.pendingApprovals) {
     const application = requireApplication(

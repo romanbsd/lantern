@@ -8,11 +8,14 @@ import {
   growthMissionCapability,
   publicPlayEvidenceCapability,
   type GrowthMissionStatus,
+  type GrowthMissionRequest,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
   PostgresPlatformEmergencyStopStore,
   PostgresRunStore,
+  PostgresIntegrationConnectionStore,
+  PostgresStoreListingStore,
   type DatabaseClient,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
@@ -23,6 +26,11 @@ import {
 } from "./application-execution-state.js";
 import { schemaHash, type AgentRunCoordinator } from "./coordinator.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import { planGrowthMissionPrerequisites } from "./growth-mission-readiness.js";
+import {
+  prepareGrowthMissionExperiment,
+  type MissionPreparation,
+} from "./growth-mission-experiment.js";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -41,6 +49,14 @@ export function createGrowthMissionHandler(deps: {
   coordinator: Pick<AgentRunCoordinator, "create">;
   loadApplication: (id: string) => Promise<ApplicationExecutionState | null>;
   measurements: (id: string) => Promise<Measurements>;
+  readiness?: (
+    app: ApplicationExecutionState,
+  ) => Promise<ReturnType<typeof planGrowthMissionPrerequisites>>;
+  prepareExperiment?: (
+    app: ApplicationExecutionState,
+    missionId: string,
+    research: Run,
+  ) => Promise<MissionPreparation>;
   isStopped: () => Promise<boolean>;
   logger: LanternLogger;
   now?: () => Date;
@@ -56,6 +72,9 @@ export function createGrowthMissionHandler(deps: {
     const nextObservationAt = new Date(
       start + (cycle + 1) * interval,
     ).toISOString();
+    let requests: GrowthMissionRequest[] = [];
+    let listingProposalId: string | null = null;
+    let experimentId: string | null = null;
     const result = (
       state: GrowthMissionStatus["state"],
       summary: string,
@@ -69,6 +88,9 @@ export function createGrowthMissionHandler(deps: {
       runIds,
       blockers,
       nextObservationAt,
+      requests,
+      listingProposalId,
+      experimentId,
     });
     const app = await deps.loadApplication(run.applicationId);
     if (app?.companyId !== run.companyId)
@@ -98,15 +120,28 @@ export function createGrowthMissionHandler(deps: {
     ) {
       throw new NonRetryableAgentError("Mission child scope mismatch");
     }
+    const readiness = await deps.readiness?.(app);
+    requests = readiness?.requests ?? [];
     const failed = history.find(
       (child) => !active.has(child.status) && child.status !== "completed",
     );
-    if (failed)
+    if (failed) {
+      requests = [
+        ...requests,
+        {
+          key: "stage_failure",
+          action: "run",
+          question: "Inspect the failed mission stage before retrying it.",
+          reason:
+            "The provider outcome may be uncertain; the mission will not automatically replay failed work.",
+        },
+      ];
       return result(
         "blocked",
         "A mission stage failed or was cancelled. Inspect the saved run before any retry.",
         [failed.id],
       );
+    }
     const inFlight = history.find((child) => active.has(child.status));
     if (inFlight)
       return result(
@@ -177,6 +212,38 @@ export function createGrowthMissionHandler(deps: {
         [child.id],
       );
     };
+    for (const intent of readiness?.collections ?? []) {
+      const child = await deps.runs.getByIdempotency(
+        run.applicationId,
+        intent.capability,
+        `${prefix}:${intent.key}`,
+      );
+      scopeCheck(child);
+      if (!child)
+        return enqueue(
+          intent.key,
+          intent.capability,
+          "analytics-collector",
+          intent.input,
+        );
+      // A successful empty report is not a baseline and must not be polled again as new work.
+      if (
+        child.status === "completed" &&
+        intent.capability === "measurement.collect.ga4"
+      ) {
+        requests = [
+          ...requests,
+          {
+            key: "measurement_baseline",
+            action: "measurement",
+            question:
+              "The analytics collection completed but no usable baseline is recorded. Check the selected property, reporting window and data coverage.",
+            reason:
+              "Missing observations are not zero activity. The mission will not repeatedly collect an unchanged empty report.",
+          },
+        ];
+      }
+    }
     if (!collection) {
       if (!app.controls.externalActionsEnabled)
         return result(
@@ -282,9 +349,41 @@ export function createGrowthMissionHandler(deps: {
       });
     if (draft.status !== "completed")
       return result("blocked", "Draft is not complete.", [draft.id], blockers);
+    if (await isCancellationRequested())
+      return result(
+        "paused",
+        "Mission tick cancelled before experiment preparation.",
+      );
+    const preparation = await deps.prepareExperiment?.(
+      app,
+      input.missionId,
+      research,
+    );
+    if (preparation) {
+      requests = [
+        ...new Map(
+          [...requests, ...preparation.requests].map((request) => [
+            request.key,
+            request,
+          ]),
+        ).values(),
+      ];
+      listingProposalId = preparation.listingProposalId;
+      experimentId = preparation.experimentId;
+    }
     return result(
-      "draft_ready",
-      "Research and concrete ASO draft are saved. Review the draft prerequisites; publication requires a separate verified listing proposal and approval. Public observations will refresh on the next cycle; private measurement gaps remain explicit.",
+      experimentId
+        ? "approval_ready"
+        : requests.length > 0
+          ? "awaiting_input"
+          : "draft_ready",
+      experimentId
+        ? "Verified-wording listing proposal and draft experiment are saved. Review the exact diff and predeclared exploratory measurement criteria; publication and launch still require separate approval."
+        : listingProposalId
+          ? "Verified-wording listing proposal is saved. Complete the measurement request before an approval-ready experiment can be prepared. No publication was performed."
+          : requests.length > 0
+            ? "Research and ASO draft are saved. Answer the specific input requests; prerequisites are rechecked automatically on each worker check, without restarting the mission."
+            : "Research and concrete ASO draft are saved. Review the draft prerequisites; publication requires a separate verified listing proposal and approval. Public observations will refresh on the next cycle; private measurement gaps remain explicit.",
       [collection.id, research.id, draft.id],
       blockers,
     );
@@ -292,6 +391,11 @@ export function createGrowthMissionHandler(deps: {
 }
 
 function stageState(capability: string): GrowthMissionStatus["state"] {
+  if (
+    capability.startsWith("measurement.collect.") ||
+    capability.startsWith("store_listing.collect.")
+  )
+    return "preparing";
   return capability === publicPlayEvidenceCapability
     ? "collecting"
     : capability === "marketing.aso"
@@ -311,6 +415,8 @@ export function registerGrowthMission(
       runs: new PostgresRunStore(db.sql),
       coordinator,
       logger,
+      prepareExperiment: (app, missionId, research) =>
+        prepareGrowthMissionExperiment(db, logger, app, missionId, research),
       loadApplication: (id) => loadApplicationExecutionState(db, id),
       isStopped: () =>
         new PostgresPlatformEmergencyStopStore(db.sql).isStopped(),
@@ -325,6 +431,32 @@ export function registerGrowthMission(
           count: Number(row?.count ?? 0),
           signature: canonicalSha256(row ?? {}),
         };
+      },
+      readiness: async (app) => {
+        const [connections, snapshot, rows] = await Promise.all([
+          new PostgresIntegrationConnectionStore(db.sql).list(app.id),
+          new PostgresStoreListingStore(db.sql).latestSnapshot(
+            app.id,
+            "google_play",
+            app.configuration.stores.googlePlayPackage ?? "",
+          ),
+          db.sql<Array<{ count: string; conversion: string }>>`SELECT
+              count(*) FILTER (WHERE series.provider = 'google-analytics-data')::text AS count,
+              count(*) FILTER (WHERE series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate')::text AS conversion
+            FROM metric_observations observation JOIN metric_series series
+              ON series.application_id = observation.application_id AND series.id = observation.series_id
+            WHERE observation.application_id = ${app.id}
+              AND observation.fresh_until > now()`,
+        ]);
+        return planGrowthMissionPrerequisites({
+          app,
+          connections,
+          hasMeasurements: Number(rows[0]?.count ?? 0) > 0,
+          hasConversionBaseline: Number(rows[0]?.conversion ?? 0) > 0,
+          hasCurrentListing:
+            snapshot !== null &&
+            Date.parse(snapshot.collectedAt) >= Date.now() - dayMs,
+        });
       },
     }),
   );
