@@ -1,4 +1,5 @@
 import type { StoreReportPoint } from "./store-reports.js";
+import { isPlayCountryBucket } from "./play-country-bucket.js";
 
 /** Observed population only: omitted/suppressed countries are not estimated. */
 export function observedCountryConversion(
@@ -20,7 +21,7 @@ export function observedCountryConversion(
     if (
       point.date >= today ||
       !country ||
-      !/^[A-Z]{2}$/.test(country) ||
+      !isPlayCountryBucket(country) ||
       Object.keys(point.dimensions).some(
         (k) => !["store", "country"].includes(k),
       )
