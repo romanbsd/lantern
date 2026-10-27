@@ -211,6 +211,41 @@ export function ApplicationProfileForm({ setup }: { setup: ApplicationSetup }) {
             />
           </label>
           <label className="block space-y-1 text-sm">
+            <span>GA4 property ID</span>
+            <input
+              value={fields.ga4PropertyId ?? ""}
+              onChange={(event) =>
+                updateBasic({ ga4PropertyId: event.target.value })
+              }
+              inputMode="numeric"
+              pattern="[1-9][0-9]*"
+              maxLength={30}
+              className={fieldClass}
+              data-field="ga4-property-id"
+            />
+            <span className="text-lantern-muted">
+              Use the numeric property ID, not a measurement ID starting with
+              G-. Keep the credential in its secret reference.
+            </span>
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span>Verified product claims</span>
+            <textarea
+              value={fields.verifiedProductClaims ?? ""}
+              onChange={(event) =>
+                updateBasic({ verifiedProductClaims: event.target.value })
+              }
+              maxLength={9030}
+              rows={4}
+              className={fieldClass}
+              data-field="verified-product-claims"
+            />
+            <span className="text-lantern-muted">
+              One verified factual claim per line. Saving confirms these claims
+              for marketing; do not copy unverified model suggestions.
+            </span>
+          </label>
+          <label className="block space-y-1 text-sm">
             <span>Lifecycle stage</span>
             <select
               value={fields.lifecycleStage}

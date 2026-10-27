@@ -5,6 +5,8 @@ import {
 
 export type ApplicationProfileFields = {
   productSummary: string;
+  verifiedProductClaims?: string;
+  ga4PropertyId?: string;
   lifecycleStage: ApplicationConfiguration["lifecycleStage"];
   platforms: ApplicationConfiguration["platforms"];
   iosBundleId: string;
@@ -44,6 +46,13 @@ export function applicationProfileFields(
   const firstGoal = configuration.goals[0];
   return {
     productSummary: configuration.productSummary,
+    ga4PropertyId: (configuration.analytics.ga4PropertyId ?? "").replace(
+      /^properties\//,
+      "",
+    ),
+    verifiedProductClaims: (configuration.verifiedProductClaims ?? []).join(
+      "\n",
+    ),
     lifecycleStage: configuration.lifecycleStage,
     platforms: configuration.platforms,
     iosBundleId: configuration.packageIdentifiers.iosBundleId ?? "",
@@ -100,6 +109,22 @@ export function applyApplicationProfileFields(
   return {
     ...configuration,
     productSummary: fields.productSummary,
+    analytics: {
+      ...configuration.analytics,
+      ga4PropertyId:
+        fields.ga4PropertyId === undefined ||
+        fields.ga4PropertyId.trim() ===
+          (configuration.analytics.ga4PropertyId ?? "").replace(
+            /^properties\//,
+            "",
+          )
+          ? configuration.analytics.ga4PropertyId
+          : fields.ga4PropertyId.trim() || null,
+    },
+    verifiedProductClaims: (fields.verifiedProductClaims ?? "")
+      .split("\n")
+      .map((claim) => claim.trim())
+      .filter(Boolean),
     lifecycleStage: fields.lifecycleStage,
     platforms: fields.platforms,
     packageIdentifiers: {

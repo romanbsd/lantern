@@ -1,0 +1,275 @@
+import { z } from "zod";
+import type { Run } from "@lantern/company-model";
+import {
+  ExperimentSchema,
+  IdempotencyKeySchema,
+  type GrowthMissionRequest,
+} from "@lantern/contracts";
+import {
+  canonicalSha256,
+  PostgresStoreListingStore,
+  PostgresLifecycleStore,
+  type DatabaseClient,
+} from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
+import type { ApplicationExecutionState } from "./application-execution-state.js";
+import { deterministicUuid } from "./deterministic-id.js";
+
+export type MissionPreparation = {
+  requests: GrowthMissionRequest[];
+  listingProposalId: string | null;
+  experimentId: string | null;
+};
+const approvalRequest: GrowthMissionRequest = {
+  key: "experiment_approval",
+  action: "listing",
+  question:
+    "Review the saved listing diff and draft experiment before granting exact publication approval.",
+  reason:
+    "The experiment is a draft with explicit exploratory assumptions. No publication, launch, message, release or ad spend was authorized.",
+};
+
+/** Draft-only application service. Provider publication and experiment launch are separate approvals. */
+export async function prepareGrowthMissionExperiment(
+  db: DatabaseClient,
+  logger: LanternLogger,
+  app: ApplicationExecutionState,
+  missionId: string,
+  research: Run,
+): Promise<MissionPreparation> {
+  const result: MissionPreparation = {
+    requests: [],
+    listingProposalId: null,
+    experimentId: null,
+  };
+  if (
+    research.applicationId !== app.id ||
+    research.companyId !== app.companyId ||
+    research.status !== "completed"
+  )
+    throw new Error("Mission preparation research scope/state mismatch");
+  const listings = new PostgresStoreListingStore(db.sql);
+  const lifecycle = new PostgresLifecycleStore(db.sql);
+  const snapshot = await listings.latestSnapshot(
+    app.id,
+    "google_play",
+    app.configuration.stores.googlePlayPackage ?? "",
+  );
+  if (
+    snapshot?.applicationId !== app.id ||
+    Date.parse(snapshot.collectedAt) < Date.now() - 86400000
+  )
+    return result;
+  const claims = app.configuration.verifiedProductClaims ?? [];
+  if (claims.length === 0) return result;
+  // The conservative MVP copies confirmed wording, not an LLM's unverified elaboration.
+  const shortDescription = claims.join(". ");
+  if (shortDescription.length > 80) {
+    result.requests.push({
+      key: "verified_claims",
+      action: "setup",
+      question:
+        "Shorten the verified listing claims to at most 80 characters combined.",
+      reason:
+        "The first automatic proposal uses confirmed wording verbatim. Google Play short descriptions are limited to 80 characters.",
+    });
+    return result;
+  }
+  const locale = snapshot.content.defaultLocale;
+  const localization = snapshot.content.localizations.find(
+    (item) => item.locale === locale,
+  );
+  if (typeof localization?.shortDescription !== "string") {
+    result.requests.push({
+      key: "listing_access",
+      action: "listing",
+      question:
+        "Collect a complete current default-locale listing including its exact short description.",
+      reason:
+        "The current snapshot cannot safely anchor an exact listing diff.",
+    });
+    return result;
+  }
+  if (localization.shortDescription === shortDescription) {
+    result.requests.push({
+      key: "verified_claims",
+      action: "setup",
+      question:
+        "The verified wording already matches the live listing. Supply a different verified positioning claim only if you want another listing test.",
+      reason:
+        "The mission will not create a no-op listing proposal or repeatedly rewrite unchanged metadata.",
+    });
+    return result;
+  }
+  const candidates = z
+    .object({
+      lifecycleCandidates: z.object({
+        hypotheses: z.array(z.object({ key: z.string() })).min(1),
+      }),
+    })
+    .safeParse(research.output);
+  const context = await lifecycle.snapshot(app.id);
+  const hypothesisIds = candidates.success
+    ? candidates.data.lifecycleCandidates.hypotheses.map((candidate) =>
+        deterministicUuid(`${research.id}:hypothesis:${candidate.key}`),
+      )
+    : [];
+  const hypothesis = context.hypotheses.find((item) =>
+    hypothesisIds.includes(item.id),
+  );
+  if (!hypothesis) {
+    result.requests.push({
+      key: "stage_failure",
+      action: "run",
+      question:
+        "Inspect the research result: no canonical hypothesis was materialized for its listing test.",
+      reason:
+        "A proposed experiment must link to an actual application-scoped hypothesis; free-text recommendations alone are insufficient.",
+    });
+    return result;
+  }
+  const key = `mission:${missionId}:listing:${canonicalSha256({ base: snapshot.revisionSha256, claims, research: research.id })}`;
+  const proposal = await listings.createProposal(
+    app.id,
+    {
+      requestId: IdempotencyKeySchema.parse(key),
+      platform: "google_play",
+      externalAppId: snapshot.externalAppId,
+      expectedBaseRevisionSha256: snapshot.revisionSha256,
+      evidenceIds: snapshot.evidenceIds,
+      opportunityIds: hypothesis.opportunityIds,
+      targetContent: {
+        ...snapshot.content,
+        localizations: snapshot.content.localizations.map((item) =>
+          item.locale === locale ? { ...item, shortDescription } : item,
+        ),
+      },
+    },
+    "growth-mission",
+  );
+  result.listingProposalId = proposal.id;
+  logger.info(
+    {
+      eventType: "growth_mission.listing_proposal_ready",
+      applicationId: app.id,
+      companyId: app.companyId,
+      missionId,
+      listingProposalId: proposal.id,
+      actor: { kind: "service", id: "growth-mission" },
+    },
+    "Verified-wording listing proposal available for review; no external mutation",
+  );
+  const existing = context.experiments.find(
+    (item) => item.hypothesisId === hypothesis.id,
+  );
+  if (existing) {
+    if (
+      existing.message !== shortDescription ||
+      !existing.mechanism.includes(`proposal ${proposal.id}`) ||
+      existing.status !== "draft"
+    ) {
+      result.requests.push({
+        key: "stage_failure",
+        action: "measurement",
+        question:
+          "Review the existing experiment for this hypothesis before preparing a different test.",
+        reason:
+          "A hypothesis has one canonical experiment. The mission will not redefine its success criteria, retarget its listing or restart an active test.",
+      });
+      return result;
+    }
+    result.experimentId = existing.id;
+    result.requests.push(approvalRequest);
+    return result;
+  }
+  const baselines = await db.sql<
+    Array<{ id: string; value: string; series_id: string }>
+  >`
+    SELECT observation.id::text, observation.value::text, observation.series_id::text
+      FROM metric_observations observation JOIN metric_series series
+        ON series.application_id = observation.application_id AND series.id = observation.series_id
+      WHERE observation.application_id = ${app.id}
+        AND series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate'
+        AND series.unit = 'ratio' AND series.dimensions = '{}'::jsonb
+        AND observation.fresh_until > now() AND observation.window_end <= now()
+      ORDER BY observation.window_end DESC, observation.normalized_at DESC, observation.id DESC LIMIT 2`;
+  // Do not pick between different populations or revisions. A single unambiguous total is required.
+  const baseline = baselines[0];
+  const ratio = baseline ? Number(baseline.value) : NaN;
+  if (
+    !baseline ||
+    !Number.isFinite(ratio) ||
+    ratio < 0 ||
+    ratio >= 1 ||
+    (baselines[1] && baselines[1].series_id !== baseline.series_id)
+  ) {
+    result.requests.push({
+      key: "measurement_baseline",
+      action: "measurement",
+      question:
+        "Connect Google Play acquisition exports and collect a fresh, unsegmented store-listing conversion baseline.",
+      reason:
+        "A listing proposal is saved, but GA4 users, public ratings and missing data are not listing conversion. Ambiguous populations cannot be combined automatically.",
+    });
+    return result;
+  }
+  const experimentId = deterministicUuid(
+    `${research.id}:listing-experiment:${hypothesis.id}`,
+  );
+  await lifecycle.createExperiment(
+    ExperimentSchema.parse({
+      id: experimentId,
+      applicationId: app.id,
+      hypothesisId: hypothesis.id,
+      title: "Verified wording Google Play listing pilot",
+      status: "draft",
+      audience: `Default listing locale ${locale}`,
+      channel: "google_play",
+      message: shortDescription,
+      mechanism: `Review listing proposal ${proposal.id}; baseline observation ${baseline.id}, series ${baseline.series_id}. Exploratory pre/post comparison, not randomized causal attribution. Do not launch before separate exact approval and measurement-plan binding.`,
+      assetIds: [],
+      primaryMetric: "store_listing_conversion_rate",
+      guardrails: [
+        "Keep title and all other listing fields unchanged.",
+        "Do not conclude a win with fewer than 100 measured visitors in the test window.",
+        "Treat insufficient traffic or concurrent releases/marketing as inconclusive.",
+        "Stop or revert after separate approval if conversion is 10% below baseline; do not silently retry publication.",
+      ],
+      baseline: ratio,
+      target:
+        Math.round(Math.min(1, ratio === 0 ? 0.01 : ratio * 1.1) * 1000000) /
+        1000000,
+      minimumSample: 100,
+      timeboxDays: 28,
+      budgetLimitMicros: "0",
+      autonomyLevel: "L1",
+      result: null,
+      confidence: null,
+      decision: "pending",
+      learning: null,
+      createdAt: proposal.createdAt,
+      updatedAt: proposal.createdAt,
+    }),
+    {
+      type: "system",
+      id: "growth-mission",
+      requestId: deterministicUuid(`${experimentId}:create`),
+    },
+    { idempotent: true },
+  );
+  result.experimentId = experimentId;
+  result.requests.push(approvalRequest);
+  logger.info(
+    {
+      eventType: "growth_mission.experiment_prepared",
+      applicationId: app.id,
+      companyId: app.companyId,
+      missionId,
+      experimentId,
+      listingProposalId: proposal.id,
+      actor: { kind: "service", id: "growth-mission" },
+    },
+    "Reviewable listing experiment prepared; no external mutation",
+  );
+  return result;
+}

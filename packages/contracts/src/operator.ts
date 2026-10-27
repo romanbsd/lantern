@@ -332,6 +332,10 @@ export const ApplicationConfigurationSchema = z
     appTweakMonthlyCreditLimit: AppTweakMonthlyCreditLimitSchema.optional(),
     locale: LocaleTagSchema.optional(),
     productSummary: z.string().min(1).max(2_000),
+    verifiedProductClaims: z
+      .array(z.string().trim().min(1).max(300))
+      .max(30)
+      .optional(),
     analytics: AnalyticsSchema.default({
       ga4PropertyId: null,
       searchConsoleSiteUrl: null,

@@ -372,6 +372,74 @@ if (!databaseUrl) {
     expect(events[0]?.count).toBe("4");
   });
 
+  it("serializes identical draft experiment retries and rejects changed specifications", async () => {
+    const snapshot = await new PostgresLifecycleStore(sql).snapshot(
+      applicationId,
+    );
+    const source = snapshot.experiments.find(
+      (item) => item.id === "88888888-8888-4888-8888-888888888888",
+    )!;
+    const value = ExperimentSchema.parse({
+      ...source,
+      id: "89898989-8989-4989-8989-898989898989",
+      status: "draft",
+      decision: "pending",
+      result: null,
+      confidence: null,
+      learning: null,
+    });
+    const originalHypothesis = snapshot.hypotheses.find(
+      (item) => item.id === value.hypothesisId,
+    )!;
+    const hypothesis = await new PostgresLifecycleStore(sql).createHypothesis({
+      ...originalHypothesis,
+      id: "90909090-9090-4090-8090-909090909090",
+    });
+    value.hypothesisId = hypothesis.id;
+    const pool = postgres(databaseUrl, {
+      max: 2,
+      prepare: false,
+      connection: { search_path: `${quote(schema)}, public` },
+    });
+    try {
+      const store = new PostgresLifecycleStore(pool);
+      const actor = {
+        type: "system" as const,
+        id: "growth-mission",
+        requestId: "91919191-9191-4191-8191-919191919191",
+      };
+      const results = await Promise.all([
+        store.createExperiment(value, actor, { idempotent: true }),
+        store.createExperiment(value, actor, { idempotent: true }),
+      ]);
+      expect(results).toEqual([value, value]);
+      await expect(
+        store.createExperiment(
+          { ...value, target: value.target + 0.01 },
+          actor,
+          { idempotent: true },
+        ),
+      ).rejects.toThrow("immutable specification");
+      const [count] = await pool<
+        Array<{ count: string }>
+      >`SELECT count(*)::text AS count FROM experiment_events WHERE application_id = ${applicationId} AND experiment_id = ${value.id}`;
+      expect(count?.count).toBe("1");
+      await expect(
+        store.createExperiment(
+          { ...value, applicationId: otherApplicationId },
+          actor,
+          { idempotent: true },
+        ),
+      ).rejects.toBeInstanceOf(LifecycleReferenceError);
+      const [foreign] = await pool<
+        Array<{ count: string }>
+      >`SELECT count(*)::text AS count FROM experiments WHERE application_id = ${otherApplicationId} AND id = ${value.id}`;
+      expect(foreign?.count).toBe("0");
+    } finally {
+      await pool.end();
+    }
+  });
+
   it("rejects cross-application links and conflicting idempotency reuse", async () => {
     const store = new PostgresLifecycleStore(sql);
     const crossScoped = ObservationSchema.parse({

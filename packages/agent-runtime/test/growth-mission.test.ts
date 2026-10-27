@@ -7,10 +7,12 @@ import {
 import {
   growthMissionCapability,
   publicPlayEvidenceCapability,
+  type GrowthMissionRequest,
 } from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
 import { randomUUID } from "node:crypto";
 import { createGrowthMissionHandler } from "../src/growth-mission.js";
+import type { MissionCollectionIntent } from "../src/growth-mission-readiness.js";
 import {
   constrainGrowthMissionResult,
   growthMissionEvidenceIds,
@@ -98,6 +100,15 @@ function harness() {
     coordinator: { create },
     loadApplication: vi.fn(async () => app),
     measurements: vi.fn(async () => ({ count: 0, signature: "none" })),
+    readiness: vi.fn(async () => ({
+      requests: [] as GrowthMissionRequest[],
+      collections: [] as MissionCollectionIntent[],
+    })),
+    prepareExperiment: vi.fn(async () => ({
+      requests: [] as GrowthMissionRequest[],
+      listingProposalId: null as string | null,
+      experimentId: null as string | null,
+    })),
     isStopped: vi.fn(async () => false),
     logger,
     now: () => clock,
@@ -129,6 +140,48 @@ function harness() {
 }
 
 describe("persistent growth mission", () => {
+  it("collects newly available prerequisites with stable retry identity and resumes without restarting", async () => {
+    const h = harness();
+    const request: GrowthMissionRequest = {
+      key: "verified_claims",
+      action: "setup",
+      question: "Confirm features",
+      reason: "Claims are not verified",
+    };
+    h.dependencies.readiness.mockResolvedValue({
+      requests: [request],
+      collections: [
+        {
+          key: "baseline:connection",
+          capability: "measurement.collect.ga4",
+          input: { connectionId: randomUUID() },
+        },
+      ],
+    });
+    expect(await h.tick()).toMatchObject({
+      state: "preparing",
+      requests: [request],
+    });
+    const [first] = h.create.mock.calls;
+    expect(first?.[0].idempotencyKey).toBe(
+      `mission:${missionId}:0:baseline:connection`,
+    );
+    await h.tick();
+    expect(h.create).toHaveBeenCalledTimes(1);
+    h.finish("baseline:connection", { observationCount: 0 });
+    const empty = await h.tick();
+    expect(empty).toMatchObject({
+      requests: expect.arrayContaining([
+        expect.objectContaining({ key: "measurement_baseline" }),
+      ]),
+    });
+    expect(h.create).toHaveBeenCalledTimes(2); // public collection can proceed without a private baseline
+    h.dependencies.readiness.mockResolvedValue({
+      requests: [],
+      collections: [],
+    });
+    expect(await h.tick()).toMatchObject({ requests: [] });
+  });
   it("advances from real evidence to research to concrete draft across reconstructed handlers, without publishing", async () => {
     const h = harness();
     expect(await h.tick()).toMatchObject({ state: "collecting" });

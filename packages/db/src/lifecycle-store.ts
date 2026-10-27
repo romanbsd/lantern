@@ -73,6 +73,7 @@ export interface LifecycleStore {
   createExperiment(
     value: Experiment,
     actor: LifecycleActor,
+    options?: { idempotent?: boolean },
   ): Promise<Experiment>;
   transitionExperiment(
     applicationId: string,
@@ -459,6 +460,7 @@ export class PostgresLifecycleStore implements LifecycleStore {
   async createExperiment(
     raw: Experiment,
     actor: LifecycleActor,
+    options?: { idempotent?: boolean },
   ): Promise<Experiment> {
     const value = ExperimentSchema.parse(raw);
     if (value.status !== "draft" || value.decision !== "pending") {
@@ -468,6 +470,21 @@ export class PostgresLifecycleStore implements LifecycleStore {
     }
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      if (options?.idempotent) {
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${value.applicationId}:experiment:${value.id}`}, 0))`;
+        const [existing] = await tx<
+          SpecificationRow[]
+        >`SELECT specification FROM experiments WHERE application_id = ${value.applicationId} AND id = ${value.id}`;
+        if (existing) {
+          if (
+            canonicalSha256(existing.specification) !== canonicalSha256(value)
+          )
+            throw new LifecycleConflictError(
+              "Experiment retry changed its immutable specification",
+            );
+          return ExperimentSchema.parse(existing.specification);
+        }
+      }
       await requireIds(
         tx,
         "hypotheses",
