@@ -36,14 +36,14 @@ describePostgres("mission baseline population PostgreSQL query", () => {
         const applicationId = options.foreign ? randomUUID() : app;
         await sql`INSERT INTO metric_series VALUES (${series}, ${applicationId},
           'google-play-cloud-storage', 'store_listing_conversion_rate', ${options.unit ?? "ratio"},
-          ${sql.json(options.dimensions ?? {})})`;
+          ${sql.json(options.dimensions ?? { store: "google_play" })})`;
         await sql`INSERT INTO metric_observations VALUES (${id}, ${applicationId}, ${series}, ${options.value ?? 0.2},
           now() + ${options.stale ? "-1 hour" : "1 hour"}::interval,
           now() + ${options.future ? "1 hour" : "-1 hour"}::interval, now())`;
         return id;
       };
       for (const options of [
-        { dimensions: { country: "US" } },
+        { dimensions: { store: "google_play", country: "US" } },
         { unit: "count" },
         { future: true },
         { stale: true },
