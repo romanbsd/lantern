@@ -15,6 +15,7 @@ import {
   EvidenceIdSchema,
   ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRecordSchema,
+  ExperimentSchema,
   type ProductFeedback,
   type LearningPromotion,
 } from "@lantern/contracts";
@@ -376,6 +377,93 @@ function feedback(
 }
 
 describe("OperatorLearning", () => {
+  it("renders the saved draft criteria and next measurement step, not only counts", () => {
+    const draft = ExperimentSchema.parse({
+      id: "13131313-1313-4313-8313-131313131313",
+      applicationId,
+      hypothesisId: "14141414-1414-4414-8414-141414141414",
+      title: "Verified wording pilot",
+      status: "draft",
+      audience: "Default listing en-US",
+      channel: "google_play",
+      message: "Grow journal. Cultivation planning",
+      mechanism: "Observed exported visitors only; coverage is incomplete.",
+      assetIds: [],
+      primaryMetric: "store_listing_conversion_rate",
+      guardrails: ["No win below 100 visitors", "Keep the title unchanged"],
+      baseline: 0,
+      target: 0.01,
+      minimumSample: 100,
+      timeboxDays: 28,
+      budgetLimitMicros: "0",
+      autonomyLevel: "L1",
+      result: null,
+      confidence: null,
+      decision: "pending",
+      learning: null,
+      createdAt: "2026-10-27T20:00:00.000Z",
+      updatedAt: "2026-10-27T20:00:00.000Z",
+    });
+    const learning = {
+      ...emptyLearning,
+      decisionWorkspace: {
+        ...emptyLearning.decisionWorkspace,
+        experiments: [
+          {
+            id: draft.id,
+            title: draft.title,
+            status: draft.status,
+            binding: null,
+            specification: draft,
+          },
+        ],
+      },
+    };
+    const html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Review draft experiments");
+    expect(html).toContain(draft.message);
+    expect(html).toContain("0% → 1%");
+    expect(html).toContain("100");
+    expect(html).toContain("28");
+    expect(html).toContain(draft.guardrails[0]);
+    expect(html).toContain(draft.mechanism);
+    expect(html).toContain(`href="/applications/${applicationId}/measurement"`);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    const foreign = {
+      ...learning,
+      decisionWorkspace: {
+        ...learning.decisionWorkspace,
+        experiments: [
+          {
+            ...learning.decisionWorkspace.experiments[0]!,
+            specification: {
+              ...draft,
+              applicationId:
+                "22222222-2222-4222-8222-222222222222" as typeof draft.applicationId,
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      renderToStaticMarkup(<OperatorLearning learning={foreign} />),
+    ).not.toContain(draft.message);
+    const noBaseline = {
+      ...learning,
+      decisionWorkspace: {
+        ...learning.decisionWorkspace,
+        experiments: [
+          {
+            ...learning.decisionWorkspace.experiments[0]!,
+            specification: { ...draft, baseline: null },
+          },
+        ],
+      },
+    };
+    expect(
+      renderToStaticMarkup(<OperatorLearning learning={noBaseline} />),
+    ).toContain("Not recorded");
+  });
   beforeEach(() => {
     applicationLearning.mockReset();
     requireOperatorUser.mockReset();

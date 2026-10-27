@@ -3,6 +3,7 @@ import type { Sql } from "postgres";
 import type * as Observability from "@lantern/observability";
 import {
   ApplicationConfigurationSchema,
+  ExperimentSchema,
   GooglePlayReleaseLifecycleEvidenceContentSchema,
   LearningPromotionSchema,
   type LearningPromotion,
@@ -596,6 +597,56 @@ describe("PostgresDashboardStore", () => {
     ).resolves.toBeNull();
   });
 
+  it("projects canonical experiment review details and rejects a foreign specification", async () => {
+    const applicationId = "11111111-1111-4111-8111-111111111111";
+    const experiment = ExperimentSchema.parse({
+      id: "13131313-1313-4313-8313-131313131313",
+      applicationId,
+      hypothesisId: "14141414-1414-4414-8414-141414141414",
+      title: "Verified wording pilot",
+      status: "draft",
+      audience: "Default listing en-US",
+      channel: "google_play",
+      message: "Grow journal. Cultivation planning",
+      mechanism: "Observed exported visitors only; coverage is incomplete.",
+      assetIds: [],
+      primaryMetric: "store_listing_conversion_rate",
+      guardrails: ["No win below 100 visitors"],
+      baseline: 0,
+      target: 0.01,
+      minimumSample: 100,
+      timeboxDays: 28,
+      budgetLimitMicros: "0",
+      autonomyLevel: "L1",
+      result: null,
+      confidence: null,
+      decision: "pending",
+      learning: null,
+      createdAt: "2026-10-27T20:00:00.000Z",
+      updatedAt: "2026-10-27T20:00:00.000Z",
+    });
+    const { sql } = learningSql({ experiments: [experiment] });
+    const learning = await new PostgresDashboardStore(sql).applicationLearning(
+      applicationId,
+    );
+    expect(learning?.decisionWorkspace.experiments[0]).toMatchObject({
+      id: experiment.id,
+      status: "draft",
+      binding: null,
+      specification: experiment,
+    });
+    const { sql: foreign } = learningSql({
+      experiments: [
+        {
+          ...experiment,
+          applicationId: "22222222-2222-4222-8222-222222222222",
+        },
+      ],
+    });
+    await expect(
+      new PostgresDashboardStore(foreign).applicationLearning(applicationId),
+    ).rejects.toThrow("Experiment review application scope mismatch");
+  });
   it("assembles learning from page-scoped rankings, outcomes, and feedback", async () => {
     const promotions = [learningPromotion()];
     const { sql, queries } = learningSql({ promotions });
@@ -1227,6 +1278,7 @@ function learningSql(
     }>;
     promotions?: LearningPromotion[];
     promotionFailure?: Error;
+    experiments?: unknown[];
   } = {},
 ): { sql: Sql; queries: string[] } {
   const queries: string[] = [];
@@ -1267,7 +1319,9 @@ function learningSql(
       ]);
     }
     if (query.includes("FROM experiments") && query.includes("AND status IN")) {
-      return Promise.resolve([]);
+      return Promise.resolve(
+        (options.experiments ?? []).map((specification) => ({ specification })),
+      );
     }
     if (query.includes("FROM experiment_measurement_bindings")) {
       return Promise.resolve([]);

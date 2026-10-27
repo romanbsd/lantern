@@ -294,6 +294,7 @@ export type ApplicationLearningExperimentOption = {
   title: string;
   status: Experiment["status"];
   binding: ExperimentMeasurementBinding | null;
+  specification?: Experiment;
 };
 
 export type ApplicationLearningMeasurementPlanOption = {
@@ -1182,11 +1183,14 @@ export class PostgresDashboardStore {
     );
     const decisionExperiments = experimentRows.map((row) => {
       const experiment = ExperimentSchema.parse(row.specification);
+      if (experiment.applicationId !== applicationId)
+        throw new Error("Experiment review application scope mismatch");
       return {
         id: experiment.id,
         title: experiment.title,
         status: experiment.status,
         binding: bindingsByExperiment.get(experiment.id) ?? null,
+        specification: experiment,
       };
     });
     const measurementPlanOptions = measurementPlans.map((plan) => ({
