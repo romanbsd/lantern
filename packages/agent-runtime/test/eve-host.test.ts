@@ -471,6 +471,25 @@ describe("EveHost", () => {
     ]);
   });
 
+  it("removes external/billed/delegation grants from mission children before binding a session", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const request = invocation();
+    request.run.createdBy = { kind: "service", id: "growth-mission" };
+    await hostWithGrants(client, bindings, [
+      "evidence.read",
+      "measurement.read",
+      "unifapi.public_data",
+      "external-action.propose",
+      "delegation.propose",
+    ]).invoke(request);
+    expect(bindings.binding?.toolGrants).toEqual([
+      "evidence.read",
+      "measurement.read",
+    ]);
+    expect(bindings.binding?.connectionGrants).toEqual([]);
+  });
+
   it("freezes dynamically resolved application connections into the run binding", async () => {
     const bindings = new MemoryBindings();
     const client = new FakeEveClient();

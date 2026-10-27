@@ -369,6 +369,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: ^2.4.0
         version: 2.4.0
+      '@mradex77/google-play-scraper':
+        specifier: ^1.4.1
+        version: 1.4.1
       csv-parse:
         specifier: ^7.0.3
         version: 7.0.3
@@ -2100,6 +2103,11 @@ packages:
       monaco-editor: '>= 0.25.0 < 1'
       react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+  '@mradex77/google-play-scraper@1.4.1':
+    resolution: {integrity: sha512-1GupqbNFZS4f3g+aHlsHljspLyPzZa86vvXjLKx7zKFuEFQSkH/f1MBQy6oiWIpBdSC2vozODinGaavX6enOWA==}
+    engines: {node: '>=22.12.0'}
+    hasBin: true
 
   '@mswjs/interceptors@0.44.0':
     resolution: {integrity: sha512-IYHevRStF4ijM20GI9c9Ndhw483NSAjCydQhUr4/zIB0BNLsTVw3vFAxTo6TlvX4QnV60wEHttUa9539TTAq+A==}
@@ -7611,6 +7619,11 @@ snapshots:
       monaco-editor: 0.57.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+
+  '@mradex77/google-play-scraper@1.4.1':
+    dependencies:
+      lru-cache: 11.5.3
+      zod: 4.6.7
 
   '@mswjs/interceptors@0.44.0(supports-color@7.2.0)':
     dependencies:

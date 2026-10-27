@@ -976,6 +976,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({
+      type: z.literal("growth_mission.start"),
+      applicationId: ApplicationIdSchema,
+      input: z.object({ requestId: z.uuid() }).strict(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("opportunity_review_cadence.install"),
       applicationId: ApplicationIdSchema,
       input: z.object({ requestId: z.string().min(16).max(200) }).strict(),

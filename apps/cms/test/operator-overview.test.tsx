@@ -26,6 +26,8 @@ const {
   applicationChartWindow,
   applicationCards,
   listRecentCompleted,
+  listRecent,
+  listSchedules,
   refresh,
   push,
   requireOperatorUser,
@@ -36,6 +38,8 @@ const {
   applicationChartWindow: vi.fn(),
   applicationCards: vi.fn(),
   listRecentCompleted: vi.fn(),
+  listRecent: vi.fn().mockResolvedValue([]),
+  listSchedules: vi.fn().mockResolvedValue([]),
   refresh: vi.fn(),
   push: vi.fn(),
   requireOperatorUser: vi.fn(),
@@ -52,7 +56,8 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
-  getLanternRunStore: () => ({ listRecentCompleted }),
+  getLanternRunStore: () => ({ listRecentCompleted, listRecent }),
+  getLanternScheduleStore: () => ({ list: listSchedules }),
   getLanternDashboardStore: () => ({
     applicationOverview,
     applicationChartWindow,
@@ -169,12 +174,14 @@ describe("OperatorOverview", () => {
           {
             id: "99c71381-4493-4ec5-b7e0-dc6c63e3a0c9",
             applicationId,
+            capability: "marketing.research",
             completedAt: "2026-10-27T06:00:00Z",
             output: { summary: "<script>untrusted()</script> draft" },
           },
           {
             id: "c4561ca3-7acd-4382-afa8-4306383cddcb",
             applicationId: "22222222-2222-4222-8222-222222222222",
+            capability: "marketing.research",
             completedAt: null,
             output: { summary: "Foreign application result" },
           },

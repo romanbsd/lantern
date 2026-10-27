@@ -10,6 +10,8 @@ import {
   type OperatorApplication,
   type AppMarketScanPlanInput,
   AppMarketScanPlanInputSchema,
+  GrowthMissionInputSchema,
+  growthMissionCapability,
   appMarketAccountIdentity,
   appMarketAdapterRevision,
   appMarketCollectionCapability,
@@ -44,6 +46,20 @@ import {
 import type { RunControl } from "./routes/runs.js";
 import { buildAppMarketScanSchedules } from "./app-market-scan-plan.js";
 
+function validateMissionSchedule(input: RunScheduleInput): void {
+  if (input.template.capability !== growthMissionCapability) return;
+  GrowthMissionInputSchema.parse(input.template.input);
+  if (
+    input.name !== "Autonomous growth mission" ||
+    input.template.role !== "growth-mission" ||
+    input.template.recipient !== "worker"
+  ) {
+    throw new RunScheduleStateError(
+      "Growth mission must use its canonical name, role and worker recipient",
+    );
+  }
+}
+
 export class ScheduleCommandService {
   constructor(
     private readonly applications: ApplicationStore,
@@ -71,6 +87,57 @@ export class ScheduleCommandService {
     if (!application) throw missingApplication(applicationId);
     return application;
   }
+
+  async installGrowthMission(
+    applicationId: string,
+    requestId: string,
+    actorId: string,
+  ): Promise<RunSchedule> {
+    const application = await this.requireApplication(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    const input = GrowthMissionInputSchema.parse({
+      missionId: requestId,
+      startedAt: new Date().toISOString(),
+      intervalDays: 7,
+      objective: `Improve sustainable Google Play acquisition for ${application.name} through verified product positioning, public review evidence and measured outcomes. Prioritize one small low-risk listing improvement; explicitly identify missing access and measurement.`,
+    });
+    const existing = (await this.scheduleStore().list(applicationId)).find(
+      (s) => s.template.capability === growthMissionCapability,
+    );
+    if (existing) return existing;
+    try {
+      return await this.createSchedule(
+        applicationId,
+        {
+          name: "Autonomous growth mission",
+          cronExpression: "*/5 * * * *",
+          timezone: application.timezone,
+          jitterSeconds: 0,
+          misfirePolicy: "latest",
+          misfireGraceSeconds: 3_600,
+          maxCatchUpRuns: 1,
+          enabled: true,
+          template: {
+            role: "growth-mission",
+            capability: growthMissionCapability,
+            recipient: "worker",
+            input,
+            schemaRef: CompanySchemaId,
+            schemaHash: schemaHash(companySchemaDocument()),
+          },
+        },
+        actorId,
+      );
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      const raced = (await this.scheduleStore().list(applicationId)).find(
+        (s) => s.template.capability === growthMissionCapability,
+      );
+      if (!raced) throw error;
+      return raced;
+    }
+  }
   async createSchedule(
     applicationId: string,
     rawInput: RunScheduleInput,
@@ -83,6 +150,7 @@ export class ScheduleCommandService {
     if (!companyId) throw missingApplication(scopedApplicationId);
     const input = RunScheduleInputSchema.parse(rawInput);
     assertKnownCapability(input.template.capability);
+    validateMissionSchedule(input);
     const id = RunScheduleIdSchema.parse(randomUUID());
     const now = new Date();
     const next = validateScheduleInput(input, id, now);
@@ -253,6 +321,14 @@ export class ScheduleCommandService {
     const current = await this.scheduleStore().get(applicationId, scheduleId);
     if (!current) throw new RunScheduleNotFoundError("Run schedule not found");
     const patch = RunSchedulePatchSchema.parse(rawPatch);
+    if (
+      current.template.capability === growthMissionCapability &&
+      patch.template
+    ) {
+      throw new RunScheduleStateError(
+        "Mission identity and task input are immutable; pause the mission instead",
+      );
+    }
     const input = RunScheduleInputSchema.parse({
       name: patch.name ?? current.name,
       cronExpression: patch.cronExpression ?? current.cronExpression,
@@ -266,6 +342,7 @@ export class ScheduleCommandService {
       template: patch.template ?? current.template,
     });
     assertKnownCapability(input.template.capability);
+    validateMissionSchedule(input);
     const now = new Date();
     const next = validateScheduleInput(input, current.id, now);
     const updated = await this.scheduleStore().update(

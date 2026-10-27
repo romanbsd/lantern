@@ -1,0 +1,155 @@
+/// <reference lib="dom" />
+// @vitest-environment jsdom
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApplicationIdSchema, type RunSchedule } from "@lantern/contracts";
+import {
+  OperatorGrowthMission,
+  type MissionRun,
+} from "../src/components/OperatorGrowthMission.js";
+import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
+
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("../src/lantern-command-endpoint.js", () => ({
+  submitLanternCommand: vi.fn(),
+}));
+const appId = "22222222-2222-4222-8222-222222222222";
+const missionId = "44444444-4444-4444-8444-444444444444";
+const stageId = "55555555-5555-4555-8555-555555555555";
+let root: Root | undefined;
+let container: HTMLDivElement;
+const schedule = {
+  id: missionId,
+  applicationId: appId,
+  enabled: true,
+  version: 3,
+  nextRunAt: "2026-10-27T10:00:00.000Z",
+} as RunSchedule;
+
+beforeEach(() => {
+  sessionStorage.clear();
+  vi.clearAllMocks();
+  vi.mocked(submitLanternCommand).mockReset();
+  container = document.createElement("div");
+  document.body.append(container);
+});
+afterEach(() => {
+  flushSync(() => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+});
+
+function mount(existing: RunSchedule | null = null) {
+  root = createRoot(container);
+  flushSync(() =>
+    root!.render(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={existing}
+        run={null}
+      />,
+    ),
+  );
+}
+
+describe("growth mission operator controls", () => {
+  it("shows durable blockers, next observation and scoped stage links with escaped text", () => {
+    const run = {
+      id: missionId,
+      status: "completed",
+      applicationId: appId,
+      output: {
+        missionId,
+        cycle: 0,
+        state: "blocked",
+        summary: "<script>bad()</script>",
+        runIds: [stageId],
+        nextObservationAt: "2026-11-03T00:00:00.000Z",
+        blockers: ["Missing Play Console conversion data"],
+      },
+    } as MissionRun;
+    const html = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={schedule}
+        run={run}
+      />,
+    );
+    expect(html).toContain("Missing Play Console conversion data");
+    expect(html).toContain(`/applications/${appId}/runs/${stageId}`);
+    expect(html).toContain("&lt;script&gt;bad()&lt;/script&gt;");
+    expect(html).toContain("Next worker check");
+    const foreign = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={{
+          ...schedule,
+          applicationId: ApplicationIdSchema.parse(stageId),
+        }}
+        run={{ ...run, applicationId: stageId }}
+      />,
+    );
+    expect(foreign).not.toContain("Missing Play Console");
+    expect(foreign).not.toContain(`/runs/${stageId}`);
+  });
+
+  it("retains the exact start request across an ambiguous failure and remount", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValueOnce(
+      new Error("Connection lost"),
+    );
+    mount();
+    await vi.waitFor(() =>
+      expect(container.querySelector("button")!.disabled).toBe(false),
+    );
+    flushSync(() => container.querySelector("button")!.click());
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Connection lost"),
+    );
+    const first = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    expect(first).toMatchObject({
+      type: "growth_mission.start",
+      applicationId: appId,
+      input: { requestId: expect.any(String) },
+    });
+    flushSync(() => root!.unmount());
+    root = undefined;
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ result: schedule }), { status: 200 }),
+    );
+    mount();
+    await vi.waitFor(() =>
+      expect(container.querySelector("button")!.disabled).toBe(false),
+    );
+    expect(container.textContent).toContain("Retry saved mission command");
+    flushSync(() => container.querySelector("button")!.click());
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(first);
+    expect(
+      sessionStorage.getItem(`lantern:growth-mission:${appId}`),
+    ).toBeNull();
+  });
+
+  it("pauses through the versioned schedule command, not a direct state write", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ result: schedule }), { status: 200 }),
+    );
+    mount(schedule);
+    await vi.waitFor(() =>
+      expect(container.querySelector("button")!.disabled).toBe(false),
+    );
+    flushSync(() => container.querySelector("button")!.click());
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "schedule.update",
+        applicationId: appId,
+        scheduleId: missionId,
+        expectedVersion: 3,
+        input: { enabled: false },
+      }),
+    );
+  });
+});

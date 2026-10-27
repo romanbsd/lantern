@@ -1,4 +1,8 @@
 import type { Run } from "@lantern/company-model";
+import {
+  isGrowthMissionChild,
+  growthMissionToolGrants,
+} from "./growth-mission-policy.js";
 import type {
   EveRunBinding,
   EveUsage,
@@ -252,12 +256,19 @@ export class EveHost {
     );
     const agent = freezeRegistration({
       ...baseAgent,
-      connectionGrants: existingBinding?.connectionGrants ?? [
-        ...baseAgent.connectionGrants,
-        ...(this.resolveConnectionGrants
-          ? await this.resolveConnectionGrants(input.run, baseAgent)
-          : []),
-      ],
+      toolGrants: isGrowthMissionChild(input.run)
+        ? baseAgent.toolGrants.filter((grant) =>
+            growthMissionToolGrants.has(grant),
+          )
+        : baseAgent.toolGrants,
+      connectionGrants: isGrowthMissionChild(input.run)
+        ? []
+        : (existingBinding?.connectionGrants ?? [
+            ...baseAgent.connectionGrants,
+            ...(this.resolveConnectionGrants
+              ? await this.resolveConnectionGrants(input.run, baseAgent)
+              : []),
+          ]),
     });
     const requestSha256 = invocationDigest(input.run, agent);
     const reservation = await this.bindings.reserve({

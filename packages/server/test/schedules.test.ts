@@ -178,6 +178,28 @@ function harness() {
 }
 
 describe("schedule routes", () => {
+  it("installs one bounded mission idempotently and leaves all controls unchanged", async () => {
+    const { commands, createSchedule } = harness();
+    const command = {
+      type: "growth_mission.start" as const,
+      applicationId,
+      input: { requestId: "55555555-5555-4555-8555-555555555555" },
+    };
+    const first = await commands.execute(command, "operator-1");
+    const replay = await commands.execute(command, "operator-1");
+    expect(replay).toEqual(first);
+    expect(createSchedule).toHaveBeenCalledTimes(1);
+    expect(first).toMatchObject({
+      name: "Autonomous growth mission",
+      enabled: true,
+      template: {
+        capability: "growth.mission.tick",
+        role: "growth-mission",
+        input: { missionId: command.input.requestId, intervalDays: 7 },
+      },
+    });
+    expect(JSON.stringify(first)).not.toContain("publishingEnabled");
+  });
   it("installs the weekly opportunity review cadence idempotently", async () => {
     const { commands, createSchedule } = harness();
     const command = {

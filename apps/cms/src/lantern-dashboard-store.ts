@@ -2,6 +2,7 @@ import {
   createDatabaseClient,
   PostgresDashboardStore,
   PostgresRunStore,
+  PostgresScheduleStore,
   PostgresApplicationEconomicsStore,
   PostgresExternalActionStore,
   PostgresCapabilityReliabilityStore,
@@ -41,14 +42,21 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
 
 export function getLanternRunStore(): Pick<
   PostgresRunStore,
-  "get" | "listRecentCompleted"
+  "get" | "listRecentCompleted" | "listRecent"
 > {
   const store = new PostgresRunStore(getDashboardResources().database.sql);
   return {
     get: (applicationId, runId) => store.get(applicationId, runId),
     listRecentCompleted: (applicationId, capability) =>
       store.listRecentCompleted(applicationId, capability),
+    listRecent: (applicationId, capability) =>
+      store.listRecent(applicationId, capability),
   };
+}
+
+export function getLanternScheduleStore(): Pick<PostgresScheduleStore, "list"> {
+  const store = new PostgresScheduleStore(getDashboardResources().database.sql);
+  return { list: (id) => store.list(id) };
 }
 export function getLanternGitHubIssueReceiptStore() {
   return new PostgresGitHubIssueReceiptStore(
