@@ -15,6 +15,7 @@ import { parse } from "csv-parse/sync";
 import { unzipSync } from "fflate";
 import { z } from "zod";
 import { parseRetryAt } from "./http-retry-after.js";
+import { observedCountryConversion } from "./play-observed-conversion.js";
 import { createGoogleServiceAccountTokenProvider } from "./google-auth.js";
 import {
   StoreReportCollectorError,
@@ -30,7 +31,7 @@ export {
 } from "@lantern/contracts";
 
 export const googlePlayExportNormalizationRevision =
-  "google-play-cloud-storage-v2";
+  "google-play-cloud-storage-v3";
 export const MAX_GOOGLE_PLAY_EXPORT_RAW_ARTIFACT_BYTES = 500 * 1_024;
 
 const storageOrigin = "https://storage.googleapis.com";
@@ -290,7 +291,32 @@ export class GooglePlayCloudStorageCollector {
           );
         }
       }
-      const rawBody = JSON.stringify({ listPages, objects: rawObjects });
+      const normalizedPoints = coalescePoints(
+        points,
+        request.reportKind === "purchases",
+      );
+      const derived =
+        request.reportKind === "discovery"
+          ? observedCountryConversion(
+              normalizedPoints,
+              new Date().toISOString().slice(0, 10),
+            )
+          : [];
+      const rawBody = JSON.stringify({
+        listPages,
+        objects: rawObjects,
+        ...(derived.length
+          ? {
+              normalization: {
+                revision: googlePlayExportNormalizationRevision,
+                method: "sum_disjoint_country_counts_then_divide_v1",
+                coverage:
+                  "Observed exported countries only; omitted or privacy-suppressed populations remain unknown.",
+                derivedDays: [...new Set(derived.map((p) => p.date))],
+              },
+            }
+          : {}),
+      });
       if (
         Buffer.byteLength(rawBody, "utf8") >
         MAX_GOOGLE_PLAY_EXPORT_RAW_ARTIFACT_BYTES
@@ -306,7 +332,7 @@ export class GooglePlayCloudStorageCollector {
         normalizationRevision: googlePlayExportNormalizationRevision,
         sensitivity:
           request.reportKind === "purchases" ? "confidential" : "internal",
-        points: coalescePoints(points, request.reportKind === "purchases"),
+        points: [...normalizedPoints, ...derived],
         ...(request.reportKind === "purchases"
           ? {
               proceedsSnapshot: StoreProceedsSnapshotSchema.parse({
@@ -678,6 +704,10 @@ function normalizeRows(
     const date = requiredDate(field(row, "Date"));
     if (date < startDate || date > endDate) continue;
     const country = field(row, "Country", "Country/region", "Country / region");
+    if (kind === "discovery" && (!country || !/^[A-Z]{2}$/.test(country)))
+      throw integrity(
+        "Discovery export requires disjoint country rows, not mixed totals or unknown population labels",
+      );
     const dimensions = {
       store: "google_play",
       ...(country ? { country } : {}),

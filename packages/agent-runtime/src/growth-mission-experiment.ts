@@ -236,7 +236,7 @@ export async function prepareGrowthMissionExperiment(
       audience: `Default listing locale ${locale}`,
       channel: "google_play",
       message: shortDescription,
-      mechanism: `Review listing proposal ${proposal.id}; baseline observation ${baseline.id}, series ${baseline.series_id}. Exploratory pre/post comparison, not randomized causal attribution. Do not launch before separate exact approval and measurement-plan binding.`,
+      mechanism: `Review listing proposal ${proposal.id}; baseline observation ${baseline.id}, series ${baseline.series_id}. Play country-count totals describe observed exported visitors only; omitted/privacy-suppressed populations remain unknown. Exploratory pre/post comparison, not randomized causal attribution. Do not launch before separate exact approval and measurement-plan binding.`,
       assetIds: [],
       primaryMetric: "store_listing_conversion_rate",
       guardrails: [
