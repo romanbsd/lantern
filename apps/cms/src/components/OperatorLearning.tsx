@@ -608,11 +608,11 @@ function DraftExperimentsSection({
                         ? "Not recorded"
                         : draft.primaryMetric ===
                             "store_listing_conversion_rate"
-                          ? `${Number((draft.baseline * 100).toFixed(4))}%`
+                          ? `${String(Number((draft.baseline * 100).toFixed(4)))}%`
                           : draft.baseline}
                       {" → "}
                       {draft.primaryMetric === "store_listing_conversion_rate"
-                        ? `${Number((draft.target * 100).toFixed(4))}%`
+                        ? `${String(Number((draft.target * 100).toFixed(4)))}%`
                         : draft.target}
                     </dd>
                   </div>
@@ -633,7 +633,7 @@ function DraftExperimentsSection({
                 </h4>
                 <ul className="list-disc space-y-1 pl-5 text-sm">
                   {draft.guardrails.map((guardrail, index) => (
-                    <li key={`${index}:${guardrail}`}>{guardrail}</li>
+                    <li key={`${String(index)}:${guardrail}`}>{guardrail}</li>
                   ))}
                 </ul>
               </>
