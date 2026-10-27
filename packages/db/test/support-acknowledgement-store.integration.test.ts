@@ -55,7 +55,10 @@ if (!databaseUrl) {
     const endpoints = new PostgresSupportEventStore(sql);
     const endpoint = await endpoints.resolveEndpoint(fixture.endpointId);
     if (!endpoint) throw new Error("Test endpoint disappeared");
-    const now = new Date().toISOString();
+    const [clock] = await sql<
+      { now: Date }[]
+    >`SELECT clock_timestamp() - interval '1 second' AS now`;
+    const now = clock!.now.toISOString();
     const conversationId = String(
       Number(fixture.candidate.conversationId) + 10_000,
     );

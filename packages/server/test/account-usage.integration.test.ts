@@ -155,6 +155,7 @@ if (!databaseUrl) {
       capability: "marketing.fixture",
       input: {},
       traceId: id,
+      createdBy: { kind: "human", id: "fixture-operator" },
     } as Run;
   }
 

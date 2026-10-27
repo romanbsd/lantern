@@ -173,5 +173,9 @@ describe("Eve v27 transport normalization", () => {
     ).rejects.toThrow("Unsupported Eve source position");
     expect(() => eveSourceCursor(-1)).toThrow();
     expect(() => eveSourceCursor(2_147_483_648)).toThrow();
+    const backwards = fact("delivery.settled", { outcome: "handled" }, 2);
+    await expect(
+      collect([{ ...backwards, meta: { ...backwards.meta, next: 1 } }]),
+    ).rejects.toThrow("Invalid Eve source coverage");
   });
 });

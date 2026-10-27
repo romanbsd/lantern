@@ -207,6 +207,44 @@ class FakeBudget implements EveBudgetPort {
 }
 
 describe("EveHost", () => {
+  it("terminally checkpoints unavailable native result content instead of retrying the same reference", async () => {
+    class ReferencedResultClient extends FakeEveClient {
+      override async start() {
+        this.starts += 1;
+        return {
+          sessionId: "session-1",
+          events: normalizeEveSessionStream(
+            (async function* () {
+              yield {
+                type: "content.completed",
+                data: {
+                  kind: "result",
+                  phase: "reply",
+                  valueRef: { withheld: true },
+                },
+                meta: { position: { line: 0, index: 0 } },
+              } as SessionStreamEvent;
+            })(),
+          ),
+        };
+      }
+    }
+    const client = new ReferencedResultClient();
+    const bindings = new MemoryBindings();
+    const runtime = host(client, bindings);
+    await expect(runtime.invoke(invocation())).rejects.toMatchObject({
+      name: "EveStreamProtocolError",
+    });
+    expect(bindings.binding).toMatchObject({
+      status: "failed",
+      error: { code: "eve_protocol_violation" },
+    });
+    expect(client.cancellations).toHaveLength(1);
+    await expect(runtime.invoke(invocation())).rejects.toThrow(
+      "Prior Eve invocation failed",
+    );
+    expect(client.starts).toBe(1);
+  });
   it("persists all native v27 reply and usage facts before the atomic settlement boundary", async () => {
     const client = new FakeEveClient();
     const budget = new FakeBudget();
