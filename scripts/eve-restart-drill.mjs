@@ -23,6 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
 import postgres from "postgres";
 import { MARKETING_EVE_FLEET_ROLES } from "../packages/contracts/dist/index.js";
+import { normalizeEveSessionStream } from "../packages/agent-runtime/dist/eve-session-stream.js";
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixture = join(repository, "apps/eve-host-fixture");
@@ -70,14 +71,22 @@ export function assertRestartEvidence({
       "Expected exactly one effect belonging to the original session",
     );
   if (
-    !events.some((event) =>
-      ["session.completed", "session.waiting"].includes(event.type),
+    !events.some(
+      (event) =>
+        ["session.completed", "session.waiting"].includes(event.type) ||
+        event.boundary === "settled" ||
+        event.boundary === "input",
     )
   )
     throw new Error("Original session did not complete after restart");
   if (
     events.some((event) =>
-      ["session.failed", "turn.failed"].includes(event.type),
+      [
+        "session.failed",
+        "turn.failed",
+        "provider.delivery_failed",
+        "provider.session_failed",
+      ].includes(event.type),
     )
   )
     throw new Error("Original session failed after restart");
@@ -99,7 +108,7 @@ export async function assertFixtureAuthorization(host, credentials) {
     { basic: { ...credentials, password: randomUUID() } },
   ]) {
     try {
-      await new Client({ host, auth }).sessions.create({
+      await new Client({ baseUrl: host, auth }).sessions.create({
         signal: AbortSignal.timeout(5_000),
       });
     } catch (error) {
@@ -497,7 +506,7 @@ export async function runRestartDrill(
       await assertFixtureAuthorization(baseUrl, credentials);
       report.authenticationChecked = true;
     }
-    const client = new Client({ host: baseUrl, auth: { basic: credentials } });
+    const client = new Client({ baseUrl, auth: { basic: credentials } });
     const execution = options.executeSession
       ? requireSessionExecution(
           await options.executeSession({
@@ -509,14 +518,14 @@ export async function runRestartDrill(
           }),
         )
       : null;
-    const { response } = execution
-      ? { response: null }
+    const { delivery } = execution
+      ? { delivery: null }
       : await client.sessions.create({
           message: "restart-checkpoint",
           clientContext: { applicationId },
           signal: AbortSignal.timeout(60_000),
         });
-    const sessionId = execution?.sessionId ?? response?.sessionId;
+    const sessionId = execution?.sessionId ?? delivery?.sessionId;
     if (typeof sessionId !== "string" || !sessionId)
       throw new Error("Session creation omitted its canonical session id");
     report.sessionId = sessionId;
@@ -524,7 +533,7 @@ export async function runRestartDrill(
       execution?.initialDrain ??
       (async () => {
         try {
-          for await (const _event of response) {
+          for await (const _event of delivery.stream()) {
             /* Drain until the intentional disconnect. */
           }
           return "closed";
@@ -566,20 +575,14 @@ export async function runRestartDrill(
     const session = client.sessions.attach(sessionId);
     const events = [];
     report.eventTypes = [];
-    for await (const event of session.stream({
-      signal: AbortSignal.timeout(60_000),
-    })) {
+    for await (const event of normalizeEveSessionStream(
+      session.stream({
+        signal: AbortSignal.timeout(60_000),
+      }),
+    )) {
       events.push(event);
       report.eventTypes.push(event.type);
-      if (
-        [
-          "session.completed",
-          "session.waiting",
-          "session.failed",
-          "turn.failed",
-        ].includes(event.type)
-      )
-        break;
+      if (event.boundary && event.endOfLine !== false) break;
     }
     const effects = (await readFile(join(directory, "effects.jsonl"), "utf8"))
       .trim()

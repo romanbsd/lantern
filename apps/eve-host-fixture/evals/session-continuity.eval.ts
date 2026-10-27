@@ -9,7 +9,7 @@ export default defineEval({
     first.messageIncludes("turn 1");
     const second = await session.send("second request");
     await t.require(second.sessionId, equals(first.sessionId));
-    t.check(second.message, includes("turn 2"));
+    t.check(second.reply, includes("turn 2"));
     t.succeeded();
   },
 });

@@ -12,7 +12,7 @@
   "dependencies": {
     "@lantern/eve-world": "workspace:*",
     "@workflow/world-postgres": "5.0.5",
-    "eve": "^0.83.2"
+    "eve": "^0.84.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

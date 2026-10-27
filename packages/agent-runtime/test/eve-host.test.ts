@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { SessionStreamEvent } from "eve/client";
+import { normalizeEveSessionStream } from "../src/eve-session-stream.js";
 import type { Run } from "@lantern/company-model";
 import type {
   EveRunBinding,
@@ -205,6 +207,124 @@ class FakeBudget implements EveBudgetPort {
 }
 
 describe("EveHost", () => {
+  it("persists all native v27 reply and usage facts before the atomic settlement boundary", async () => {
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    const bindings = new MemoryBindings();
+    client.startEvents = await nativeEvents([
+      { type: "model.started", data: { runId: "m-1", modelId: "gpt-5-mini" } },
+      { type: "delivery.settled", data: { outcome: "completed" } },
+      {
+        type: "content.completed",
+        data: { kind: "result", phase: "reply", value: { answer: "native" } },
+      },
+      {
+        type: "usage.recorded",
+        data: {
+          owner: { runId: "m-1" },
+          usage: {
+            inputTokens: 10,
+            outputTokens: 4,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.00125,
+          },
+        },
+      },
+    ]);
+    const result = await host(client, bindings, budget).invoke(invocation());
+    expect(result).toMatchObject({
+      status: "completed",
+      output: { answer: "native" },
+      usage: { costMicros: 1250, inputTokens: 10 },
+    });
+    expect(bindings.binding).toMatchObject({
+      streamIndex: 1024,
+      output: { answer: "native" },
+    });
+    expect(budget.settlements[0].actualCostMicros).toBe("1250");
+  });
+
+  it("preserves the specific quota refusal through native delivery/session settlement", async () => {
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    const bindings = new MemoryBindings();
+    client.startEvents = await nativeEvents([
+      {
+        type: "turn.settled",
+        data: {
+          outcome: "failed",
+          error: {
+            code: "MODEL_CALL_FAILED",
+            message: "You have no credits remaining.",
+          },
+        },
+      },
+      { type: "delivery.settled", data: { outcome: "failed" } },
+      { type: "session.ended", data: { outcome: "failed" } },
+    ]);
+    await expect(
+      host(client, bindings, budget).invoke(invocation()),
+    ).rejects.toMatchObject({ code: "provider_quota_exhausted" });
+    expect(bindings.binding?.error).toMatchObject({
+      code: "MODEL_CALL_FAILED",
+    });
+    expect(budget.settlements[0].actualCostMicros).toBe("0");
+  });
+
+  it("retains native cancellation rather than replacing it with a generic session failure", async () => {
+    const client = new FakeEveClient();
+    client.startEvents = await nativeEvents([
+      {
+        type: "content.completed",
+        data: { kind: "result", phase: "reply", value: { answer: "saved" } },
+      },
+      { type: "turn.settled", data: { outcome: "cancelled" } },
+      { type: "session.ended", data: { outcome: "failed" } },
+    ]);
+    const bindings = new MemoryBindings();
+    const result = await host(client, bindings).invoke(invocation());
+    expect(result).toMatchObject({
+      status: "cancelled",
+      output: { answer: "saved" },
+    });
+    expect(bindings.binding).toMatchObject({
+      status: "cancelled",
+      error: null,
+    });
+  });
+
+  it("cannot regain stripped mission grants when resuming a waiting session", async () => {
+    const client = new FakeEveClient();
+    client.startEvents = [
+      {
+        type: "input.requested",
+        data: { requests: [{ requestId: "question-1" }] },
+      },
+      { type: "session.waiting" },
+    ];
+    const bindings = new MemoryBindings();
+    const runtime = hostWithGrants(client, bindings, [
+      "evidence.read",
+      "external-action.propose",
+    ]);
+    const request = invocation();
+    request.run.createdBy = { kind: "service", id: "growth-mission" };
+    await runtime.invoke(request);
+    client.resumeEvents = [
+      {
+        type: "actions.requested",
+        data: {
+          actions: [{ kind: "tool-call", toolName: "external-action.propose" }],
+        },
+      },
+    ];
+    await expect(
+      runtime.resume({ ...request, message: "continue" }),
+    ).rejects.toThrow("ungranted tool external-action.propose");
+    expect(bindings.binding?.toolGrants).toEqual(["evidence.read"]);
+    expect(client.cancellations).toHaveLength(1);
+  });
   it("refuses model dispatch after reservation when the workspace admission fails", async () => {
     const client = new FakeEveClient();
     const bindings = new MemoryBindings();
@@ -951,7 +1071,7 @@ describe("EveHost", () => {
     await expect(
       host(client, bindings).resume({
         run: sampleRun(),
-        inputResponses: [{ requestId: "approval-1", optionId: "approve" }],
+        inputResponses: [{ interactionId: "approval-1", optionId: "approve" }],
         deadline: new Date(Date.now() + 5_000),
         isCancellationRequested: async () => false,
       }),
@@ -978,7 +1098,7 @@ describe("EveHost", () => {
       host(client, bindings).resume({
         run: sampleRun(),
         message: "yes",
-        inputResponses: [{ requestId: "one", optionId: "approve" }],
+        inputResponses: [{ interactionId: "one", optionId: "approve" }],
         isCancellationRequested: async () => false,
       }),
     ).rejects.toThrow(/exactly one/);
@@ -1327,6 +1447,27 @@ describe("EveHost", () => {
     expect(client.resumes).toBe(0);
   });
 });
+
+async function nativeEvents(
+  facts: Array<{ type: string; data: Record<string, unknown> }>,
+) {
+  const result: EveStreamEvent[] = [];
+  for await (const event of normalizeEveSessionStream(
+    (async function* () {
+      for (const [index, fact] of facts.entries())
+        yield {
+          ...fact,
+          scope: { turnId: "turn-1" },
+          meta: {
+            position: { line: 0, index },
+            endOfLine: index === facts.length - 1,
+          },
+        } as SessionStreamEvent;
+    })(),
+  ))
+    result.push(event);
+  return result;
+}
 
 function host(
   client: EveClientPort,

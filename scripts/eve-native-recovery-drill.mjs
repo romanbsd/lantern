@@ -206,7 +206,7 @@ export async function runNativeRecoveryDrill() {
         health: async () => ({ ready: true, queueDepth: 0 }),
       };
       const host = new EveHost(
-        new EveHttpClientPort({ host: baseUrl, auth: { basic: credentials } }),
+        new EveHttpClientPort({ baseUrl, auth: { basic: credentials } }),
         new PostgresEveRunBindingStore(sql),
         new EveAgentRegistry([
           {

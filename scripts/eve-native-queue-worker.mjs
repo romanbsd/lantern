@@ -151,7 +151,7 @@ export async function startNativeQueueWorker(config) {
       throw new Error("Owned native fixture mismatch");
     const host = new EveHost(
       new EveHttpClientPort({
-        host: config.baseUrl,
+        baseUrl: config.baseUrl,
         auth: { basic: config.credentials },
       }),
       new PostgresEveRunBindingStore(sql),

@@ -476,7 +476,8 @@ async function main(): Promise<void> {
   };
   const marketingHost = new EveHost(
     new EveHttpClientPort((agentId) => ({
-      host: config.eveAgentHosts[agentId as keyof typeof config.eveAgentHosts],
+      baseUrl:
+        config.eveAgentHosts[agentId as keyof typeof config.eveAgentHosts],
       ...(config.eveHttpBasicAuth
         ? { auth: { basic: config.eveHttpBasicAuth } }
         : {}),
