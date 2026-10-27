@@ -338,7 +338,9 @@ export async function runRestartDrill(
   const directory = await mkdtemp(join(tmpdir(), "lantern-eve-restart-"));
   const applicationId = randomUUID();
   const credentials = { username: "lantern-fixture", password: randomUUID() };
-  const stopGraceMilliseconds = persistent ? 15_000 : 2_000;
+  // HTTP drain can take 10s and the patched world cleanup is bounded at 15s.
+  // Leave margin rather than racing cleanup with SIGKILL at its own deadline.
+  const stopGraceMilliseconds = persistent ? 30_000 : 2_000;
   await cp(join(fixture, "agent"), join(directory, "agent"), {
     recursive: true,
   });
