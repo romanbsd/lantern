@@ -6,7 +6,10 @@ import {
   getLanternRunStore,
   getLanternScheduleStore,
 } from "../../../../lantern-dashboard-store";
-import { growthMissionCapability } from "@lantern/contracts";
+import {
+  GrowthMissionStatusSchema,
+  growthMissionCapability,
+} from "@lantern/contracts";
 
 export default async function ApplicationPage({
   params,
@@ -29,12 +32,37 @@ export default async function ApplicationPage({
       getLanternScheduleStore().list(applicationId),
       getLanternRunStore().listRecentCompleted(applicationId, "marketing.aso"),
     ]);
+  const missionRun = missionRuns[0] ?? null;
+  const mission = GrowthMissionStatusSchema.safeParse(missionRun?.output);
+  const stages =
+    mission.success && missionRun?.applicationId === applicationId
+      ? await getLanternRunStore().listMissionRuns(
+          applicationId,
+          mission.data.missionId,
+        )
+      : [];
   return (
     <OperatorOverview
       overview={overview}
       chartWindow={chartWindow}
       researchRuns={[...researchRuns, ...drafts]}
-      missionRun={missionRuns[0] ?? null}
+      missionRun={missionRun}
+      missionStages={stages.map(
+        ({ id, applicationId, capability, status, input }) => ({
+          id,
+          applicationId,
+          capability,
+          status,
+          missionId:
+            input !== null && typeof input === "object" && "missionId" in input
+              ? input.missionId
+              : null,
+          cycle:
+            input !== null && typeof input === "object" && "cycle" in input
+              ? input.cycle
+              : null,
+        }),
+      )}
       missionSchedule={
         schedules.find(
           (s) => s.template.capability === growthMissionCapability,

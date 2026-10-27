@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import type { PostgresRunStore } from "@lantern/db";
 import {
   GrowthMissionStatusSchema,
+  publicPlayEvidenceCapability,
   PayloadOperatorCommandSchema,
   type PayloadOperatorCommand,
   type RunSchedule,
@@ -20,15 +21,30 @@ export type MissionRun = Pick<
   NonNullable<Awaited<ReturnType<PostgresRunStore["get"]>>>,
   "id" | "applicationId" | "status" | "output"
 >;
+export type MissionStage = Pick<
+  NonNullable<Awaited<ReturnType<PostgresRunStore["get"]>>>,
+  "id" | "applicationId" | "capability" | "status"
+> & { missionId: unknown; cycle: unknown };
+
+const stageDefinitions = [
+  {
+    capability: publicPlayEvidenceCapability,
+    label: "Public Play Store evidence",
+  },
+  { capability: "marketing.research", label: "Market research" },
+  { capability: "marketing.aso", label: "ASO draft" },
+];
 
 export function OperatorGrowthMission({
   applicationId,
   schedule,
   run,
+  stages = [],
 }: {
   applicationId: string;
   schedule: RunSchedule | null;
   run: MissionRun | null;
+  stages?: readonly MissionStage[];
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
@@ -41,6 +57,55 @@ export function OperatorGrowthMission({
   const scopedRun = run?.applicationId === applicationId ? run : null;
   const parsed = GrowthMissionStatusSchema.safeParse(scopedRun?.output);
   const mission = parsed.success ? parsed.data : null;
+  const currentStages = stages.filter(
+    (stage) =>
+      stage.applicationId === applicationId &&
+      stage.missionId === mission?.missionId &&
+      stage.cycle === mission?.cycle,
+  );
+  const failedStage = currentStages.find((stage) =>
+    ["failed", "dead_letter", "cancelled"].includes(stage.status),
+  );
+  const unfinishedStage = currentStages.find(
+    (stage) => stage.status !== "completed",
+  );
+  const allStagesComplete = stageDefinitions.every((definition) =>
+    currentStages.some(
+      (stage) =>
+        stage.capability === definition.capability &&
+        stage.status === "completed",
+    ),
+  );
+  const paused = !scopedSchedule?.enabled || mission?.state === "paused";
+  const needsInspection =
+    Boolean(failedStage) ||
+    mission?.state === "blocked" ||
+    (scopedRun != null &&
+      ["failed", "dead_letter", "cancelled"].includes(scopedRun.status));
+  const checkInProgress =
+    scopedRun != null && scopedRun.status !== "completed" && !needsInspection;
+  const waitingForObservation = allStagesComplete && !needsInspection;
+  const nextStage = stageDefinitions.find(
+    (definition) =>
+      !currentStages.some(
+        (stage) =>
+          stage.capability === definition.capability &&
+          stage.status === "completed",
+      ),
+  );
+  const now = paused
+    ? "Mission is not running automatically"
+    : needsInspection
+      ? "Mission needs inspection"
+      : waitingForObservation
+        ? "Draft ready — waiting for the next evidence cycle"
+        : checkInProgress
+          ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
+          : unfinishedStage
+            ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
+            : mission
+              ? "Waiting for the next worker check"
+              : "Waiting for a saved mission status";
 
   useEffect(() => {
     try {
@@ -132,35 +197,105 @@ export function OperatorGrowthMission({
             : "Schedule paused"
           : "Not started"}
       </p>
-      {scopedSchedule?.enabled ? (
-        <p className="text-sm">Next worker check: {scopedSchedule.nextRunAt}</p>
-      ) : null}
+      <h3 className="mt-4 font-semibold">Now</h3>
+      <p role="status" className="mt-1">
+        {now}
+      </p>
       {mission ? (
         <>
-          <p className="mt-2 font-medium">
-            {mission.state.replaceAll("_", " ")}
+          <ol
+            className="mt-4 space-y-2 text-sm"
+            aria-label="Current evidence cycle progress"
+          >
+            {stageDefinitions.map((definition) => {
+              const stage = currentStages.find(
+                (candidate) => candidate.capability === definition.capability,
+              );
+              return (
+                <li key={definition.capability}>
+                  {stage ? (
+                    <Link
+                      className="underline"
+                      href={`/applications/${applicationId}/runs/${stage.id}`}
+                    >
+                      {definition.label}
+                    </Link>
+                  ) : (
+                    definition.label
+                  )}
+                  {" — "}
+                  {stage
+                    ? stage.status.replaceAll("_", " ")
+                    : "not yet recorded"}
+                </li>
+              );
+            })}
+          </ol>
+          <h3 className="mt-4 font-semibold">Next automatic action</h3>
+          <p className="mt-1 text-sm">
+            {paused
+              ? "None while paused. Resume the mission to allow worker checks."
+              : needsInspection
+                ? "Inspect the saved check or failed stage. No automatic retry of failed mission work."
+                : waitingForObservation
+                  ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
+                  : unfinishedStage
+                    ? "Wait for the current stage to finish; the next worker check will decide the following stage."
+                    : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
           </p>
-          <p className="text-sm">{mission.summary}</p>
-          <p className="text-sm">
-            Next evidence cycle: {mission.nextObservationAt}
+          <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
+          {mission.blockers.length > 0 ? (
+            <div className="mt-4">
+              <h3 className="font-semibold">Gaps and prerequisites</h3>
+              {mission.blockers.map((blocker) => (
+                <p key={blocker} role="note" className="mt-2 text-sm">
+                  {blocker}
+                </p>
+              ))}
+            </div>
+          ) : null}
+          <p className="mt-3 text-sm text-lantern-muted">
+            This mission does not publish, message customers, release apps or
+            buy ads. Publishing needs a verified listing proposal and separate
+            approval.
           </p>
-          {mission.blockers.map((blocker) => (
-            <p key={blocker} role="note" className="mt-2 text-sm">
-              {blocker}
+          <div className="mt-2 flex flex-wrap gap-4 text-sm">
+            <Link
+              className="underline"
+              href={`/applications/${applicationId}/listing`}
+            >
+              Listing proposals
+            </Link>
+            <Link
+              className="underline"
+              href={`/applications/${applicationId}/setup`}
+            >
+              Connections and setup
+            </Link>
+          </div>
+          <details className="mt-4 text-sm">
+            <summary className="cursor-pointer">Worker check details</summary>
+            <p>
+              Saved state: {mission.state.replaceAll("_", " ")}. Cycle{" "}
+              {mission.cycle + 1}.
             </p>
-          ))}
-          <ul>
+            {scopedSchedule?.enabled ? (
+              <p>
+                Next worker check: {scopedSchedule.nextRunAt} (UTC). A check is
+                not a new model call.
+              </p>
+            ) : null}
             {mission.runIds.map((id) => (
-              <li key={id}>
+              <p key={id}>
                 <Link
-                  className="text-sm underline"
+                  className="underline"
                   href={`/applications/${applicationId}/runs/${id}`}
                 >
-                  Open mission stage {id}
+                  Inspect recorded stage {id}
                 </Link>
-              </li>
+              </p>
             ))}
-          </ul>
+          </details>
         </>
       ) : scopedRun ? (
         <p className="mt-2 text-sm">

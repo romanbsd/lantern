@@ -56,6 +56,75 @@ function mount(existing: RunSchedule | null = null) {
 }
 
 describe("growth mission operator controls", () => {
+  it("shows persisted cycle progress and separates the observation date from worker polling", () => {
+    const output = {
+      missionId,
+      cycle: 0,
+      state: "draft_ready",
+      summary: "Saved draft.",
+      runIds: [stageId],
+      nextObservationAt: "2026-11-03T00:00:00.000Z",
+      blockers: ["Private metrics missing"],
+    };
+    const stages = [
+      "evidence.collect.google_play_public",
+      "marketing.research",
+      "marketing.aso",
+    ].map((capability) => ({
+      id: stageId,
+      applicationId: appId,
+      missionId,
+      cycle: 0,
+      capability,
+      status: "completed" as const,
+    }));
+    const props = {
+      applicationId: appId,
+      schedule,
+      run: {
+        id: missionId,
+        applicationId: appId,
+        status: "completed" as const,
+        output,
+      },
+      stages,
+    };
+    const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+    expect(html).toContain("Draft ready — waiting for the next evidence cycle");
+    expect(html).toContain("Refresh public Play Store evidence on 2026-11-03");
+    expect(html).toContain("A check is not a new model call");
+    expect(html).toContain("Private metrics missing");
+    expect(html).toContain("separate approval");
+    const paused = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        schedule={{ ...schedule, enabled: false }}
+      />,
+    );
+    expect(paused).toContain("None while paused");
+    expect(paused).not.toContain("Refresh public Play Store evidence on");
+    for (const excluded of [
+      stages.map((stage) => ({ ...stage, applicationId: stageId })),
+      stages.map((stage) => ({ ...stage, cycle: 1 })),
+      stages.map((stage) => ({ ...stage, missionId: stageId })),
+      [],
+    ]) {
+      const unknown = renderToStaticMarkup(
+        <OperatorGrowthMission {...props} stages={excluded} />,
+      );
+      expect(unknown).not.toContain("Draft ready — waiting");
+      expect(unknown).toContain("not yet recorded");
+    }
+    const failed = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        stages={[{ ...stages[0]!, status: "failed" }]}
+      />,
+    );
+    expect(failed).toContain("Mission needs inspection");
+    expect(failed).toContain("No automatic retry");
+    expect(failed).not.toContain("Refresh public Play Store evidence on");
+  });
   it("shows durable blockers, next observation and scoped stage links with escaped text", () => {
     const run = {
       id: missionId,

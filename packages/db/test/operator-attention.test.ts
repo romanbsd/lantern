@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   deriveAttention,
+  deriveRunFailureHistory,
   type AttentionApplication,
   type AttentionSources,
 } from "../src/operator-attention.js";
@@ -9,6 +10,55 @@ const applicationId = "11111111-1111-4111-8111-111111111111";
 const generatedAt = "2026-09-07T12:00:00.000Z";
 
 describe("deriveAttention", () => {
+  it("keeps terminal run history separate and never re-dates it after successful activity", () => {
+    const input = sources({
+      applications: [
+        application({
+          work: { ...application().work, failedRuns: 2 },
+          lastFailedRunAt: "2026-09-06T08:00:00.000Z",
+          lastFailedRunId: "old-run",
+          lastActivityAt: generatedAt,
+        }),
+      ],
+    });
+    expect(
+      deriveAttention(input).some((item) => item.kind === "failed_work"),
+    ).toBe(false);
+    expect(deriveRunFailureHistory(input)).toEqual([
+      {
+        applicationId,
+        applicationName: "Spore",
+        count: 2,
+        lastFailedAt: "2026-09-06T08:00:00.000Z",
+        lastFailedRunId: "old-run",
+      },
+    ]);
+    input.applications[0]!.lastFailedRunAt = null;
+    expect(deriveRunFailureHistory(input)[0]?.lastFailedAt).toBeNull();
+  });
+
+  it("still surfaces failed and reconciling external actions", () => {
+    const items = deriveAttention(
+      sources({
+        applications: [
+          application({
+            work: {
+              ...application().work,
+              failedRuns: 2,
+              failedActions: 1,
+              reconcilingActions: 1,
+            },
+          }),
+        ],
+      }),
+    );
+    expect(items.find((item) => item.kind === "failed_work")?.title).toContain(
+      "1 failed action",
+    );
+    expect(
+      items.find((item) => item.kind === "failed_work")?.title,
+    ).not.toContain("failed run");
+  });
   it("derives every actionable kind with deterministic destinations", () => {
     const items = deriveAttention(
       sources({

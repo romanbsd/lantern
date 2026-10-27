@@ -6,6 +6,7 @@ import { formatMicrosAsUsd } from "../operator-ui/money";
 import { PageHeader } from "../operator-ui/page-header";
 import { Stat } from "../operator-ui/stat";
 import { PortfolioBudgetPlanner } from "./PortfolioBudgetPlanner";
+import { RunFailureHistoryPanel } from "./RunFailureHistoryPanel";
 
 export function OperatorHome({ home }: { home: PortfolioHome }) {
   return (
@@ -60,6 +61,8 @@ export function OperatorHome({ home }: { home: PortfolioHome }) {
           </ul>
         )}
       </Card>
+
+      <RunFailureHistoryPanel records={home.runFailureHistory ?? []} />
 
       <PortfolioBudgetPlanner
         snapshotAt={home.generatedAt}
