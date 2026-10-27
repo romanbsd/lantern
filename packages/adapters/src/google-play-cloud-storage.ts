@@ -30,7 +30,7 @@ export {
 } from "@lantern/contracts";
 
 export const googlePlayExportNormalizationRevision =
-  "google-play-cloud-storage-v1";
+  "google-play-cloud-storage-v2";
 export const MAX_GOOGLE_PLAY_EXPORT_RAW_ARTIFACT_BYTES = 500 * 1_024;
 
 const storageOrigin = "https://storage.googleapis.com";
@@ -677,7 +677,7 @@ function normalizeRows(
       );
     const date = requiredDate(field(row, "Date"));
     if (date < startDate || date > endDate) continue;
-    const country = field(row, "Country", "Country/region");
+    const country = field(row, "Country", "Country/region", "Country / region");
     const dimensions = {
       store: "google_play",
       ...(country ? { country } : {}),

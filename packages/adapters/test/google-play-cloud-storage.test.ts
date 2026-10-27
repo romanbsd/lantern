@@ -93,6 +93,39 @@ describe("GooglePlayCloudStorageCollector", () => {
     ).rejects.toMatchObject({ kind: "integrity", retryable: false });
     expect(fetchImplementation).toHaveBeenCalledTimes(1);
   });
+  it("preserves current Country / region discovery segments instead of collapsing conflicting rows", async () => {
+    const report = await collector(
+      exportFetch(
+        "stats/store_performance/store_performance_com.example.spore_202609_country.csv",
+        utf16(
+          [
+            "Date,Package name,Country / region,Store listing acquisitions,Store listing visitors,Store listing conversion rate",
+            "2026-09-01,com.example.spore,US,2,20,0.1",
+            "2026-09-01,com.example.spore,GB,3,15,0.2",
+          ].join("\n"),
+        ),
+      ),
+    ).collect(request("discovery"));
+    expect(report.points).toHaveLength(6);
+    expect(report.points).toContainEqual(
+      point(
+        "2026-09-01",
+        "store_listing_conversion_rate",
+        "ratio",
+        "0.1",
+        "US",
+      ),
+    );
+    expect(report.points).toContainEqual(
+      point(
+        "2026-09-01",
+        "store_listing_conversion_rate",
+        "ratio",
+        "0.2",
+        "GB",
+      ),
+    );
+  });
   it("downloads a generation-pinned UTF-16 install report and normalizes exact-package rows", async () => {
     const csv = utf16(
       [
@@ -113,7 +146,7 @@ describe("GooglePlayCloudStorageCollector", () => {
     expect(report).toMatchObject({
       provider: "google-play-cloud-storage",
       rowCount: 2,
-      normalizationRevision: "google-play-cloud-storage-v1",
+      normalizationRevision: "google-play-cloud-storage-v2",
       sensitivity: "internal",
       sourceUpdatedAt: "2026-09-04T10:00:00.000Z",
     });
