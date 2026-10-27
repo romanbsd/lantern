@@ -79,9 +79,11 @@ export class PgBossAgentTransport implements AgentTransport {
           ? { pollingIntervalSeconds: options.pollingIntervalSeconds }
           : {}),
         monitorIntervalSeconds: 60,
-        persistWarnings: true,
+        // Diagnostic partitions need daily DDL. Non-migrating runtime identities
+        // intentionally have no CREATE; logs/metrics/audit remain the diagnostics.
+        persistWarnings: options.migrate ?? true,
         warningRetentionDays: 30,
-        persistQueueStats: true,
+        persistQueueStats: options.migrate ?? true,
         queueStatRetentionDays: 30,
         warningQueueSize: 1_000,
       }),
