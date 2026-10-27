@@ -45,6 +45,8 @@ it("refuses missing pairs, conflicts, mixed totals, invalid counts, impossible r
     pair("US", "1.5", "1"),
     pair("", "10", "2"),
     pair("ALL", "10", "2"),
+    pair("ZZ", "10", "2"),
+    pair("EU", "10", "2"),
     pair("US", "10", "2").slice(0, 1),
     [...pair("US", "10", "2"), ...pair("US", "11", "2")],
   ])
@@ -52,4 +54,18 @@ it("refuses missing pairs, conflicts, mixed totals, invalid counts, impossible r
   expect(
     observedCountryConversion(pair("US", "10", "2"), "2026-10-20"),
   ).toEqual([]);
+});
+
+it("includes the explicit privacy-grouped Other bucket without treating it as complete coverage", () => {
+  expect(
+    observedCountryConversion(pair("Other", "10", "2"), "2026-10-21").map(
+      (p) => p.value,
+    ),
+  ).toEqual(["10", "2", "0.2"]);
+  expect(
+    observedCountryConversion(
+      [...pair("US", "100", "20"), ...pair("Other", "10", "5")],
+      "2026-10-21",
+    ).map((p) => p.value),
+  ).toEqual(["110", "25", "0.227272727273"]);
 });

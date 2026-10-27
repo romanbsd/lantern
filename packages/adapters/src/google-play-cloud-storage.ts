@@ -16,6 +16,7 @@ import { unzipSync } from "fflate";
 import { z } from "zod";
 import { parseRetryAt } from "./http-retry-after.js";
 import { observedCountryConversion } from "./play-observed-conversion.js";
+import { isPlayCountryBucket } from "./play-country-bucket.js";
 import { createGoogleServiceAccountTokenProvider } from "./google-auth.js";
 import {
   StoreReportCollectorError,
@@ -31,7 +32,7 @@ export {
 } from "@lantern/contracts";
 
 export const googlePlayExportNormalizationRevision =
-  "google-play-cloud-storage-v3";
+  "google-play-cloud-storage-v4";
 export const MAX_GOOGLE_PLAY_EXPORT_RAW_ARTIFACT_BYTES = 500 * 1_024;
 
 const storageOrigin = "https://storage.googleapis.com";
@@ -704,7 +705,7 @@ function normalizeRows(
     const date = requiredDate(field(row, "Date"));
     if (date < startDate || date > endDate) continue;
     const country = field(row, "Country", "Country/region", "Country / region");
-    if (kind === "discovery" && (!country || !/^[A-Z]{2}$/.test(country)))
+    if (kind === "discovery" && (!country || !isPlayCountryBucket(country)))
       throw integrity(
         "Discovery export requires disjoint country rows, not mixed totals or unknown population labels",
       );
