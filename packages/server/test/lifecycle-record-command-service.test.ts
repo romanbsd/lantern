@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PayloadOperatorCommandSchema,
   type Hypothesis,
   type Opportunity,
 } from "@lantern/contracts";
-import { LifecycleReferenceError, type LifecycleStore } from "@lantern/db";
+import {
+  LifecycleReferenceError,
+  StoreConversionPlanError,
+  type LifecycleStore,
+} from "@lantern/db";
+import { classifyHttpError } from "../src/http-errors.js";
 import type { AuditRecorder } from "@lantern/observability";
 import { LifecycleRecordCommandService } from "../src/lifecycle-record-command-service.js";
 import {
@@ -29,7 +34,9 @@ const opportunityInput = {
   risk: "low" as const,
 };
 
-function harness() {
+function harness(
+  plans?: ConstructorParameters<typeof LifecycleRecordCommandService>[2],
+) {
   const audits: Array<{ eventType: string; applicationId?: string }> = [];
   const owned = new Map<string, Set<string>>([
     [mycologist, new Set([observationId])],
@@ -68,7 +75,7 @@ function harness() {
       ...(event.applicationId ? { applicationId: event.applicationId } : {}),
     });
   };
-  const service = new LifecycleRecordCommandService(store, audit);
+  const service = new LifecycleRecordCommandService(store, audit, plans);
   const commands = new OperatorCommandService({
     lifecycleRecords: service,
     audit,
@@ -77,6 +84,41 @@ function harness() {
 }
 
 describe("lifecycle record commands", () => {
+  it("relays the exact reviewed-plan binding and audits a domain refusal as 409", async () => {
+    const experimentId = "33333333-3333-4333-8333-333333333333",
+      requestId = "44444444-4444-4444-8444-444444444444";
+    const bind = vi
+      .fn()
+      .mockResolvedValue({ id: experimentId, status: "draft" });
+    const h = harness({ bind });
+    const command = PayloadOperatorCommandSchema.parse({
+      type: "experiment.store_conversion_plan.bind",
+      applicationId: mycologist,
+      experimentId,
+      input: { requestId, planSha256: "a".repeat(64) },
+    });
+    await expect(h.commands.execute(command, actorId)).resolves.toMatchObject({
+      status: "draft",
+    });
+    expect(bind).toHaveBeenCalledWith(
+      mycologist,
+      experimentId,
+      "a".repeat(64),
+      { type: "operator", id: actorId, requestId },
+    );
+    expect(h.audits.map((e) => e.eventType)).toContain(
+      "experiment.observed_measurement_plan_bound",
+    );
+    const refusal = new StoreConversionPlanError(
+      "Baseline source observations are stale",
+    );
+    bind.mockRejectedValueOnce(refusal);
+    await expect(h.commands.execute(command, actorId)).rejects.toBe(refusal);
+    expect(h.audits.map((e) => e.eventType)).toContain(
+      "experiment.observed_measurement_plan_refused",
+    );
+    expect(classifyHttpError(refusal)?.status).toBe(409);
+  });
   it("records an opportunity for the scoped application and audits it", async () => {
     const { audits, commands, opportunities } = harness();
     const command = PayloadOperatorCommandSchema.parse({

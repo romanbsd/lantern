@@ -562,6 +562,16 @@ function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "experiment.store_conversion_plan.bind": (command, actorId) =>
+      requireService(
+        services.lifecycleRecords,
+        "Lifecycle recording is not configured",
+      ).bindStoreConversionPlan(
+        command.applicationId,
+        command.experimentId,
+        command.input,
+        actorId,
+      ),
     "experiment.measurement.bind": (command, actorId) =>
       experimentDecisions().bind(
         command.applicationId,

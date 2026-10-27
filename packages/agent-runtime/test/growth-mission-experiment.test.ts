@@ -6,6 +6,8 @@ import {
 } from "@lantern/contracts";
 import {
   PostgresLifecycleStore,
+  PostgresStoreConversionPlanStore,
+  StoreConversionPlanError,
   PostgresStoreListingStore,
   type DatabaseClient,
 } from "@lantern/db";
@@ -17,6 +19,9 @@ import { deterministicUuid } from "../src/deterministic-id.js";
 
 afterEach(() => vi.restoreAllMocks());
 function setup() {
+  const preparePlan = vi
+    .spyOn(PostgresStoreConversionPlanStore.prototype, "prepare")
+    .mockResolvedValue({} as never);
   const app = {
     id: randomUUID(),
     companyId: randomUUID(),
@@ -91,6 +96,7 @@ function setup() {
       research,
     );
   return {
+    preparePlan,
     app,
     research,
     snapshot,
@@ -106,6 +112,26 @@ function setup() {
 }
 
 describe("automatic mission experiment preparation", () => {
+  it("automatically prepares the exact saved experiment plan, but never binds or launches it", async () => {
+    const h = setup();
+    const result = await h.tick();
+    expect(h.preparePlan).toHaveBeenCalledWith(
+      h.app.id,
+      result.experimentId,
+      expect.objectContaining({ type: "system", id: "growth-mission" }),
+    );
+    expect(result.requests.map((r) => r.key)).toContain("experiment_approval");
+    expect(h.create.mock.calls[0]?.[0].status).toBe("draft");
+  });
+  it("surfaces unavailable counts as a prerequisite instead of claiming the plan is ready", async () => {
+    const h = setup();
+    h.preparePlan.mockRejectedValueOnce(
+      new StoreConversionPlanError("Complete same-source counts are required"),
+    );
+    const result = await h.tick();
+    expect(result.requests.map((r) => r.key)).toEqual(["measurement_baseline"]);
+    expect(result.requests[0]?.reason).toContain("same-source counts");
+  });
   it("saves only a verified-claim diff and a draft, with provenance and no publication", async () => {
     const h = setup();
     const result = await h.tick();

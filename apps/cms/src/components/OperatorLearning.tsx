@@ -1,11 +1,13 @@
 "use client";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { ApplicationLearning } from "@lantern/db";
 import {
   DefaultOpportunityRankingWeights,
+  PayloadOperatorCommandSchema,
+  type StoreConversionMeasurementPlan,
   OpportunityRankingEvaluationRequestSchema,
   OpportunityRankingWeightsSchema,
   type ApplicationId,
@@ -27,6 +29,7 @@ import {
 } from "@lantern/contracts";
 import {
   executeOperatorCommand,
+  isOutcomeUnknown,
   runOperatorCommand,
   type CommandStatus,
 } from "../operator-ui/command-response";
@@ -96,7 +99,9 @@ function ExperimentDecisionControls({
   const router = useRouter();
   const workspace = learning.decisionWorkspace;
   const unboundExperiments = workspace.experiments.filter(
-    (experiment) => experiment.binding === null,
+    (experiment) =>
+      experiment.binding === null &&
+      !experiment.specification?.storeConversionPlan,
   );
   const boundExperiments = workspace.experiments.filter(
     (experiment) =>
@@ -643,7 +648,13 @@ function DraftExperimentsSection({
                 alone; refresh or inspect the saved experiment first.
               </p>
             )}
-            {!binding ? (
+            {draft?.storeConversionPlan ? (
+              <StoreConversionPlanReview
+                applicationId={learning.id}
+                experimentId={id}
+                plan={draft.storeConversionPlan}
+              />
+            ) : !binding ? (
               <p className="text-sm">
                 {learning.decisionWorkspace.measurementPlans.length > 0
                   ? "Before launch, choose a measurement plan in the binding form below. "
@@ -661,6 +672,143 @@ function DraftExperimentsSection({
           </article>
         </Card>
       ))}
+    </section>
+  );
+}
+
+function StoreConversionPlanReview({
+  applicationId,
+  experimentId,
+  plan,
+}: {
+  applicationId: string;
+  experimentId: string;
+  plan: StoreConversionMeasurementPlan;
+}) {
+  const router = useRouter();
+  const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
+  const inFlight = useRef(false);
+  const key = `lantern:observed-plan:${applicationId}:${experimentId}:${plan.planSha256}`;
+  async function bind() {
+    if (inFlight.current || plan.binding || status.kind === "success") return;
+    inFlight.current = true;
+    try {
+      const saved = sessionStorage.getItem(key);
+      const command = PayloadOperatorCommandSchema.parse(
+        saved
+          ? JSON.parse(saved)
+          : {
+              type: "experiment.store_conversion_plan.bind",
+              applicationId,
+              experimentId,
+              input: {
+                requestId: crypto.randomUUID(),
+                planSha256: plan.planSha256,
+              },
+            },
+      );
+      if (
+        command.type !== "experiment.store_conversion_plan.bind" ||
+        command.applicationId !== applicationId ||
+        command.experimentId !== experimentId ||
+        command.input.planSha256 !== plan.planSha256
+      )
+        throw new Error(
+          "Recovered plan command does not match this application and reviewed plan",
+        );
+      sessionStorage.setItem(key, JSON.stringify(command));
+      const outcome = await executeOperatorCommand(command, setStatus);
+      if (!isOutcomeUnknown(outcome)) sessionStorage.removeItem(key);
+      if (outcome.ok) {
+        setStatus({
+          kind: "success",
+          message:
+            "Reviewed observational plan bound. Nothing was published or launched.",
+        });
+        router.refresh();
+      }
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Cannot safely bind the reviewed plan",
+      });
+    } finally {
+      inFlight.current = false;
+    }
+  }
+  if (
+    plan.applicationId !== applicationId ||
+    plan.experimentId !== experimentId
+  )
+    return (
+      <p role="alert">
+        Measurement plan scope mismatch. Refresh before continuing.
+      </p>
+    );
+  return (
+    <section
+      className="space-y-3 border-t border-lantern-line-strong pt-3"
+      aria-label="Observed store conversion measurement plan"
+    >
+      <h4 className="font-semibold">
+        {plan.binding
+          ? "Measurement plan bound"
+          : "Review and bind the measurement plan"}
+      </h4>
+      <p className="text-sm">
+        Exploratory pre/post comparison, not a randomized experiment.
+      </p>
+      <p className="text-sm">
+        Observed baseline: {plan.baseline.acquisitions} acquisitions /{" "}
+        {plan.baseline.visitors} visitors,{" "}
+        {plan.baseline.windowStart.slice(0, 10)} to{" "}
+        {plan.baseline.windowEnd.slice(0, 10)} (UTC, end exclusive).
+      </p>
+      <p className="text-sm text-lantern-muted">{plan.coverage}</p>
+      <p className="text-sm">
+        Minimum {plan.minimumVisitors} measured visitors over{" "}
+        {plan.durationDays} days. The measurement window starts only after
+        separately approved, verified publication. Binding does not grant that
+        approval or start the window.
+      </p>
+      <details className="text-sm break-words">
+        <summary>Plan identity and baseline provenance</summary>
+        <p>
+          Revision {plan.revision} · {plan.normalizationRevision}
+        </p>
+        <p>Plan fingerprint: {plan.planSha256}</p>
+        <p>Raw artifact: {plan.rawArtifactId}</p>
+        <p>Baseline observation: {plan.baseline.ratioObservationId}</p>
+        <p>Visitors observation: {plan.baseline.visitorsObservationId}</p>
+        <p>
+          Acquisitions observation: {plan.baseline.acquisitionsObservationId}
+        </p>
+      </details>
+      {plan.binding ? (
+        <p className="text-sm">
+          Bound at {plan.binding.boundAt}. Publication and experiment launch
+          remain separate.
+        </p>
+      ) : (
+        <button
+          type="button"
+          className={primaryButtonClass}
+          disabled={status.kind === "loading" || status.kind === "success"}
+          onClick={() => void bind()}
+        >
+          {status.kind === "loading"
+            ? "Binding reviewed plan…"
+            : "Bind reviewed measurement plan"}
+        </button>
+      )}
+      {status.kind === "success" || status.kind === "error" ? (
+        <p role="status" className="text-sm">
+          {status.message}
+        </p>
+      ) : null}
     </section>
   );
 }

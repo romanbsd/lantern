@@ -16,6 +16,7 @@ import {
   ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRecordSchema,
   ExperimentSchema,
+  StoreConversionMeasurementPlanSchema,
   type ProductFeedback,
   type LearningPromotion,
 } from "@lantern/contracts";
@@ -376,7 +377,181 @@ function feedback(
   });
 }
 
+function observedPlanLearning(): ApplicationLearning {
+  const experimentId = "13131313-1313-4313-8313-131313131313";
+  const plan = StoreConversionMeasurementPlanSchema.parse({
+    revision: 1,
+    method: "observed_store_conversion_pre_post",
+    applicationId,
+    experimentId,
+    experimentSha256: "b".repeat(64),
+    planSha256: "a".repeat(64),
+    provider: "google-play-cloud-storage",
+    normalizationRevision: "google-play-cloud-storage-v4",
+    rawArtifactId: "14141414-1414-4414-8414-141414141414",
+    baseline: {
+      ratioObservationId: "15151515-1515-4515-8515-151515151515",
+      ratioSeriesId: "16161616-1616-4616-8616-161616161616",
+      visitorsObservationId: "17171717-1717-4717-8717-171717171717",
+      visitorsSeriesId: "18181818-1818-4818-8818-181818181818",
+      acquisitionsObservationId: "19191919-1919-4919-8919-191919191919",
+      acquisitionsSeriesId: "20202020-2020-4020-8020-202020202020",
+      visitors: "100",
+      acquisitions: "20",
+      ratio: 0.2,
+      windowStart: "2026-10-20T00:00:00.000Z",
+      windowEnd: "2026-10-21T00:00:00.000Z",
+      freshUntil: "2026-10-29T00:00:00.000Z",
+    },
+    target: 0.22,
+    minimumVisitors: 100,
+    durationDays: 28,
+    guardrails: ["Do not claim causal lift"],
+    windowStartsAfter: "separately_approved_verified_publication",
+    coverage:
+      "Observed exported country buckets only, including privacy-grouped Other. Omitted populations remain unknown; pre/post differences do not establish causal lift.",
+    preparedAt: "2026-10-27T20:00:00.000Z",
+    binding: null,
+  });
+  const specification = ExperimentSchema.parse({
+    id: experimentId,
+    applicationId,
+    hypothesisId: "21212121-2121-4121-8121-212121212121",
+    title: "Observed wording pilot",
+    status: "draft",
+    audience: "Default listing",
+    channel: "google_play",
+    message: "Grow journal",
+    mechanism: "Pre/post only",
+    assetIds: [],
+    primaryMetric: "store_listing_conversion_rate",
+    guardrails: plan.guardrails,
+    baseline: 0.2,
+    target: 0.22,
+    minimumSample: 100,
+    timeboxDays: 28,
+    budgetLimitMicros: "0",
+    autonomyLevel: "L1",
+    result: null,
+    confidence: null,
+    decision: "pending",
+    learning: null,
+    createdAt: plan.preparedAt,
+    updatedAt: plan.preparedAt,
+    storeConversionPlan: plan,
+  });
+  return {
+    ...emptyLearning,
+    decisionWorkspace: {
+      ...emptyLearning.decisionWorkspace,
+      experiments: [
+        {
+          id: experimentId,
+          title: specification.title,
+          status: "draft",
+          binding: null,
+          specification,
+        },
+      ],
+    },
+  };
+}
+
 describe("OperatorLearning", () => {
+  it("shows the exact observed plan and a bound plan never offers another binding or launch", () => {
+    const learning = observedPlanLearning();
+    const option = learning.decisionWorkspace.experiments[0]!;
+    const plan = option.specification!.storeConversionPlan!;
+    let html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Bind reviewed measurement plan");
+    expect(html).toContain("20");
+    expect(html).toContain("100");
+    expect(html).toContain(plan.rawArtifactId);
+    expect(html).toContain(plan.planSha256);
+    expect(html).toContain("not a randomized experiment");
+    expect(html).not.toContain(
+      "Experiment launch is blocked: no measurement plan is configured",
+    );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    plan.binding = {
+      requestId: "22222222-2222-4222-8222-222222222222",
+      boundAt: plan.preparedAt,
+      boundBy: "staff:1",
+    };
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Measurement plan bound");
+    expect(html).not.toContain("Bind reviewed measurement plan");
+  });
+  it("refuses a recovered binding command for another application", async () => {
+    sessionStorage.clear();
+    const learning = observedPlanLearning(),
+      option = learning.decisionWorkspace.experiments[0]!,
+      plan = option.specification!.storeConversionPlan!;
+    const key = `lantern:observed-plan:${applicationId}:${option.id}:${plan.planSha256}`;
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        type: "experiment.store_conversion_plan.bind",
+        applicationId: "22222222-2222-4222-8222-222222222222",
+        experimentId: option.id,
+        input: {
+          requestId: "33333333-3333-4333-8333-333333333333",
+          planSha256: plan.planSha256,
+        },
+      }),
+    );
+    const { root, container } = renderLearning(learning);
+    await act(async () =>
+      Array.from(container.querySelectorAll("button"))
+        .find((b) => b.textContent === "Bind reviewed measurement plan")!
+        .click(),
+    );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("does not match this application");
+    await act(async () => root.unmount());
+    sessionStorage.clear();
+  });
+  it("retains the same reviewed binding intent across an ambiguous failure and remount", async () => {
+    sessionStorage.clear();
+    const learning = observedPlanLearning();
+    vi.mocked(submitLanternCommand).mockRejectedValueOnce(
+      new Error("Connection lost"),
+    );
+    const first = renderLearning(learning);
+    const button = Array.from(first.container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Bind reviewed measurement plan",
+    )!;
+    await act(async () => button.click());
+    await vi.waitFor(() =>
+      expect(submitLanternCommand).toHaveBeenCalledTimes(1),
+    );
+    const command = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    expect(command).toMatchObject({
+      type: "experiment.store_conversion_plan.bind",
+      applicationId,
+      experimentId: learning.decisionWorkspace.experiments[0]!.id,
+      input: { planSha256: "a".repeat(64) },
+    });
+    await act(async () => first.root.unmount());
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json({ result: { status: "draft" } }),
+    );
+    const second = renderLearning(learning);
+    await act(async () =>
+      Array.from(second.container.querySelectorAll("button"))
+        .find((b) => b.textContent === "Bind reviewed measurement plan")!
+        .click(),
+    );
+    await vi.waitFor(() =>
+      expect(submitLanternCommand).toHaveBeenCalledTimes(2),
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(command);
+    expect(second.container.textContent).toContain(
+      "Nothing was published or launched",
+    );
+    await act(async () => second.root.unmount());
+    sessionStorage.clear();
+  });
   it("renders the saved draft criteria and next measurement step, not only counts", () => {
     const draft = ExperimentSchema.parse({
       id: "13131313-1313-4313-8313-131313131313",
