@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionStreamEvent } from "eve/client";
+import type * as EveClientSDK from "eve/client";
 import {
   EveHttpClientPort,
   type EveClientPort,
@@ -17,7 +18,7 @@ const sdk = vi.hoisted(() => ({
   cancel: vi.fn(),
 }));
 vi.mock("eve/client", async (original) => ({
-  ...(await original<typeof import("eve/client")>()),
+  ...(await original<typeof EveClientSDK>()),
   Client: class {
     constructor(options: unknown) {
       sdk.options.push(options);
@@ -101,7 +102,12 @@ describe("Eve HTTP SDK transport seam", () => {
   });
   it("submits interaction answers via respond, and new messages via send", async () => {
     const port = new EveHttpClientPort({ baseUrl: "http://fixture" });
-    const { message: _, ...base } = input;
+    const base = {
+      agentId: input.agentId,
+      context: input.context,
+      headers: input.headers,
+      signal,
+    };
     const resumed = await port.resume({
       ...base,
       sessionId: "session-1",
@@ -123,7 +129,11 @@ describe("Eve HTTP SDK transport seam", () => {
       (index) =>
         ({
           type: "content.completed",
-          data: { kind: "text", phase: "reply", value: `part-${index}` },
+          data: {
+            kind: "text",
+            phase: "reply",
+            value: `part-${String(index)}`,
+          },
           meta: { position: { line: 4, index }, endOfLine: index === 1 },
         }) as SessionStreamEvent,
     );
