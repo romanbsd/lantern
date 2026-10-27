@@ -546,6 +546,29 @@ describe("extractGooglePlayMcpToolResult", () => {
 });
 
 describe("withStdioGooglePlayMcp", () => {
+  it("accepts a generated tool catalog above the individual result limit", async () => {
+    const fixture = new URL(
+      "./fixtures/google-play-mcp-stdio.mjs",
+      import.meta.url,
+    );
+    const listing = await withStdioGooglePlayMcp(
+      {
+        command: process.execPath,
+        args: [fixture.pathname, "--large-catalog"],
+        serviceAccountJson: '{"client_email":"fixture@example.test"}',
+        timeoutMs: 5_000,
+      },
+      (collector) => collector.collect("org.gugl.spore"),
+    );
+    expect(listing.content.defaultLocale).toBe("en-US");
+    expect(() =>
+      extractGooglePlayMcpToolResult({
+        content: [
+          { type: "text", text: "x".repeat(MAX_GOOGLE_PLAY_MCP_RESULT_BYTES) },
+        ],
+      }),
+    ).toThrow();
+  });
   it("uses the official client against a stdio server and a mode-0600 credential", async () => {
     const fixture = new URL(
       "./fixtures/google-play-mcp-stdio.mjs",

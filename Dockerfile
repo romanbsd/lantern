@@ -104,6 +104,8 @@ COPY --from=build --chown=node:node /workspace/packages ./packages
 COPY --from=google-play-mcp-build --chmod=755 \
   /source/google-play-mcp/target/release/google-play-mcp \
   /usr/local/bin/google-play-mcp
+COPY --from=google-play-mcp-build --chmod=644 \
+  /source/google-play-mcp/config.toml /usr/local/bin/config.toml
 COPY --from=build --chown=node:node --chmod=755 \
     /workspace/vendor/app-market-mcp/dist /app/vendor/app-market-mcp/dist
 COPY --from=aso-connect-build --chown=node:node /source/aso-connect /app/vendor/aso-connect

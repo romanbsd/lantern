@@ -53,6 +53,8 @@ import {
 
 export { googlePlayMcpAdapterRevision };
 export const MAX_GOOGLE_PLAY_MCP_RESULT_BYTES = 512 * 1_024;
+// Discovery includes all generated API schemas (~1.5 MiB), not a single tool result.
+const MAX_GOOGLE_PLAY_MCP_MESSAGE_BYTES = 4 * 1_024 * 1_024;
 
 const InsertResultSchema = z
   .object({ id: z.string().trim().min(1).max(500) })
@@ -944,7 +946,7 @@ export async function withStdioGooglePlayMcp<T>(
       ...(options.args ? { args: [...options.args] } : {}),
       env: environment,
       stderr: "pipe",
-      maxBufferSize: MAX_GOOGLE_PLAY_MCP_RESULT_BYTES,
+      maxBufferSize: MAX_GOOGLE_PLAY_MCP_MESSAGE_BYTES,
     });
     transport.stderr?.on("data", (chunk: Buffer | string) => {
       const output = String(chunk);
