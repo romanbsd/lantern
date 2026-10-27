@@ -97,7 +97,7 @@ export function OperatorGrowthMission({
   const checkInProgress =
     scopedRun != null && scopedRun.status !== "completed" && !needsInspection;
   const waitingForObservation =
-    allStagesComplete && !needsInspection && !needsInput;
+    allStagesComplete && !unfinishedStage && !needsInspection && !needsInput;
   const nextStage = stageDefinitions.find(
     (definition) =>
       !currentStages.some(

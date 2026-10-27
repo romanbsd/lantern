@@ -29,6 +29,33 @@ const approvalRequest: GrowthMissionRequest = {
     "The experiment is a draft with explicit exploratory assumptions. No publication, launch, message, release or ad spend was authorized.",
 };
 
+/** Readiness and preparation must accept exactly the same measurement population. */
+export async function loadGrowthMissionConversionBaseline(
+  db: DatabaseClient,
+  applicationId: string,
+) {
+  const baselines = await db.sql<
+    Array<{ id: string; value: string; series_id: string }>
+  >`
+    SELECT observation.id::text, observation.value::text, observation.series_id::text
+      FROM metric_observations observation JOIN metric_series series
+        ON series.application_id = observation.application_id AND series.id = observation.series_id
+      WHERE observation.application_id = ${applicationId}
+        AND series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate'
+        AND series.unit = 'ratio' AND series.dimensions = '{}'::jsonb
+        AND observation.fresh_until > now() AND observation.window_end <= now()
+      ORDER BY observation.window_end DESC, observation.normalized_at DESC, observation.id DESC LIMIT 2`;
+  const baseline = baselines[0];
+  const ratio = baseline ? Number(baseline.value) : NaN;
+  return !baseline ||
+    !Number.isFinite(ratio) ||
+    ratio < 0 ||
+    ratio >= 1 ||
+    (baselines[1] && baselines[1].series_id !== baseline.series_id)
+    ? null
+    : baseline;
+}
+
 /** Draft-only application service. Provider publication and experiment launch are separate approvals. */
 export async function prepareGrowthMissionExperiment(
   db: DatabaseClient,
@@ -182,27 +209,8 @@ export async function prepareGrowthMissionExperiment(
     result.requests.push(approvalRequest);
     return result;
   }
-  const baselines = await db.sql<
-    Array<{ id: string; value: string; series_id: string }>
-  >`
-    SELECT observation.id::text, observation.value::text, observation.series_id::text
-      FROM metric_observations observation JOIN metric_series series
-        ON series.application_id = observation.application_id AND series.id = observation.series_id
-      WHERE observation.application_id = ${app.id}
-        AND series.provider = 'google-play-cloud-storage' AND series.metric = 'store_listing_conversion_rate'
-        AND series.unit = 'ratio' AND series.dimensions = '{}'::jsonb
-        AND observation.fresh_until > now() AND observation.window_end <= now()
-      ORDER BY observation.window_end DESC, observation.normalized_at DESC, observation.id DESC LIMIT 2`;
-  // Do not pick between different populations or revisions. A single unambiguous total is required.
-  const baseline = baselines[0];
-  const ratio = baseline ? Number(baseline.value) : NaN;
-  if (
-    !baseline ||
-    !Number.isFinite(ratio) ||
-    ratio < 0 ||
-    ratio >= 1 ||
-    (baselines[1] && baselines[1].series_id !== baseline.series_id)
-  ) {
+  const baseline = await loadGrowthMissionConversionBaseline(db, app.id);
+  if (!baseline) {
     result.requests.push({
       key: "measurement_baseline",
       action: "measurement",
@@ -216,6 +224,7 @@ export async function prepareGrowthMissionExperiment(
   const experimentId = deterministicUuid(
     `${research.id}:listing-experiment:${hypothesis.id}`,
   );
+  const ratio = Number(baseline.value);
   await lifecycle.createExperiment(
     ExperimentSchema.parse({
       id: experimentId,
