@@ -25,6 +25,7 @@ const {
   applicationOverview,
   applicationChartWindow,
   applicationCards,
+  listRecentCompleted,
   refresh,
   push,
   requireOperatorUser,
@@ -34,6 +35,7 @@ const {
   applicationOverview: vi.fn(),
   applicationChartWindow: vi.fn(),
   applicationCards: vi.fn(),
+  listRecentCompleted: vi.fn(),
   refresh: vi.fn(),
   push: vi.fn(),
   requireOperatorUser: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
+  getLanternRunStore: () => ({ listRecentCompleted }),
   getLanternDashboardStore: () => ({
     applicationOverview,
     applicationChartWindow,
@@ -157,6 +160,36 @@ const cards: readonly ApplicationCard[] = [
 ];
 
 describe("OperatorOverview", () => {
+  it("shows scoped research results above decisions and escapes model text", () => {
+    const html = renderToStaticMarkup(
+      <OperatorOverview
+        overview={draftOverview}
+        chartWindow={emptyChartWindow}
+        researchRuns={[
+          {
+            id: "99c71381-4493-4ec5-b7e0-dc6c63e3a0c9",
+            applicationId,
+            completedAt: "2026-10-27T06:00:00Z",
+            output: { summary: "<script>untrusted()</script> draft" },
+          },
+          {
+            id: "c4561ca3-7acd-4382-afa8-4306383cddcb",
+            applicationId: "22222222-2222-4222-8222-222222222222",
+            completedAt: null,
+            output: { summary: "Foreign application result" },
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain("Research results");
+    expect(html).toContain("&lt;script&gt;untrusted()&lt;/script&gt;");
+    expect(html).not.toContain("<script>untrusted()");
+    expect(html).not.toContain("Foreign application result");
+    expect(html).not.toContain("c4561ca3-7acd-4382-afa8-4306383cddcb");
+    expect(html.indexOf("Research results")).toBeLessThan(
+      html.indexOf("Next decision"),
+    );
+  });
   beforeEach(() => {
     applicationOverview.mockReset();
     applicationChartWindow.mockReset();
@@ -873,6 +906,14 @@ describe("application workspace routes", () => {
   it("authenticates and reads the overview before mounting charts", async () => {
     applicationOverview.mockResolvedValue(draftOverview);
     applicationChartWindow.mockResolvedValue(emptyChartWindow);
+    listRecentCompleted.mockResolvedValue([
+      {
+        id: "99c71381-4493-4ec5-b7e0-dc6c63e3a0c9",
+        applicationId,
+        completedAt: "2026-10-27T06:00:00Z",
+        output: { summary: "Completed pilot recommendation" },
+      },
+    ]);
 
     const page = await ApplicationPage({
       params: Promise.resolve({ applicationId }),
@@ -884,6 +925,14 @@ describe("application workspace routes", () => {
     );
     expect(applicationOverview).toHaveBeenCalledWith(applicationId);
     expect(applicationChartWindow).toHaveBeenCalledWith(applicationId);
+    expect(listRecentCompleted).toHaveBeenCalledWith(
+      applicationId,
+      "marketing.research",
+    );
+    expect(html).toContain("Completed pilot recommendation");
+    expect(html).toContain(
+      `/applications/${applicationId}/runs/99c71381-4493-4ec5-b7e0-dc6c63e3a0c9`,
+    );
     expect(requireOperatorUser.mock.invocationCallOrder[0]).toBeLessThan(
       applicationOverview.mock.invocationCallOrder[0] ?? 0,
     );
@@ -903,6 +952,7 @@ describe("application workspace routes", () => {
   });
 
   it("does not read application state when authentication rejects", async () => {
+    listRecentCompleted.mockClear();
     requireOperatorUser.mockRejectedValue(new Error("redirect"));
 
     await expect(
@@ -911,6 +961,7 @@ describe("application workspace routes", () => {
 
     expect(applicationOverview).not.toHaveBeenCalled();
     expect(applicationChartWindow).not.toHaveBeenCalled();
+    expect(listRecentCompleted).not.toHaveBeenCalled();
   });
 });
 

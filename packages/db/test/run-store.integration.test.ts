@@ -1,5 +1,5 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -88,6 +88,60 @@ if (!databaseUrl) {
       ),
     ).rejects.toThrow("queue unavailable");
     await expect(store.getById(rolledBack.id)).resolves.toBeNull();
+  });
+
+  it("lists only the five latest completed runs for the requested application and capability", async () => {
+    const foreignId = randomUUID();
+    await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES (${foreignId}, ${companyId}, ${`foreign-${foreignId}`}, 'Foreign', 'active', 1000000)`;
+    const ids: string[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      const run: Run = {
+        ...sampleRun(randomUUID()),
+        applicationId: index === 9 ? foreignId : applicationId,
+        role: "researcher",
+        capability: index === 8 ? "marketing.plan" : "marketing.research",
+      };
+      ids.push(run.id);
+      await store.createQueued(
+        run,
+        commandFor(run),
+        `recent-${run.id}`,
+        async () => run.id,
+      );
+      await store.markRunning(run.id);
+      if (index === 7)
+        await store.fail(
+          run.id,
+          { code: "fixture_failure", message: "failed", retryable: false },
+          true,
+        );
+      else
+        await store.completeIfRunning(run.id, {
+          summary: `Completed research ${String(index)}`,
+        });
+      await sql`UPDATE agent_runs SET completed_at = ${new Date(Date.UTC(2026, 9, 27, 0, index))} WHERE id = ${run.id}`;
+    }
+    const results = await store.listRecentCompleted(
+      applicationId,
+      "marketing.research",
+    );
+    expect(results.map((run) => run.id)).toEqual(ids.slice(2, 7).reverse());
+    expect(
+      results.every(
+        (run) =>
+          run.applicationId === applicationId && run.status === "completed",
+      ),
+    ).toBe(true);
+    expect(results[0]?.output).toEqual({ summary: "Completed research 6" });
+    expect(
+      (await store.listRecentCompleted(foreignId, "marketing.research")).map(
+        (run) => run.id,
+      ),
+    ).toEqual([ids[9]]);
+    await expect(
+      store.listRecentCompleted("", "marketing.research"),
+    ).rejects.toThrow();
   });
 
   it("lists only application-scoped child runs with their pinned role revision", async () => {

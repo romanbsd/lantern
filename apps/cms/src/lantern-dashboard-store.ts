@@ -39,9 +39,16 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
   return getDashboardResources().store;
 }
 
-export function getLanternRunStore(): Pick<PostgresRunStore, "get"> {
+export function getLanternRunStore(): Pick<
+  PostgresRunStore,
+  "get" | "listRecentCompleted"
+> {
   const store = new PostgresRunStore(getDashboardResources().database.sql);
-  return { get: (applicationId, runId) => store.get(applicationId, runId) };
+  return {
+    get: (applicationId, runId) => store.get(applicationId, runId),
+    listRecentCompleted: (applicationId, capability) =>
+      store.listRecentCompleted(applicationId, capability),
+  };
 }
 export function getLanternGitHubIssueReceiptStore() {
   return new PostgresGitHubIssueReceiptStore(
