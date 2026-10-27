@@ -36,6 +36,7 @@ import {
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import { parseMissionChildInput } from "./mission-child-input.js";
 import {
   buildFailedCollectionCursor,
   runMetricCollectionPipeline,
@@ -67,7 +68,7 @@ export function createGa4CollectionHandler(dependencies: {
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
-    const input = Ga4CollectionInputSchema.parse(run.input);
+    const input = parseMissionChildInput(Ga4CollectionInputSchema, run.input);
     const connection = await dependencies.connections.get(
       run.applicationId,
       input.connectionId,

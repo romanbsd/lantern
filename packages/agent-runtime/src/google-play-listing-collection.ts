@@ -42,6 +42,7 @@ import {
 } from "./store-screenshot-capture.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import { parseMissionChildInput } from "./mission-child-input.js";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -72,7 +73,10 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
-    const input = GooglePlayListingCollectionInputSchema.parse(run.input);
+    const input = parseMissionChildInput(
+      GooglePlayListingCollectionInputSchema,
+      run.input,
+    );
     const [connection, rawConfiguration] = await Promise.all([
       dependencies.connections.get(run.applicationId, input.connectionId),
       dependencies.loadConfiguration(run.applicationId),

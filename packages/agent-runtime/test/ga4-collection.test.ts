@@ -57,6 +57,8 @@ const run: Run = {
   capability: "measurement.collect.ga4",
   status: "running",
   input: {
+    missionId: "44444444-4444-4444-8444-444444444444",
+    cycle: 0,
     connectionId,
     stream: "conversions",
     metrics: ["keyEvents", "activeUsers"],

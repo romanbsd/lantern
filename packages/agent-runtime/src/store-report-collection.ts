@@ -53,6 +53,7 @@ import {
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import { parseMissionChildInput } from "./mission-child-input.js";
 import {
   buildFailedCollectionCursor,
   runMetricCollectionPipeline,
@@ -98,7 +99,10 @@ export function createStoreReportCollectionHandler(dependencies: {
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
-    const input = StoreReportCollectionInputSchema.parse(run.input);
+    const input = parseMissionChildInput(
+      StoreReportCollectionInputSchema,
+      run.input,
+    );
     const [connection, rawConfiguration] = await Promise.all([
       dependencies.connections.get(run.applicationId, input.connectionId),
       dependencies.loadConfiguration(run.applicationId),

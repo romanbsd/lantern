@@ -66,6 +66,8 @@ const run: Run = {
   capability: "measurement.collect.store_reports",
   status: "running",
   input: {
+    missionId: "44444444-4444-4444-8444-444444444444",
+    cycle: 0,
     connectionId,
     provider: "apple-app-store-connect",
     expectedAccountIdentity: accountIdentity,
