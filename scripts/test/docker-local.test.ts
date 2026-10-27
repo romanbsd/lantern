@@ -12,6 +12,17 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 describe("Compose local harness", () => {
+  it("probes gateway liveness without generating unauthorized staff dashboard requests", () => {
+    expect(readFileSync("Dockerfile", "utf8")).toContain(
+      '"http://127.0.0.1:8080/healthz"',
+    );
+    expect(readFileSync("deploy/docker/nginx.conf", "utf8")).toContain(
+      "location = /healthz { access_log off; return 204; }",
+    );
+    expect(readFileSync("deploy/docker/nginx.conf", "utf8")).toContain(
+      "location = / {",
+    );
+  });
   it.each([
     "",
     "build cms",
