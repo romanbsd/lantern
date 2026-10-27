@@ -7,6 +7,40 @@ import {
   type EveUsageState,
 } from "../src/model-usage.js";
 
+describe("Eve OpenAI model identity pricing", () => {
+  it.each([
+    ["gpt-6-luna", 1650, "configured_rate_estimate"],
+    ["openai/gpt-6-luna", 1650, "configured_rate_estimate"],
+    ["other/gpt-6-luna", 2_000_000, "precall_estimate"],
+    ["openai/gpt-6.1-sol", 2_000_000, "precall_estimate"],
+    ["openai/openai/gpt-6-luna", 2_000_000, "precall_estimate"],
+  ] as const)(
+    "prices only the configured model: %s",
+    (observedModel, costMicros, costSource) => {
+      const pilotRates = {
+        model: "gpt-6-luna",
+        inputMicrosPerMillionTokens: 125_000,
+        outputMicrosPerMillionTokens: 500_000,
+      };
+      const pricing = {
+        ...pilotRates,
+        pricingSha256: canonicalSha256(pilotRates),
+      };
+      const fact = normalizeEveUsageObservation({
+        kind: "step",
+        requestedModel: pricing.model,
+        observedModel,
+        usage: { inputTokens: 7034, outputTokens: 1540 },
+        pricing,
+      });
+      const result = finalizeEveUsage(reduceEveUsage(empty, fact), 2_000_000);
+      expect(fact.observedModel).toBe(observedModel);
+      expect(result.usage.costMicros).toBe(costMicros);
+      expect(result.accounting.costSource).toBe(costSource);
+    },
+  );
+});
+
 const rates = {
   model: "eve/parent-v1",
   inputMicrosPerMillionTokens: 2_000_000,
