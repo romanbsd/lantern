@@ -76,6 +76,7 @@ export default buildConfig({
   admin: {
     user: "users",
     components: {
+      beforeLogin: ["/src/components/OperatorLoginNotice#OperatorLoginNotice"],
       views: {
         dashboard: {
           Component: "/src/components/LanternDashboard#LanternDashboard",
