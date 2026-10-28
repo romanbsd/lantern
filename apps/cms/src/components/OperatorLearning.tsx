@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -8,6 +8,7 @@ import {
   DefaultOpportunityRankingWeights,
   PayloadOperatorCommandSchema,
   type StoreConversionMeasurementPlan,
+  type StoreConversionReadout,
   OpportunityRankingEvaluationRequestSchema,
   OpportunityRankingWeightsSchema,
   type ApplicationId,
@@ -653,6 +654,8 @@ function DraftExperimentsSection({
                 applicationId={learning.id}
                 experimentId={id}
                 plan={draft.storeConversionPlan}
+                proposals={learning.listingProposals ?? []}
+                readout={draft.storeConversionReadout}
               />
             ) : !binding ? (
               <p className="text-sm">
@@ -680,20 +683,47 @@ function StoreConversionPlanReview({
   applicationId,
   experimentId,
   plan,
+  proposals,
+  readout,
 }: {
   applicationId: string;
   experimentId: string;
   plan: StoreConversionMeasurementPlan;
+  proposals: NonNullable<ApplicationLearning["listingProposals"]>;
+  readout?: StoreConversionReadout | undefined;
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
   const inFlight = useRef(false);
   const key = `lantern:observed-plan:${applicationId}:${experimentId}:${plan.planSha256}`;
+  const [proposalId, setProposalId] = useState("");
+  const [pendingRetry, setPendingRetry] = useState(false);
+  const eligibleProposals = proposals.filter(
+    (proposal) =>
+      proposal.applicationId === applicationId &&
+      proposal.platform === "google_play" &&
+      proposal.status === "current",
+  );
+  const selectedProposal = eligibleProposals.find((p) => p.id === proposalId);
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(key);
+      if (saved) setPendingRetry(true);
+    } catch {
+      setStatus({
+        kind: "error",
+        message:
+          "Browser storage is unavailable. Binding cannot be safely retried until storage is available.",
+      });
+    }
+  }, [key]);
   async function bind() {
     if (inFlight.current || plan.binding || status.kind === "success") return;
     inFlight.current = true;
     try {
       const saved = sessionStorage.getItem(key);
+      if (!saved && !selectedProposal)
+        throw new Error("Choose the exact listing proposal to measure first");
       const command = PayloadOperatorCommandSchema.parse(
         saved
           ? JSON.parse(saved)
@@ -704,6 +734,8 @@ function StoreConversionPlanReview({
               input: {
                 requestId: crypto.randomUUID(),
                 planSha256: plan.planSha256,
+                listingProposalId: selectedProposal?.id,
+                targetContentSha256: selectedProposal?.targetContentSha256,
               },
             },
       );
@@ -711,14 +743,25 @@ function StoreConversionPlanReview({
         command.type !== "experiment.store_conversion_plan.bind" ||
         command.applicationId !== applicationId ||
         command.experimentId !== experimentId ||
-        command.input.planSha256 !== plan.planSha256
+        command.input.planSha256 !== plan.planSha256 ||
+        !proposals.some(
+          (proposal) =>
+            proposal.applicationId === applicationId &&
+            proposal.platform === "google_play" &&
+            proposal.id === command.input.listingProposalId &&
+            proposal.targetContentSha256 === command.input.targetContentSha256,
+        )
       )
         throw new Error(
           "Recovered plan command does not match this application and reviewed plan",
         );
       sessionStorage.setItem(key, JSON.stringify(command));
+      setPendingRetry(true);
       const outcome = await executeOperatorCommand(command, setStatus);
-      if (!isOutcomeUnknown(outcome)) sessionStorage.removeItem(key);
+      if (!isOutcomeUnknown(outcome)) {
+        sessionStorage.removeItem(key);
+        setPendingRetry(false);
+      }
       if (outcome.ok) {
         setStatus({
           kind: "success",
@@ -788,27 +831,213 @@ function StoreConversionPlanReview({
         </p>
       </details>
       {plan.binding ? (
-        <p className="text-sm">
+        <p className="text-sm break-words">
           Bound at {plan.binding.boundAt}. Publication and experiment launch
           remain separate.
+          {plan.binding.publicationTarget ? (
+            <>
+              {" "}
+              Tracking only listing proposal{" "}
+              {plan.binding.publicationTarget.proposalId}, target{" "}
+              {plan.binding.publicationTarget.targetContentSha256}.
+            </>
+          ) : (
+            " This legacy binding has no reviewed publication target; automatic observation cannot start."
+          )}
         </p>
       ) : (
-        <button
-          type="button"
-          className={primaryButtonClass}
-          disabled={status.kind === "loading" || status.kind === "success"}
-          onClick={() => void bind()}
-        >
-          {status.kind === "loading"
-            ? "Binding reviewed plan…"
-            : "Bind reviewed measurement plan"}
-        </button>
+        <>
+          <label
+            className="block text-sm"
+            htmlFor={`observed-proposal-${experimentId}`}
+          >
+            Listing proposal to measure
+          </label>
+          <select
+            id={`observed-proposal-${experimentId}`}
+            className={fieldClass}
+            value={proposalId}
+            disabled={pendingRetry || status.kind === "loading"}
+            onChange={(event) => setProposalId(event.target.value)}
+          >
+            <option value="">Choose the reviewed listing proposal</option>
+            {eligibleProposals.map((proposal) => (
+              <option key={proposal.id} value={proposal.id}>
+                {proposal.externalAppId} · {proposal.id}
+              </option>
+            ))}
+          </select>
+          {selectedProposal ? (
+            <p className="text-sm break-words">
+              Target fingerprint: {selectedProposal.targetContentSha256}.{" "}
+              <Link
+                className="underline"
+                href={`/applications/${applicationId}/listing`}
+              >
+                Review listing diff
+              </Link>
+            </p>
+          ) : null}
+          <p className="text-sm">
+            Bind the reviewed plan before granting publication approval. Binding
+            does not approve publication; a past change cannot become a
+            precommitted test afterward.
+          </p>
+          <p className="text-sm">
+            Allow seven days after the fixed measurement window for delayed Play
+            exports. Those extra days are for reporting only; their traffic is
+            not counted.
+          </p>
+          {pendingRetry ? (
+            <p className="text-sm">
+              A binding response is unconfirmed. Retry the saved request; its
+              publication target cannot be changed.
+            </p>
+          ) : eligibleProposals.length === 0 ? (
+            <p className="text-sm">
+              No current Google Play proposal is available. Review the listing
+              page before binding.
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className={primaryButtonClass}
+            disabled={
+              status.kind === "loading" ||
+              status.kind === "success" ||
+              (!selectedProposal && !pendingRetry)
+            }
+            onClick={() => void bind()}
+          >
+            {status.kind === "loading"
+              ? "Binding reviewed plan…"
+              : "Bind reviewed measurement plan"}
+          </button>
+        </>
       )}
+      {plan.binding ? (
+        <ObservedConversionProgress plan={plan} readout={readout} />
+      ) : null}
       {status.kind === "success" || status.kind === "error" ? (
         <p role="status" className="text-sm">
           {status.message}
         </p>
       ) : null}
+    </section>
+  );
+}
+
+function ObservedConversionProgress({
+  plan,
+  readout,
+}: {
+  plan: StoreConversionMeasurementPlan;
+  readout?: StoreConversionReadout | undefined;
+}) {
+  if (!readout)
+    return (
+      <p className="text-sm">
+        Waiting for the next mission check. Measurement starts only after the
+        reviewed proposal has a separately approved, verified publication.
+      </p>
+    );
+  if (
+    readout.planSha256 !== plan.planSha256 ||
+    readout.bindRequestId !== plan.binding?.requestId
+  )
+    return (
+      <p role="alert">
+        Measurement progress does not match the reviewed binding. Refresh before
+        continuing.
+      </p>
+    );
+  const title =
+    readout.status === "completed"
+      ? readout.outcome === "target_met"
+        ? "Observed target met"
+        : readout.outcome === "target_not_met"
+          ? "Observed target not met"
+          : "Observation inconclusive"
+      : readout.status === "collecting"
+        ? "Measuring observed conversion"
+        : readout.status === "blocked"
+          ? "Observation needs attention"
+          : "Waiting for verified publication";
+  return (
+    <section
+      className="space-y-2 border-t border-lantern-line-strong pt-3"
+      aria-label="Observed conversion progress"
+    >
+      <h4 className="font-semibold">{title}</h4>
+      {readout.window ? (
+        <p className="text-sm">
+          UTC window: {readout.window.startDay} to {readout.window.endDay} (end
+          exclusive). {readout.coveredDays} of {readout.window.durationDays}{" "}
+          daily reports received. Delayed-export deadline:{" "}
+          {readout.window.reportingDeadlineDay} at 00:00 UTC. Collection and
+          readout run automatically during mission checks; no researcher restart
+          is needed.
+        </p>
+      ) : (
+        <p className="text-sm">
+          No measurement window has started. Publication approval and verified
+          resulting state are still required.
+        </p>
+      )}
+      {readout.aggregate ? (
+        <p className="text-sm">
+          {readout.aggregate.visitors} observed visitors /{" "}
+          {plan.minimumVisitors} required · {readout.aggregate.acquisitions}{" "}
+          acquisitions ·{" "}
+          {readout.aggregate.ratio === null
+            ? "conversion is not measurable without visitors"
+            : `${(Number(readout.aggregate.ratio) * 100).toFixed(2)}% conversion`}
+          . The outcome is assessed at the fixed window end, not at the first
+          apparent improvement.
+        </p>
+      ) : null}
+      <p className="text-sm">
+        Collection freshness: {readout.collectionFreshness}.{" "}
+        {readout.missingDays.length > 0
+          ? `${String(readout.missingDays.length)} closed daily reports are missing; missing data is not zero activity.`
+          : null}
+      </p>
+      {readout.blocker ? (
+        <p role="status" className="text-sm">
+          {readout.blocker}
+        </p>
+      ) : null}
+      {readout.learning ? (
+        <p className="text-sm">
+          Advisory learning: {readout.learning} This is not a causal win,
+          publication approval, or permission to scale.
+        </p>
+      ) : null}
+      <details className="text-sm break-words">
+        <summary>Publication and measurement sources</summary>
+        {readout.publication ? (
+          <p>
+            Publication action {readout.publication.externalActionId}; approval{" "}
+            {readout.publication.approvalId}; verified at{" "}
+            {readout.publication.publishedAt}; evidence{" "}
+            {readout.publication.evidenceId}; snapshot{" "}
+            {readout.publication.snapshotId}.
+          </p>
+        ) : (
+          <p>No verified publication receipt is linked.</p>
+        )}
+        {readout.days.map((day) => (
+          <p key={day.day}>
+            {day.day}: {day.acquisitions}/{day.visitors}; ratio observation{" "}
+            {day.ratioObservationId}; visitors {day.visitorsObservationId};
+            acquisitions {day.acquisitionsObservationId}; raw artifact{" "}
+            {day.rawArtifactId}.
+          </p>
+        ))}
+        {readout.missingDays.length ? (
+          <p>Missing UTC days: {readout.missingDays.join(", ")}</p>
+        ) : null}
+      </details>
     </section>
   );
 }

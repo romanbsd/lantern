@@ -7,6 +7,11 @@ import {
   type Experiment,
   type StoreConversionMeasurementPlan,
 } from "@lantern/contracts";
+import {
+  validateStoreListingProposalBase,
+  storeListingContentSha256,
+} from "@lantern/core";
+import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { canonicalSha256 } from "./canonical-json.js";
 import {
   appendLifecycleEvent,
@@ -47,7 +52,12 @@ function predictionSha256(value: Experiment) {
   return canonicalSha256(
     Object.fromEntries(
       Object.entries(value).filter(
-        ([key]) => !["storeConversionPlan", "updatedAt"].includes(key),
+        ([key]) =>
+          ![
+            "storeConversionPlan",
+            "storeConversionReadout",
+            "updatedAt",
+          ].includes(key),
       ),
     ),
   );
@@ -77,10 +87,19 @@ export class PostgresStoreConversionPlanStore {
     experimentId: string,
     expectedSha256: string,
     actor: LifecycleActor,
+    target: { listingProposalId: string; targetContentSha256: string },
   ): Promise<Experiment> {
     if (!/^[a-f0-9]{64}$/.test(expectedSha256))
       throw new StoreConversionPlanError("Invalid reviewed plan fingerprint");
-    return this.mutate(applicationId, experimentId, actor, expectedSha256);
+    if (!/^[a-f0-9]{64}$/.test(target.targetContentSha256))
+      throw new StoreConversionPlanError("Invalid listing target fingerprint");
+    return this.mutate(
+      applicationId,
+      experimentId,
+      actor,
+      expectedSha256,
+      target,
+    );
   }
 
   private async mutate(
@@ -88,6 +107,10 @@ export class PostgresStoreConversionPlanStore {
     rawExperimentId: string,
     actor: LifecycleActor,
     expectedSha256: string | null,
+    target: {
+      listingProposalId: string;
+      targetContentSha256: string;
+    } | null = null,
   ): Promise<Experiment> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId),
       experimentId = ExperimentIdSchema.parse(rawExperimentId);
@@ -98,6 +121,7 @@ export class PostgresStoreConversionPlanStore {
       operation,
       experimentId,
       expectedSha256,
+      ...(target ? { target } : {}),
     });
     return this.sql.begin(async (rawTx) => {
       const tx = rawTx as unknown as Sql;
@@ -156,6 +180,75 @@ export class PostgresStoreConversionPlanStore {
           throw new StoreConversionPlanError(
             "The reviewed measurement plan changed; refresh before binding",
           );
+        if (expectedSha256) {
+          if (!target)
+            throw new StoreConversionPlanError(
+              "A listing proposal target is required",
+            );
+          if (plan.binding) {
+            const frozen = plan.binding.publicationTarget;
+            if (
+              frozen?.proposalId !== target.listingProposalId ||
+              frozen.targetContentSha256 !== target.targetContentSha256
+            )
+              throw new StoreConversionPlanError(
+                "The reviewed plan is already bound and cannot be retargeted",
+              );
+          } else {
+            const [application] = await tx<Array<{ id: string }>>`
+            SELECT id::text FROM applications WHERE id = ${applicationId} FOR UPDATE
+          `;
+            if (!application)
+              throw new StoreConversionPlanError(
+                "Application was not found in this scope",
+              );
+            const listingStore = new PostgresStoreListingStore(tx);
+            const proposal = (
+              await listingStore.listProposals(applicationId)
+            ).find((candidate) => candidate.id === target.listingProposalId);
+            if (proposal?.applicationId !== applicationId)
+              throw new StoreConversionPlanError(
+                "The selected listing proposal is not in this application",
+              );
+            const base = await listingStore.requireSnapshot(
+              applicationId,
+              proposal.baseSnapshotId,
+            );
+            const validated = validateStoreListingProposalBase(
+              proposal,
+              base,
+            ).proposal;
+            if (
+              validated.platform !== "google_play" ||
+              validated.status !== "current" ||
+              validated.targetContentSha256 !== target.targetContentSha256 ||
+              !validated.targetContent.localizations.some(
+                (localization) =>
+                  localization.shortDescription === experiment.message,
+              ) ||
+              storeListingContentSha256(validated.targetContent) !==
+                target.targetContentSha256
+            )
+              throw new StoreConversionPlanError(
+                "The selected Google Play proposal or target digest is stale or invalid",
+              );
+            plan = {
+              ...plan,
+              binding: {
+                requestId: actor.requestId,
+                boundAt: now,
+                boundBy: actor.id,
+                publicationTarget: {
+                  proposalId: validated.id,
+                  targetContentSha256: validated.targetContentSha256,
+                  baseSnapshotId: validated.baseSnapshotId,
+                  externalAppId: validated.externalAppId,
+                  reportingGraceDays: 7,
+                },
+              },
+            };
+          }
+        }
       } else if (expectedSha256)
         throw new StoreConversionPlanError(
           "Prepare a measurement plan before binding it",
@@ -262,7 +355,7 @@ export class PostgresStoreConversionPlanStore {
         });
         plan.planSha256 = planSha256(plan);
       }
-      if (!plan.binding) {
+      if (!experiment.storeConversionPlan?.binding) {
         if (Date.parse(plan.baseline.freshUntil) <= Date.now())
           throw new StoreConversionPlanError(
             "The saved baseline is stale; do not bind or silently redefine this experiment",

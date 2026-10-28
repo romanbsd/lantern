@@ -1,0 +1,844 @@
+import type { Sql } from "postgres";
+import {
+  ExperimentSchema,
+  GooglePlayPublicationActionRequestSchema,
+  GooglePlayPublicationEvidenceContentSchema,
+  GooglePlayPublicationResultSchema,
+  StoreConversionReadoutSchema,
+  StoreListingContentSchema,
+  googlePlayMcpProvider,
+  googlePlayMcpAdapterRevision,
+  type Experiment,
+  type StoreConversionReadout,
+} from "@lantern/contracts";
+import {
+  storeListingContentSha256,
+  storeListingRevisionSha256,
+} from "@lantern/core";
+import { canonicalSha256 } from "./canonical-json.js";
+import {
+  appendLifecycleEvent,
+  type LifecycleActor,
+} from "./lifecycle-store.js";
+
+export class StoreConversionReadoutError extends Error {
+  override readonly name = "StoreConversionReadoutError";
+}
+
+type PublicationProof = NonNullable<StoreConversionReadout["publication"]> & {
+  requestSha256: string;
+  packageName: string;
+  resultingRevisionSha256: string;
+  bindingPrecededApproval: boolean;
+};
+
+type DailyRow = {
+  id: string;
+  value: string;
+  series_id: string;
+  metric: string;
+  unit: string;
+  window_start: Date;
+  window_end: Date;
+  raw_artifact_id: string;
+  normalization_revision: string;
+  normalized_at: Date;
+  fresh_until: Date;
+  provider: string;
+};
+
+const DAY_MS = 86_400_000;
+const RATIO_SCALE = 1_000_000_000_000n;
+
+export class PostgresStoreConversionReadoutStore {
+  constructor(
+    private readonly sql: Sql,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async advanceForApplication(
+    rawApplicationId: string,
+    actor: LifecycleActor,
+  ): Promise<Experiment[]> {
+    const applicationId = uuid(rawApplicationId, "application");
+    const rows = await this.sql<Array<{ id: string }>>`
+      SELECT id::text FROM experiments
+       WHERE application_id = ${applicationId}
+         AND specification #>> '{storeConversionPlan,method}' = 'observed_store_conversion_pre_post'
+         AND specification #> '{storeConversionPlan,binding}' IS NOT NULL
+         AND status NOT IN ('retired', 'won', 'lost', 'scaled')
+       ORDER BY id
+    `;
+    const experiments: Experiment[] = [];
+    for (const row of rows)
+      experiments.push(await this.advance(applicationId, row.id, actor));
+    return experiments;
+  }
+
+  async advance(
+    rawApplicationId: string,
+    rawExperimentId: string,
+    actor: LifecycleActor,
+  ): Promise<Experiment> {
+    const applicationId = uuid(rawApplicationId, "application");
+    const experimentId = uuid(rawExperimentId, "experiment");
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const [row] = await tx<Array<{ specification: unknown }>>`
+        SELECT specification FROM experiments
+         WHERE application_id = ${applicationId} AND id = ${experimentId}
+         FOR UPDATE
+      `;
+      if (!row)
+        throw new StoreConversionReadoutError(
+          "Experiment not found in application",
+        );
+      const experiment = ExperimentSchema.parse(row.specification);
+      if (
+        experiment.applicationId !== applicationId ||
+        experiment.id !== experimentId
+      )
+        throw new StoreConversionReadoutError(
+          "Experiment scope does not match its row",
+        );
+      const plan = experiment.storeConversionPlan;
+      if (!plan?.binding)
+        throw new StoreConversionReadoutError(
+          "Observed conversion plan is not bound",
+        );
+
+      const previous = experiment.storeConversionReadout
+        ? StoreConversionReadoutSchema.parse(experiment.storeConversionReadout)
+        : null;
+      if (previous?.status === "completed") return experiment;
+
+      const bindingTarget = plan.binding.publicationTarget;
+      const now = this.now();
+      let readout: StoreConversionReadout;
+      if (!bindingTarget) {
+        readout = waitingReadout(
+          plan.planSha256,
+          plan.binding.requestId,
+          "blocked",
+          "This legacy binding has no frozen listing target; it cannot be tracked automatically.",
+        );
+      } else if (bindingTarget.reportingGraceDays !== 7) {
+        readout = waitingReadout(
+          plan.planSha256,
+          plan.binding.requestId,
+          "blocked",
+          "This binding has no frozen reporting-grace policy; it cannot be tracked automatically.",
+        );
+      } else {
+        const publication = await findPublicationProof(
+          tx,
+          applicationId,
+          bindingTarget,
+          plan.binding.boundAt,
+        );
+        if (publication.kind === "none") {
+          readout = waitingReadout(
+            plan.planSha256,
+            plan.binding.requestId,
+            publication.ambiguous ? "blocked" : "waiting_publication",
+            publication.ambiguous
+              ? "A publication attempt needs reconciliation before tracking can start."
+              : null,
+          );
+        } else {
+          if (!publication.proof.bindingPrecededApproval) {
+            readout = waitingReadout(
+              plan.planSha256,
+              plan.binding.requestId,
+              "blocked",
+              "The plan was not bound before publication approval; no observation window may be started retroactively.",
+            );
+          } else {
+            const fixedWindow = makeWindow(
+              publication.proof.publishedAt,
+              plan.durationDays,
+              bindingTarget.reportingGraceDays,
+            );
+            const horizonClosed =
+              now.getTime() >= Date.parse(fixedWindow.endExclusive);
+            const reportingDeadlineReached =
+              now.getTime() >= Date.parse(fixedWindow.reportingDeadlineAt);
+            const mutationState = await conflictingMutationState(
+              tx,
+              applicationId,
+              bindingTarget.externalAppId,
+              publication.proof.externalActionId,
+              publication.proof.publishedAt,
+              fixedWindow.endExclusive,
+            );
+            const snapshotConflict = await hasSnapshotConflict(
+              tx,
+              applicationId,
+              bindingTarget.externalAppId,
+              publication.proof.resultingRevisionSha256,
+              bindingTarget.baseSnapshotId,
+              publication.proof.publishedAt,
+              fixedWindow.endExclusive,
+            );
+            const days = await loadDailySeries(
+              tx,
+              applicationId,
+              fixedWindow.startDay,
+              fixedWindow.endExclusive,
+              now,
+            );
+            const missingDays = listMissingDays(
+              fixedWindow.startDay,
+              plan.durationDays,
+              days,
+            );
+            const aggregate = aggregateDays(days);
+            const fresh = days.some((day) => day.freshUntil > now.getTime());
+            const complete = missingDays.length === 0;
+            const conflictingMutation = mutationState === "confounded";
+            const unresolvedMutation = mutationState === "unresolved";
+            const confounded = conflictingMutation || snapshotConflict;
+            const terminal =
+              !unresolvedMutation &&
+              horizonClosed &&
+              (complete || reportingDeadlineReached || confounded);
+            const outcome = terminal
+              ? confounded ||
+                !complete ||
+                BigInt(aggregate?.visitors ?? "0") <
+                  BigInt(plan.minimumVisitors)
+                ? "inconclusive"
+                : aggregate && ratioMeetsTarget(aggregate, plan.target)
+                  ? "target_met"
+                  : "target_not_met"
+              : null;
+            const blocker = unresolvedMutation
+              ? "A same-package publication action is awaiting approval or reconciliation; no external change is established."
+              : confounded
+                ? conflictingMutation
+                  ? "A second publication or unresolved package mutation overlaps this fixed window."
+                  : "A later listing snapshot differs from the frozen publication target."
+                : horizonClosed && !complete && !reportingDeadlineReached
+                  ? `The fixed measurement window is complete; waiting for missing exports through ${fixedWindow.reportingDeadlineDay} UTC.`
+                  : terminal && !complete
+                    ? "The reporting deadline passed with one or more daily observations missing."
+                    : terminal &&
+                        BigInt(aggregate?.visitors ?? "0") <
+                          BigInt(plan.minimumVisitors)
+                      ? "The fixed window closed below the precommitted minimum visitor count."
+                      : null;
+            const publicationSummary = {
+              proposalId: bindingTarget.proposalId,
+              externalActionId: publication.proof.externalActionId,
+              approvalId: publication.proof.approvalId,
+              evidenceId: publication.proof.evidenceId,
+              snapshotId: publication.proof.snapshotId,
+              publishedAt: publication.proof.publishedAt,
+            };
+            const learning =
+              outcome === null
+                ? null
+                : outcome === "inconclusive"
+                  ? `Observed pre/post readout is inconclusive: ${blocker ?? "the complete fixed window or minimum sample was unavailable"} Untracked external changes remain an attribution limitation.`
+                  : `Observed pre/post readout ${outcome === "target_met" ? "met" : "did not meet"} the precommitted conversion target. This is observational evidence, not a causal lift estimate; untracked external changes remain an attribution limitation.`;
+            readout = StoreConversionReadoutSchema.parse({
+              revision: 1,
+              status: unresolvedMutation
+                ? "blocked"
+                : terminal
+                  ? "completed"
+                  : "collecting",
+              planSha256: plan.planSha256,
+              bindRequestId: plan.binding.requestId,
+              publication: publicationSummary,
+              window: {
+                startDay: fixedWindow.startDay.slice(0, 10),
+                endDay: fixedWindow.endExclusive.slice(0, 10),
+                reportingDeadlineDay: fixedWindow.reportingDeadlineDay,
+                durationDays: plan.durationDays,
+              },
+              days: days.map((day) => ({
+                day: day.day,
+                visitors: day.visitors,
+                acquisitions: day.acquisitions,
+                ratio: day.ratio,
+                ratioSeriesId: day.ratioSeriesId,
+                visitorsSeriesId: day.visitorsSeriesId,
+                acquisitionsSeriesId: day.acquisitionsSeriesId,
+                ratioObservationId: day.ratioObservationId,
+                visitorsObservationId: day.visitorsObservationId,
+                acquisitionsObservationId: day.acquisitionsObservationId,
+                rawArtifactId: day.rawArtifactId,
+              })),
+              coveredDays: days.length,
+              missingDays,
+              aggregate,
+              collectionFreshness:
+                days.length === 0 ? "unknown" : fresh ? "fresh" : "stale",
+              blocker,
+              outcome,
+              completedAt: terminal ? now.toISOString() : null,
+              learning,
+            });
+          }
+        }
+      }
+
+      if (previous && canonicalSha256(previous) === canonicalSha256(readout))
+        return experiment;
+      const updated = ExperimentSchema.parse({
+        ...experiment,
+        storeConversionReadout: readout,
+        updatedAt: now.toISOString(),
+      });
+      await tx`
+        UPDATE experiments SET specification = ${tx.json(updated)}, version = version + 1,
+          updated_at = ${now.toISOString()}
+         WHERE application_id = ${applicationId} AND id = ${experimentId}
+      `;
+      await appendLifecycleEvent(
+        tx,
+        applicationId,
+        "experiment",
+        experimentId,
+        {
+          event: "store_conversion_readout.advanced",
+          readoutSha256: canonicalSha256(readout),
+          planSha256: readout.planSha256,
+          bindRequestId: readout.bindRequestId,
+          publication: readout.publication,
+          window: readout.window,
+          coveredDays: readout.coveredDays,
+          missingDays: readout.missingDays,
+          outcome: readout.outcome,
+          sourceObservationIds: readout.days.flatMap((day) => [
+            day.ratioObservationId,
+            day.visitorsObservationId,
+            day.acquisitionsObservationId,
+          ]),
+          sourceArtifactIds: [
+            ...new Set(readout.days.map((day) => day.rawArtifactId)),
+          ],
+          actor: { type: actor.type, id: actor.id },
+        },
+        "experiment.store_conversion_readout.advanced",
+      );
+      return updated;
+    });
+  }
+}
+
+type FrozenTarget = {
+  proposalId: string;
+  targetContentSha256: string;
+  baseSnapshotId: string;
+  externalAppId: string;
+  reportingGraceDays?: 7 | undefined;
+};
+
+async function findPublicationProof(
+  tx: Sql,
+  applicationId: string,
+  target: FrozenTarget,
+  boundAt: string,
+): Promise<
+  | { kind: "proof"; proof: PublicationProof }
+  | { kind: "none"; ambiguous: boolean }
+> {
+  const rows = await tx<
+    Array<{
+      id: string;
+      idempotency_key: string;
+      approval_id: string | null;
+      causation_id: string | null;
+      correlation_id: string | null;
+      request: unknown;
+      request_sha256: string;
+      approved_request_sha256: string | null;
+      status: string;
+      response: unknown;
+      completed_at: Date | null;
+      approval_status: string | null;
+      approval_request_sha256: string | null;
+      binding_preceded_approval: boolean;
+    }>
+  >`
+    SELECT action.id::text, action.idempotency_key, action.approval_id::text,
+           action.causation_id::text, action.correlation_id::text, action.request,
+           action.request_sha256, action.approved_request_sha256, action.status,
+           action.response, action.completed_at, approval.status AS approval_status,
+           approval.request_sha256 AS approval_request_sha256,
+           approval.resolved_at > ${boundAt}::timestamptz AS binding_preceded_approval
+      FROM external_actions action
+      LEFT JOIN external_action_approvals approval
+        ON approval.application_id = action.application_id
+       AND approval.id = action.approval_id
+       AND approval.external_action_id = action.id
+     WHERE action.application_id = ${applicationId}
+       AND action.action_type = 'store_listing.publish.google_play'
+       AND action.request #>> '{proposal,id}' = ${target.proposalId}
+     ORDER BY action.created_at, action.id
+  `;
+  if (rows.length === 0) return { kind: "none", ambiguous: false };
+  if (rows.length !== 1) return { kind: "none", ambiguous: true };
+  const row = rows.at(0);
+  if (!row) return { kind: "none", ambiguous: false };
+  if (row.status !== "succeeded")
+    return {
+      kind: "none",
+      ambiguous: row.status === "executing" || row.status === "reconciling",
+    };
+  if (
+    !row.approval_id ||
+    row.approval_status !== "approved" ||
+    !row.completed_at ||
+    row.approved_request_sha256 !== row.request_sha256 ||
+    row.approval_request_sha256 !== row.request_sha256 ||
+    row.causation_id !== target.proposalId ||
+    row.correlation_id !== target.proposalId
+  )
+    return { kind: "none", ambiguous: true };
+  const request = GooglePlayPublicationActionRequestSchema.safeParse(
+    row.request,
+  );
+  if (!request.success || canonicalSha256(request.data) !== row.request_sha256)
+    return { kind: "none", ambiguous: true };
+  const proposal = request.data.proposal;
+  if (
+    proposal.applicationId !== applicationId ||
+    proposal.id !== target.proposalId ||
+    proposal.platform !== "google_play" ||
+    proposal.externalAppId !== target.externalAppId ||
+    proposal.baseSnapshotId !== target.baseSnapshotId ||
+    proposal.targetContentSha256 !== target.targetContentSha256 ||
+    storeListingContentSha256(proposal.targetContent) !==
+      target.targetContentSha256 ||
+    request.data.packageName !== target.externalAppId
+  )
+    return { kind: "none", ambiguous: true };
+  const response = asRecord(row.response);
+  const publication = GooglePlayPublicationResultSchema.safeParse(
+    response.publication,
+  );
+  if (
+    !publication.success ||
+    !publication.data.committed ||
+    publication.data.proposalId !== target.proposalId ||
+    publication.data.proposalContentSha256 !== target.targetContentSha256 ||
+    publication.data.packageName !== target.externalAppId ||
+    typeof response.evidenceId !== "string" ||
+    typeof response.snapshotId !== "string" ||
+    typeof response.resultingRevisionSha256 !== "string"
+  )
+    return { kind: "none", ambiguous: true };
+  const evidenceId = response.evidenceId;
+  const snapshotId = response.snapshotId;
+  const evidenceRows = await tx<
+    Array<{
+      id: string;
+      content: unknown;
+      content_sha256: string;
+      source: string;
+      causation_id: string | null;
+      provenance: unknown;
+    }>
+  >`
+    SELECT id::text, content, content_sha256, source, causation_id::text, provenance
+      FROM evidence_records
+     WHERE application_id = ${applicationId} AND id = ${evidenceId}
+  `;
+  const evidence = evidenceRows[0];
+  if (
+    evidence?.source !== "aso:google_play:metadata_publication" ||
+    evidence.causation_id !== row.id
+  )
+    return { kind: "none", ambiguous: true };
+  const content = GooglePlayPublicationEvidenceContentSchema.safeParse(
+    evidence.content,
+  );
+  const provenance = Array.isArray(evidence.provenance)
+    ? evidence.provenance
+    : [];
+  if (
+    !content.success ||
+    canonicalSha256(content.data) !== evidence.content_sha256 ||
+    content.data.proposalId !== target.proposalId ||
+    content.data.proposalContentSha256 !== target.targetContentSha256 ||
+    content.data.packageName !== target.externalAppId ||
+    !content.data.committed ||
+    !provenance.some((item) => {
+      if (!item || typeof item !== "object") return false;
+      const source = item as Record<string, unknown>;
+      return (
+        source.kind === "tool" &&
+        source.source === googlePlayMcpProvider &&
+        source.contentSha256 === canonicalSha256(publication.data) &&
+        source.revision === googlePlayMcpAdapterRevision
+      );
+    })
+  )
+    return { kind: "none", ambiguous: true };
+  const snapshotRows = await tx<
+    Array<{
+      id: string;
+      request_id: string;
+      source_revision: string;
+      revision_sha256: string;
+      content: unknown;
+      collected_at: Date;
+    }>
+  >`
+    SELECT id::text, request_id::text, source_revision, revision_sha256, content, collected_at
+      FROM store_listing_snapshots
+     WHERE application_id = ${applicationId} AND id = ${snapshotId}
+       AND platform = 'google_play' AND external_app_id = ${target.externalAppId}
+  `;
+  const snapshot = snapshotRows[0];
+  const snapshotEvidence = snapshot
+    ? await tx<Array<{ evidence_id: string }>>`
+        SELECT evidence_id::text FROM store_listing_snapshot_evidence
+         WHERE application_id = ${applicationId} AND snapshot_id = ${snapshotId}
+           AND evidence_id = ${evidenceId}
+      `
+    : [];
+  if (
+    snapshot?.request_id !== row.idempotency_key ||
+    snapshot.source_revision !==
+      `${googlePlayMcpAdapterRevision}:${row.request_sha256}` ||
+    snapshot.revision_sha256 !== response.resultingRevisionSha256 ||
+    storeListingContentSha256(
+      StoreListingContentSchema.parse(snapshot.content),
+    ) !== target.targetContentSha256 ||
+    storeListingRevisionSha256({
+      platform: "google_play",
+      externalAppId: target.externalAppId,
+      sourceRevision: snapshot.source_revision,
+      content: StoreListingContentSchema.parse(snapshot.content),
+    }) !== snapshot.revision_sha256 ||
+    snapshotEvidence.length !== 1
+  )
+    return { kind: "none", ambiguous: true };
+  return {
+    kind: "proof",
+    proof: {
+      proposalId: target.proposalId as PublicationProof["proposalId"],
+      externalActionId: row.id,
+      approvalId: row.approval_id,
+      evidenceId: evidenceId as PublicationProof["evidenceId"],
+      snapshotId,
+      publishedAt: content.data.observedAt,
+      requestSha256: row.request_sha256,
+      packageName: target.externalAppId,
+      resultingRevisionSha256: snapshot.revision_sha256,
+      bindingPrecededApproval: row.binding_preceded_approval,
+    },
+  };
+}
+
+async function conflictingMutationState(
+  tx: Sql,
+  applicationId: string,
+  packageName: string,
+  ownActionId: string,
+  publishedAt: string,
+  endExclusive: string,
+): Promise<"confounded" | "unresolved" | null> {
+  const rows = await tx<Array<{ status: string }>>`
+    SELECT status FROM external_actions
+     WHERE application_id = ${applicationId}
+       AND action_type = 'store_listing.publish.google_play'
+       AND id <> ${ownActionId}
+       AND request->>'packageName' = ${packageName}
+       AND created_at < ${endExclusive}::timestamptz
+       AND COALESCE(completed_at, created_at) >= ${publishedAt}::timestamptz
+       AND status IN ('succeeded', 'executing', 'reconciling')
+     LIMIT 1
+  `;
+  if (
+    rows.some(
+      (row) => row.status === "succeeded" || row.status === "reconciling",
+    )
+  )
+    return "confounded";
+  if (rows.length > 0) return "unresolved";
+  return null;
+}
+
+async function hasSnapshotConflict(
+  tx: Sql,
+  applicationId: string,
+  packageName: string,
+  publishedRevisionSha256: string,
+  baseSnapshotId: string,
+  publishedAt: string,
+  endExclusive: string,
+): Promise<boolean> {
+  const rows = await tx<Array<{ id: string }>>`
+    SELECT id::text FROM store_listing_snapshots
+     WHERE application_id = ${applicationId}
+       AND platform = 'google_play' AND external_app_id = ${packageName}
+       AND id <> ${baseSnapshotId}
+       AND collected_at >= ${publishedAt}::timestamptz
+       AND collected_at < ${endExclusive}::timestamptz
+       AND revision_sha256 <> ${publishedRevisionSha256}
+     LIMIT 1
+  `;
+  return rows.length > 0;
+}
+
+async function loadDailySeries(
+  tx: Sql,
+  applicationId: string,
+  startDay: string,
+  endExclusive: string,
+  now: Date,
+): Promise<
+  Array<StoreConversionReadout["days"][number] & { freshUntil: number }>
+> {
+  const rows = await tx<DailyRow[]>`
+    SELECT observation.id::text, observation.value::text, observation.series_id::text,
+           series.metric, series.unit, observation.window_start, observation.window_end,
+           observation.raw_artifact_id::text, observation.normalization_revision,
+           observation.normalized_at, observation.fresh_until, artifact.provider
+      FROM metric_observations observation
+      JOIN metric_series series
+        ON series.application_id = observation.application_id
+       AND series.id = observation.series_id
+      JOIN raw_artifacts artifact
+        ON artifact.application_id = observation.application_id
+       AND artifact.id = observation.raw_artifact_id
+     WHERE observation.application_id = ${applicationId}
+       AND series.provider = 'google-play-cloud-storage'
+       AND artifact.provider = 'google-play-cloud-storage'
+       AND series.dimensions = '{"store":"google_play"}'::jsonb
+       AND series.metric IN ('store_listing_visitors', 'store_listing_acquisitions', 'store_listing_conversion_rate')
+       AND observation.normalization_revision = 'google-play-cloud-storage-v4'
+       AND observation.window_start >= ${startDay}::timestamptz
+       AND observation.window_end <= ${endExclusive}::timestamptz
+       AND observation.window_start = date_trunc('day', observation.window_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+       AND observation.window_end = observation.window_start + interval '1 day'
+       AND observation.window_end <= ${now.toISOString()}::timestamptz
+     ORDER BY observation.window_start, observation.normalized_at DESC, observation.id DESC
+  `;
+  const byDayArtifact = new Map<string, Map<string, DailyRow[]>>();
+  for (const row of rows) {
+    const day = row.window_start.toISOString().slice(0, 10);
+    const byArtifact = byDayArtifact.get(day) ?? new Map<string, DailyRow[]>();
+    const artifactRows = byArtifact.get(row.raw_artifact_id) ?? [];
+    artifactRows.push(row);
+    byArtifact.set(row.raw_artifact_id, artifactRows);
+    byDayArtifact.set(day, byArtifact);
+  }
+  const result: Array<
+    StoreConversionReadout["days"][number] & { freshUntil: number }
+  > = [];
+  for (const [day, artifacts] of byDayArtifact) {
+    const latestArtifactRows = [...artifacts.values()].sort(
+      (left, right) =>
+        Math.max(...right.map((item) => item.normalized_at.getTime())) -
+        Math.max(...left.map((item) => item.normalized_at.getTime())),
+    )[0];
+    const tuples = (latestArtifactRows ? [latestArtifactRows] : [])
+      .map((artifactRows) => {
+        const byMetric = new Map<string, DailyRow>();
+        for (const item of artifactRows) {
+          if (!byMetric.has(item.metric)) byMetric.set(item.metric, item);
+        }
+        const visitors = byMetric.get("store_listing_visitors");
+        const acquisitions = byMetric.get("store_listing_acquisitions");
+        if (!visitors || !acquisitions) return null;
+        const ratio = byMetric.get("store_listing_conversion_rate");
+        if (
+          (ratio && ratio.unit !== "ratio") ||
+          visitors.unit !== "count" ||
+          acquisitions.unit !== "count" ||
+          (ratio &&
+            ratio.window_start.getTime() !== visitors.window_start.getTime()) ||
+          (ratio &&
+            ratio.window_start.getTime() !==
+              acquisitions.window_start.getTime()) ||
+          (ratio &&
+            ratio.window_end.getTime() !== visitors.window_end.getTime()) ||
+          (ratio &&
+            ratio.window_end.getTime() !== acquisitions.window_end.getTime()) ||
+          !/^\d+$/.test(visitors.value) ||
+          !/^\d+$/.test(acquisitions.value) ||
+          BigInt(acquisitions.value) > BigInt(visitors.value)
+        )
+          return null;
+        const visitorCount = BigInt(visitors.value);
+        const acquisitionCount = BigInt(acquisitions.value);
+        if (visitorCount === 0n && acquisitionCount !== 0n) return null;
+        const expectedRatio =
+          visitorCount === 0n
+            ? null
+            : roundedRatio(acquisitionCount, visitorCount);
+        const observedRatio = ratio ? formatRatio(ratio.value) : null;
+        if (
+          visitorCount > 0n &&
+          (!expectedRatio || observedRatio !== expectedRatio)
+        )
+          return null;
+        if (visitorCount === 0n && ratio && observedRatio !== "0.000000000000")
+          return null;
+        return {
+          day,
+          visitors: visitors.value,
+          acquisitions: acquisitions.value,
+          ratio: ratio ? (expectedRatio ?? "0.000000000000") : null,
+          ratioSeriesId: ratio?.series_id ?? null,
+          visitorsSeriesId: visitors.series_id,
+          acquisitionsSeriesId: acquisitions.series_id,
+          ratioObservationId: ratio?.id ?? null,
+          visitorsObservationId: visitors.id,
+          acquisitionsObservationId: acquisitions.id,
+          rawArtifactId: visitors.raw_artifact_id,
+          freshUntil: Math.min(
+            ...artifactRows.map((item) => item.fresh_until.getTime()),
+          ),
+          normalizedAt: Math.max(
+            ...artifactRows.map((item) => item.normalized_at.getTime()),
+          ),
+        };
+      })
+      .filter((tuple): tuple is NonNullable<typeof tuple> => tuple !== null)
+      .sort((a, b) => b.normalizedAt - a.normalizedAt);
+    const chosen = tuples[0];
+    if (chosen) {
+      result.push({
+        day: chosen.day,
+        visitors: chosen.visitors,
+        acquisitions: chosen.acquisitions,
+        ratio: chosen.ratio,
+        ratioSeriesId: chosen.ratioSeriesId,
+        visitorsSeriesId: chosen.visitorsSeriesId,
+        acquisitionsSeriesId: chosen.acquisitionsSeriesId,
+        ratioObservationId: chosen.ratioObservationId,
+        visitorsObservationId: chosen.visitorsObservationId,
+        acquisitionsObservationId: chosen.acquisitionsObservationId,
+        rawArtifactId: chosen.rawArtifactId,
+        freshUntil: chosen.freshUntil,
+      });
+    }
+  }
+  return result.sort((a, b) => a.day.localeCompare(b.day));
+}
+
+function waitingReadout(
+  planSha256: string,
+  bindRequestId: string,
+  status: "waiting_publication" | "blocked",
+  blocker: string | null,
+): StoreConversionReadout {
+  return StoreConversionReadoutSchema.parse({
+    revision: 1,
+    status,
+    planSha256,
+    bindRequestId,
+    publication: null,
+    window: null,
+    days: [],
+    coveredDays: 0,
+    missingDays: [],
+    aggregate: null,
+    collectionFreshness: "unknown",
+    blocker,
+    outcome: null,
+    completedAt: null,
+    learning: null,
+  });
+}
+
+function makeWindow(
+  publishedAt: string,
+  durationDays: number,
+  reportingGraceDays: 7,
+) {
+  const published = new Date(publishedAt);
+  const start = Date.UTC(
+    published.getUTCFullYear(),
+    published.getUTCMonth(),
+    published.getUTCDate() + 1,
+  );
+  const end = start + durationDays * DAY_MS;
+  const reportingDeadlineAt = end + reportingGraceDays * DAY_MS;
+  return {
+    startDay: new Date(start).toISOString(),
+    lastDay: new Date(end - DAY_MS).toISOString().slice(0, 10),
+    endExclusive: new Date(end).toISOString(),
+    reportingDeadlineAt: new Date(reportingDeadlineAt).toISOString(),
+    reportingDeadlineDay: new Date(reportingDeadlineAt)
+      .toISOString()
+      .slice(0, 10),
+  };
+}
+
+function listMissingDays(
+  startDay: string,
+  durationDays: number,
+  days: readonly { day: string }[],
+): string[] {
+  const present = new Set(days.map((day) => day.day));
+  const start = Date.parse(startDay);
+  return Array.from({ length: durationDays }, (_, index) =>
+    new Date(start + index * DAY_MS).toISOString().slice(0, 10),
+  ).filter((day) => !present.has(day));
+}
+
+function aggregateDays(
+  days: readonly { visitors: string; acquisitions: string }[],
+): StoreConversionReadout["aggregate"] {
+  if (days.length === 0) return null;
+  const visitors = days.reduce((sum, day) => sum + BigInt(day.visitors), 0n);
+  const acquisitions = days.reduce(
+    (sum, day) => sum + BigInt(day.acquisitions),
+    0n,
+  );
+  const ratio = visitors === 0n ? null : roundedRatio(acquisitions, visitors);
+  return {
+    visitors: visitors.toString(),
+    acquisitions: acquisitions.toString(),
+    ratio,
+  };
+}
+
+function ratioMeetsTarget(
+  aggregate: NonNullable<StoreConversionReadout["aggregate"]>,
+  target: number,
+): boolean {
+  const targetScaled = BigInt(Math.round(target * Number(RATIO_SCALE)));
+  return (
+    BigInt(aggregate.acquisitions) * RATIO_SCALE >=
+    BigInt(aggregate.visitors) * targetScaled
+  );
+}
+
+function roundedRatio(acquisitions: bigint, visitors: bigint): string | null {
+  if (visitors <= 0n || acquisitions < 0n || acquisitions > visitors)
+    return null;
+  const scaled = (acquisitions * RATIO_SCALE + visitors / 2n) / visitors;
+  return `${String(scaled / RATIO_SCALE)}.${(scaled % RATIO_SCALE).toString().padStart(12, "0")}`;
+}
+
+function formatRatio(value: string): string | null {
+  if (!/^(?:\d+)(?:\.\d+)?$/.test(value)) return null;
+  const [whole = "0", fraction = ""] = value.split(".");
+  if (fraction.length > 12 && /[^0]/.test(fraction.slice(12))) return null;
+  const normalized = `${whole}.${fraction.slice(0, 12).padEnd(12, "0")}`;
+  return /^(?:0\.\d{12}|1\.000000000000)$/.test(normalized) ? normalized : null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return value as Record<string, unknown>;
+}
+
+function uuid(value: string, label: string): string {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  )
+    throw new StoreConversionReadoutError(`Invalid ${label} id`);
+  return value;
+}

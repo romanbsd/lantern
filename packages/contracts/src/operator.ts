@@ -40,6 +40,7 @@ import {
   RepositoryBindingIdSchema,
   RoadmapItemIdSchema,
   RunScheduleIdSchema,
+  StoreListingProposalIdSchema,
 } from "./identifiers.js";
 import {
   RepositoryBindingCreateRequestSchema,
@@ -1041,6 +1042,8 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
         .object({
           requestId: z.uuid(),
           planSha256: z.string().regex(/^[a-f0-9]{64}$/),
+          listingProposalId: StoreListingProposalIdSchema,
+          targetContentSha256: z.string().regex(/^[a-f0-9]{64}$/),
         })
         .strict(),
     })

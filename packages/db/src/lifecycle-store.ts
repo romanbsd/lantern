@@ -467,6 +467,10 @@ export class PostgresLifecycleStore implements LifecycleStore {
       throw new LifecycleConflictError(
         "Observed measurement plans can only be attached through the canonical plan service",
       );
+    if (value.storeConversionReadout)
+      throw new LifecycleConflictError(
+        "Observed conversion readouts are service-owned and cannot be supplied at experiment creation",
+      );
     if (value.status !== "draft" || value.decision !== "pending") {
       throw new LifecycleConflictError(
         "New experiments must start as draft with a pending decision",
@@ -486,7 +490,12 @@ export class PostgresLifecycleStore implements LifecycleStore {
           const creationIntent = (experiment: Experiment) =>
             Object.fromEntries(
               Object.entries(experiment).filter(
-                ([key]) => key !== "storeConversionPlan" && key !== "updatedAt",
+                ([key]) =>
+                  ![
+                    "storeConversionPlan",
+                    "storeConversionReadout",
+                    "updatedAt",
+                  ].includes(key),
               ),
             );
           if (

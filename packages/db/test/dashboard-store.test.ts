@@ -1366,6 +1366,10 @@ function learningSql(
         })),
       );
     }
+    if (query.includes("FROM store_listing_proposals proposal")) {
+      expect(query).toContain("WHERE proposal.application_id =");
+      return Promise.resolve([]);
+    }
     throw new Error(`Unexpected learning query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];

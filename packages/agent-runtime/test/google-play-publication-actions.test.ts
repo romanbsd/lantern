@@ -214,6 +214,7 @@ function harness(
     applicationConfiguration?: typeof configuration;
     application?: null;
     publish?: () => Promise<GooglePlayPublicationResult>;
+    snapshotError?: Error;
     loadSecret?: () => string;
     useDefaultNow?: boolean;
   } = {},
@@ -256,6 +257,7 @@ function harness(
           input: typeof snapshot,
         ) => {
           recorded.push({ evidence, input });
+          if (overrides.snapshotError) throw overrides.snapshotError;
           return {
             ...snapshot,
             evidenceIds: input.evidenceIds,
@@ -417,6 +419,49 @@ describe("Google Play publication external action", () => {
     expect(defaults.recorded[0]).toMatchObject({
       evidence: { correlationId: defaults.action.id },
     });
+  });
+
+  it("marks post-commit readback persistence failure unknown and never republishes", async () => {
+    const test = harness({ snapshotError: new Error("database write failed") });
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof ExternalActionExecutionError &&
+        error.outcomeUnknown &&
+        !error.retryable,
+    );
+    expect(test.dependencies.publish).toHaveBeenCalledTimes(1);
+    expect(
+      test.dependencies.listings.recordCollectedSnapshot,
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a no-change readback persistence failure known and non-retryable", async () => {
+    const test = harness({
+      snapshotError: new Error("database write failed"),
+      publish: async () => ({ ...publication, committed: false }),
+    });
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof ExternalActionExecutionError &&
+        !error.outcomeUnknown &&
+        !error.retryable,
+    );
+    expect(test.dependencies.publish).toHaveBeenCalledTimes(1);
+    expect(
+      test.dependencies.listings.recordCollectedSnapshot,
+    ).toHaveBeenCalledTimes(1);
   });
 
   it("refuses tampering, stale proposals, disabled publishing, and missing grants", async () => {

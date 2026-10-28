@@ -31,7 +31,12 @@ export class LifecycleRecordCommandService {
   async bindStoreConversionPlan(
     applicationId: string,
     experimentId: string,
-    input: { requestId: string; planSha256: string },
+    input: {
+      requestId: string;
+      planSha256: string;
+      listingProposalId: string;
+      targetContentSha256: string;
+    },
     actorId: string,
   ) {
     if (!this.storeConversionPlans)
@@ -42,6 +47,10 @@ export class LifecycleRecordCommandService {
         experimentId,
         input.planSha256,
         { type: "operator", id: actorId, requestId: input.requestId },
+        {
+          listingProposalId: input.listingProposalId,
+          targetContentSha256: input.targetContentSha256,
+        },
       );
       await this.audit({
         eventType: "experiment.observed_measurement_plan_bound",
@@ -51,6 +60,8 @@ export class LifecycleRecordCommandService {
         metadata: {
           experimentId,
           planSha256: input.planSha256,
+          listingProposalId: input.listingProposalId,
+          targetContentSha256: input.targetContentSha256,
           requestId: input.requestId,
         },
       });

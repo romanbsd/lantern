@@ -17,6 +17,8 @@ import {
   ExperimentDecisionRecordSchema,
   ExperimentSchema,
   StoreConversionMeasurementPlanSchema,
+  StoreListingProposalSchema,
+  StoreConversionReadoutSchema,
   type ProductFeedback,
   type LearningPromotion,
 } from "@lantern/contracts";
@@ -442,6 +444,40 @@ function observedPlanLearning(): ApplicationLearning {
   });
   return {
     ...emptyLearning,
+    listingProposals: [
+      StoreListingProposalSchema.parse({
+        id: "24242424-2424-4424-8424-242424242424",
+        applicationId,
+        platform: "google_play",
+        externalAppId: "com.example.spore",
+        baseSnapshotId: "25252525-2525-4525-8525-252525252525",
+        baseRevisionSha256: "c".repeat(64),
+        targetContentSha256: "d".repeat(64),
+        targetContent: {
+          defaultLocale: "en-US",
+          localizations: [
+            {
+              locale: "en-US",
+              name: "Spore",
+              shortDescription: "Grow journal",
+            },
+          ],
+        },
+        diff: [
+          {
+            type: "CHANGE",
+            path: ["localizations", 0, "shortDescription"],
+            oldValue: "Old text",
+            value: "Grow journal",
+          },
+        ],
+        evidenceIds: ["26262626-2626-4626-8626-262626262626"],
+        opportunityIds: [],
+        status: "current",
+        createdBy: "system",
+        createdAt: plan.preparedAt,
+      }),
+    ],
     decisionWorkspace: {
       ...emptyLearning.decisionWorkspace,
       experiments: [
@@ -458,6 +494,107 @@ function observedPlanLearning(): ApplicationLearning {
 }
 
 describe("OperatorLearning", () => {
+  it("requires a current same-application proposal before binding", async () => {
+    sessionStorage.clear();
+    const learning = observedPlanLearning();
+    const foreign = StoreListingProposalSchema.parse({
+      ...learning.listingProposals![0]!,
+      applicationId: "22222222-2222-4222-8222-222222222222",
+    });
+    learning.listingProposals = [foreign];
+    const { root, container } = renderLearning(learning);
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Bind reviewed measurement plan",
+    )!;
+    expect(button.disabled).toBe(true);
+    expect(container.textContent).toContain("No current Google Play proposal");
+    expect(
+      container.querySelectorAll(
+        "select#observed-proposal-13131313-1313-4313-8313-131313131313 option",
+      ),
+    ).toHaveLength(1);
+    await act(async () => button.click());
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
+  it("shows source-linked observational progress and an inconclusive advisory result without granting actions", () => {
+    const learning = observedPlanLearning();
+    const experiment =
+      learning.decisionWorkspace.experiments[0]!.specification!;
+    const plan = experiment.storeConversionPlan!;
+    const proposal = learning.listingProposals![0]!;
+    plan.binding = {
+      requestId: "27272727-2727-4727-8727-272727272727",
+      boundAt: plan.preparedAt,
+      boundBy: "staff:1",
+      publicationTarget: {
+        proposalId: proposal.id,
+        targetContentSha256: proposal.targetContentSha256,
+        baseSnapshotId: proposal.baseSnapshotId,
+        externalAppId: proposal.externalAppId,
+        reportingGraceDays: 7,
+      },
+    };
+    experiment.storeConversionReadout = StoreConversionReadoutSchema.parse({
+      revision: 1,
+      status: "collecting",
+      planSha256: plan.planSha256,
+      bindRequestId: plan.binding.requestId,
+      publication: {
+        proposalId: proposal.id,
+        externalActionId: "28282828-2828-4828-8828-282828282828",
+        approvalId: "29292929-2929-4929-8929-292929292929",
+        evidenceId: "30303030-3030-4030-8030-303030303030",
+        snapshotId: "31313131-3131-4131-8131-313131313131",
+        publishedAt: "2026-10-27T21:10:00.123Z",
+      },
+      window: {
+        startDay: "2026-10-28",
+        endDay: "2026-11-25",
+        reportingDeadlineDay: "2026-12-02",
+        durationDays: 28,
+      },
+      days: [],
+      coveredDays: 0,
+      missingDays: ["2026-10-28"],
+      aggregate: { visitors: "42", acquisitions: "7", ratio: "0.166666666667" },
+      collectionFreshness: "stale",
+      blocker: "The latest export is missing a closed daily report.",
+      outcome: null,
+      completedAt: null,
+      learning: null,
+    });
+    let html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Measuring observed conversion");
+    expect(html).toContain("42 observed visitors / 100 required");
+    expect(html).toContain("2026-11-25");
+    expect(html).toContain("missing data is not zero activity");
+    expect(html).toContain(
+      experiment.storeConversionReadout.publication!.externalActionId,
+    );
+    expect(html).not.toContain("Bind reviewed measurement plan");
+    experiment.storeConversionReadout.aggregate = {
+      visitors: "0",
+      acquisitions: "0",
+      ratio: null,
+    };
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("conversion is not measurable without visitors");
+    experiment.storeConversionReadout = {
+      ...experiment.storeConversionReadout,
+      status: "completed",
+      outcome: "inconclusive",
+      completedAt: "2026-11-25T03:00:00.000Z",
+      learning:
+        "Insufficient traffic and incomplete exports; do not infer improvement.",
+    };
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Observation inconclusive");
+    expect(html).toContain("Advisory learning: Insufficient traffic");
+    expect(html).toContain("not a causal win");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
   it("shows the exact observed plan and a bound plan never offers another binding or launch", () => {
     const learning = observedPlanLearning();
     const option = learning.decisionWorkspace.experiments[0]!;
@@ -497,10 +634,14 @@ describe("OperatorLearning", () => {
         input: {
           requestId: "33333333-3333-4333-8333-333333333333",
           planSha256: plan.planSha256,
+          listingProposalId: learning.listingProposals![0]!.id,
+          targetContentSha256:
+            learning.listingProposals![0]!.targetContentSha256,
         },
       }),
     );
     const { root, container } = renderLearning(learning);
+    await act(async () => {});
     await act(async () =>
       Array.from(container.querySelectorAll("button"))
         .find((b) => b.textContent === "Bind reviewed measurement plan")!
@@ -518,6 +659,13 @@ describe("OperatorLearning", () => {
       new Error("Connection lost"),
     );
     const first = renderLearning(learning);
+    const selection = first.container.querySelector<HTMLSelectElement>(
+      `#observed-proposal-${learning.decisionWorkspace.experiments[0]!.id}`,
+    )!;
+    await act(async () => {
+      selection.value = learning.listingProposals![0]!.id;
+      selection.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     const button = Array.from(first.container.querySelectorAll("button")).find(
       (b) => b.textContent === "Bind reviewed measurement plan",
     )!;
@@ -530,13 +678,23 @@ describe("OperatorLearning", () => {
       type: "experiment.store_conversion_plan.bind",
       applicationId,
       experimentId: learning.decisionWorkspace.experiments[0]!.id,
-      input: { planSha256: "a".repeat(64) },
+      input: {
+        planSha256: "a".repeat(64),
+        listingProposalId: learning.listingProposals![0]!.id,
+        targetContentSha256: learning.listingProposals![0]!.targetContentSha256,
+      },
     });
     await act(async () => first.root.unmount());
     vi.mocked(submitLanternCommand).mockResolvedValueOnce(
       Response.json({ result: { status: "draft" } }),
     );
     const second = renderLearning(learning);
+    await act(async () => {});
+    expect(
+      second.container.querySelector<HTMLSelectElement>(
+        `#observed-proposal-${learning.decisionWorkspace.experiments[0]!.id}`,
+      )?.disabled,
+    ).toBe(true);
     await act(async () =>
       Array.from(second.container.querySelectorAll("button"))
         .find((b) => b.textContent === "Bind reviewed measurement plan")!

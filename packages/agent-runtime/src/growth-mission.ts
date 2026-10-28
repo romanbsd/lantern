@@ -16,6 +16,7 @@ import {
   PostgresRunStore,
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
+  PostgresStoreConversionReadoutStore,
   type DatabaseClient,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
@@ -26,6 +27,7 @@ import {
 } from "./application-execution-state.js";
 import { schemaHash, type AgentRunCoordinator } from "./coordinator.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import { deterministicUuid } from "./deterministic-id.js";
 import { planGrowthMissionPrerequisites } from "./growth-mission-readiness.js";
 import {
   prepareGrowthMissionExperiment,
@@ -52,12 +54,32 @@ export function createGrowthMissionHandler(deps: {
   measurements: (id: string) => Promise<Measurements>;
   readiness?: (
     app: ApplicationExecutionState,
+    options?: { refreshConversionExports: boolean },
   ) => Promise<ReturnType<typeof planGrowthMissionPrerequisites>>;
+  hasActiveStoreConversionPlans?: (applicationId: string) => Promise<boolean>;
   prepareExperiment?: (
     app: ApplicationExecutionState,
     missionId: string,
     research: Run,
   ) => Promise<MissionPreparation>;
+  trackStoreConversions?: (
+    applicationId: string,
+    actor: {
+      type: "system";
+      id: string;
+      requestId: string;
+    },
+  ) => Promise<
+    Array<{
+      experimentId: string;
+      proposalId: string | null;
+      status: "waiting_publication" | "collecting" | "blocked" | "completed";
+      outcome: "target_met" | "target_not_met" | "inconclusive" | null;
+      coveredDays: number;
+      requiredDays: number;
+      blocker: string | null;
+    }>
+  >;
   isStopped: () => Promise<boolean>;
   logger: LanternLogger;
   now?: () => Date;
@@ -121,7 +143,11 @@ export function createGrowthMissionHandler(deps: {
     ) {
       throw new NonRetryableAgentError("Mission child scope mismatch");
     }
-    const readiness = await deps.readiness?.(app);
+    const trackingActive =
+      (await deps.hasActiveStoreConversionPlans?.(app.id)) ?? false;
+    const readiness = await deps.readiness?.(app, {
+      refreshConversionExports: trackingActive,
+    });
     requests = readiness?.requests ?? [];
     const failed = history.find(
       (child) => !active.has(child.status) && child.status !== "completed",
@@ -175,6 +201,7 @@ export function createGrowthMissionHandler(deps: {
       capability: string,
       role: string,
       task: Record<string, unknown>,
+      idempotencyKey = `${prefix}:${stage}`,
     ) => {
       if (await isCancellationRequested())
         return result("paused", "Mission tick cancelled before dispatch.");
@@ -186,7 +213,7 @@ export function createGrowthMissionHandler(deps: {
         input: { ...task, missionId: input.missionId, cycle },
         recipient: "worker",
         requestedBy: { kind: "service", id: "growth-mission" },
-        idempotencyKey: `${prefix}:${stage}`,
+        idempotencyKey,
         schemaRef: CompanySchemaId,
         schemaHash: schemaHash(companySchemaDocument()),
         parentRunId: null,
@@ -214,10 +241,14 @@ export function createGrowthMissionHandler(deps: {
       );
     };
     for (const intent of readiness?.collections ?? []) {
+      const dailyConversionKey =
+        trackingActive && intent.key.startsWith("conversion:")
+          ? `mission:${input.missionId}:store-conversion:${intent.key.slice("conversion:".length)}:${now.toISOString().slice(0, 10)}`
+          : `${prefix}:${intent.key}`;
       const child = await deps.runs.getByIdempotency(
         run.applicationId,
         intent.capability,
-        `${prefix}:${intent.key}`,
+        dailyConversionKey,
       );
       scopeCheck(child);
       if (!child)
@@ -226,6 +257,7 @@ export function createGrowthMissionHandler(deps: {
           intent.capability,
           "analytics-collector",
           intent.input,
+          dailyConversionKey,
         );
       // A successful empty report is not a baseline and must not be polled again as new work.
       if (
@@ -275,6 +307,71 @@ export function createGrowthMissionHandler(deps: {
       );
     }
     const evidence = receipt.data;
+    const tracked = await deps.trackStoreConversions?.(run.applicationId, {
+      type: "system",
+      id: "growth-mission",
+      requestId: deterministicUuid(
+        `growth-mission:${run.id}:store-conversion-readout`,
+      ),
+    });
+    if (tracked && tracked.length > 0) {
+      const selected = tracked.at(0);
+      if (!selected) {
+        deps.logger.warn({
+          eventType: "growth_mission.store_conversion_tracking_empty",
+          applicationId: run.applicationId,
+          companyId: run.companyId,
+          runId: run.id,
+          missionId: input.missionId,
+        });
+        return result("blocked", "Tracking returned no experiment receipt.");
+      }
+      const blockers = [
+        ...new Set(
+          tracked.flatMap((item) => (item.blocker ? [item.blocker] : [])),
+        ),
+      ];
+      const state = tracked.some((item) => item.status === "blocked")
+        ? "blocked"
+        : "observing";
+      const summary = tracked
+        .map((item) => {
+          const proposal = item.proposalId
+            ? ` proposal ${item.proposalId}`
+            : " legacy untracked binding";
+          const outcome = item.outcome ? ` outcome ${item.outcome}` : "";
+          return `experiment ${item.experimentId}${proposal}: ${String(item.coveredDays)}/${String(item.requiredDays)} closed UTC days${outcome}`;
+        })
+        .join("; ")
+        .slice(0, 1_900);
+      deps.logger.info(
+        {
+          eventType: "growth_mission.store_conversion_tracking_advanced",
+          applicationId: run.applicationId,
+          companyId: run.companyId,
+          runId: run.id,
+          missionId: input.missionId,
+          experimentIds: tracked.map((item) => item.experimentId),
+          proposalIds: tracked.flatMap((item) =>
+            item.proposalId ? [item.proposalId] : [],
+          ),
+          status: state,
+          coveredDays: tracked.reduce((sum, item) => sum + item.coveredDays, 0),
+        },
+        "Observed conversion readout tracking advanced",
+      );
+      const trackingResult = result(
+        state,
+        `Tracking bound observed plans; no additional paid researcher or ASO loop started. ${summary}`,
+        [collection.id],
+        blockers,
+      );
+      return {
+        ...trackingResult,
+        listingProposalId: selected.proposalId,
+        experimentId: selected.experimentId,
+      };
+    }
     const metrics = await deps.measurements(run.applicationId);
     const blockers =
       metrics.count === 0
@@ -433,7 +530,21 @@ export function registerGrowthMission(
           signature: canonicalSha256(row ?? {}),
         };
       },
-      readiness: async (app) => {
+      hasActiveStoreConversionPlans: async (applicationId) => {
+        const rows = await db.sql<Array<{ active: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM experiments
+             WHERE application_id = ${applicationId}
+               AND specification #>> '{storeConversionPlan,method}' = 'observed_store_conversion_pre_post'
+               AND specification #> '{storeConversionPlan,binding}' IS NOT NULL
+               AND specification #> '{storeConversionPlan,binding,publicationTarget}' IS NOT NULL
+               AND specification #> '{storeConversionReadout,status}' IS DISTINCT FROM '"completed"'::jsonb
+               AND status NOT IN ('retired', 'won', 'lost', 'scaled')
+          ) AS active
+        `;
+        return rows[0]?.active ?? false;
+      },
+      readiness: async (app, options) => {
         const [connections, snapshot, rows, baseline] = await Promise.all([
           new PostgresIntegrationConnectionStore(db.sql).list(app.id),
           new PostgresStoreListingStore(db.sql).latestSnapshot(
@@ -453,10 +564,33 @@ export function registerGrowthMission(
           app,
           connections,
           hasMeasurements: Number(rows[0]?.count ?? 0) > 0,
-          hasConversionBaseline: baseline !== null,
+          hasConversionBaseline: options?.refreshConversionExports
+            ? false
+            : baseline !== null,
           hasCurrentListing:
             snapshot !== null &&
             Date.parse(snapshot.collectedAt) >= Date.now() - dayMs,
+        });
+      },
+      trackStoreConversions: async (applicationId, actor) => {
+        const experiments = await new PostgresStoreConversionReadoutStore(
+          db.sql,
+        ).advanceForApplication(applicationId, actor);
+        return experiments.flatMap((experiment) => {
+          const plan = experiment.storeConversionPlan;
+          const readout = experiment.storeConversionReadout;
+          if (!plan?.binding || !readout) return [];
+          return [
+            {
+              experimentId: experiment.id,
+              proposalId: plan.binding.publicationTarget?.proposalId ?? null,
+              status: readout.status,
+              outcome: readout.outcome,
+              coveredDays: readout.coveredDays,
+              requiredDays: readout.window?.durationDays ?? plan.durationDays,
+              blocker: readout.blocker,
+            },
+          ];
         });
       },
     }),
