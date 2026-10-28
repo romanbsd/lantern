@@ -72,7 +72,9 @@ function client(
     allowedExecutables: [executable],
     provider: "google",
     credentialsJson,
-    timeoutMs: 5_000,
+    // Node subprocess startup can be slow while V8 coverage loads the portfolio.
+    // Timeout behavior has its own explicit short-budget test below.
+    timeoutMs: 10_000,
     ...overrides,
   });
 }
@@ -396,7 +398,7 @@ describe("adport read-only adapter", () => {
     },
   );
 
-  it("distinguishes timeout, malformed JSON, schema drift and oversized output", async () => {
+  it("bounds a hanging CLI with the explicit short timeout", async () => {
     const hang = await fakeAdport("setTimeout(() => {}, 60_000);");
     expect(
       (
@@ -405,10 +407,16 @@ describe("adport read-only adapter", () => {
         )
       ).kind,
     ).toBe("timeout");
+  }, 30_000);
+
+  it("classifies malformed JSON after the CLI has run", async () => {
     const garbage = await fakeAdport(`write("not json {");`);
     expect(
       (await failure(client(garbage.executable).listAccounts())).kind,
     ).toBe("malformed_response");
+  }, 30_000);
+
+  it("classifies schema drift after the CLI has run", async () => {
     const drift = await fakeAdport(`write({ rows: "nope" });`);
     expect(
       (
@@ -421,6 +429,9 @@ describe("adport read-only adapter", () => {
         )
       ).kind,
     ).toBe("malformed_response");
+  }, 30_000);
+
+  it("rejects negative provider spend rather than accepting a report", async () => {
     const negative = await fakeAdport(reportBody([row("111", -5)]));
     expect(
       (
@@ -433,6 +444,9 @@ describe("adport read-only adapter", () => {
         )
       ).kind,
     ).toBe("malformed_response");
+  }, 30_000);
+
+  it("bounds oversized CLI output", async () => {
     const huge = await fakeAdport(`write("x".repeat(20_000));`);
     expect(
       (
@@ -441,7 +455,7 @@ describe("adport read-only adapter", () => {
         )
       ).kind,
     ).toBe("response_too_large");
-  });
+  }, 30_000);
 
   it("redacts credential values from provider error text", async () => {
     const fake = await fakeAdport(
