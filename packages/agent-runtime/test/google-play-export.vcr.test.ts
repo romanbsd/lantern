@@ -86,8 +86,42 @@ describe(
           .update(ingestion?.artifact.content ?? "")
           .digest("hex"),
       );
-      expect(ingestion?.series).toHaveLength(3);
-      expect(ingestion?.observations).toHaveLength(6);
+      expect(ingestion?.series).toHaveLength(5);
+      expect(ingestion?.observations).toHaveLength(10);
+      const aggregateSeries =
+        ingestion?.series.filter(
+          (series) =>
+            series.dimensions.store === "google_play" &&
+            Object.keys(series.dimensions).length === 1,
+        ) ?? [];
+      expect(aggregateSeries.map((series) => series.metric)).toEqual([
+        "store_listing_visitors",
+        "store_listing_acquisitions",
+      ]);
+      const aggregateMetrics = new Map(
+        aggregateSeries.map((series) => [series.id, series.metric]),
+      );
+      expect(
+        ingestion?.observations
+          .filter((observation) => aggregateMetrics.has(observation.seriesId))
+          .map((observation) => ({
+            metric: aggregateMetrics.get(observation.seriesId),
+            windowStart: observation.windowStart,
+            value: observation.value,
+            normalizationRevision: observation.normalizationRevision,
+          })),
+      ).toEqual(
+        ["2026-08-23", "2026-08-31"].flatMap((day) =>
+          ["store_listing_visitors", "store_listing_acquisitions"].map(
+            (metric) => ({
+              metric,
+              windowStart: `${day}T00:00:00.000Z`,
+              value: "0",
+              normalizationRevision: "google-play-cloud-storage-v4",
+            }),
+          ),
+        ),
+      );
       expect(ingestion?.cursor).toMatchObject({
         provider: "google-play-cloud-storage",
         applicationId,
@@ -101,7 +135,7 @@ describe(
         accountIdentity,
         reportKind: "discovery",
         artifactId: ingestion?.artifact.id,
-        observationCount: 6,
+        observationCount: 10,
         noData: false,
         windowStart: googlePlayExportVcrRequest.startDate,
         windowEnd: googlePlayExportVcrRequest.endDate,
