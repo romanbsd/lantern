@@ -22,11 +22,25 @@ describe("Google Play export recorded contract", { concurrent: false }, () => {
       provider: "google-play-cloud-storage",
       accountIdentity,
       request: googlePlayExportVcrRequest,
-      normalizationRevision: "google-play-cloud-storage-v1",
+      normalizationRevision: "google-play-cloud-storage-v4",
       sensitivity: "internal",
       rowCount: 2,
     });
-    expect(report.points).toHaveLength(6);
+    expect(report.points).toHaveLength(10);
+    // Retain source country metrics; derive only the measured store-wide counts.
+    expect(report.points.filter((point) => !point.dimensions.country)).toEqual(
+      ["2026-08-23", "2026-08-31"].flatMap((date) =>
+        ["store_listing_visitors", "store_listing_acquisitions"].map(
+          (metric) => ({
+            date,
+            metric,
+            unit: "count",
+            value: "0",
+            dimensions: { store: "google_play" },
+          }),
+        ),
+      ),
+    );
     expect(new Set(report.points.map((point) => point.value))).toEqual(
       new Set(["0"]),
     );

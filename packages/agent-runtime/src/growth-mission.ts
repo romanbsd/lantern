@@ -536,8 +536,8 @@ export function registerGrowthMission(
             SELECT 1 FROM experiments
              WHERE application_id = ${applicationId}
                AND specification #>> '{storeConversionPlan,method}' = 'observed_store_conversion_pre_post'
-               AND specification #> '{storeConversionPlan,binding}' IS NOT NULL
-               AND specification #> '{storeConversionPlan,binding,publicationTarget}' IS NOT NULL
+               AND specification #>> '{storeConversionPlan,binding}' IS NOT NULL
+               AND specification #>> '{storeConversionPlan,binding,publicationTarget}' IS NOT NULL
                AND specification #> '{storeConversionReadout,status}' IS DISTINCT FROM '"completed"'::jsonb
                AND status NOT IN ('retired', 'won', 'lost', 'scaled')
           ) AS active
