@@ -1,0 +1,218 @@
+/// <reference lib="dom" />
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  GrowthStageReview,
+  PayloadOperatorCommand,
+} from "@lantern/contracts";
+import { growthStageFixture } from "../../../test-support/growth-stage-fixture.js";
+import { OperatorGrowthStage } from "../src/components/OperatorGrowthStage.js";
+
+const { refresh, submitLanternCommand } = vi.hoisted(() => ({
+  refresh: vi.fn(),
+  submitLanternCommand: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("next/link", async () => {
+  const React = await import("react");
+  return {
+    default: ({
+      children,
+      ...props
+    }: React.AnchorHTMLAttributes<HTMLAnchorElement>) =>
+      React.createElement("a", props, children),
+  };
+});
+vi.mock("../src/lantern-command-endpoint.js", () => ({ submitLanternCommand }));
+
+let root: Root | undefined;
+let container: HTMLDivElement;
+let fixture: ReturnType<typeof growthStageFixture>;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  fixture = growthStageFixture();
+  sessionStorage.clear();
+  container = document.createElement("div");
+  document.body.append(container);
+});
+
+afterEach(() => {
+  if (root) act(() => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  sessionStorage.clear();
+});
+
+function mount(review: GrowthStageReview = fixture.review): void {
+  root = createRoot(container);
+  act(() => root!.render(<OperatorGrowthStage review={review} />));
+}
+
+function approvalButton(): HTMLButtonElement {
+  const button = container.querySelector("button");
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error("Approval button was not rendered");
+  }
+  return button;
+}
+
+function savedApprovalKey(review = fixture.review): string {
+  return `lantern:growth-stage:${review.applicationId}`;
+}
+
+function savedApproval(
+  review = fixture.review,
+  stageSha256 = review.stageSha256,
+): PayloadOperatorCommand {
+  return {
+    type: "growth_stage.approve",
+    applicationId: review.applicationId,
+    input: {
+      stageSha256,
+      requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    },
+  } as PayloadOperatorCommand;
+}
+
+function response(status: number): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => ({}),
+  } as Response;
+}
+
+describe("OperatorGrowthStage", () => {
+  it("renders the proposed change and evidence without submitting on mount", () => {
+    mount();
+
+    expect(container.textContent).toContain("Original listing copy");
+    expect(container.textContent).toContain(
+      "Grow journal and cultivation planning",
+    );
+    expect(container.textContent).toContain(
+      "Clear verified wording may improve conversion.",
+    );
+    expect(container.textContent).toContain(
+      fixture.review.research[0]!.summary,
+    );
+    expect(container.textContent).toContain(
+      fixture.review.evidence[0]!.summary,
+    );
+    expect(container.textContent).toContain("20%");
+    expect(container.textContent).toContain("22%");
+    expect(container.textContent).toContain("100 visitors");
+    expect(container.textContent).toContain("28 days");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
+
+  it("submits one approval with the current stage digest and blocks an in-flight duplicate", async () => {
+    let resolveSubmission!: (result: Response) => void;
+    vi.mocked(submitLanternCommand).mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveSubmission = resolve;
+      }),
+    );
+    mount();
+
+    await act(async () => approvalButton().click());
+    const button = approvalButton();
+    expect(button.disabled).toBe(true);
+    await act(async () => button.click());
+
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+    const command = vi.mocked(submitLanternCommand).mock.calls[0]![0];
+    expect(command).toMatchObject({
+      type: "growth_stage.approve",
+      applicationId: fixture.review.applicationId,
+      input: { stageSha256: fixture.review.stageSha256 },
+    });
+    expect(command.input.requestId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+
+    await act(async () => resolveSubmission(response(200)));
+    expect(sessionStorage.getItem(savedApprovalKey())).toBeNull();
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("retains an unknown approval unchanged through retry and remount", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(response(500))
+      .mockResolvedValueOnce(response(200));
+    mount();
+
+    await act(async () => approvalButton().click());
+    const saved = sessionStorage.getItem(savedApprovalKey());
+    expect(saved).not.toBeNull();
+    const originalCommand = JSON.parse(saved!) as PayloadOperatorCommand;
+
+    act(() => root!.unmount());
+    root = undefined;
+    mount();
+    expect(approvalButton().textContent).toBe("Retry saved approval");
+    await act(async () => approvalButton().click());
+
+    expect(submitLanternCommand).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(
+      originalCommand,
+    );
+    expect(sessionStorage.getItem(savedApprovalKey())).toBeNull();
+  });
+
+  it.each([
+    ["foreign application", "foreign"],
+    ["malformed command", "malformed"],
+  ])("refuses a %s saved command", (_description, kind) => {
+    const command =
+      kind === "foreign"
+        ? {
+            ...savedApproval(),
+            applicationId: "99999999-9999-4999-8999-999999999999",
+          }
+        : { ...savedApproval(), type: "application.delete" };
+    sessionStorage.setItem(savedApprovalKey(), JSON.stringify(command));
+    mount();
+
+    expect(container.textContent).toContain(
+      "previous approval could not be recovered",
+    );
+    expect(approvalButton().disabled).toBe(true);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
+
+  it("keeps an ambiguous prior request but does not submit it after the stage changes", () => {
+    const prior = savedApproval(fixture.review, "b".repeat(64));
+    sessionStorage.setItem(savedApprovalKey(), JSON.stringify(prior));
+    mount();
+
+    expect(container.textContent).toContain(
+      "A previous approval request belongs to a different stage.",
+    );
+    expect(approvalButton().disabled).toBe(true);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem(savedApprovalKey())!)).toEqual(
+      prior,
+    );
+  });
+
+  it("disables blocked approval and renders no human control in automatic mode", () => {
+    mount({ ...fixture.review, state: "blocked" });
+    expect(approvalButton().disabled).toBe(true);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+
+    act(() => root!.unmount());
+    root = undefined;
+    mount({ ...fixture.review, requireStageApproval: false });
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).toContain("Automatic stage mode");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
+});
