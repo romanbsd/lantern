@@ -1,6 +1,10 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createLogger, parseLogLevel } from "@lantern/observability";
+import {
+  operatorReturnHeader,
+  safeOperatorReturnPath,
+} from "./operator-return-path";
 
 const logger = createLogger({
   service: "lantern-cms",
@@ -27,7 +31,7 @@ function safeRequestId(headers: Headers): string | undefined {
 }
 
 export function operatorLoginPath(nextPath: string): string {
-  return `/admin/login?redirect=${encodeURIComponent(nextPath)}`;
+  return `/admin/login?redirect=${encodeURIComponent(safeOperatorReturnPath(nextPath) ?? "/")}&reason=sign-in-required`;
 }
 
 export async function requireOperatorUser(
@@ -54,7 +58,12 @@ export async function requireOperatorUser(
       },
       "Operator authentication denied",
     );
-    redirect(operatorLoginPath(nextPath));
+    redirect(
+      operatorLoginPath(
+        safeOperatorReturnPath(requestHeaders.get(operatorReturnHeader)) ??
+          nextPath,
+      ),
+    );
   }
 
   return { id: String(authentication.user.id) };

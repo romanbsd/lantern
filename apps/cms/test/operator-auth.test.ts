@@ -35,18 +35,40 @@ beforeEach(() => {
 describe("operatorLoginPath", () => {
   it("returns operator requested path after Payload login", () => {
     expect(operatorLoginPath("/approvals")).toBe(
-      "/admin/login?redirect=%2Fapprovals",
+      "/admin/login?redirect=%2Fapprovals&reason=sign-in-required",
     );
   });
 
   it("encodes dynamic path content instead of creating login query fields", () => {
     expect(operatorLoginPath("/applications/app-1?tab=setup")).toBe(
-      "/admin/login?redirect=%2Fapplications%2Fapp-1%3Ftab%3Dsetup",
+      "/admin/login?redirect=%2Fapplications%2Fapp-1%3Ftab%3Dsetup&reason=sign-in-required",
     );
   });
 });
 
 describe("requireOperatorUser", () => {
+  it("preserves the exact nested page and query when a parent layout requires auth", async () => {
+    headers.mockReturnValue(
+      new Headers({
+        "x-lantern-operator-return-path":
+          "/applications/app-1/learning?experiment=exp-1&cursor=a%2Fb",
+      }),
+    );
+    auth.mockResolvedValue({ user: null });
+    await expect(requireOperatorUser("/applications/app-1")).rejects.toThrow(
+      "redirect:/admin/login?redirect=%2Fapplications%2Fapp-1%2Flearning%3Fexperiment%3Dexp-1%26cursor%3Da%252Fb&reason=sign-in-required",
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("exp-1");
+  });
+  it("falls back to its known local destination for a malformed return header", async () => {
+    headers.mockReturnValue(
+      new Headers({ "x-lantern-operator-return-path": "//external.example" }),
+    );
+    auth.mockResolvedValue({ user: null });
+    await expect(requireOperatorUser("/agents")).rejects.toThrow(
+      "redirect:/admin/login?redirect=%2Fagents&reason=sign-in-required",
+    );
+  });
   it("returns normalized identity and passes the original headers to Payload unchanged", async () => {
     const requestHeaders = new Headers({
       cookie: "payload-session=keep-private",
@@ -83,7 +105,7 @@ describe("requireOperatorUser", () => {
       auth.mockResolvedValue({ user: null });
       const nextPath = "/agents/researcher?token=do-not-log-next-path";
       const redirectPath =
-        "/admin/login?redirect=%2Fagents%2Fresearcher%3Ftoken%3Ddo-not-log-next-path";
+        "/admin/login?redirect=%2Fagents%2Fresearcher%3Ftoken%3Ddo-not-log-next-path&reason=sign-in-required";
 
       await expect(requireOperatorUser(nextPath)).rejects.toThrow(
         `redirect:${redirectPath}`,
