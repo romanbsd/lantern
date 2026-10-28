@@ -24,6 +24,7 @@ export * from "./github-issue-actions.js";
 export * from "./experiment-decision-service.js";
 export * from "./experiment-evaluation.js";
 export * from "./google-play-publication-actions.js";
+export * from "./google-play-publication-proposal.js";
 export * from "./google-play-release-submission-actions.js";
 export * from "./lifecycle-delivery-actions.js";
 export * from "./lifecycle-measurement-collection.js";
