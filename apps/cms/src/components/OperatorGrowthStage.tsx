@@ -384,7 +384,8 @@ function display(value: unknown): string {
         ? value
         : JSON.stringify(value, null, 2);
 }
-function percent(value: number): string {
+function percent(value: number | null): string {
+  if (value === null) return "Not established";
   return `${(value * 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
 }
 function fieldLabel(

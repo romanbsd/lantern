@@ -18,6 +18,7 @@ import { AppTweakCreditService } from "./apptweak-credit-service.js";
 import { PostgresAppTweakCreditStore } from "@lantern/db";
 import {
   BilledToolCallService,
+  GrowthStageService,
   CapabilityAutonomyService,
   ExternalActionAutonomyService,
   CapabilityReliabilityService,
@@ -993,6 +994,7 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    growthStages: new GrowthStageService(options.database, recordAudit),
     mastodonDispatchGaps: new MastodonDispatchGapService(
       new PostgresMastodonDispatchGapStore(options.database.sql),
       recordAudit,

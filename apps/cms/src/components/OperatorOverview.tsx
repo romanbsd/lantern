@@ -52,110 +52,117 @@ export function OperatorOverview({
     <main className="space-y-8">
       {pilotStage ? <OperatorGrowthStage review={pilotStage} /> : null}
       <details open={!pilotStage} className="space-y-6">
-        <summary className="cursor-pointer border-t border-lantern-line pt-5 text-base font-semibold underline underline-offset-4">Advanced controls, reports and history</summary>
+        <summary className="cursor-pointer border-t border-lantern-line pt-5 text-base font-semibold underline underline-offset-4">
+          Advanced controls, reports and history
+        </summary>
         <div className="mt-6 space-y-8">
-      {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
-      <OperatorGrowthMission
-        key={overview.id}
-        applicationId={overview.id}
-        schedule={missionSchedule}
-        run={missionRun}
-        stages={missionStages}
-      />
-      <RunFailureHistoryPanel
-        records={overview.runFailureHistory ? [overview.runFailureHistory] : []}
-      />
+          {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
+          <OperatorGrowthMission
+            key={overview.id}
+            applicationId={overview.id}
+            schedule={missionSchedule}
+            run={missionRun}
+            stages={missionStages}
+          />
+          <RunFailureHistoryPanel
+            records={
+              overview.runFailureHistory ? [overview.runFailureHistory] : []
+            }
+          />
 
-      <section className="space-y-4" aria-labelledby="research-results-heading">
-        <h2
-          id="research-results-heading"
-          className="text-xl font-semibold tracking-tight"
-        >
-          Research results
-        </h2>
-        {scopedResearchRuns.length === 0 ? (
-          <p className="text-sm text-lantern-muted">
-            No completed research yet. Finished runs will appear here.
-          </p>
-        ) : (
-          scopedResearchRuns.map((run) => {
-            const summary =
-              run.output &&
-              typeof run.output === "object" &&
-              "summary" in run.output &&
-              typeof run.output.summary === "string"
-                ? run.output.summary
-                : null;
-            return (
-              <Card key={run.id}>
-                <h3 className="font-semibold">
-                  {"capability" in run && run.capability === "marketing.aso"
-                    ? "ASO draft completed"
-                    : "Market research completed"}
-                  {run.completedAt
-                    ? ` · ${new Date(run.completedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`
-                    : ""}
-                </h3>
-                {summary ? (
-                  <p className="mt-2 whitespace-pre-wrap text-sm text-lantern-muted">
-                    {summary.slice(0, 500)}
-                    {summary.length > 500 ? "…" : ""}
-                  </p>
-                ) : null}
-                <Link
-                  className="mt-3 inline-block text-sm font-medium underline"
-                  href={`/applications/${overview.id}/runs/${run.id}`}
-                >
-                  Read full research result
-                </Link>
-              </Card>
-            );
-          })
-        )}
-      </section>
-
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <section className="space-y-4" aria-labelledby="decision-heading">
-          <h2
-            id="decision-heading"
-            className="text-xl font-semibold tracking-tight"
+          <section
+            className="space-y-4"
+            aria-labelledby="research-results-heading"
           >
-            Decision
-          </h2>
-          <BeliefCard overview={overview} />
-          <OpportunitiesCard overview={overview} />
-          <NextDecisionCard overview={overview} />
-        </section>
-        <SupportCards overview={overview} />
-      </div>
+            <h2
+              id="research-results-heading"
+              className="text-xl font-semibold tracking-tight"
+            >
+              Research results
+            </h2>
+            {scopedResearchRuns.length === 0 ? (
+              <p className="text-sm text-lantern-muted">
+                No completed research yet. Finished runs will appear here.
+              </p>
+            ) : (
+              scopedResearchRuns.map((run) => {
+                const summary =
+                  run.output &&
+                  typeof run.output === "object" &&
+                  "summary" in run.output &&
+                  typeof run.output.summary === "string"
+                    ? run.output.summary
+                    : null;
+                return (
+                  <Card key={run.id}>
+                    <h3 className="font-semibold">
+                      {"capability" in run && run.capability === "marketing.aso"
+                        ? "ASO draft completed"
+                        : "Market research completed"}
+                      {run.completedAt
+                        ? ` · ${new Date(run.completedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`
+                        : ""}
+                    </h3>
+                    {summary ? (
+                      <p className="mt-2 whitespace-pre-wrap text-sm text-lantern-muted">
+                        {summary.slice(0, 500)}
+                        {summary.length > 500 ? "…" : ""}
+                      </p>
+                    ) : null}
+                    <Link
+                      className="mt-3 inline-block text-sm font-medium underline"
+                      href={`/applications/${overview.id}/runs/${run.id}`}
+                    >
+                      Read full research result
+                    </Link>
+                  </Card>
+                );
+              })
+            )}
+          </section>
 
-      <OperatorOneOffResearchRun overview={overview} />
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <section className="space-y-4" aria-labelledby="decision-heading">
+              <h2
+                id="decision-heading"
+                className="text-xl font-semibold tracking-tight"
+              >
+                Decision
+              </h2>
+              <BeliefCard overview={overview} />
+              <OpportunitiesCard overview={overview} />
+              <NextDecisionCard overview={overview} />
+            </section>
+            <SupportCards overview={overview} />
+          </div>
 
-      {emptyDraft ? null : (
-        <section className="space-y-4" aria-labelledby="window-heading">
-          <h2
-            id="window-heading"
-            className="text-xl font-semibold tracking-tight"
-          >
-            Last 28 days
-          </h2>
-          {spendSeries.length > 0 ? (
-            <Chart
-              title="Did spend stay inside the ceiling?"
-              caption="Settled spend · application timezone · gaps are missing observations"
-              series={spendSeries}
-            />
-          ) : null}
-          {metricSeries.length > 0 ? (
-            <Chart
-              title="What moved after the last concluded experiment?"
-              caption="Canonical observations · 28 days"
-              series={metricSeries}
-            />
-          ) : null}
-          <CollectorFreshness chartWindow={chartWindow} />
-        </section>
-      )}
+          <OperatorOneOffResearchRun overview={overview} />
+
+          {emptyDraft ? null : (
+            <section className="space-y-4" aria-labelledby="window-heading">
+              <h2
+                id="window-heading"
+                className="text-xl font-semibold tracking-tight"
+              >
+                Last 28 days
+              </h2>
+              {spendSeries.length > 0 ? (
+                <Chart
+                  title="Did spend stay inside the ceiling?"
+                  caption="Settled spend · application timezone · gaps are missing observations"
+                  series={spendSeries}
+                />
+              ) : null}
+              {metricSeries.length > 0 ? (
+                <Chart
+                  title="What moved after the last concluded experiment?"
+                  caption="Canonical observations · 28 days"
+                  series={metricSeries}
+                />
+              ) : null}
+              <CollectorFreshness chartWindow={chartWindow} />
+            </section>
+          )}
         </div>
       </details>
     </main>

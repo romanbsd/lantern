@@ -111,6 +111,7 @@ function harness() {
       listingProposalId: null as string | null,
       experimentId: null as string | null,
     })),
+    approveStage: vi.fn(async (): Promise<unknown> => null),
     isStopped: vi.fn(async () => false),
     logger,
     now: () => clock,
@@ -142,6 +143,65 @@ function harness() {
 }
 
 describe("persistent growth mission", () => {
+  it.each([true, false])(
+    "requires human approval=%s before advancing a prepared stage",
+    async (requireStageApproval) => {
+      const h = harness();
+      h.app.configuration.growthMission = { requireStageApproval };
+      await h.tick();
+      h.finish("collect", {
+        evidenceId: randomUUID(),
+        signalSha256: "a".repeat(64),
+      });
+      await h.tick();
+      h.finish("research", { summary: "Scoped research" });
+      await h.tick();
+      h.finish("draft", { summary: "Verified draft" });
+      const prepared = {
+        requests: [],
+        listingProposalId: randomUUID(),
+        experimentId: randomUUID(),
+      };
+      h.dependencies.prepareExperiment.mockResolvedValue(prepared);
+      h.dependencies.approveStage.mockResolvedValue({ actionId: randomUUID() });
+      expect(await h.tick()).toMatchObject({
+        state: requireStageApproval ? "approval_ready" : "observing",
+      });
+      expect(h.dependencies.approveStage).toHaveBeenCalledTimes(
+        requireStageApproval ? 0 : 1,
+      );
+      if (!requireStageApproval)
+        expect(h.dependencies.approveStage).toHaveBeenCalledWith(appId, {
+          listingProposalId: prepared.listingProposalId,
+          experimentId: prepared.experimentId,
+        });
+    },
+  );
+  it("does not approve an automatic stage if cancellation arrives during preparation", async () => {
+    const h = harness();
+    h.app.configuration.growthMission = { requireStageApproval: false };
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    await h.tick();
+    h.finish("research", { summary: "Research" });
+    await h.tick();
+    h.finish("draft", { summary: "Draft" });
+    let cancelled = false;
+    h.context.isCancellationRequested = vi.fn(async () => cancelled);
+    h.dependencies.prepareExperiment.mockImplementation(async () => {
+      cancelled = true;
+      return {
+        requests: [],
+        listingProposalId: randomUUID(),
+        experimentId: randomUUID(),
+      };
+    });
+    expect(await h.tick()).toMatchObject({ state: "paused" });
+    expect(h.dependencies.approveStage).not.toHaveBeenCalled();
+  });
   it("collects newly available prerequisites with stable retry identity and resumes without restarting", async () => {
     const h = harness();
     const request: GrowthMissionRequest = {
