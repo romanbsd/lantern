@@ -40,6 +40,18 @@ for await (const line of lines) {
 function toolResult(name) {
   if (name === "edits_insert") return jsonResult({ id: "fixture-edit" });
   if (name === "edits_details_get") {
+    if (process.argv.includes("--provider-error")) {
+      return {
+        isError: true,
+        structuredContent: { status: 403 },
+        content: [
+          {
+            type: "text",
+            text: 'upstream returned 403 Forbidden: {"error":{"code":403,"status":"PERMISSION_DENIED","message":"private-provider-secret"}}',
+          },
+        ],
+      };
+    }
     const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
     if (
       !credentialsPath ||

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createLogger } from "@lantern/observability";
 import {
   googlePlayMcpPublicationMethods,
   StoreListingContentSchema,
@@ -517,6 +518,88 @@ describe("extractGooglePlayMcpToolResult", () => {
     ).toThrow("without diagnostic content");
   });
 
+  it.each(["structured", "legacy"])(
+    "keeps safe method/status/reason diagnostics from %s provider failures",
+    (format) => {
+      const body = {
+        error: {
+          code: 400,
+          status: "INVALID_ARGUMENT",
+          message:
+            "Changes cannot be sent for review automatically. credential=private-secret",
+        },
+      };
+      const result = {
+        isError: true,
+        content: [
+          {
+            type: "text" as const,
+            text: `upstream returned 400 Bad Request: ${JSON.stringify(body)}`,
+          },
+        ],
+        structuredContent:
+          format === "structured" ? { status: 400, body } : { status: 400 },
+      };
+      let failure: unknown;
+      try {
+        extractGooglePlayMcpToolResult(result, "edits_commit");
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toMatchObject({ kind: "provider", retryable: false });
+      expect((failure as Error).message).toContain(
+        "method=edits_commit; httpStatus=400; providerStatus=INVALID_ARGUMENT; reason=manual_review_required",
+      );
+      expect((failure as Error).message).toMatch(
+        /diagnosticSha256=[a-f0-9]{64}$/,
+      );
+      expect((failure as Error).message).not.toContain("private-secret");
+      expect((failure as Error).cause).toBeUndefined();
+    },
+  );
+
+  it("does not promote untrusted method/status/message content into diagnostics", () => {
+    expect(() =>
+      extractGooglePlayMcpToolResult(
+        {
+          isError: true,
+          structuredContent: {
+            status: "private-secret",
+            body: {
+              error: {
+                code: 400,
+                status: "private-secret",
+                message: "private-secret",
+              },
+            },
+          },
+          content: [{ type: "text", text: "private-secret" }],
+        },
+        "private-secret",
+      ),
+    ).toThrow(
+      /method=unknown; httpStatus=unknown; providerStatus=unknown; reason=unknown/,
+    );
+  });
+
+  it("bounds error text even when structured content is small", () => {
+    expect(() =>
+      extractGooglePlayMcpToolResult(
+        {
+          isError: true,
+          structuredContent: { status: 400 },
+          content: [
+            {
+              type: "text",
+              text: "x".repeat(MAX_GOOGLE_PLAY_MCP_RESULT_BYTES),
+            },
+          ],
+        },
+        "edits_commit",
+      ),
+    ).toThrow("byte limit");
+  });
+
   it("rejects oversized, ambiguous, and invalid text results", () => {
     expect(() =>
       extractGooglePlayMcpToolResult({
@@ -546,6 +629,46 @@ describe("extractGooglePlayMcpToolResult", () => {
 });
 
 describe("withStdioGooglePlayMcp", () => {
+  it("logs the actual failing method and safe provider status through the official stdio client", async () => {
+    const fixture = new URL(
+      "./fixtures/google-play-mcp-stdio.mjs",
+      import.meta.url,
+    );
+    const logger = createLogger({
+      service: "google-play-test",
+      level: "silent",
+    });
+    const warn = vi.spyOn(logger, "warn");
+    await expect(
+      withStdioGooglePlayMcp(
+        {
+          command: process.execPath,
+          args: [fixture.pathname, "--provider-error"],
+          serviceAccountJson: '{"client_email":"fixture@example.test"}',
+          timeoutMs: 5_000,
+          logger,
+        },
+        (collector) => collector.collect("org.gugl.spore"),
+      ),
+    ).rejects.toMatchObject({
+      kind: "provider",
+      retryable: false,
+      message: expect.stringContaining(
+        "method=edits_details_get; httpStatus=403; providerStatus=PERMISSION_DENIED",
+      ),
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "adapter.google_play_mcp.tool_failed",
+        method: "edits_details_get",
+        err: expect.any(Error),
+      }),
+      expect.any(String),
+    );
+    const fields = warn.mock.calls[0]?.[0] as { err: Error };
+    expect(fields.err.message).not.toContain("private-provider-secret");
+    expect(fields.err.cause).toBeUndefined();
+  });
   it("accepts a generated tool catalog above the individual result limit", async () => {
     const fixture = new URL(
       "./fixtures/google-play-mcp-stdio.mjs",
@@ -1071,54 +1194,84 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
     },
   );
 
-  it("requires reconciliation when commit outcome or committed readback is uncertain", async () => {
-    let listingReads = 0;
-    const callTool = vi.fn(async (name: string) => {
-      if (name === "edits_insert") return { id: "edit-1" };
-      if (name === "edits_listings_list") {
-        listingReads += 1;
-        if (listingReads === 1)
+  it.each(["transport", "provider"])(
+    "requires reconciliation without replay after a %s commit failure",
+    async (failureType) => {
+      let listingReads = 0;
+      const callTool = vi.fn(async (name: string) => {
+        if (name === "edits_insert") return { id: "edit-1" };
+        if (name === "edits_listings_list") {
+          listingReads += 1;
+          if (listingReads === 1)
+            return {
+              listings: [
+                {
+                  language: "en-US",
+                  title: "Spore",
+                  shortDescription: "Short",
+                  fullDescription: "Full",
+                },
+              ],
+            };
           return {
-            listings: [
-              {
-                language: "en-US",
-                title: "Spore",
-                shortDescription: "Short",
-                fullDescription: "Full",
-              },
-            ],
+            listings: publicationProposal.targetContent.localizations.map(
+              (localization) => ({
+                language: localization.locale,
+                title: localization.name,
+                shortDescription: localization.shortDescription ?? undefined,
+                fullDescription: localization.fullDescription ?? undefined,
+              }),
+            ),
           };
-        return {
-          listings: publicationProposal.targetContent.localizations.map(
-            (localization) => ({
-              language: localization.locale,
-              title: localization.name,
-              shortDescription: localization.shortDescription ?? undefined,
-              fullDescription: localization.fullDescription ?? undefined,
-            }),
-          ),
-        };
-      }
-      if (name === "edits_commit") throw new Error("connection closed");
-      return {};
-    });
-    const transport = invoker({
-      listTools: vi.fn(async () =>
-        googlePlayMcpPublicationMethods.map((name) => ({ name })),
-      ),
-      callTool,
-    });
-    await expect(
-      new GooglePlayMcpListingCollector(transport).publishProposal(
-        publicationProposal,
-        "org.gugl.spore",
-        publicationBase,
-      ),
-    ).rejects.toMatchObject({
-      kind: "reconciliation_required",
-      retryable: false,
-    });
-  });
+        }
+        if (name === "edits_commit") {
+          if (failureType === "provider")
+            return extractGooglePlayMcpToolResult(
+              {
+                isError: true,
+                structuredContent: { status: 400 },
+                content: [
+                  {
+                    type: "text",
+                    text: 'upstream returned 400 Bad Request: {"error":{"code":400,"status":"FAILED_PRECONDITION","message":"Changes cannot be sent for review automatically"}}',
+                  },
+                ],
+              },
+              name,
+            );
+          throw new Error("connection closed");
+        }
+        return {};
+      });
+      const transport = invoker({
+        listTools: vi.fn(async () =>
+          googlePlayMcpPublicationMethods.map((name) => ({ name })),
+        ),
+        callTool,
+      });
+      const execution = new GooglePlayMcpListingCollector(
+        transport,
+      ).publishProposal(publicationProposal, "org.gugl.spore", publicationBase);
+      await expect(execution).rejects.toMatchObject({
+        kind: "reconciliation_required",
+        retryable: false,
+      });
+      expect(
+        callTool.mock.calls.filter(([name]) => name === "edits_commit"),
+      ).toHaveLength(1);
+      expect(
+        callTool.mock.calls.filter(([name]) => name === "edits_delete"),
+      ).toHaveLength(0);
+      if (failureType === "provider")
+        await expect(execution).rejects.toMatchObject({
+          cause: {
+            message: expect.stringContaining(
+              "method=edits_commit; httpStatus=400; providerStatus=FAILED_PRECONDITION; reason=manual_review_required",
+            ),
+          },
+        });
+    },
+  );
 
   it("refuses unsupported fields and incomplete method grants before opening an edit", async () => {
     const unsupported = {
