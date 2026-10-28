@@ -57,11 +57,9 @@ CREATE TABLE store_listing_proposal_opportunities(application_id uuid NOT NULL,p
     `);
   });
   afterAll(async () => {
-    await sql?.end();
-    if (admin) {
-      await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
-      await admin.end();
-    }
+    await sql.end();
+    await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
+    await admin.end();
   });
   async function seed() {
     const applicationId = randomUUID(),
@@ -232,8 +230,8 @@ CREATE TABLE store_listing_proposal_opportunities(application_id uuid NOT NULL,p
       h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
     ]);
     expect(results[0]).toEqual(results[1]);
-    expect(results[0]?.status).toBe("draft");
-    expect(results[0]?.storeConversionPlan).toMatchObject({
+    expect(results[0].status).toBe("draft");
+    expect(results[0].storeConversionPlan).toMatchObject({
       planSha256: plan.planSha256,
       binding: {
         requestId: actor.requestId,
@@ -376,15 +374,16 @@ CREATE TABLE store_listing_proposal_opportunities(application_id uuid NOT NULL,p
   });
   it("does not hide a competing series behind multiple recent rows of one series", async () => {
     const h = await seed();
-    const [ratio] =
-      await sql`SELECT * FROM metric_observations WHERE application_id=${h.applicationId} AND id=${h.ids.store_listing_conversion_rate!}`;
-    await sql`INSERT INTO metric_observations SELECT application_id,${randomUUID()},series_id,value,raw_artifact_id,normalization_revision,window_start-interval '1day',window_end-interval '1day',fresh_until,normalized_at FROM metric_observations WHERE application_id=${h.applicationId} AND id=${ratio!.id}`;
+    const ratioId = h.ids.store_listing_conversion_rate;
+    if (typeof ratioId !== "string")
+      throw new Error("Seeded ratio observation ID is required");
+    await sql`INSERT INTO metric_observations SELECT application_id,${randomUUID()},series_id,value,raw_artifact_id,normalization_revision,window_start-interval '1day',window_end-interval '1day',fresh_until,normalized_at FROM metric_observations WHERE application_id=${h.applicationId} AND id=${ratioId}`;
     const other = randomUUID();
     expect((await loadStoreConversionBaseline(sql, h.applicationId))?.id).toBe(
       h.ids.store_listing_conversion_rate,
     );
     await sql`INSERT INTO metric_series VALUES(${h.applicationId},${other},'google-play-cloud-storage','store_listing_conversion_rate','ratio','{}')`;
-    await sql`INSERT INTO metric_observations SELECT application_id,${randomUUID()},${other},value,raw_artifact_id,normalization_revision,window_start-interval '3days',window_end-interval '3days',fresh_until,normalized_at FROM metric_observations WHERE application_id=${h.applicationId} AND id=${ratio!.id}`;
+    await sql`INSERT INTO metric_observations SELECT application_id,${randomUUID()},${other},value,raw_artifact_id,normalization_revision,window_start-interval '3days',window_end-interval '3days',fresh_until,normalized_at FROM metric_observations WHERE application_id=${h.applicationId} AND id=${ratioId}`;
     expect(await loadStoreConversionBaseline(sql, h.applicationId)).toBeNull();
     await sql`UPDATE metric_observations SET fresh_until=now()-interval '1second' WHERE application_id=${h.applicationId} AND series_id=${other}`;
     expect((await loadStoreConversionBaseline(sql, h.applicationId))?.id).toBe(
