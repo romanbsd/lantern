@@ -3,10 +3,24 @@ import type { LearnPage } from "./payload-types";
 
 export function createPayloadCollections(
   mediaStaticDir: string,
+  staffSessionTtlSeconds = 7 * 24 * 60 * 60,
 ): CollectionConfig[] {
+  if (
+    !Number.isSafeInteger(staffSessionTtlSeconds) ||
+    staffSessionTtlSeconds < 60 * 60 ||
+    staffSessionTtlSeconds > 30 * 24 * 60 * 60
+  ) {
+    throw new Error(
+      "LANTERN_STAFF_SESSION_TTL_SECONDS must be an integer between 3600 and 2592000",
+    );
+  }
   const users: CollectionConfig = {
     slug: "users",
-    auth: { useAPIKey: true },
+    auth: {
+      useAPIKey: true,
+      useSessions: true,
+      tokenExpiration: staffSessionTtlSeconds,
+    },
     admin: { useAsTitle: "email" },
     access: {
       create: ({ req }) => Boolean(req.user),
