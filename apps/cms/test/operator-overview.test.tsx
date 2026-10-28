@@ -25,6 +25,7 @@ const {
   applicationOverview,
   applicationChartWindow,
   applicationCards,
+  stageReview,
   listRecentCompleted,
   listRecent,
   listSchedules,
@@ -37,6 +38,7 @@ const {
   applicationOverview: vi.fn(),
   applicationChartWindow: vi.fn(),
   applicationCards: vi.fn(),
+  stageReview: vi.fn().mockResolvedValue(null),
   listRecentCompleted: vi.fn(),
   listRecent: vi.fn().mockResolvedValue([]),
   listSchedules: vi.fn().mockResolvedValue([]),
@@ -56,6 +58,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
+  getLanternGrowthStageStore: () => ({ review: stageReview }),
   getLanternRunStore: () => ({
     listRecentCompleted,
     listRecent,
@@ -203,6 +206,7 @@ describe("OperatorOverview", () => {
   });
   beforeEach(() => {
     applicationOverview.mockReset();
+    stageReview.mockReset().mockResolvedValue(null);
     applicationChartWindow.mockReset();
     applicationCards.mockReset();
     refresh.mockReset();
@@ -887,6 +891,7 @@ describe("ApplicationWorkspaceHeader", () => {
 describe("application workspace routes", () => {
   beforeEach(() => {
     applicationOverview.mockReset();
+    stageReview.mockReset().mockResolvedValue(null);
     applicationChartWindow.mockReset();
     applicationCards.mockReset();
     requireOperatorUser.mockReset();
@@ -936,6 +941,10 @@ describe("application workspace routes", () => {
     );
     expect(applicationOverview).toHaveBeenCalledWith(applicationId);
     expect(applicationChartWindow).toHaveBeenCalledWith(applicationId);
+    expect(stageReview).toHaveBeenCalledWith(applicationId);
+    expect(requireOperatorUser.mock.invocationCallOrder[0]).toBeLessThan(
+      stageReview.mock.invocationCallOrder[0] ?? 0,
+    );
     expect(listRecentCompleted).toHaveBeenCalledWith(
       applicationId,
       "marketing.research",
@@ -972,6 +981,7 @@ describe("application workspace routes", () => {
 
     expect(applicationOverview).not.toHaveBeenCalled();
     expect(applicationChartWindow).not.toHaveBeenCalled();
+    expect(stageReview).not.toHaveBeenCalled();
     expect(listRecentCompleted).not.toHaveBeenCalled();
   });
 });
