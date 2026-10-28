@@ -75,7 +75,6 @@ suite("observed conversion readout production SQL", () => {
   }, 120_000);
 
   afterAll(async () => {
-    if (!databaseUrl || !sql) return;
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
     await sql.end({ timeout: 5 });
   });
@@ -319,10 +318,14 @@ suite("observed conversion readout production SQL", () => {
     }
   }
 
-  async function insertOtherPublication(status: string) {
+  async function insertOtherPublication(
+    status: string,
+    createdAt = "2026-10-28T12:00:00Z",
+  ) {
     const id = randomUUID();
-    await sql`INSERT INTO external_actions(application_id,id,action_type,idempotency_key,request_sha256,status,request,created_at,completed_at,next_attempt_at,company_id,trace_id,causation_id,correlation_id,provenance,created_by_kind,created_by_id)
-      VALUES(${applicationId},${id},'store_listing.publish.google_play',${`other-${id}`},${"d".repeat(64)},${status},${sql.json({ packageName: "com.example.readout" })},'2026-10-28T12:00:00Z',${status === "succeeded" ? "2026-10-28T12:01:00Z" : null},'2026-10-28T12:00:00Z',${companyId},${id},${id},${id},'[]','service','fixture')`;
+    const executionLeaseId = status === "executing" ? randomUUID() : null;
+    await sql`INSERT INTO external_actions(application_id,id,action_type,idempotency_key,request_sha256,status,request,created_at,completed_at,next_attempt_at,execution_lease_id,execution_lease_expires_at,company_id,trace_id,causation_id,correlation_id,provenance,created_by_kind,created_by_id)
+      VALUES(${applicationId},${id},'store_listing.publish.google_play',${`other-${id}`},${"d".repeat(64)},${status},${sql.json({ packageName: "com.example.readout" })},${createdAt},${status === "succeeded" ? "2026-10-28T12:01:00Z" : null},${createdAt},${executionLeaseId},${executionLeaseId ? "2026-10-28T13:00:00Z" : null},${companyId},${id},${id},${id},'[]','service','fixture')`;
     return id;
   }
 
@@ -705,6 +708,68 @@ suite("observed conversion readout production SQL", () => {
     });
   });
 
+  it("blocks a still-executing package publication that began before the tracked publication", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const otherActionId = await insertOtherPublication(
+      "executing",
+      "2026-10-26T12:00:00Z",
+    );
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout).toMatchObject({
+      status: "blocked",
+      outcome: null,
+      blocker: expect.stringContaining("executing"),
+    });
+    await sql`UPDATE external_actions SET status='failed',execution_lease_id=NULL,
+      execution_lease_expires_at=NULL,completed_at=now()
+      WHERE application_id=${applicationId} AND id=${otherActionId}`;
+  });
+
+  it("confounds a reconciling package publication that began before the tracked publication", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const otherActionId = await insertOtherPublication(
+      "reconciling",
+      "2026-10-26T12:00:00Z",
+    );
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout).toMatchObject({
+      status: "completed",
+      outcome: "inconclusive",
+      blocker: expect.stringContaining("publication"),
+    });
+    expect(result.status).toBe("draft");
+    expect(result.decision).toBe("pending");
+    await sql`UPDATE external_actions SET status='failed',completed_at=now()
+      WHERE application_id=${applicationId} AND id=${otherActionId}`;
+  });
+
+  it.each(["succeeded", "reconciling"])(
+    "treats an overlapping %s publication action as a confound",
+    async (actionStatus) => {
+      const copyId = await makeBoundExperimentCopy();
+      const otherActionId = await insertOtherPublication(actionStatus);
+      const result = await new PostgresStoreConversionReadoutStore(
+        sql,
+        () => currentTime,
+      ).advance(applicationId, copyId, actor);
+      expect(result.storeConversionReadout).toMatchObject({
+        status: "completed",
+        outcome: "inconclusive",
+        blocker: expect.stringContaining("publication"),
+      });
+      expect(result.status).toBe("draft");
+      expect(result.decision).toBe("pending");
+      await sql`UPDATE external_actions SET status='failed',completed_at=now()
+        WHERE application_id=${applicationId} AND id=${otherActionId}`;
+    },
+  );
+
   it("treats a differing post-publication snapshot as a known confound", async () => {
     const copyId = await makeBoundExperimentCopy();
     await sql`INSERT INTO store_listing_snapshots(application_id,id,platform,external_app_id,version,source_revision,revision_sha256,content,collected_at,request_sha256,request_id,created_by)
@@ -719,23 +784,4 @@ suite("observed conversion readout production SQL", () => {
       blocker: expect.stringContaining("snapshot"),
     });
   });
-
-  it.each(["succeeded", "reconciling"])(
-    "treats an overlapping %s publication action as a confound",
-    async (actionStatus) => {
-      const copyId = await makeBoundExperimentCopy();
-      await insertOtherPublication(actionStatus);
-      const result = await new PostgresStoreConversionReadoutStore(
-        sql,
-        () => currentTime,
-      ).advance(applicationId, copyId, actor);
-      expect(result.storeConversionReadout).toMatchObject({
-        status: "completed",
-        outcome: "inconclusive",
-        blocker: expect.stringContaining("publication"),
-      });
-      expect(result.status).toBe("draft");
-      expect(result.decision).toBe("pending");
-    },
-  );
 });

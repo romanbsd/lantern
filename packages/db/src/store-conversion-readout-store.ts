@@ -213,7 +213,7 @@ export class PostgresStoreConversionReadoutStore {
                   : "target_not_met"
               : null;
             const blocker = unresolvedMutation
-              ? "A same-package publication action is awaiting approval or reconciliation; no external change is established."
+              ? "A same-package publication action is still executing; reconcile its outcome before attributing this window."
               : confounded
                 ? conflictingMutation
                   ? "A second publication or unresolved package mutation overlaps this fixed window."
@@ -543,24 +543,26 @@ async function conflictingMutationState(
   publishedAt: string,
   endExclusive: string,
 ): Promise<"confounded" | "unresolved" | null> {
-  const rows = await tx<Array<{ status: string }>>`
-    SELECT status FROM external_actions
+  const [state] = await tx<
+    Array<{ has_confounded: boolean; has_executing: boolean }>
+  >`
+    SELECT
+      COALESCE(bool_or(status IN ('succeeded', 'reconciling')), false) AS has_confounded,
+      COALESCE(bool_or(status = 'executing'), false) AS has_executing
+      FROM external_actions
      WHERE application_id = ${applicationId}
        AND action_type = 'store_listing.publish.google_play'
        AND id <> ${ownActionId}
        AND request->>'packageName' = ${packageName}
        AND created_at < ${endExclusive}::timestamptz
-       AND COALESCE(completed_at, created_at) >= ${publishedAt}::timestamptz
-       AND status IN ('succeeded', 'executing', 'reconciling')
-     LIMIT 1
+       AND (
+         (status = 'succeeded'
+           AND completed_at >= ${publishedAt}::timestamptz)
+         OR status IN ('executing', 'reconciling')
+       )
   `;
-  if (
-    rows.some(
-      (row) => row.status === "succeeded" || row.status === "reconciling",
-    )
-  )
-    return "confounded";
-  if (rows.length > 0) return "unresolved";
+  if (state?.has_confounded) return "confounded";
+  if (state?.has_executing) return "unresolved";
   return null;
 }
 
