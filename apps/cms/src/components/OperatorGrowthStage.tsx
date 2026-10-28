@@ -162,7 +162,7 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
           {review.proposal.diff.map((entry, index) => (
             <div
               className="space-y-3 border-b border-lantern-line pb-5"
-              key={`${entry.path.join(".")}:${index}`}
+              key={`${entry.path.join(".")}:${String(index)}`}
             >
               <h4 className="font-semibold">
                 {fieldLabel(entry.path, review)}
@@ -342,7 +342,7 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
               inFlight.current ||
               status.kind === "loading" ||
               review.state !== "awaiting_approval" ||
-              Boolean(changed)
+              changed
             }
             className="rounded-md bg-lantern-moss px-5 py-3 text-base font-semibold text-white hover:bg-lantern-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lantern-moss disabled:cursor-not-allowed disabled:opacity-60"
           >

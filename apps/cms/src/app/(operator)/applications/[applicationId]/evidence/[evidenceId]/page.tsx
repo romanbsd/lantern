@@ -22,7 +22,7 @@ export default async function StageEvidencePage({
     applicationId,
     [evidenceId],
   );
-  if (!evidence || evidence.applicationId !== applicationId) notFound();
+  if (evidence?.applicationId !== applicationId) notFound();
   return (
     <main className="mx-auto max-w-4xl space-y-6">
       <Link
