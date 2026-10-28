@@ -4,7 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ExperimentSchema,
   ExperimentMeasurementBindingSchema,
+  StoreListingContentSchema,
 } from "@lantern/contracts";
+import {
+  diffStoreListingContent,
+  storeListingContentSha256,
+  storeListingRevisionSha256,
+} from "@lantern/core";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
   PostgresStoreConversionPlanStore,
@@ -31,6 +37,14 @@ suite("observed conversion plan production SQL", () => {
     // and scope constraints; live drill separately exercises migrated tables.
     await sql.unsafe(`
       CREATE TABLE applications(id uuid PRIMARY KEY,company_id uuid NOT NULL);
+CREATE TABLE evidence_records(application_id uuid NOT NULL,id uuid NOT NULL,company_id uuid NOT NULL,content jsonb NOT NULL,content_sha256 text NOT NULL,observed_at timestamptz NOT NULL,sensitivity text NOT NULL,source jsonb NOT NULL,created_by_id text,PRIMARY KEY(application_id,id));
+CREATE TABLE store_listing_owned_review_observations(application_id uuid NOT NULL,snapshot_id uuid NOT NULL,evidence_id uuid NOT NULL,observation_sha256 text NOT NULL,full_content jsonb NOT NULL,evidence_content jsonb NOT NULL,PRIMARY KEY(application_id,snapshot_id,evidence_id));
+CREATE FUNCTION owned_review_rating_observation_is_current(uuid,uuid) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT false $$;
+CREATE TABLE store_listing_snapshots(application_id uuid NOT NULL,id uuid NOT NULL,platform text NOT NULL,external_app_id text NOT NULL,version int NOT NULL,source_revision text NOT NULL,revision_sha256 text NOT NULL,content jsonb NOT NULL,source_updated_at timestamptz,collected_at timestamptz NOT NULL,request_sha256 text NOT NULL,request_id text NOT NULL,created_by text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(application_id,id));
+CREATE TABLE store_listing_snapshot_evidence(application_id uuid NOT NULL,snapshot_id uuid NOT NULL,evidence_id uuid NOT NULL,PRIMARY KEY(application_id,snapshot_id,evidence_id));
+CREATE TABLE store_listing_proposals(application_id uuid NOT NULL,id uuid NOT NULL,request_id text NOT NULL,platform text NOT NULL,external_app_id text NOT NULL,base_snapshot_id uuid NOT NULL,base_revision_sha256 text NOT NULL,target_content jsonb NOT NULL,target_content_sha256 text NOT NULL,diff jsonb NOT NULL,created_by text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(application_id,id));
+CREATE TABLE store_listing_proposal_evidence(application_id uuid NOT NULL,proposal_id uuid NOT NULL,evidence_id uuid NOT NULL,PRIMARY KEY(application_id,proposal_id,evidence_id));
+CREATE TABLE store_listing_proposal_opportunities(application_id uuid NOT NULL,proposal_id uuid NOT NULL,opportunity_id uuid NOT NULL,PRIMARY KEY(application_id,proposal_id,opportunity_id));
       CREATE TABLE hypotheses(application_id uuid NOT NULL,id uuid NOT NULL,PRIMARY KEY(application_id,id));
       CREATE TABLE experiments(application_id uuid NOT NULL,id uuid NOT NULL,hypothesis_id uuid,title text,created_at timestamptz NOT NULL DEFAULT now(),specification jsonb NOT NULL,status text NOT NULL DEFAULT 'draft',version int NOT NULL DEFAULT 1,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(application_id,id));
       CREATE TABLE experiment_events(application_id uuid NOT NULL,experiment_id uuid NOT NULL,from_status text,to_status text NOT NULL,actor_type text NOT NULL,actor_id text NOT NULL,request_id uuid NOT NULL,occurred_at timestamptz NOT NULL,detail jsonb NOT NULL,UNIQUE(application_id,request_id));
@@ -52,7 +66,11 @@ suite("observed conversion plan production SQL", () => {
   async function seed() {
     const applicationId = randomUUID(),
       id = randomUUID(),
-      raw = randomUUID();
+      raw = randomUUID(),
+      proposalId = randomUUID(),
+      baseSnapshotId = randomUUID(),
+      snapshotEvidenceId = randomUUID(),
+      proposalEvidenceId = randomUUID();
     const experiment = ExperimentSchema.parse({
       id,
       applicationId,
@@ -80,6 +98,43 @@ suite("observed conversion plan production SQL", () => {
       updatedAt: new Date().toISOString(),
     });
     await sql`INSERT INTO applications VALUES(${applicationId},${randomUUID()})`;
+    const baseContent = StoreListingContentSchema.parse({
+      defaultLocale: "en-US",
+      localizations: [
+        {
+          locale: "en-US",
+          name: "Observed listing",
+          subtitle: null,
+          shortDescription: "Old description",
+          fullDescription: null,
+          promotionalText: null,
+          keywords: [],
+          releaseNotes: null,
+        },
+      ],
+      screenshots: [],
+      rating: null,
+      reviews: [],
+    });
+    const targetContent = StoreListingContentSchema.parse({
+      ...baseContent,
+      localizations: [
+        {
+          ...baseContent.localizations[0]!,
+          shortDescription: experiment.message,
+        },
+      ],
+    });
+    const baseRevision = storeListingRevisionSha256({
+      platform: "google_play",
+      externalAppId: "com.example.observed",
+      sourceRevision: "fixture-base",
+      content: baseContent,
+    });
+    await sql`INSERT INTO store_listing_snapshots(application_id,id,platform,external_app_id,version,source_revision,revision_sha256,content,source_updated_at,collected_at,request_sha256,request_id,created_by,created_at) VALUES(${applicationId},${baseSnapshotId},'google_play','com.example.observed',1,'fixture-base',${baseRevision},${sql.json(baseContent)},NULL,now(),${"a".repeat(64)},${randomUUID()},'fixture',now())`;
+    await sql`INSERT INTO store_listing_snapshot_evidence VALUES(${applicationId},${baseSnapshotId},${snapshotEvidenceId})`;
+    await sql`INSERT INTO store_listing_proposals(application_id,id,request_id,platform,external_app_id,base_snapshot_id,base_revision_sha256,target_content,target_content_sha256,diff,created_by,created_at) VALUES(${applicationId},${proposalId},${randomUUID()},'google_play','com.example.observed',${baseSnapshotId},${baseRevision},${sql.json(targetContent)},${storeListingContentSha256(targetContent)},${sql.json(diffStoreListingContent(baseContent, targetContent))},'fixture',now())`;
+    await sql`INSERT INTO store_listing_proposal_evidence VALUES(${applicationId},${proposalId},${proposalEvidenceId})`;
     await sql`INSERT INTO hypotheses VALUES(${applicationId},${experiment.hypothesisId})`;
     await sql`INSERT INTO experiments(application_id,id,specification) VALUES(${applicationId},${id},${sql.json(experiment)})`;
     await sql`INSERT INTO raw_artifacts VALUES(${applicationId},${raw},'google-play-cloud-storage')`;
@@ -107,6 +162,11 @@ suite("observed conversion plan production SQL", () => {
       raw,
       experiment,
       ids,
+      proposalId,
+      target: {
+        listingProposalId: proposalId,
+        targetContentSha256: storeListingContentSha256(targetContent),
+      },
       store,
       actor,
       prepare: () => store.prepare(applicationId, id, actor),
@@ -168,23 +228,37 @@ suite("observed conversion plan production SQL", () => {
       requestId: randomUUID(),
     };
     const results = await Promise.all([
-      h.store.bind(h.applicationId, h.id, plan.planSha256, actor),
-      h.store.bind(h.applicationId, h.id, plan.planSha256, actor),
+      h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
+      h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
     ]);
     expect(results[0]).toEqual(results[1]);
     expect(results[0]?.status).toBe("draft");
     expect(results[0]?.storeConversionPlan).toMatchObject({
       planSha256: plan.planSha256,
-      binding: { requestId: actor.requestId, boundBy: actor.id },
+      binding: {
+        requestId: actor.requestId,
+        boundBy: actor.id,
+        publicationTarget: {
+          proposalId: h.proposalId,
+          targetContentSha256: h.target.targetContentSha256,
+          reportingGraceDays: 7,
+        },
+      },
     });
     const rows =
       await sql`SELECT detail FROM experiment_events WHERE application_id=${h.applicationId}`;
     expect(rows).toHaveLength(2);
     expect(
-      await h.store.bind(h.applicationId, h.id, plan.planSha256, {
-        ...actor,
-        requestId: randomUUID(),
-      }),
+      await h.store.bind(
+        h.applicationId,
+        h.id,
+        plan.planSha256,
+        {
+          ...actor,
+          requestId: randomUUID(),
+        },
+        h.target,
+      ),
     ).toEqual(results[0]);
     const alteredId = randomUUID();
     await sql`INSERT INTO experiments(application_id,id,specification) VALUES(${h.applicationId},${alteredId},${sql.json({ ...h.experiment, id: alteredId })})`;
@@ -198,6 +272,7 @@ suite("observed conversion plan production SQL", () => {
         alteredId,
         altered.storeConversionPlan!.planSha256,
         actor,
+        h.target,
       ),
     ).rejects.toThrow("identity reused");
   });
@@ -266,10 +341,10 @@ suite("observed conversion plan production SQL", () => {
       ),
     ).rejects.toThrow("only be attached through the canonical plan service");
     await expect(
-      h.store.bind(randomUUID(), h.id, plan.planSha256, actor),
+      h.store.bind(randomUUID(), h.id, plan.planSha256, actor, h.target),
     ).rejects.toThrow("not found");
     await expect(
-      h.store.bind(h.applicationId, h.id, "f".repeat(64), actor),
+      h.store.bind(h.applicationId, h.id, "f".repeat(64), actor, h.target),
     ).rejects.toThrow("changed");
     const causalPlan = randomUUID();
     await sql`INSERT INTO lifecycle_measurement_plans VALUES(${h.applicationId},${causalPlan})`;
@@ -289,11 +364,11 @@ suite("observed conversion plan production SQL", () => {
     ).rejects.toThrow("cannot be replaced");
     await sql`UPDATE metric_observations SET fresh_until=now()-interval '1second' WHERE application_id=${h.applicationId}`;
     await expect(
-      h.store.bind(h.applicationId, h.id, plan.planSha256, actor),
+      h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
     ).rejects.toThrow("stale");
     await sql`UPDATE experiments SET specification=jsonb_set(specification,'{target}','0.99') WHERE application_id=${h.applicationId}`;
     await expect(
-      h.store.bind(h.applicationId, h.id, plan.planSha256, actor),
+      h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
     ).rejects.toThrow("criteria changed");
     const [row] =
       await sql`SELECT specification FROM experiments WHERE application_id=${h.applicationId} AND id=${h.id}`;

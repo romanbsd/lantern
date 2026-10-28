@@ -329,6 +329,16 @@ export type ApplicationLearning = {
   experimentDecisions: readonly ExperimentDecisionRecord[];
   experimentDecisionMaterializations: readonly ExperimentDecisionMaterialization[];
   learningPromotions: readonly LearningPromotion[];
+  listingProposals?: readonly Pick<
+    StoreListingProposal,
+    | "id"
+    | "applicationId"
+    | "platform"
+    | "externalAppId"
+    | "status"
+    | "targetContentSha256"
+    | "baseSnapshotId"
+  >[];
   decisionWorkspace: {
     experiments: readonly ApplicationLearningExperimentOption[];
     measurementPlans: readonly ApplicationLearningMeasurementPlanOption[];
@@ -1064,6 +1074,7 @@ export class PostgresDashboardStore {
       measurementPlans,
       measurementSnapshots,
       learningPromotions,
+      listingProposals,
     ] = await Promise.all([
       new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
       new PostgresProductFeedbackStore(this.sql).list(applicationId),
@@ -1164,6 +1175,7 @@ export class PostgresDashboardStore {
         50,
       ),
       new PostgresLearningPromotionStore(this.sql).list(applicationId),
+      new PostgresStoreListingStore(this.sql).listProposals(applicationId),
     ]);
 
     const bindingsByExperiment = new Map(
@@ -1236,6 +1248,25 @@ export class PostgresDashboardStore {
       experimentDecisions,
       experimentDecisionMaterializations,
       learningPromotions,
+      listingProposals: listingProposals.map(
+        ({
+          id,
+          applicationId,
+          platform,
+          externalAppId,
+          status,
+          targetContentSha256,
+          baseSnapshotId,
+        }) => ({
+          id,
+          applicationId,
+          platform,
+          externalAppId,
+          status,
+          targetContentSha256,
+          baseSnapshotId,
+        }),
+      ),
       decisionWorkspace: {
         experiments: decisionExperiments,
         measurementPlans: measurementPlanOptions,

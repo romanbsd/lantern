@@ -95,7 +95,12 @@ describe("lifecycle record commands", () => {
       type: "experiment.store_conversion_plan.bind",
       applicationId: mycologist,
       experimentId,
-      input: { requestId, planSha256: "a".repeat(64) },
+      input: {
+        requestId,
+        planSha256: "a".repeat(64),
+        listingProposalId: "55555555-5555-4555-8555-555555555555",
+        targetContentSha256: "b".repeat(64),
+      },
     });
     await expect(h.commands.execute(command, actorId)).resolves.toMatchObject({
       status: "draft",
@@ -105,6 +110,10 @@ describe("lifecycle record commands", () => {
       experimentId,
       "a".repeat(64),
       { type: "operator", id: actorId, requestId },
+      {
+        listingProposalId: "55555555-5555-4555-8555-555555555555",
+        targetContentSha256: "b".repeat(64),
+      },
     );
     expect(h.audits.map((e) => e.eventType)).toContain(
       "experiment.observed_measurement_plan_bound",

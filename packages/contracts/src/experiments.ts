@@ -12,6 +12,7 @@ import {
   ObservationIdSchema,
   OpportunityIdSchema,
   ApplicationIdSchema,
+  StoreListingProposalIdSchema,
 } from "./identifiers.js";
 
 export const ObservationSchema = z
@@ -119,6 +120,86 @@ export const ExperimentDecisionSchema = z.enum([
 ]);
 export type ExperimentDecision = z.infer<typeof ExperimentDecisionSchema>;
 
+const StoreConversionRatioSchema = z
+  .string()
+  .regex(/^(?:0\.\d{12}|1\.000000000000)$/);
+const StoreConversionDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const StoreConversionReadoutDaySchema = z
+  .object({
+    day: StoreConversionDaySchema,
+    visitors: z.string().regex(/^\d+$/),
+    acquisitions: z.string().regex(/^\d+$/),
+    ratio: StoreConversionRatioSchema.nullable(),
+    ratioSeriesId: z.uuid().nullable(),
+    visitorsSeriesId: z.uuid(),
+    acquisitionsSeriesId: z.uuid(),
+    ratioObservationId: z.uuid().nullable(),
+    visitorsObservationId: z.uuid(),
+    acquisitionsObservationId: z.uuid(),
+    rawArtifactId: z.uuid(),
+  })
+  .strict();
+export type StoreConversionReadoutDay = z.infer<
+  typeof StoreConversionReadoutDaySchema
+>;
+
+/** Service-owned observational progress; it never changes experiment lifecycle or causal decisions. */
+export const StoreConversionReadoutSchema = z
+  .object({
+    revision: z.literal(1),
+    status: z.enum([
+      "waiting_publication",
+      "collecting",
+      "blocked",
+      "completed",
+    ]),
+    planSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    bindRequestId: z.uuid(),
+    publication: z
+      .object({
+        proposalId: StoreListingProposalIdSchema,
+        externalActionId: z.uuid(),
+        approvalId: z.uuid(),
+        evidenceId: EvidenceIdSchema,
+        snapshotId: z.uuid(),
+        publishedAt: IsoDateTimeSchema,
+      })
+      .strict()
+      .nullable(),
+    window: z
+      .object({
+        startDay: StoreConversionDaySchema,
+        endDay: StoreConversionDaySchema,
+        reportingDeadlineDay: StoreConversionDaySchema,
+        durationDays: z.number().int().positive().max(365),
+      })
+      .strict()
+      .nullable(),
+    days: StoreConversionReadoutDaySchema.array(),
+    coveredDays: z.number().int().nonnegative(),
+    missingDays: StoreConversionDaySchema.array(),
+    aggregate: z
+      .object({
+        visitors: z.string().regex(/^\d+$/),
+        acquisitions: z.string().regex(/^\d+$/),
+        ratio: StoreConversionRatioSchema.nullable(),
+      })
+      .strict()
+      .nullable(),
+    collectionFreshness: z.enum(["unknown", "fresh", "stale"]),
+    blocker: z.string().min(1).max(1_000).nullable(),
+    outcome: z
+      .enum(["target_met", "target_not_met", "inconclusive"])
+      .nullable(),
+    completedAt: IsoDateTimeSchema.nullable(),
+    learning: z.string().max(4_000).nullable(),
+  })
+  .strict();
+export type StoreConversionReadout = z.infer<
+  typeof StoreConversionReadoutSchema
+>;
+
 /** Exploratory pre/post measurement, never a randomized assignment certificate. */
 export const StoreConversionMeasurementPlanSchema = z
   .object({
@@ -161,6 +242,16 @@ export const StoreConversionMeasurementPlanSchema = z
         requestId: z.uuid(),
         boundAt: IsoDateTimeSchema,
         boundBy: z.string().min(1).max(500),
+        publicationTarget: z
+          .object({
+            proposalId: StoreListingProposalIdSchema,
+            targetContentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+            baseSnapshotId: z.uuid(),
+            externalAppId: z.string().min(1).max(500),
+            reportingGraceDays: z.literal(7).optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .nullable(),
@@ -184,6 +275,7 @@ export const ExperimentSchema = z
     assetIds: z.array(AssetIdSchema),
     primaryMetric: z.string().min(1).max(300),
     storeConversionPlan: StoreConversionMeasurementPlanSchema.optional(),
+    storeConversionReadout: StoreConversionReadoutSchema.optional(),
     guardrails: z.array(z.string().min(1).max(500)),
     baseline: z.number().nullable(),
     target: z.number(),

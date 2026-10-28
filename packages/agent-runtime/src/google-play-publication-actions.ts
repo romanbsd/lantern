@@ -186,62 +186,74 @@ export function createGooglePlayPublicationActionAdapter(dependencies: {
         );
       }
 
-      const observedAt = publication.observedAt;
-      const content = GooglePlayPublicationEvidenceContentSchema.parse({
-        ...publication,
-        schemaVersion: "1.0.0",
-        epistemicStatus: "source_claim",
-        captureMethod: "google_play_mcp",
-        untrusted: true,
-      });
-      const contentSha256 = canonicalSha256(content);
-      const evidenceId = deterministicUuid(
-        `google-play-publication:${action.id}:${contentSha256}`,
-      );
-      const evidence = parseCompanyDefinition<Evidence>("Evidence", {
-        id: evidenceId,
-        type: "evidence",
-        schemaVersion: "1.0.0",
-        companyId: action.companyId,
-        applicationId: action.applicationId,
-        createdAt: now().toISOString(),
-        createdBy: { kind: "service", id: "google-play-publication" },
-        traceId: action.traceId,
-        causationId: action.id,
-        correlationId: action.correlationId ?? action.id,
-        provenance: [
+      let evidence: Evidence;
+      let snapshot: StoreListingSnapshot;
+      try {
+        const observedAt = publication.observedAt;
+        const content = GooglePlayPublicationEvidenceContentSchema.parse({
+          ...publication,
+          schemaVersion: "1.0.0",
+          epistemicStatus: "source_claim",
+          captureMethod: "google_play_mcp",
+          untrusted: true,
+        });
+        const contentSha256 = canonicalSha256(content);
+        const evidenceId = deterministicUuid(
+          `google-play-publication:${action.id}:${contentSha256}`,
+        );
+        evidence = parseCompanyDefinition<Evidence>("Evidence", {
+          id: evidenceId,
+          type: "evidence",
+          schemaVersion: "1.0.0",
+          companyId: action.companyId,
+          applicationId: action.applicationId,
+          createdAt: now().toISOString(),
+          createdBy: { kind: "service", id: "google-play-publication" },
+          traceId: action.traceId,
+          causationId: action.id,
+          correlationId: action.correlationId ?? action.id,
+          provenance: [
+            {
+              kind: "tool",
+              source: googlePlayMcpProvider,
+              observedAt,
+              contentSha256: canonicalSha256(publication),
+              revision: googlePlayMcpAdapterRevision,
+            },
+          ],
+          source: "aso:google_play:metadata_publication",
+          observedAt,
+          content: content as JsonValue,
+          contentSha256,
+          confidence: 1,
+          sensitivity: "internal",
+          artifactId: null,
+          expiresAt: null,
+        });
+        snapshot = await dependencies.listings.recordCollectedSnapshot(
+          action.applicationId,
+          evidence,
           {
-            kind: "tool",
-            source: googlePlayMcpProvider,
-            observedAt,
-            contentSha256: canonicalSha256(publication),
-            revision: googlePlayMcpAdapterRevision,
+            requestId: IdempotencyKeySchema.parse(action.idempotencyKey),
+            platform: "google_play",
+            externalAppId: request.proposal.externalAppId,
+            sourceRevision: `${googlePlayMcpAdapterRevision}:${action.requestSha256}`,
+            sourceUpdatedAt: null,
+            collectedAt: observedAt,
+            evidenceIds: [EvidenceIdSchema.parse(evidence.id)],
+            content: resultingContent(request.proposal.targetContent),
           },
-        ],
-        source: "aso:google_play:metadata_publication",
-        observedAt,
-        content: content as JsonValue,
-        contentSha256,
-        confidence: 1,
-        sensitivity: "internal",
-        artifactId: null,
-        expiresAt: null,
-      });
-      const snapshot = await dependencies.listings.recordCollectedSnapshot(
-        action.applicationId,
-        evidence,
-        {
-          requestId: IdempotencyKeySchema.parse(action.idempotencyKey),
-          platform: "google_play",
-          externalAppId: request.proposal.externalAppId,
-          sourceRevision: `${googlePlayMcpAdapterRevision}:${action.requestSha256}`,
-          sourceUpdatedAt: null,
-          collectedAt: observedAt,
-          evidenceIds: [EvidenceIdSchema.parse(evidence.id)],
-          content: resultingContent(request.proposal.targetContent),
-        },
-        "google-play-publication",
-      );
+          "google-play-publication",
+        );
+      } catch (error) {
+        throw new ExternalActionExecutionError(
+          "Google Play publication completed but canonical read-back evidence persistence failed",
+          "google_play_publication_readback_persistence_unknown",
+          false,
+          publication.committed,
+          { cause: error },
+        );
+      }
 
       return {
         response: publicationResponse(publication, evidence, snapshot),

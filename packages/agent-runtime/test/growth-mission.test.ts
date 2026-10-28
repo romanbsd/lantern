@@ -104,6 +104,8 @@ function harness() {
       requests: [] as GrowthMissionRequest[],
       collections: [] as MissionCollectionIntent[],
     })),
+    hasActiveStoreConversionPlans: vi.fn(async () => false),
+    trackStoreConversions: vi.fn(async () => []),
     prepareExperiment: vi.fn(async () => ({
       requests: [] as GrowthMissionRequest[],
       listingProposalId: null as string | null,
@@ -242,6 +244,54 @@ describe("persistent growth mission", () => {
     });
     expect(await h.tick()).toMatchObject({ state: "researching" });
     expect(h.create).toHaveBeenCalledTimes(5);
+  });
+
+  it("refreshes a bound conversion export once per UTC day and skips marketing turns", async () => {
+    const h = harness();
+    const connectionId = randomUUID();
+    const collectionKey = `mission:${missionId}:store-conversion:${connectionId}:2026-10-27`;
+    h.dependencies.hasActiveStoreConversionPlans.mockResolvedValue(true);
+    h.dependencies.readiness.mockResolvedValue({
+      requests: [],
+      collections: [
+        {
+          key: `conversion:${connectionId}`,
+          capability: "measurement.collect.store_reports",
+          input: { connectionId, reportKind: "discovery" },
+        },
+      ],
+    });
+    expect(await h.tick()).toMatchObject({ state: "preparing" });
+    expect(h.create.mock.calls[0]?.[0].idempotencyKey).toBe(collectionKey);
+    await h.tick();
+    expect(h.create).toHaveBeenCalledTimes(1);
+    h.rows.get(collectionKey)!.status = "completed";
+    h.rows.get(collectionKey)!.output = { observationCount: 3 };
+    expect(await h.tick()).toMatchObject({ state: "collecting" });
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+      },
+    ]);
+    expect(await h.tick()).toMatchObject({ state: "observing" });
+    expect(h.create).toHaveBeenCalledTimes(2);
+    expect(h.dependencies.measurements).not.toHaveBeenCalled();
+    expect([...h.rows.values()].map((child) => child.capability)).not.toContain(
+      "marketing.research",
+    );
+    expect([...h.rows.values()].map((child) => child.capability)).not.toContain(
+      "marketing.aso",
+    );
   });
 
   it.each(["failed", "dead_letter", "cancelled", "waiting"] as const)(
