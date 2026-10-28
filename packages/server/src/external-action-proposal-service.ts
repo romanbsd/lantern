@@ -13,11 +13,7 @@ import {
   asoConnectPublicationCapability,
   asoConnectProvider,
   asoConnectValidationScope,
-  GooglePlayPublicationActionRequestSchema,
-  GooglePlayPublicationProposalInputSchema,
   googlePlayEditCommitScope,
-  googlePlayListingPublicationCapability,
-  googlePlayListingWriteScope,
   googlePlayMcpAdapterRevision,
   googlePlayMcpProvider,
   SocialPublicationActionRequestSchema,
@@ -75,7 +71,10 @@ import {
   type LifecycleDeliveryStore,
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
-import { mastodonRenderedStatusLength } from "@lantern/agent-runtime";
+import {
+  mastodonRenderedStatusLength,
+  proposeGooglePlayPublication,
+} from "@lantern/agent-runtime";
 import {
   buildLifecycleDeliveryActionRequest,
   DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
@@ -752,110 +751,18 @@ export class ExternalActionProposalService {
   ): Promise<ExternalAction> {
     if (!this.storeListings)
       throw new Error("Store listing publication is unavailable");
-    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
-    const input = GooglePlayPublicationProposalInputSchema.parse(rawInput);
-    const [application, connection, proposal, companyId] = await Promise.all([
-      this.requireApplication(applicationId),
-      this.integrationStore().get(applicationId, input.connectionId),
-      this.storeListings.requireCurrentProposal(
-        applicationId,
-        input.proposalId,
-      ),
-      this.applications.companyId(applicationId),
-    ]);
-    if (!connection)
-      throw new IntegrationConnectionNotFoundError(
-        "Integration connection not found",
-      );
-    const packageName =
-      application.configuration.packageIdentifiers.androidPackageName;
-    const connectedPackage = safeGooglePlayPackage(connection.accountIdentity);
-    if (
-      application.status !== "active" ||
-      !application.controls.externalActionsEnabled ||
-      !application.controls.publishingEnabled ||
-      !packageName ||
-      application.configuration.stores.googlePlayPackage !== packageName ||
-      proposal.platform !== "google_play" ||
-      proposal.applicationId !== applicationId ||
-      proposal.externalAppId !== packageName ||
-      canonicalSha256(proposal.targetContent) !==
-        proposal.targetContentSha256 ||
-      connection.provider !== googlePlayMcpProvider ||
-      connection.scope !== "application" ||
-      connection.applicationId !== applicationId ||
-      !companyId ||
-      connection.companyId !== companyId ||
-      !connection.enabled ||
-      connection.health.status !== "healthy" ||
-      !connection.secretRef ||
-      connection.manifestRevision !== googlePlayMcpAdapterRevision ||
-      connectedPackage !== packageName ||
-      !connection.capabilities.includes(
-        googlePlayListingPublicationCapability,
-      ) ||
-      !connection.grantedScopes.includes(googlePlayPublisherScope) ||
-      !connection.grantedScopes.includes(googlePlayListingWriteScope) ||
-      !connection.grantedScopes.includes(googlePlayEditCommitScope)
-    )
-      throw new IntegrationConnectionStateError(
-        "Connection cannot publish application-scoped Google Play metadata",
-      );
-    const request = GooglePlayPublicationActionRequestSchema.parse({
-      connectionId: connection.id,
-      packageName,
-      proposal,
-      previewDiff: proposal.diff,
-    });
-    const requestSha256 = canonicalSha256(request);
-    const now = new Date().toISOString();
-    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
-      id: randomUUID(),
-      type: "external_action",
-      schemaVersion: "1.0.0",
-      companyId: connection.companyId,
-      applicationId,
-      createdAt: now,
-      createdBy: { kind: "human", id: actorId },
-      traceId: randomUUID(),
-      causationId: proposal.id,
-      correlationId: proposal.id,
-      provenance: [
-        {
-          kind: "human",
-          source: "payload-dashboard",
-          observedAt: now,
-          contentSha256: requestSha256,
-        },
-      ],
-      runId: null,
-      capability: googlePlayListingPublicationCapability,
-      riskClass: 2,
-      status: "pending_approval",
-      request,
-      requestSha256,
-      idempotencyKey: `google-play-publication:${connection.id}:${input.requestId}`,
-      approvalId: randomUUID(),
-      providerReference: null,
-    });
-    return proposeAndAuditExternalAction({
-      externalActions: this.externalActions,
-      audit: this.audit,
-      action,
-      auditEventType: "google_play.publication_proposed",
-      auditMessage: "Google Play metadata publication proposed",
-      companyId: connection.companyId,
-      applicationId,
-      actorId,
-      auditMetadata: (stored) => ({
-        actionId: stored.id,
-        approvalId: stored.approvalId,
-        connectionId: connection.id,
-        proposalId: proposal.id,
-        proposalContentSha256: proposal.targetContentSha256,
-        requestSha256: stored.requestSha256,
-      }),
-    });
+    return proposeGooglePlayPublication(
+      {
+        applications: this.applications,
+        connections: this.integrationStore(),
+        listings: this.storeListings,
+        actions: this.externalActions,
+        audit: this.audit,
+      },
+      rawApplicationId,
+      rawInput,
+      { kind: "human", id: actorId },
+    );
   }
 
   async proposeGooglePlayReleaseSubmission(
