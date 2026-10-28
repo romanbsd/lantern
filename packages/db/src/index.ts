@@ -1,4 +1,5 @@
 export * from "./audit-store.js";
+export * from "./growth-stage-store.js";
 export * from "./apptweak-credit-store.js";
 export * from "./attribution-confidence-store.js";
 export * from "./app-market-rank-store.js";

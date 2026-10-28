@@ -4,7 +4,8 @@ import type {
   ApplicationOverview,
   CompletedRunSummary,
 } from "@lantern/db";
-import type { RunSchedule } from "@lantern/contracts";
+import type { GrowthStageReview, RunSchedule } from "@lantern/contracts";
+import { OperatorGrowthStage } from "./OperatorGrowthStage";
 import {
   OperatorGrowthMission,
   type MissionRun,
@@ -25,6 +26,7 @@ export function OperatorOverview({
   missionRun = null,
   missionSchedule = null,
   missionStages = [],
+  pilotStage = null,
 }: {
   overview: ApplicationOverview;
   chartWindow: ApplicationChartWindow;
@@ -32,6 +34,7 @@ export function OperatorOverview({
   missionRun?: MissionRun | null;
   missionSchedule?: RunSchedule | null;
   missionStages?: readonly MissionStage[];
+  pilotStage?: GrowthStageReview | null;
 }) {
   const emptyDraft = isEmptyDraft(overview);
   const scopedResearchRuns = researchRuns.filter(
@@ -47,6 +50,10 @@ export function OperatorOverview({
 
   return (
     <main className="space-y-8">
+      {pilotStage ? <OperatorGrowthStage review={pilotStage} /> : null}
+      <details open={!pilotStage} className="space-y-6">
+        <summary className="cursor-pointer border-t border-lantern-line pt-5 text-base font-semibold underline underline-offset-4">Advanced controls, reports and history</summary>
+        <div className="mt-6 space-y-8">
       {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
       <OperatorGrowthMission
         key={overview.id}
@@ -149,6 +156,8 @@ export function OperatorOverview({
           <CollectorFreshness chartWindow={chartWindow} />
         </section>
       )}
+        </div>
+      </details>
     </main>
   );
 }
