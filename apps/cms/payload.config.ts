@@ -97,7 +97,12 @@ export default buildConfig({
       importMapFile: resolve(directory, "src/app/(payload)/admin/importMap.ts"),
     },
   },
-  collections: createPayloadCollections(resolve(directory, "media")),
+  collections: createPayloadCollections(
+    resolve(directory, "media"),
+    environment.LANTERN_STAFF_SESSION_TTL_SECONDS === undefined
+      ? undefined
+      : Number(environment.LANTERN_STAFF_SESSION_TTL_SECONDS),
+  ),
   endpoints: [
     createLanternCommandEndpoint({
       lanternUrl: environment.LANTERN_COMMAND_URL ?? "http://127.0.0.1:3210",
