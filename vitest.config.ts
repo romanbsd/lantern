@@ -74,6 +74,9 @@ export default defineConfig({
               "packages/db/src/support-acknowledgement-store.ts",
               "packages/db/src/support-investigation-store.ts",
               "packages/db/src/store-listing-store.ts",
+              // Observed plan/readout policy is exercised by guarded real-PG suites.
+              "packages/db/src/store-conversion-plan-store.ts",
+              "packages/db/src/store-conversion-readout-store.ts",
               "packages/db/src/product-feedback-store.ts",
               "packages/db/src/social-export-store.ts",
               "packages/db/src/release-train-store.ts",
