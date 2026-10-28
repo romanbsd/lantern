@@ -62,7 +62,20 @@ export function observedCountryConversion(
       visitors += row.visitors;
       acquisitions += row.acquisitions;
     }
-    if (invalid.has(date) || visitors === 0n) continue;
+    if (invalid.has(date)) continue;
+    // A measured zero day is coverage, but has no measurable conversion ratio.
+    for (const [metric, value] of [
+      ["store_listing_visitors", visitors.toString()],
+      ["store_listing_acquisitions", acquisitions.toString()],
+    ] as const)
+      result.push({
+        date,
+        metric,
+        unit: "count",
+        value,
+        dimensions: { store: "google_play" },
+      });
+    if (visitors === 0n) continue;
     const scaled = (
       (acquisitions * 1_000_000_000_000n + visitors / 2n) /
       visitors
@@ -71,18 +84,13 @@ export function observedCountryConversion(
       .padStart(13, "0");
     const fraction = scaled.slice(-12).replace(/0+$/, "");
     const ratio = scaled.slice(0, -12) + (fraction ? `.${fraction}` : "");
-    for (const [metric, unit, value] of [
-      ["store_listing_visitors", "count", visitors.toString()],
-      ["store_listing_acquisitions", "count", acquisitions.toString()],
-      ["store_listing_conversion_rate", "ratio", ratio],
-    ] as const)
-      result.push({
-        date,
-        metric,
-        unit,
-        value,
-        dimensions: { store: "google_play" },
-      });
+    result.push({
+      date,
+      metric: "store_listing_conversion_rate",
+      unit: "ratio",
+      value: ratio,
+      dimensions: { store: "google_play" },
+    });
   }
   return result;
 }

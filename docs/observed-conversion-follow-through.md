@@ -50,8 +50,10 @@ Only closed, exact daily ratio/visitor/acquisition observations from the frozen
 same-app series, Play provider, v4 normalization, matching raw artifact and window
 are admissible. Validate exact integer counts and ratio consistency. Choose
 canonical revisions without summing duplicate exports. Missing days, malformed or
-ambiguous sources, open windows and stale collection remain explicit. Historical
-immutable daily evidence does not become false solely because its freshness TTL
+ambiguous sources, open windows and stale collection remain explicit.
+Valid zero-visitor exports retain their measured visitor/acquisition counts in
+the canonical store-wide series, without inventing a measurable conversion ratio.
+Historical immutable daily evidence does not become false solely because its freshness TTL
 expires; distinguish missing current collection from historical validity.
 
 Persist source IDs and deterministic progress/readout on the experiment via one

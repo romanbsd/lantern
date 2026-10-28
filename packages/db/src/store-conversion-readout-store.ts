@@ -65,7 +65,7 @@ export class PostgresStoreConversionReadoutStore {
       SELECT id::text FROM experiments
        WHERE application_id = ${applicationId}
          AND specification #>> '{storeConversionPlan,method}' = 'observed_store_conversion_pre_post'
-         AND specification #> '{storeConversionPlan,binding}' IS NOT NULL
+         AND specification #>> '{storeConversionPlan,binding}' IS NOT NULL
          AND status NOT IN ('retired', 'won', 'lost', 'scaled')
        ORDER BY id
     `;

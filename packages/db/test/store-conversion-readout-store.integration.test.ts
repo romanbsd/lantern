@@ -329,6 +329,41 @@ suite("observed conversion readout production SQL", () => {
     return id;
   }
 
+  it("leaves an unbound JSON-null plan untouched during an application tick", async () => {
+    const [row] = await sql<Array<{ specification: unknown }>>`
+      SELECT specification FROM experiments WHERE application_id=${applicationId} AND id=${experimentId}
+    `;
+    const original = ExperimentSchema.parse(row?.specification);
+    const unbound = ExperimentSchema.parse({
+      ...original,
+      storeConversionPlan: { ...original.storeConversionPlan, binding: null },
+    });
+    const before = await sql`
+      SELECT sequence FROM experiment_events WHERE application_id=${applicationId}
+    `;
+    await sql`UPDATE experiments SET specification=${sql.json(unbound)}
+      WHERE application_id=${applicationId} AND id=${experimentId}`;
+    try {
+      const store = new PostgresStoreConversionReadoutStore(
+        sql,
+        () => currentTime,
+      );
+      expect(await store.advanceForApplication(applicationId, actor)).toEqual(
+        [],
+      );
+      const [after] = await sql<Array<{ specification: unknown }>>`
+        SELECT specification FROM experiments WHERE application_id=${applicationId} AND id=${experimentId}
+      `;
+      expect(after?.specification).toEqual(unbound);
+      expect(
+        await sql`SELECT sequence FROM experiment_events WHERE application_id=${applicationId}`,
+      ).toEqual(before);
+    } finally {
+      await sql`UPDATE experiments SET specification=${sql.json(original)}
+        WHERE application_id=${applicationId} AND id=${experimentId}`;
+    }
+  });
+
   it.each([
     ["unapproved publication", "unapproved"],
     ["approval request hash mismatch", "approval-hash"],

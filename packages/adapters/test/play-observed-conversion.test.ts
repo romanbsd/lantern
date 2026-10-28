@@ -39,7 +39,7 @@ it("weights counts rather than averaging ratios, retains exact large integers an
 });
 it("refuses missing pairs, conflicts, mixed totals, invalid counts, impossible ratios and open dates", () => {
   for (const input of [
-    pair("US", "0", "0"),
+    pair("US", "0", "1"),
     pair("US", "2", "3"),
     pair("US", "-1", "0"),
     pair("US", "1.5", "1"),
@@ -54,6 +54,29 @@ it("refuses missing pairs, conflicts, mixed totals, invalid counts, impossible r
   expect(
     observedCountryConversion(pair("US", "10", "2"), "2026-10-20"),
   ).toEqual([]);
+});
+it("retains exact measured zero counts without fabricating a conversion ratio", () => {
+  expect(
+    observedCountryConversion(
+      [...pair("US", "0", "0"), ...pair("Other", "0", "0")],
+      "2026-10-21",
+    ),
+  ).toEqual([
+    {
+      date: "2026-10-20",
+      metric: "store_listing_visitors",
+      unit: "count",
+      value: "0",
+      dimensions: { store: "google_play" },
+    },
+    {
+      date: "2026-10-20",
+      metric: "store_listing_acquisitions",
+      unit: "count",
+      value: "0",
+      dimensions: { store: "google_play" },
+    },
+  ]);
 });
 
 it("includes the explicit privacy-grouped Other bucket without treating it as complete coverage", () => {
