@@ -3,6 +3,7 @@ import { OperatorOverview } from "../../../../components/OperatorOverview";
 import { requireOperatorUser } from "../../../../operator-auth";
 import {
   getLanternDashboardStore,
+  getLanternGrowthStageStore,
   getLanternRunStore,
   getLanternScheduleStore,
 } from "../../../../lantern-dashboard-store";
@@ -21,7 +22,7 @@ export default async function ApplicationPage({
   const store = getLanternDashboardStore();
   const overview = await store.applicationOverview(applicationId);
   if (!overview) notFound();
-  const [chartWindow, researchRuns, missionRuns, schedules, drafts] =
+  const [chartWindow, researchRuns, missionRuns, schedules, drafts, pilotStage] =
     await Promise.all([
       store.applicationChartWindow(applicationId),
       getLanternRunStore().listRecentCompleted(
@@ -31,6 +32,7 @@ export default async function ApplicationPage({
       getLanternRunStore().listRecent(applicationId, growthMissionCapability),
       getLanternScheduleStore().list(applicationId),
       getLanternRunStore().listRecentCompleted(applicationId, "marketing.aso"),
+      getLanternGrowthStageStore().review(applicationId),
     ]);
   const missionRun = missionRuns[0] ?? null;
   const mission = GrowthMissionStatusSchema.safeParse(missionRun?.output);
@@ -44,6 +46,7 @@ export default async function ApplicationPage({
   return (
     <OperatorOverview
       overview={overview}
+      pilotStage={pilotStage}
       chartWindow={chartWindow}
       researchRuns={[...researchRuns, ...drafts]}
       missionRun={missionRun}

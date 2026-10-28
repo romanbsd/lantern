@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GrowthStageApprovalInputSchema } from "./growth-stage.js";
 import { SupportAutomationConfigurationSchema } from "./support-acknowledgements.js";
 import {
   AppTweakMonthlyCreditLimitSchema,
@@ -329,6 +330,10 @@ export const ApplicationConfigurationSchema = z
       endpointIds: [],
       maxAcknowledgementsPerDay: 20,
     }),
+    growthMission: z
+      .object({ requireStageApproval: z.boolean().default(true) })
+      .strict()
+      .optional(),
     publicHost: HostnameSchema.nullable().optional(),
     appTweakMonthlyCreditLimit: AppTweakMonthlyCreditLimitSchema.optional(),
     locale: LocaleTagSchema.optional(),
@@ -986,6 +991,11 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       input: z.object({ requestId: z.uuid() }).strict(),
     })
     .strict(),
+  z.object({
+    type: z.literal("growth_stage.approve"),
+    applicationId: ApplicationIdSchema,
+    input: GrowthStageApprovalInputSchema,
+  }).strict(),
   z
     .object({
       type: z.literal("opportunity_review_cadence.install"),
