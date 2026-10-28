@@ -972,13 +972,35 @@ export async function withStdioGooglePlayMcp<T>(
       listTools: async () =>
         (await connectedClient.listTools(undefined, requestOptions(options)))
           .tools,
-      callTool: async (name, arguments_) =>
-        extractGooglePlayMcpToolResult(
-          await connectedClient.callTool(
-            { name, arguments: { ...arguments_ } },
-            requestOptions(options),
-          ),
-        ),
+      callTool: async (name, arguments_) => {
+        try {
+          return extractGooglePlayMcpToolResult(
+            await connectedClient.callTool(
+              { name, arguments: { ...arguments_ } },
+              requestOptions(options),
+            ),
+            name,
+          );
+        } catch (error) {
+          const failure = normalizeMcpError(error);
+          options.logger?.warn(
+            {
+              eventType: "adapter.google_play_mcp.tool_failed",
+              method: diagnosticMethod(name),
+              // SDK transport causes may contain untrusted response text.
+              err: normalizeError(
+                new GooglePlayMcpError(
+                  failure.message,
+                  failure.kind,
+                  failure.retryable,
+                ),
+              ),
+            },
+            "Google Play MCP tool failed; no automatic replay",
+          );
+          throw failure;
+        }
+      },
     };
     return await execute(
       new GooglePlayMcpListingCollector(invoker, options.logger),
@@ -1012,17 +1034,24 @@ function requestOptions(options: StdioGooglePlayMcpOptions) {
 
 export function extractGooglePlayMcpToolResult(
   result: CallToolResult,
+  method?: string,
 ): unknown {
-  if (result.isError) {
-    throw new GooglePlayMcpError(toolErrorMessage(result), "provider", false);
-  }
-  const serialized = JSON.stringify(result.structuredContent ?? result.content);
+  const serialized = JSON.stringify(
+    result.isError ? result : (result.structuredContent ?? result.content),
+  );
   if (
     Buffer.byteLength(serialized, "utf8") > MAX_GOOGLE_PLAY_MCP_RESULT_BYTES
   ) {
     throw new GooglePlayMcpError(
       "Google Play MCP result exceeds the configured byte limit",
       "contract",
+      false,
+    );
+  }
+  if (result.isError) {
+    throw new GooglePlayMcpError(
+      toolErrorMessage(result, method),
+      "provider",
       false,
     );
   }
@@ -1053,10 +1082,91 @@ export function extractGooglePlayMcpToolResult(
   }
 }
 
-function toolErrorMessage(result: CallToolResult): string {
-  return result.content.length > 0
-    ? "Google Play MCP tool reported a failure result"
-    : "Google Play MCP tool failed without diagnostic content";
+function diagnosticMethod(method?: string): string {
+  const methods: readonly string[] = [
+    ...googlePlayMcpPublicationMethods,
+    ...googlePlayMcpReadSessionMethods,
+    ...googlePlayMcpOpenTestingMethods,
+    ...googlePlayMcpReleaseLifecycleMethods,
+    ...googlePlayMcpReleaseSubmissionMethods,
+    ...googlePlayMcpScreenshotReadMethods,
+  ];
+  return method && methods.includes(method) ? method : "unknown";
+}
+
+function toolErrorMessage(result: CallToolResult, method?: string): string {
+  const prefix =
+    result.content.length > 0
+      ? "Google Play MCP tool reported a failure result"
+      : "Google Play MCP tool failed without diagnostic content";
+  // Older mcp_factory versions expose JSON errors only in the text block.
+  // Never retain raw bodies, messages, arbitrary reason codes or metadata.
+  const errorSchema = z.object({
+    error: z.object({
+      code: z.number().int().min(100).max(599).optional(),
+      status: z
+        .enum([
+          "INVALID_ARGUMENT",
+          "FAILED_PRECONDITION",
+          "PERMISSION_DENIED",
+          "UNAUTHENTICATED",
+          "NOT_FOUND",
+          "RESOURCE_EXHAUSTED",
+          "UNAVAILABLE",
+          "INTERNAL",
+          "DEADLINE_EXCEEDED",
+          "ABORTED",
+        ])
+        .optional(),
+      message: z.string().optional(),
+    }),
+  });
+  const structured = z
+    .object({
+      status: z.number().int().min(100).max(599).optional(),
+      body: z.unknown().optional(),
+      problem: z.unknown().optional(),
+    })
+    .safeParse(result.structuredContent);
+  let body: unknown = structured.success
+    ? (structured.data.body ?? structured.data.problem)
+    : undefined;
+  if (!body) {
+    const block = result.content.find((candidate) => candidate.type === "text");
+    if (
+      block?.type === "text" &&
+      block.text.length <= MAX_GOOGLE_PLAY_MCP_RESULT_BYTES
+    ) {
+      const start = block.text.indexOf("{");
+      if (start !== -1) {
+        try {
+          body = JSON.parse(block.text.slice(start)) as unknown;
+        } catch {
+          /* Unparseable diagnostics are represented by a digest only. */
+        }
+      }
+    }
+  }
+  const parsed = errorSchema.safeParse(body);
+  const error = parsed.success ? parsed.data.error : undefined;
+  const status = structured.success
+    ? (structured.data.status ?? error?.code)
+    : error?.code;
+  const message = error?.message ?? "";
+  const reason =
+    /changes(?:NotSentForReview| not sent for review).*not (?:allowed|supported)/i.test(
+      message,
+    )
+      ? "changes_not_sent_for_review_not_allowed"
+      : /changes cannot be sent for review automatically/i.test(message)
+        ? "manual_review_required"
+        : /changes (?:already |currently )?in review/i.test(message)
+          ? "changes_already_in_review"
+          : "unknown";
+  const digest = createHash("sha256")
+    .update(JSON.stringify(result))
+    .digest("hex");
+  return `${prefix}; method=${diagnosticMethod(method)}; httpStatus=${String(status ?? "unknown")}; providerStatus=${error?.status ?? "unknown"}; reason=${reason}; diagnosticSha256=${digest}`;
 }
 
 function normalizeListing(

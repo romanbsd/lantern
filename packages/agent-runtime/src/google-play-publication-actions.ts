@@ -297,7 +297,10 @@ export function registerGooglePlayPublicationActionAdapter(
             timeoutMs: options.timeoutMs,
             serviceAccountJson: secretJson,
             ...(options.configPath ? { configPath: options.configPath } : {}),
-            logger,
+            logger: logger.child({
+              applicationId: proposal.applicationId,
+              proposalId: proposal.id,
+            }),
           },
           async (client) =>
             client.publishProposal(proposal, packageName, baseSnapshot),
