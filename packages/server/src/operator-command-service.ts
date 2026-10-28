@@ -1,6 +1,7 @@
 import {
   PayloadOperatorCommandSchema,
   type PayloadOperatorCommand,
+  type GrowthStageApprovalInput,
 } from "@lantern/contracts";
 import type {
   CapabilityAutonomyService,
@@ -50,6 +51,13 @@ export type { ExternalActionCommandStore } from "./operator-command-types.js";
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  growthStages?: {
+    approve(
+      applicationId: string,
+      input: GrowthStageApprovalInput,
+      actor: { kind: "human"; id: string },
+    ): Promise<unknown>;
+  };
   appTweakCredits?: AppTweakCreditService;
   mastodonDispatchGaps?: MastodonDispatchGapService;
   mastodonRecoveryAcceptances?: MastodonRecoveryAcceptanceService;
@@ -521,6 +529,14 @@ function buildOperatorCommandHandlers(
         command.input.requestId,
         actorId,
       ),
+    "growth_stage.approve": (command, actorId) =>
+      requireService(
+        services.growthStages,
+        "Growth stage approval is not configured",
+      ).approve(command.applicationId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
     "opportunity_review_cadence.install": (command, actorId) =>
       services.schedules.installOpportunityReviewCadence(
         command.applicationId,

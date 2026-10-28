@@ -186,25 +186,44 @@ export async function prepareGrowthMissionExperiment(
     });
     return result;
   }
-  const key = `mission:${missionId}:listing:${canonicalSha256({ base: snapshot.revisionSha256, claims, research: research.id })}`;
-  const proposal = await listings.createProposal(
-    app.id,
-    {
-      requestId: IdempotencyKeySchema.parse(key),
-      platform: "google_play",
-      externalAppId: snapshot.externalAppId,
-      expectedBaseRevisionSha256: snapshot.revisionSha256,
-      evidenceIds: snapshot.evidenceIds,
-      opportunityIds: hypothesis.opportunityIds,
-      targetContent: {
-        ...snapshot.content,
-        localizations: snapshot.content.localizations.map((item) =>
-          item.locale === locale ? { ...item, shortDescription } : item,
-        ),
-      },
-    },
-    "growth-mission",
+  const key = `mission:${missionId}:listing:${canonicalSha256({ base: snapshot.revisionSha256, snapshotId: snapshot.id, evidenceIds: snapshot.evidenceIds, claims, research: research.id })}`;
+  const targetContent = {
+    ...snapshot.content,
+    localizations: snapshot.content.localizations.map((item) =>
+      item.locale === locale ? { ...item, shortDescription } : item,
+    ),
+  };
+  const savedExperiment = context.experiments.find(
+    (item) => item.hypothesisId === hypothesis.id,
   );
+  // A refreshed observation can have the same listing revision but new evidence IDs.
+  // Keep the existing canonical intent/experiment; do not reuse its receipt with
+  // a different snapshot/evidence payload or silently retarget its prediction.
+  const reusable = savedExperiment
+    ? (await listings.listProposals(app.id)).find(
+        (item) =>
+          item.applicationId === app.id &&
+          item.status === "current" &&
+          item.baseRevisionSha256 === snapshot.revisionSha256 &&
+          item.targetContentSha256 === canonicalSha256(targetContent) &&
+          savedExperiment.mechanism.includes(`proposal ${item.id}`),
+      )
+    : null;
+  const proposal =
+    reusable ??
+    (await listings.createProposal(
+      app.id,
+      {
+        requestId: IdempotencyKeySchema.parse(key),
+        platform: "google_play",
+        externalAppId: snapshot.externalAppId,
+        expectedBaseRevisionSha256: snapshot.revisionSha256,
+        evidenceIds: snapshot.evidenceIds,
+        opportunityIds: hypothesis.opportunityIds,
+        targetContent,
+      },
+      "growth-mission",
+    ));
   result.listingProposalId = proposal.id;
   logger.info(
     {

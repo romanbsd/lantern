@@ -40,7 +40,8 @@ export function growthStageFixture() {
     ...baseContent,
     localizations: [
       {
-        ...baseContent.localizations[0]!,
+        locale: "en-US",
+        name: "Grow App",
         shortDescription: "Grow journal and cultivation planning",
       },
     ],
@@ -59,7 +60,7 @@ export function growthStageFixture() {
     status: "draft",
     audience: "Default Play listing",
     channel: "google_play",
-    message: targetContent.localizations[0]!.shortDescription,
+    message: "Grow journal and cultivation planning",
     mechanism: `Review listing proposal ${proposalId}. Exploratory pre/post only.`,
     assetIds: [],
     primaryMetric: "store_listing_conversion_rate",
@@ -120,7 +121,8 @@ export function growthStageFixture() {
     durationDays: 28,
     guardrails: experiment.guardrails,
     windowStartsAfter: "separately_approved_verified_publication",
-    coverage: "Observed exported country buckets only, including privacy-grouped Other. Omitted populations remain unknown; pre/post differences do not establish causal lift.",
+    coverage:
+      "Observed exported country buckets only, including privacy-grouped Other. Omitted populations remain unknown; pre/post differences do not establish causal lift.",
     preparedAt: now,
     binding: null,
   };
@@ -163,6 +165,7 @@ export function growthStageFixture() {
     proposalId,
     targetContentSha256: proposal.targetContentSha256,
     requireStageApproval: true,
+    configurationSha256: canonicalSha256(configuration),
   });
   const review: GrowthStageReview = GrowthStageReviewSchema.parse({
     applicationId,

@@ -22,18 +22,24 @@ export default async function ApplicationPage({
   const store = getLanternDashboardStore();
   const overview = await store.applicationOverview(applicationId);
   if (!overview) notFound();
-  const [chartWindow, researchRuns, missionRuns, schedules, drafts, pilotStage] =
-    await Promise.all([
-      store.applicationChartWindow(applicationId),
-      getLanternRunStore().listRecentCompleted(
-        applicationId,
-        "marketing.research",
-      ),
-      getLanternRunStore().listRecent(applicationId, growthMissionCapability),
-      getLanternScheduleStore().list(applicationId),
-      getLanternRunStore().listRecentCompleted(applicationId, "marketing.aso"),
-      getLanternGrowthStageStore().review(applicationId),
-    ]);
+  const [
+    chartWindow,
+    researchRuns,
+    missionRuns,
+    schedules,
+    drafts,
+    pilotStage,
+  ] = await Promise.all([
+    store.applicationChartWindow(applicationId),
+    getLanternRunStore().listRecentCompleted(
+      applicationId,
+      "marketing.research",
+    ),
+    getLanternRunStore().listRecent(applicationId, growthMissionCapability),
+    getLanternScheduleStore().list(applicationId),
+    getLanternRunStore().listRecentCompleted(applicationId, "marketing.aso"),
+    getLanternGrowthStageStore().review(applicationId),
+  ]);
   const missionRun = missionRuns[0] ?? null;
   const mission = GrowthMissionStatusSchema.safeParse(missionRun?.output);
   const stages =

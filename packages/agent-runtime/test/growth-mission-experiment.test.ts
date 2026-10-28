@@ -5,6 +5,7 @@ import {
   StoreListingSnapshotSchema,
 } from "@lantern/contracts";
 import {
+  canonicalSha256,
   PostgresLifecycleStore,
   PostgresStoreConversionPlanStore,
   StoreConversionPlanError,
@@ -70,6 +71,9 @@ function setup() {
     "latestSnapshot",
   ).mockResolvedValue(snapshot);
   const proposalId = randomUUID();
+  const savedProposals = vi
+    .spyOn(PostgresStoreListingStore.prototype, "listProposals")
+    .mockResolvedValue([]);
   const proposal = vi
     .spyOn(PostgresStoreListingStore.prototype, "createProposal")
     .mockResolvedValue({
@@ -103,6 +107,7 @@ function setup() {
     hypothesis,
     proposal,
     proposalId,
+    savedProposals,
     create,
     sql,
     baseline,
@@ -112,6 +117,41 @@ function setup() {
 }
 
 describe("automatic mission experiment preparation", () => {
+  it("retains canonical proposal and experiment when refreshed evidence has the same listing revision", async () => {
+    const h = setup();
+    const first = await h.tick();
+    const saved = h.create.mock.calls[0]![0];
+    h.context.experiments.push(saved as never);
+    const targetContent = h.proposal.mock.calls[0]![1].targetContent;
+    h.savedProposals.mockResolvedValue([
+      {
+        id: h.proposalId,
+        applicationId: h.app.id,
+        status: "current",
+        baseRevisionSha256: h.snapshot.revisionSha256,
+        targetContentSha256: canonicalSha256(targetContent),
+      },
+    ] as never);
+    h.snapshot.id = randomUUID();
+    h.snapshot.evidenceIds = [randomUUID()];
+    h.proposal.mockClear();
+    h.create.mockClear();
+    const second = await h.tick();
+    expect(second.listingProposalId).toBe(first.listingProposalId);
+    expect(second.experimentId).toBe(first.experimentId);
+    expect(h.proposal).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
+  });
+  it("uses a new receipt for a refreshed snapshot when no experiment has yet claimed the earlier intent", async () => {
+    const h = setup();
+    h.sql.mockResolvedValue([]);
+    await h.tick();
+    const firstKey = h.proposal.mock.calls[0]![1].requestId;
+    h.snapshot.id = randomUUID();
+    h.snapshot.evidenceIds = [randomUUID()];
+    await h.tick();
+    expect(h.proposal.mock.calls[1]![1].requestId).not.toBe(firstKey);
+  });
   it("automatically prepares the exact saved experiment plan, but never binds or launches it", async () => {
     const h = setup();
     const result = await h.tick();

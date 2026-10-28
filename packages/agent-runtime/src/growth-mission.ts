@@ -19,7 +19,8 @@ import {
   PostgresStoreConversionReadoutStore,
   type DatabaseClient,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import type { AuditRecorder, LanternLogger } from "@lantern/observability";
+import { GrowthStageService } from "./growth-stage.js";
 import { z } from "zod";
 import {
   loadApplicationExecutionState,
@@ -62,6 +63,10 @@ export function createGrowthMissionHandler(deps: {
     missionId: string,
     research: Run,
   ) => Promise<MissionPreparation>;
+  approveStage?: (
+    applicationId: string,
+    stage: { listingProposalId: string; experimentId: string },
+  ) => Promise<unknown>;
   trackStoreConversions?: (
     applicationId: string,
     actor: {
@@ -469,6 +474,28 @@ export function createGrowthMissionHandler(deps: {
       listingProposalId = preparation.listingProposalId;
       experimentId = preparation.experimentId;
     }
+    if (
+      app.configuration.growthMission?.requireStageApproval === false &&
+      listingProposalId &&
+      experimentId
+    ) {
+      if (await isCancellationRequested())
+        return result(
+          "paused",
+          "Mission cancelled before automatic stage approval.",
+        );
+      const advanced = await deps.approveStage?.(app.id, {
+        listingProposalId,
+        experimentId,
+      });
+      if (advanced)
+        return result(
+          "observing",
+          "The configured automatic stage policy approved the exact listing change and measurement plan. The publication worker and observation loop continue under independent controls.",
+          [collection.id, research.id, draft.id],
+          blockers,
+        );
+    }
     return result(
       experimentId
         ? "approval_ready"
@@ -506,7 +533,9 @@ export function registerGrowthMission(
   db: DatabaseClient,
   coordinator: AgentRunCoordinator,
   logger: LanternLogger,
+  audit: AuditRecorder,
 ) {
+  const stages = new GrowthStageService(db, audit);
   runtime.register(
     growthMissionCapability,
     createGrowthMissionHandler({
@@ -515,6 +544,8 @@ export function registerGrowthMission(
       logger,
       prepareExperiment: (app, missionId, research) =>
         prepareGrowthMissionExperiment(db, logger, app, missionId, research),
+      approveStage: (applicationId, prepared) =>
+        stages.advanceAutomatic(applicationId, prepared),
       loadApplication: (id) => loadApplicationExecutionState(db, id),
       isStopped: () =>
         new PostgresPlatformEmergencyStopStore(db.sql).isStopped(),

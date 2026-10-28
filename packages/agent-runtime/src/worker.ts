@@ -516,6 +516,7 @@ async function main(): Promise<void> {
     database,
     runCoordinator,
     logger.child({ component: "growth-mission" }),
+    recordAudit,
   );
   registerEvidenceCollectionCapabilities(
     runtime,

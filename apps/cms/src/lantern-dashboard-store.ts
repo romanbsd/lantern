@@ -45,8 +45,11 @@ export function getLanternGrowthStageStore() {
   return new PostgresGrowthStageStore(getDashboardResources().database.sql);
 }
 export function getLanternStageEvidenceStore() {
-  const store=new PostgresEvidenceStore(getDashboardResources().database.sql);
-  return {getManyForModel:(applicationId:string,evidenceIds:readonly string[])=>store.getManyForModel(applicationId,evidenceIds)};
+  const store = new PostgresEvidenceStore(getDashboardResources().database.sql);
+  return {
+    getManyForModel: (applicationId: string, evidenceIds: readonly string[]) =>
+      store.getManyForModel(applicationId, evidenceIds),
+  };
 }
 
 export function getLanternRunStore(): Pick<

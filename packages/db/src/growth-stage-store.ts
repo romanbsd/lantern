@@ -37,14 +37,16 @@ export class PostgresGrowthStageStore {
     const [application] = await this.sql<
       Array<{
         company_id: string;
+        company_status: string;
         status: string;
         configuration: unknown;
         publishing_enabled: boolean;
         external_actions_enabled: boolean;
       }>
-    >`SELECT a.company_id::text, a.status, c.configuration,
+    >`SELECT a.company_id::text, company.status AS company_status, a.status, c.configuration,
       controls.publishing_enabled, controls.external_actions_enabled
-      FROM applications a JOIN application_configurations c ON c.application_id=a.id
+      FROM applications a JOIN companies company ON company.id=a.company_id
+      JOIN application_configurations c ON c.application_id=a.id
       JOIN application_controls controls ON controls.application_id=a.id
       WHERE a.id=${applicationId}`;
     if (!application) return null;
@@ -73,7 +75,13 @@ export class PostgresGrowthStageStore {
           !["retired", "won", "lost", "scaled"].includes(experiment.status),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const experiment = candidates[0] ?? null;
+    const activeBound = candidates.filter(
+      (item) =>
+        item.storeConversionPlan?.binding &&
+        item.storeConversionReadout?.status !== "completed",
+    );
+    const selectable = activeBound.length ? activeBound : candidates;
+    const experiment = selectable[0] ?? null;
     const targetId =
       experiment?.storeConversionPlan?.binding?.publicationTarget?.proposalId;
     const matches = experiment
@@ -91,7 +99,7 @@ export class PostgresGrowthStageStore {
                 )),
         )
       : [];
-    const proposal = matches.length === 1 ? matches[0]! : null;
+    const proposal = matches.length === 1 ? (matches[0] ?? null) : null;
     const plan = experiment?.storeConversionPlan;
     const stageSha256 =
       proposal && plan
@@ -102,9 +110,12 @@ export class PostgresGrowthStageStore {
             proposalId: proposal.id,
             targetContentSha256: proposal.targetContentSha256,
             requireStageApproval,
+            configurationSha256: canonicalSha256(config),
           })
         : null;
     const blockers: string[] = [];
+    if (application.company_status !== "active")
+      blockers.push("This workspace is paused or retired.");
     if (stopped) blockers.push("The platform emergency stop is active.");
     if (application.status !== "active")
       blockers.push("This application is not active.");
@@ -114,7 +125,11 @@ export class PostgresGrowthStageStore {
       blockers.push(
         "Publishing is off. Enable it in Setup only when ready to allow the reviewed listing publication.",
       );
-    if (experiment && candidates[1]?.createdAt === experiment.createdAt)
+    if (activeBound.length > 1)
+      blockers.push(
+        "Several listing experiments are already bound. Reconcile the active tests before authorizing another stage.",
+      );
+    if (experiment && selectable[1]?.createdAt === experiment.createdAt)
       blockers.push(
         "Several experiments have the same creation time; choose an unambiguous reviewed experiment first.",
       );
@@ -152,7 +167,9 @@ export class PostgresGrowthStageStore {
       );
     });
     const connection =
-      connectionCandidates.length === 1 ? connectionCandidates[0]! : null;
+      connectionCandidates.length === 1
+        ? (connectionCandidates[0] ?? null)
+        : null;
     if (proposal && !connection)
       blockers.push(
         "Configure one healthy, least-privilege Google Play listing publication connection for this application.",
@@ -173,7 +190,7 @@ export class PostgresGrowthStageStore {
           );
         })
       : [];
-    const action = stageActions.length === 1 ? stageActions[0]! : null;
+    const action = stageActions.length === 1 ? (stageActions[0] ?? null) : null;
     if (stageActions.length > 1)
       blockers.push(
         "Multiple publication actions target this proposal. Reconcile them before continuing.",
@@ -242,7 +259,13 @@ export class PostgresGrowthStageStore {
     if (
       proposal &&
       !alreadyExecuting &&
-      (evidenceIds.length > 200 || evidence.length !== evidenceIds.length)
+      (evidenceIds.length > 200 ||
+        evidence.length !== evidenceIds.length ||
+        evidence.some(
+          (item) =>
+            item.companyId !== application.company_id ||
+            Date.parse(item.observedAt) > Date.now(),
+        ))
     )
       blockers.push(
         "Some supporting evidence is unavailable, expired, restricted or superseded. Refresh the research before approval.",
@@ -322,10 +345,11 @@ function supportsHypothesis(
   ).lifecycleCandidates?.hypotheses;
   return (
     Array.isArray(candidates) &&
-    candidates.some(
+    (candidates as unknown[]).some(
       (candidate) =>
         candidate &&
         typeof candidate === "object" &&
+        "key" in candidate &&
         typeof candidate.key === "string" &&
         deterministicUuid(`${runId}:hypothesis:${candidate.key}`) ===
           hypothesisId,
