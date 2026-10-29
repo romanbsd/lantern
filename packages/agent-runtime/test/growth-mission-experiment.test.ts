@@ -163,15 +163,39 @@ describe("automatic mission experiment preparation", () => {
     expect(result.requests.map((r) => r.key)).toContain("experiment_approval");
     expect(h.create.mock.calls[0]?.[0].status).toBe("draft");
   });
-  it("surfaces unavailable counts as a prerequisite instead of claiming the plan is ready", async () => {
-    const h = setup();
-    h.preparePlan.mockRejectedValueOnce(
-      new StoreConversionPlanError("Complete same-source counts are required"),
-    );
-    const result = await h.tick();
-    expect(result.requests.map((r) => r.key)).toEqual(["measurement_baseline"]);
-    expect(result.requests[0]?.reason).toContain("same-source counts");
-  });
+  it.each([false, true])(
+    "does not mark a failed plan ready with an existing experiment=%s",
+    async (existing) => {
+      const h = setup();
+      if (existing) {
+        await h.tick();
+        h.context.experiments.push(h.create.mock.calls[0]![0] as never);
+        h.savedProposals.mockResolvedValue([
+          {
+            id: h.proposalId,
+            applicationId: h.app.id,
+            status: "current",
+            baseRevisionSha256: h.snapshot.revisionSha256,
+            targetContentSha256: canonicalSha256(
+              h.proposal.mock.calls[0]![1].targetContent,
+            ),
+          },
+        ] as never);
+      }
+      h.preparePlan.mockRejectedValueOnce(
+        new StoreConversionPlanError(
+          "Complete same-source counts are required",
+        ),
+      );
+      const result = await h.tick();
+      expect(result.requests.map((r) => r.key)).toEqual([
+        "measurement_baseline",
+      ]);
+      expect(result.experimentId).toBeNull();
+      expect(result.requests[0]).toMatchObject({ kind: "system_failure" });
+      expect(result.requests[0]?.reason).not.toContain("same-source counts");
+    },
+  );
   it("saves only a verified-claim diff and a draft, with provenance and no publication", async () => {
     const h = setup();
     const result = await h.tick();

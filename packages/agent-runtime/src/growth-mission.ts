@@ -554,8 +554,13 @@ export function createGrowthMissionHandler(deps: {
       listingProposalId = preparation.listingProposalId;
       experimentId = preparation.experimentId;
     }
+    const preparationFailed = requests.some(
+      (request) =>
+        GrowthMissionRequestSchema.parse(request).kind === "system_failure",
+    );
     if (
       app.configuration.growthMission?.requireStageApproval === false &&
+      !preparationFailed &&
       listingProposalId &&
       experimentId
     ) {
@@ -577,18 +582,22 @@ export function createGrowthMissionHandler(deps: {
         );
     }
     return result(
-      experimentId
-        ? "approval_ready"
-        : requests.length > 0
-          ? "awaiting_input"
-          : "draft_ready",
-      experimentId
-        ? "Verified-wording listing proposal and draft experiment are saved. Review the exact diff and predeclared exploratory measurement criteria; publication and launch still require separate approval."
-        : listingProposalId
-          ? "Verified-wording listing proposal is saved. Complete the measurement request before an approval-ready experiment can be prepared. No publication was performed."
+      preparationFailed
+        ? "blocked"
+        : experimentId
+          ? "approval_ready"
           : requests.length > 0
-            ? "Research and ASO draft are saved. Follow the classified next steps below; prerequisites are rechecked automatically without restarting the mission."
-            : "Research and concrete ASO draft are saved. Review the draft prerequisites; publication requires a separate verified listing proposal and approval. Public observations will refresh on the next cycle; private measurement gaps remain explicit.",
+            ? "awaiting_input"
+            : "draft_ready",
+      preparationFailed
+        ? "Saved work needs system attention before this stage can become approval-ready. No setup answer is requested."
+        : experimentId
+          ? "Verified-wording listing proposal and draft experiment are saved. Review the exact diff and predeclared exploratory measurement criteria; publication and launch still require separate approval."
+          : listingProposalId
+            ? "Verified-wording listing proposal is saved. Complete the measurement request before an approval-ready experiment can be prepared. No publication was performed."
+            : requests.length > 0
+              ? "Research and ASO draft are saved. Follow the classified next steps below; prerequisites are rechecked automatically without restarting the mission."
+              : "Research and concrete ASO draft are saved. Review the draft prerequisites; publication requires a separate verified listing proposal and approval. Public observations will refresh on the next cycle; private measurement gaps remain explicit.",
       [collection.id, research.id, draft.id],
       blockers,
     );

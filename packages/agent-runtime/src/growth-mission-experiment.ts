@@ -259,8 +259,8 @@ export async function prepareGrowthMissionExperiment(
       });
       return result;
     }
-    result.experimentId = existing.id;
     if (!(await preparePlan(existing.id))) return result;
+    result.experimentId = existing.id;
     result.requests.push(approvalRequest);
     return result;
   }
@@ -321,8 +321,8 @@ export async function prepareGrowthMissionExperiment(
     },
     { idempotent: true },
   );
-  result.experimentId = experimentId;
   if (!(await preparePlan(experimentId))) return result;
+  result.experimentId = experimentId;
   result.requests.push(approvalRequest);
   logger.info(
     {
