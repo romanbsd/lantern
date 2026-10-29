@@ -56,6 +56,54 @@ function mount(existing: RunSchedule | null = null) {
 }
 
 describe("growth mission operator controls", () => {
+  it.each(["system_failure", "awaiting_data"])(
+    "does not ask for user setup when the classified request is %s",
+    (kind) => {
+      const run: MissionRun = {
+        id: missionId,
+        applicationId: appId,
+        status: "completed",
+        output: {
+          missionId,
+          cycle: 0,
+          state: kind === "system_failure" ? "blocked" : "awaiting_input",
+          summary: "Saved status",
+          runIds: [stageId],
+          nextObservationAt: "2026-11-03T00:00:00.000Z",
+          blockers: [],
+          requests: [
+            {
+              key:
+                kind === "system_failure"
+                  ? "stage_failure"
+                  : "measurement_baseline",
+              kind,
+              action: kind === "system_failure" ? "run" : "measurement",
+              question: "Specific saved condition",
+              reason: "Saved diagnostic evidence",
+            },
+          ],
+        },
+      };
+      const html = renderToStaticMarkup(
+        <OperatorGrowthMission
+          applicationId={appId}
+          schedule={schedule}
+          run={run}
+        />,
+      );
+      expect(html).not.toContain("Your input is needed");
+      expect(html).not.toContain("Answer the requests below");
+      expect(html).toContain(
+        kind === "system_failure"
+          ? "Action owner: Lantern maintenance"
+          : "Action owner: Data provider",
+      );
+      expect(html).toContain("Next automatic check:");
+      if (kind === "system_failure")
+        expect(html).toContain(`/applications/${appId}/runs/${stageId}`);
+    },
+  );
   it("makes approval-ready review actionable without implying automatic publication", () => {
     const run = {
       id: missionId,

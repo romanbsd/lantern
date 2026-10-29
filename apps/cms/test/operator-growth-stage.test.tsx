@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   GrowthStageReview,
@@ -9,6 +10,116 @@ import type {
 } from "@lantern/contracts";
 import { growthStageFixture } from "../../../test-support/growth-stage-fixture.js";
 import { OperatorGrowthStage } from "../src/components/OperatorGrowthStage.js";
+import type { MissionRun } from "../src/components/OperatorGrowthMission.js";
+import type { RunSchedule } from "@lantern/contracts";
+
+function attentionRun(kind: string): MissionRun {
+  return {
+    id: "55555555-5555-4555-8555-555555555555",
+    applicationId: fixture.review.applicationId,
+    status: "completed",
+    output: {
+      missionId: "44444444-4444-4444-8444-444444444444",
+      cycle: 0,
+      state: "awaiting_input",
+      summary: "Saved mission status",
+      runIds: [],
+      nextObservationAt: "2026-11-03T00:00:00.000Z",
+      blockers: [],
+      requests: [
+        {
+          key: "measurement_baseline",
+          action: kind === "system_failure" ? "run" : "measurement",
+          kind,
+          question: "Specific saved next step",
+          reason: "Saved evidence explains the next step",
+        },
+      ],
+    },
+  };
+}
+
+describe("primary mission attention", () => {
+  it.each([
+    ["system_failure", "Lantern needs system attention", "Lantern maintenance"],
+    ["awaiting_data", "Waiting for reporting data", "Data provider"],
+    ["user_input", "Your input is needed", "You"],
+    ["safety_pause", "A safety control is pausing work", "Authorized operator"],
+  ])(
+    "shows %s with its owner and next check, outside advanced controls",
+    (kind, heading, owner) => {
+      const run = attentionRun(kind);
+      const html = renderToStaticMarkup(
+        <OperatorGrowthStage
+          review={{ ...fixture.review, state: "blocked" }}
+          missionRun={run}
+          missionSchedule={
+            {
+              applicationId: run.applicationId,
+              enabled: true,
+              nextRunAt: "2026-10-30T10:00:00.000Z",
+            } as RunSchedule
+          }
+        />,
+      );
+      expect(html).toContain(heading);
+      expect(html).toContain(`Action owner: ${owner}`);
+      expect(html).toContain("Next automatic check:");
+      expect(html).toContain('dateTime="2026-10-30T10:00:00.000Z"');
+      if (kind !== "user_input")
+        expect(html).not.toContain("Your input is needed");
+      if (kind === "system_failure")
+        expect(html).toContain(
+          `/applications/${run.applicationId}/runs/${run.id}`,
+        );
+    },
+  );
+  it("treats failed or invalid mission ticks as system attention without exposing provider bodies", () => {
+    for (const run of [
+      { ...attentionRun("user_input"), status: "failed", output: null },
+      {
+        ...attentionRun("user_input"),
+        output: { providerBody: "private provider data" },
+      },
+    ] as MissionRun[]) {
+      const html = renderToStaticMarkup(
+        <OperatorGrowthStage
+          review={{ ...fixture.review, state: "preparing" }}
+          missionRun={run}
+        />,
+      );
+      expect(html).toContain("Lantern needs system attention");
+      expect(html).not.toContain("Your input is needed");
+      expect(html).not.toContain("private provider data");
+      expect(html).toContain(`/runs/${run.id}`);
+    }
+  });
+  it("does not replace active observation with an old failure or accept foreign mission data", () => {
+    const failed = {
+      ...attentionRun("system_failure"),
+      status: "failed",
+    } as MissionRun;
+    const observing = renderToStaticMarkup(
+      <OperatorGrowthStage
+        review={{ ...fixture.review, state: "observing" }}
+        missionRun={failed}
+      />,
+    );
+    expect(observing).toContain("Public visibility verified");
+    expect(observing).not.toContain("System attention");
+    const foreign = renderToStaticMarkup(
+      <OperatorGrowthStage
+        review={{ ...fixture.review, state: "preparing" }}
+        missionRun={{
+          ...failed,
+          applicationId: "99999999-9999-4999-8999-999999999999",
+        }}
+      />,
+    );
+    expect(foreign).not.toContain("Specific saved next step");
+    expect(foreign).not.toContain("System attention");
+  });
+});
 
 const { refresh, submitLanternCommand } = vi.hoisted(() => ({
   refresh: vi.fn(),
