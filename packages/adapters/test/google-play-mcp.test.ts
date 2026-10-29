@@ -492,6 +492,23 @@ describe("GooglePlayMcpListingCollector", () => {
 });
 
 describe("extractGooglePlayMcpToolResult", () => {
+  it("identifies the provider's forbidden review flag error without retaining its body", () => {
+    expect(() =>
+      extractGooglePlayMcpToolResult(
+        {
+          isError: true,
+          structuredContent: { status: 400 },
+          content: [
+            {
+              type: "text",
+              text: 'upstream returned 400 Bad Request: {"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The query parameter changesNotSentForReview must not be set."}}',
+            },
+          ],
+        },
+        "edits_commit",
+      ),
+    ).toThrow("reason=changes_not_sent_for_review_not_allowed");
+  });
   it("prefers structured content and accepts a single JSON text block", () => {
     expect(
       extractGooglePlayMcpToolResult({
