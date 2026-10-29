@@ -514,6 +514,14 @@ export class PostgresExternalActionStore {
     } catch (error) {
       if (
         isDatabaseError(error, "23505") &&
+        error.constraint_name ===
+          "google_play_publication_one_active_per_application"
+      )
+        throw new ExternalActionConflictError(
+          "Another Google Play publication is active or uncertain in this application",
+        );
+      if (
+        isDatabaseError(error, "23505") &&
         error.constraint_name === "payload_publication_one_open_per_document"
       ) {
         throw new ExternalActionConflictError(
@@ -754,25 +762,26 @@ export class PostgresExternalActionStore {
       status: "approved" | "rejected",
     ) => Promise<void>,
   ): Promise<ExternalAction> {
-    return this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction;
-      const loaded = beforeResolve
-        ? await readExternalAction(transaction, applicationId, actionId)
-        : undefined;
-      const preloaded = loaded
-        ? freezeExternalActionSnapshot(loaded)
-        : undefined;
-      const preloadedSnapshotSha256 = preloaded
-        ? canonicalSha256(preloaded)
-        : undefined;
-      if (beforeResolve) {
-        if (!preloaded)
-          throw new ExternalActionNotFoundError("External action not found");
-        if (status === "approved") assertResolutionRequestDigest(preloaded);
-        await beforeResolve(transaction, preloaded, status);
-      }
+    return this.sql
+      .begin(async (rawTransaction) => {
+        const transaction = rawTransaction;
+        const loaded = beforeResolve
+          ? await readExternalAction(transaction, applicationId, actionId)
+          : undefined;
+        const preloaded = loaded
+          ? freezeExternalActionSnapshot(loaded)
+          : undefined;
+        const preloadedSnapshotSha256 = preloaded
+          ? canonicalSha256(preloaded)
+          : undefined;
+        if (beforeResolve) {
+          if (!preloaded)
+            throw new ExternalActionNotFoundError("External action not found");
+          if (status === "approved") assertResolutionRequestDigest(preloaded);
+          await beforeResolve(transaction, preloaded, status);
+        }
 
-      const rows = await transaction<ExternalActionRow[]>`
+        const rows = await transaction<ExternalActionRow[]>`
         SELECT id, company_id, application_id, run_id, approval_id, action_type,
                risk_class, request, idempotency_key, request_sha256, status,
                created_at, trace_id, causation_id, correlation_id, provenance,
@@ -781,43 +790,54 @@ export class PostgresExternalActionStore {
          WHERE application_id = ${applicationId} AND id = ${actionId}
          FOR UPDATE
       `;
-      const locked = rows[0];
-      if (!locked)
-        throw new ExternalActionNotFoundError("External action not found");
-      const action = mapAction(locked);
-      if (beforeResolve && preloadedSnapshotSha256) {
-        assertUnchangedResolutionAction(preloadedSnapshotSha256, action);
-        // Recheck semantics on the locked row as defense in depth; the full
-        // snapshot comparison separately enforces that the guarded row stayed unchanged.
-        if (status === "approved") assertResolutionRequestDigest(action);
-      }
-      if (
-        status === "approved" &&
-        action.capability === githubIssueCreateCapability &&
-        !beforeResolve
-      ) {
-        throw new ExternalActionApprovalStateError(
-          "GitHub issue approval requires a pre-resolution guard",
+        const locked = rows[0];
+        if (!locked)
+          throw new ExternalActionNotFoundError("External action not found");
+        const action = mapAction(locked);
+        if (beforeResolve && preloadedSnapshotSha256) {
+          assertUnchangedResolutionAction(preloadedSnapshotSha256, action);
+          // Recheck semantics on the locked row as defense in depth; the full
+          // snapshot comparison separately enforces that the guarded row stayed unchanged.
+          if (status === "approved") assertResolutionRequestDigest(action);
+        }
+        if (
+          status === "approved" &&
+          action.capability === githubIssueCreateCapability &&
+          !beforeResolve
+        ) {
+          throw new ExternalActionApprovalStateError(
+            "GitHub issue approval requires a pre-resolution guard",
+          );
+        }
+        if (!action.approvalId || action.status !== "pending_approval") {
+          throw new ExternalActionApprovalStateError(
+            `External action cannot be resolved from ${action.status}`,
+          );
+        }
+        const resolved = await resolveExternalActionApprovalInTransaction(
+          transaction,
+          action,
+          status,
+          actorId,
+          reason,
+          onResolved
+            ? (sameTransaction, resolvedAction, resolvedStatus) =>
+                onResolved(sameTransaction, resolvedAction, resolvedStatus)
+            : undefined,
         );
-      }
-      if (!action.approvalId || action.status !== "pending_approval") {
-        throw new ExternalActionApprovalStateError(
-          `External action cannot be resolved from ${action.status}`,
-        );
-      }
-      const resolved = await resolveExternalActionApprovalInTransaction(
-        transaction,
-        action,
-        status,
-        actorId,
-        reason,
-        onResolved
-          ? (sameTransaction, resolvedAction, resolvedStatus) =>
-              onResolved(sameTransaction, resolvedAction, resolvedStatus)
-          : undefined,
-      );
-      return resolved;
-    });
+        return resolved;
+      })
+      .catch((error: unknown) => {
+        if (
+          isDatabaseError(error, "23505") &&
+          error.constraint_name ===
+            "google_play_publication_one_active_per_application"
+        )
+          throw new ExternalActionConflictError(
+            "Another Google Play publication is active or uncertain in this application",
+          );
+        throw error;
+      });
   }
 
   private async finishClaim(
