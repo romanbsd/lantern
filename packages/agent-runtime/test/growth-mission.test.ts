@@ -178,6 +178,40 @@ describe("persistent growth mission", () => {
         });
     },
   );
+  it.each([true, false])(
+    "keeps failed plan preparation blocked with human approval=%s",
+    async (requireStageApproval) => {
+      const h = harness();
+      h.app.configuration.growthMission = { requireStageApproval };
+      await h.tick();
+      h.finish("collect", {
+        evidenceId: randomUUID(),
+        signalSha256: "a".repeat(64),
+      });
+      await h.tick();
+      h.finish("research", { summary: "Research" });
+      await h.tick();
+      h.finish("draft", { summary: "Draft" });
+      h.dependencies.prepareExperiment.mockResolvedValue({
+        requests: [
+          {
+            key: "measurement_baseline",
+            action: "measurement",
+            kind: "system_failure",
+            question: "Measurement plan failed validation.",
+            reason: "System maintenance must inspect the saved experiment.",
+          },
+        ],
+        listingProposalId: randomUUID(),
+        experimentId: randomUUID(),
+      });
+      expect(await h.tick()).toMatchObject({
+        state: "blocked",
+        requests: [expect.objectContaining({ kind: "system_failure" })],
+      });
+      expect(h.dependencies.approveStage).not.toHaveBeenCalled();
+    },
+  );
   it("does not approve an automatic stage if cancellation arrives during preparation", async () => {
     const h = harness();
     h.app.configuration.growthMission = { requireStageApproval: false };
