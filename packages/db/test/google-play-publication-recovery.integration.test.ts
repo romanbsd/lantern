@@ -255,6 +255,67 @@ else
       expect((await state(a.app, a.action.id)).row?.status).toBe("reconciling");
       expect((await state(b.app, b.action.id)).row?.status).toBe("reconciling");
     });
+
+    it("requires a fresh human authorization for each later observed attempt and preserves all receipts", async () => {
+      const { app, action, input } = await fixture();
+      await store.authorizeGooglePlayRecovery(input);
+      await sql`UPDATE capability_autonomy_kill_controls SET killed=false WHERE application_id=${app}`;
+      const claim = await store.claimNextApproved([capability]);
+      expect(claim?.attempt).toBe(2);
+      if (!claim) throw new Error("Missing first recovery claim");
+      await store.reconcile(claim, "provider_review_flag_rejected");
+      await new PostgresCapabilityAutonomyStore(sql).setKill({
+        applicationId: app,
+        capability,
+        killed: true,
+        reason: "New safety hold after rejected recovery",
+        actor: { kind: "human", id: "operator" },
+        requestId: randomUUID(),
+        requestSha256: canonicalSha256({ app, capability, attempt: 2 }),
+        now: new Date().toISOString(),
+      });
+      await expect(
+        store.authorizeGooglePlayRecovery({ ...input, expectedAttempt: 2 }),
+      ).rejects.toThrow("different recovery");
+      expect((await state(app, action.id)).row?.status).toBe("reconciling");
+      const next = { ...input, expectedAttempt: 2, requestId: randomUUID() };
+      expect(await store.authorizeGooglePlayRecovery(next)).toMatchObject({
+        id: action.id,
+        status: "approved",
+        requestSha256: action.requestSha256,
+      });
+      const observed = await state(app, action.id);
+      expect(observed.row).toMatchObject({
+        execution_attempt_count: 2,
+        last_error_code: "provider_review_flag_rejected",
+      });
+      expect(
+        observed.receipts.map((r) => r.payload.previousAttempt).sort(),
+      ).toEqual([1, 2]);
+      expect(await store.claimNextApproved([capability])).toBeNull();
+      await expect(
+        second.authorizeGooglePlayRecovery({
+          ...next,
+          requestId: randomUUID(),
+        }),
+      ).rejects.toThrow("different recovery");
+      expect(await store.authorizeGooglePlayRecovery(input)).toMatchObject({
+        status: "approved",
+      });
+      expect(await store.authorizeGooglePlayRecovery(next)).toMatchObject({
+        status: "approved",
+      });
+      expect((await state(app, action.id)).receipts).toHaveLength(2);
+      await sql`UPDATE capability_autonomy_kill_controls SET killed=false WHERE application_id=${app}`;
+      const nextClaim = await store.claimNextApproved([capability]);
+      expect(nextClaim?.attempt).toBe(3);
+      if (!nextClaim) throw new Error("Missing second recovery claim");
+      await store.reconcile(nextClaim, "third_unknown_outcome");
+      expect(await store.authorizeGooglePlayRecovery(next)).toMatchObject({
+        status: "reconciling",
+      });
+      expect(await store.claimNextApproved([capability])).toBeNull();
+    });
     it("serializes recovery against a concurrent approval of another publication", async () => {
       const { app, action, input } = await fixture();
       const competing = {

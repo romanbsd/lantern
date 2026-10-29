@@ -1095,8 +1095,11 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       packageName: "com.example.spore",
       editId: "edit-1",
       changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
-      changesNotSentForReview: true,
     });
+    const commit = callTool.mock.calls.find(
+      ([name]) => name === "edits_commit",
+    );
+    expect(commit?.[1]).not.toHaveProperty("changesNotSentForReview");
     expect(callTool).toHaveBeenCalledWith("edits_delete", {
       packageName: "com.example.spore",
       editId: "edit-2",
@@ -1211,7 +1214,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
     },
   );
 
-  it.each(["transport", "provider"])(
+  it.each(["transport", "provider", "review_flag"])(
     "requires reconciliation without replay after a %s commit failure",
     async (failureType) => {
       let listingReads = 0;
@@ -1242,7 +1245,7 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
           };
         }
         if (name === "edits_commit") {
-          if (failureType === "provider")
+          if (failureType !== "transport")
             return extractGooglePlayMcpToolResult(
               {
                 isError: true,
@@ -1250,7 +1253,10 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
                 content: [
                   {
                     type: "text",
-                    text: 'upstream returned 400 Bad Request: {"error":{"code":400,"status":"FAILED_PRECONDITION","message":"Changes cannot be sent for review automatically"}}',
+                    text:
+                      failureType === "review_flag"
+                        ? 'upstream returned 400 Bad Request: {"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The query parameter changesNotSentForReview must not be set."}}'
+                        : 'upstream returned 400 Bad Request: {"error":{"code":400,"status":"FAILED_PRECONDITION","message":"Changes cannot be sent for review automatically"}}',
                   },
                 ],
               },
