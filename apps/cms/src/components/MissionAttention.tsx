@@ -26,7 +26,7 @@ export function getMissionAttention(
             key: "stage_failure" as const,
             action: "run" as const,
             kind: "system_failure" as const,
-            runId: scopedRun?.id,
+            runId: scopedRun.id,
             question: failed
               ? "The saved mission check did not complete successfully."
               : "The saved mission check has no valid status receipt.",
@@ -53,7 +53,7 @@ export function getMissionAttention(
     kind,
     nextAction: kind ? messages[kind].next : null,
     runId:
-      failed || invalid ? scopedRun?.id : (mission?.runIds[0] ?? scopedRun?.id),
+      failed || invalid ? scopedRun.id : (mission?.runIds[0] ?? scopedRun?.id),
     nextRunAt: scopedSchedule?.enabled ? scopedSchedule.nextRunAt : null,
   };
 }
@@ -107,31 +107,33 @@ export function MissionAttention({
             <p className="text-sm">
               Action owner: {message.owner}. {message.next}
             </p>
-            {requests.map((request) => (
-              <div key={request.key} className="space-y-1">
-                <p className="text-sm font-medium">{request.question}</p>
-                <p className="max-w-prose text-sm text-lantern-muted">
-                  {request.reason}
-                </p>
-                <Link
-                  className="inline-block text-sm underline underline-offset-4"
-                  href={
-                    request.action === "run" &&
-                    (request.runId ?? attention.runId)
-                      ? `/applications/${applicationId}/runs/${request.runId ?? attention.runId}`
-                      : `/applications/${applicationId}/${request.action === "run" ? "autonomy/recovery" : request.action}${request.key === "verified_claims" ? "?section=profile" : ""}`
-                  }
-                >
-                  {request.action === "run"
-                    ? "Inspect saved work"
-                    : request.action === "setup"
-                      ? "Open required setup"
-                      : request.action === "listing"
-                        ? "Review saved listing"
-                        : "View measurement coverage"}
-                </Link>
-              </div>
-            ))}
+            {requests.map((request) => {
+              const savedRunId = request.runId ?? attention.runId;
+              return (
+                <div key={request.key} className="space-y-1">
+                  <p className="text-sm font-medium">{request.question}</p>
+                  <p className="max-w-prose text-sm text-lantern-muted">
+                    {request.reason}
+                  </p>
+                  <Link
+                    className="inline-block text-sm underline underline-offset-4"
+                    href={
+                      request.action === "run" && savedRunId
+                        ? `/applications/${applicationId}/runs/${savedRunId}`
+                        : `/applications/${applicationId}/${request.action === "run" ? "autonomy/recovery" : request.action}${request.key === "verified_claims" ? "?section=profile" : ""}`
+                    }
+                  >
+                    {request.action === "run"
+                      ? "Inspect saved work"
+                      : request.action === "setup"
+                        ? "Open required setup"
+                        : request.action === "listing"
+                          ? "Review saved listing"
+                          : "View measurement coverage"}
+                  </Link>
+                </div>
+              );
+            })}
           </section>
         );
       })}
