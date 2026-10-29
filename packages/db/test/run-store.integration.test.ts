@@ -678,6 +678,7 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(RunNotFoundError);
 
     const failed = sampleRun("66666666-aaaa-4666-8666-666666666666");
+    failed.capability = "measurement.collect.store_reports";
     await store.createQueued(
       failed,
       commandFor(failed),
@@ -692,12 +693,16 @@ if (!databaseUrl) {
       ),
     ).resolves.toMatchObject({ status: "dead_letter" });
     await expect(
-      store.requeueDeadLetter(failed.id, async () => true),
-    ).resolves.toMatchObject({ status: "queued", error: null });
+      store.requeueDeadLetter(recoveryFor(failed.id), async () => true),
+    ).resolves.toMatchObject({
+      status: "queued",
+      error: { code: "permanent" },
+    });
   });
 
   it("rolls back dead-letter replay when the queue job is not failed", async () => {
     const run = sampleRun("77777777-aaaa-4777-8777-777777777777");
+    run.capability = "measurement.collect.store_reports";
     await store.createQueued(
       run,
       commandFor(run),
@@ -711,18 +716,28 @@ if (!databaseUrl) {
     );
 
     await expect(
-      store.requeueDeadLetter(run.id, async () => false),
-    ).rejects.toThrow(/not in a replayable failed state/);
+      store.requeueDeadLetter(recoveryFor(run.id), async () => false),
+    ).rejects.toThrow(/not in a replayable terminal state/);
     await expect(store.getById(run.id)).resolves.toMatchObject({
       status: "dead_letter",
     });
     await expect(
       store.requeueDeadLetter(
-        "88888888-aaaa-4888-8888-888888888888",
+        recoveryFor("88888888-aaaa-4888-8888-888888888888"),
         async () => true,
       ),
     ).rejects.toBeInstanceOf(RunNotFoundError);
   });
+}
+
+function recoveryFor(runId: string) {
+  return {
+    companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    applicationId: "91919191-9191-4919-8919-919191919191",
+    runId,
+    actorId: "operator-1",
+    reason: "Upstream read-only configuration repaired",
+  };
 }
 
 function sampleRun(id: string): Run {

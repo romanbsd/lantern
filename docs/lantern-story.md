@@ -744,7 +744,9 @@ a recovery-order manifest. `scripts/recovery-drill.sh` restores **only** into
 database names containing a `restore` or `drill` segment, restores Lantern before
 Payload, expires in-flight execution leases into `reconciling`, and reconciles the
 Mnemon schema from canonical memory. A failed agent run can be atomically returned
-to the queue with `scripts/replay-agent-run.mjs --yes <run-id>`. Nightly backup
+to the queue with the scoped `scripts/replay-agent-run.mjs` command described in
+the [VPS guide](VPS_DEPLOYMENT.md); only supported read-only collection work is
+eligible, never uncertain external mutations. Nightly backup
 and recovery-drill systemd units exist. ✅
 
 **Observability that survives the database being down.** Structured one-line JSON

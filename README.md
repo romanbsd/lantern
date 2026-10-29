@@ -641,9 +641,11 @@ creates a validated age-encrypted dual-database bundle,
 `scripts/recovery-drill.sh` restores only to database names containing a
 `restore` or `drill` segment and reconciles the restored Mnemon schema from
 canonical memory, and
-`scripts/replay-agent-run.mjs --yes <run-id>` atomically returns a failed
-pg-boss job and its authoritative run to the queue. See the VPS guide for the
-required environment files and drill sequence.
+The scoped `scripts/replay-agent-run.mjs` recovery command atomically returns a
+dead-letter read-only collection run to its queue, including when a non-retryable
+handler completed the pg-boss envelope. It requires explicit operator intent and
+refuses model work, external writes, cancelled/active envelopes and healthy runs.
+See the [VPS guide](docs/VPS_DEPLOYMENT.md) for the exact command and environment.
 
 Useful development entrypoints:
 
