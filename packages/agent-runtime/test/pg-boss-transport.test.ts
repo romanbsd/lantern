@@ -24,6 +24,9 @@ describe("PgBossAgentTransport recovery", () => {
   it("replays a failed job through the caller's transaction", async () => {
     const boss = {
       on: vi.fn(),
+      findJobs: vi.fn(async () => [
+        { state: "failed", data: { runId: "run-1" } },
+      ]),
       retry: vi.fn(async () => ({ affected: 1 })),
     };
     const unsafe = vi.fn(async () => [{ id: "row-1" }]);
@@ -52,6 +55,9 @@ describe("PgBossAgentTransport recovery", () => {
   it("does not claim a replay when pg-boss changed no failed job", async () => {
     const boss = {
       on: vi.fn(),
+      findJobs: vi.fn(async () => [
+        { state: "failed", data: { runId: "run-1" } },
+      ]),
       retry: vi.fn(async () => ({ affected: 0 })),
     };
     const transport = new PgBossAgentTransport(
@@ -62,5 +68,74 @@ describe("PgBossAgentTransport recovery", () => {
     await expect(
       transport.replayDeadLetter({ unsafe: vi.fn() } as never, "run-1"),
     ).resolves.toBe(false);
+  });
+
+  it("replaces a completed envelope transactionally with the same identity", async () => {
+    const boss = {
+      on: vi.fn(),
+      findJobs: vi.fn(async () => [
+        { state: "completed", data: { runId: "run-1" } },
+      ]),
+      deleteJob: vi.fn(async () => ({ affected: 1 })),
+      send: vi.fn(async () => "run-1"),
+      retry: vi.fn(),
+    };
+    const transport = new PgBossAgentTransport(
+      boss as never,
+      createLogger({ service: "test", level: "silent" }),
+    );
+    expect(
+      await transport.replayDeadLetter({ unsafe: vi.fn() } as never, "run-1"),
+    ).toBe(true);
+    expect(boss.retry).not.toHaveBeenCalled();
+    const db = boss.findJobs.mock.calls[0]?.[1].db;
+    expect(boss.deleteJob).toHaveBeenCalledWith(AgentRunQueue, "run-1", { db });
+    expect(boss.send).toHaveBeenCalledWith(
+      AgentRunQueue,
+      { runId: "run-1" },
+      expect.objectContaining({ id: "run-1", db }),
+    );
+  });
+
+  it.each(["active", "created", "retry", "cancelled", "unknown"])(
+    "refuses %s envelopes",
+    async (state) => {
+      const boss = {
+        on: vi.fn(),
+        findJobs: vi.fn(async () => [{ state, data: { runId: "run-1" } }]),
+        retry: vi.fn(),
+        deleteJob: vi.fn(),
+        send: vi.fn(),
+      };
+      const transport = new PgBossAgentTransport(
+        boss as never,
+        createLogger({ service: "test", level: "silent" }),
+      );
+      expect(
+        await transport.replayDeadLetter({ unsafe: vi.fn() } as never, "run-1"),
+      ).toBe(false);
+      expect(boss.retry).not.toHaveBeenCalled();
+      expect(boss.deleteJob).not.toHaveBeenCalled();
+      expect(boss.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an envelope whose payload points at another run", async () => {
+    const boss = {
+      on: vi.fn(),
+      findJobs: vi.fn(async () => [
+        { state: "completed", data: { runId: "foreign" } },
+      ]),
+      retry: vi.fn(),
+      deleteJob: vi.fn(),
+    };
+    const transport = new PgBossAgentTransport(
+      boss as never,
+      createLogger({ service: "test", level: "silent" }),
+    );
+    expect(
+      await transport.replayDeadLetter({ unsafe: vi.fn() } as never, "run-1"),
+    ).toBe(false);
+    expect(boss.deleteJob).not.toHaveBeenCalled();
   });
 });

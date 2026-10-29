@@ -205,10 +205,62 @@ export class PgBossAgentTransport implements AgentTransport {
   }
 
   async replayDeadLetter(transaction: Sql, jobId: string): Promise<boolean> {
-    const response = (await this.boss.retry(AgentRunQueue, jobId, {
-      db: postgresJsTransaction(transaction),
-    })) as unknown as { affected?: number };
-    const replayed = response.affected === 1;
+    // The caller holds the scoped agent_run lock and enforces read-only recovery.
+    // Non-retryable handlers may complete their envelope behind a dead-letter run.
+    const db = postgresJsTransaction(transaction);
+    const [job] = await this.boss.findJobs<JobPayload>(AgentRunQueue, {
+      id: jobId,
+      db,
+    });
+    const payload: unknown = job?.data;
+    if (
+      !job ||
+      !payload ||
+      typeof payload !== "object" ||
+      !("runId" in payload) ||
+      payload.runId !== jobId ||
+      !["failed", "completed"].includes(job.state)
+    ) {
+      this.logger.warn(
+        {
+          eventType: "queue.dead_letter.replay_refused",
+          jobId,
+          errorCode: "envelope_not_replayable",
+        },
+        "Agent run queue envelope is not replayable",
+      );
+      return false;
+    }
+    let replayed: boolean;
+    if (job.state === "failed") {
+      // pg-boss 12.38's declaration omits CommandResponse fields; validate the
+      // actual affected count rather than trusting command success alone.
+      const response = (await this.boss.retry(AgentRunQueue, jobId, {
+        db,
+      })) as { affected?: number };
+      replayed = response.affected === 1;
+    } else {
+      const removed = (await this.boss.deleteJob(AgentRunQueue, jobId, {
+        db,
+      })) as { affected?: number };
+      if (removed.affected !== 1) return false;
+      // A refused send rolls back deletion: both use the caller's transaction.
+      const replacement = await this.boss.send(
+        AgentRunQueue,
+        { runId: jobId },
+        {
+          id: jobId,
+          retryLimit: 3,
+          retryDelay: 5,
+          retryBackoff: true,
+          deadLetter: AgentRunDeadLetterQueue,
+          db,
+        },
+      );
+      if (replacement !== jobId)
+        throw new Error("pg-boss refused the replacement recovery envelope");
+      replayed = true;
+    }
     this.logger.info(
       { eventType: "queue.dead_letter.replayed", jobId, replayed },
       replayed

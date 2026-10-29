@@ -75,17 +75,25 @@ if (!databaseUrl) {
     const store = new PostgresRunStore(sql);
     await sql`
       UPDATE agent_runs SET status = 'dead_letter', completed_at = now(),
+        capability = 'measurement.collect.store_reports', queue_job_id = ${runId},
         error = '{"code":"agent_execution_failed","retryable":false}'
        WHERE id = ${runId}
     `;
     const replay = vi.fn(async () => true);
-    await expect(store.requeueDeadLetter(runId, replay)).resolves.toMatchObject(
-      {
-        status: "queued",
-        error: null,
-        completedAt: null,
-      },
-    );
+    const request = {
+      companyId,
+      applicationId,
+      runId,
+      actorId: "operator-1",
+      reason: "Read-only recovery",
+    };
+    await expect(
+      store.requeueDeadLetter(request, replay),
+    ).resolves.toMatchObject({
+      status: "queued",
+      error: { code: "agent_execution_failed" },
+      completedAt: null,
+    });
     expect(replay).toHaveBeenCalledOnce();
 
     await sql`
@@ -93,8 +101,8 @@ if (!databaseUrl) {
        WHERE id = ${runId}
     `;
     await expect(
-      store.requeueDeadLetter(runId, async () => false),
-    ).rejects.toThrow(/not in a replayable failed state/);
+      store.requeueDeadLetter(request, async () => false),
+    ).rejects.toThrow(/not in a replayable terminal state/);
     await expect(store.getById(runId)).resolves.toMatchObject({
       status: "dead_letter",
     });

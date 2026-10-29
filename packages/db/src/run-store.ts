@@ -1,8 +1,14 @@
 import type { AgentMessage, Run } from "@lantern/company-model";
-import { parseCompanyDefinition } from "@lantern/company-model";
+import {
+  companySchemaDocument,
+  parseCompanyDefinition,
+} from "@lantern/company-model";
 import {
   ApplicationIdSchema,
   growthMissionCapability,
+  ga4CollectionCapability,
+  searchConsoleCollectionCapability,
+  storeReportCollectionCapability,
 } from "@lantern/contracts";
 import {
   createLogger,
@@ -11,6 +17,8 @@ import {
 } from "@lantern/observability";
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
+import { PostgresAuditStore } from "./audit-store.js";
+import { canonicalSha256 } from "./canonical-json.js";
 
 type RunRow = {
   id: string;
@@ -36,6 +44,13 @@ type RunRow = {
 
 export type TransactionalEnqueue = (transaction: Sql) => Promise<string>;
 export type TransactionalReplay = (transaction: Sql) => Promise<boolean>;
+export type DeadLetterRecoveryRequest = {
+  companyId: string;
+  applicationId: string;
+  runId: string;
+  actorId: string;
+  reason: string;
+};
 export type CompletedRunSummary = Pick<
   Run,
   "id" | "applicationId" | "completedAt" | "output" | "capability"
@@ -226,13 +241,28 @@ export class PostgresRunStore {
   }
 
   async requeueDeadLetter(
-    runId: string,
+    request: DeadLetterRecoveryRequest,
     replay: TransactionalReplay,
   ): Promise<Run> {
-    return this.sql.begin(async (rawTransaction) => {
+    const { companyId, applicationId, runId } = request;
+    ApplicationIdSchema.parse(applicationId);
+    ApplicationIdSchema.parse(companyId);
+    ApplicationIdSchema.parse(runId);
+    const actorId = request.actorId.trim();
+    const reason = request.reason.trim();
+    if (!actorId || actorId.length > 200 || !reason || reason.length > 500)
+      throw new InvalidRunTransitionError(
+        "Recovery requires an operator and a bounded reason",
+      );
+    const run = await this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
-      const locked = await transaction<Array<{ status: Run["status"] }>>`
-        SELECT status FROM agent_runs WHERE id = ${runId} FOR UPDATE
+      const locked = await transaction<
+        Array<RunRow & { queue_job_id: string | null }>
+      >`
+        SELECT r.* FROM agent_runs r JOIN applications a ON a.id = r.application_id
+         WHERE r.id = ${runId} AND r.application_id = ${applicationId}
+           AND r.company_id = ${companyId} AND a.company_id = ${companyId}
+         FOR UPDATE OF r
       `;
       if (!locked[0]) throw new RunNotFoundError(`Run not found: ${runId}`);
       if (locked[0].status !== "dead_letter") {
@@ -240,23 +270,107 @@ export class PostgresRunStore {
           `Cannot replay run ${runId} from ${locked[0].status}`,
         );
       }
+      if (
+        ![
+          ga4CollectionCapability,
+          searchConsoleCollectionCapability,
+          storeReportCollectionCapability,
+        ].includes(locked[0].capability) ||
+        locked[0].queue_job_id !== runId
+      )
+        throw new InvalidRunTransitionError(
+          "Only explicitly supported read-only collection runs with a matching queue identity can be recovered",
+        );
       if (!(await replay(transaction))) {
         throw new InvalidRunTransitionError(
-          `Queue job ${runId} is not in a replayable failed state`,
+          `Queue job ${runId} is not in a replayable terminal state`,
         );
       }
+      // Attempt startup clears live output/error. Preserve the terminal snapshot
+      // in scoped message history first, never in operational/audit logs.
+      const sequences = await transaction<
+        Array<{ next_sequence: number | string }>
+      >`
+        SELECT COALESCE(MAX(sequence), -1) + 1 AS next_sequence
+          FROM agent_messages WHERE run_id = ${runId}
+      `;
+      const sequence = Number(sequences[0]?.next_sequence ?? 0);
+      const previous = mapRun(locked[0]);
+      const recoveryMessage = parseCompanyDefinition<AgentMessage>(
+        "AgentMessage",
+        {
+          type: "agent_message",
+          schemaVersion: "1.0.0",
+          id: randomUUID(),
+          companyId,
+          applicationId,
+          createdAt: new Date().toISOString(),
+          createdBy: { kind: "human", id: actorId },
+          traceId: previous.traceId,
+          causationId: runId,
+          correlationId: previous.correlationId,
+          provenance: [],
+          runId,
+          sender: actorId,
+          recipient: "lantern",
+          kind: "progress",
+          capability: previous.capability,
+          payload: {
+            eventType: "run.recovery.prepared",
+            previousOutput: previous.output,
+            previousError: previous.error,
+            previousCompletedAt: previous.completedAt,
+            reason,
+          },
+          schemaRef: "https://lantern.local/schemas/company/1.0.0",
+          schemaHash: canonicalSha256(companySchemaDocument()),
+          idempotencyKey: `${runId}:recovery:${String(sequence)}`,
+          sequence,
+          deadline: null,
+          replyTo: null,
+        },
+      );
+      await insertMessage(transaction, recoveryMessage);
       const rows = await transaction<RunRow[]>`
         UPDATE agent_runs
-           SET status = 'queued', output = NULL, error = NULL, completed_at = NULL
-         WHERE id = ${runId} AND status = 'dead_letter'
+           SET status = 'queued', completed_at = NULL
+         WHERE id = ${runId} AND application_id = ${applicationId}
+           AND company_id = ${companyId} AND status = 'dead_letter'
         RETURNING id, company_id, application_id, parent_run_id, role,
                   role_revision, capability, status, input, output, error, trace_id,
                   causation_id, correlation_id, requested_by_kind,
                   requested_by_id, created_at, started_at, completed_at
       `;
       if (!rows[0]) throw new Error("Dead-letter replay lost its row lock");
+      // Keep previous output/error, failure messages and accounting. Audit must
+      // commit with recovery, not become a best-effort post-commit side effect.
+      await new PostgresAuditStore(transaction).record({
+        eventType: "run.dead_letter.replayed",
+        service: "lantern-db",
+        message: "Read-only dead-letter run returned to its durable queue",
+        companyId,
+        applicationId,
+        runId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          reason,
+          capability: rows[0].capability,
+          previousStatus: "dead_letter",
+        },
+      });
       return mapRun(rows[0]);
     });
+    this.logger.info(
+      {
+        eventType: "run.dead_letter.replayed",
+        companyId,
+        applicationId,
+        runId,
+        actor: { kind: "human", id: actorId },
+      },
+      "Read-only dead-letter run returned to its durable queue",
+    );
+    return run;
   }
 
   async markWaiting(runId: string): Promise<Run> {

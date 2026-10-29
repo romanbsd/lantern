@@ -555,15 +555,25 @@ Worker termination may leave a run marked `running`; pg-boss redelivery now
 resumes that row as a new attempt. An expired external-action lease is never
 blindly retried because the provider may already have applied it: startup moves
 it to manual reconciliation while leaving `succeeded` actions terminal. After
-the provider outcome is reconciled, retry a genuine agent-run dead letter with:
+the cause is corrected, an operator can recover a genuine dead-letter GA4,
+Search Console or store-report collection run with:
 
 ```sh
 DATABASE_URL=postgresql://lantern_migrator:...@127.0.0.1:5432/lantern \
-  node scripts/replay-agent-run.mjs --yes RUN_UUID
+  node scripts/replay-agent-run.mjs --yes \
+    --company COMPANY_UUID --application APPLICATION_UUID --run RUN_UUID \
+    --actor OPERATOR_ID --reason 'Read-only provider configuration repaired'
 ```
 
-The replay updates pg-boss and `agent_runs` in one PostgreSQL transaction and
-refuses non-dead-letter runs or missing failed queue jobs.
+The recovery verifies company/application scope and read-only capability under a
+run lock. Failed envelopes use pg-boss retry; completed envelopes are replaced
+using pg-boss delete/send with the same ID. Queue work, run state and operator
+audit commit in one transaction; failure rolls everything back. Prior output,
+error, failure messages and accounting are retained. Concurrent recovery admits
+only one request. Missing, active or cancelled envelopes, healthy runs, model
+work and external mutations are refused. This is an explicit recovery command,
+not automatic retry or permission to bypass current runtime controls. No
+dashboard replay command is added by this slice.
 
 ## Service hardening
 
