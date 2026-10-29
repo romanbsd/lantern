@@ -1,6 +1,14 @@
 import type { AgentMessage, Run } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
-import { ApplicationIdSchema } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  growthMissionCapability,
+} from "@lantern/contracts";
+import {
+  createLogger,
+  normalizeError,
+  type LanternLogger,
+} from "@lantern/observability";
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 
@@ -78,7 +86,12 @@ export async function createQueuedInTransaction(
 }
 
 export class PostgresRunStore {
-  constructor(private readonly sql: Sql) {}
+  constructor(
+    private readonly sql: Sql,
+    private readonly logger: LanternLogger = createLogger({
+      service: "lantern-db",
+    }),
+  ) {}
 
   async createQueued(
     run: Run,
@@ -266,6 +279,7 @@ export class PostgresRunStore {
                 requested_by_id, created_at, started_at, completed_at
     `;
     if (!rows[0]) return null;
+    await this.requestMissionWake(rows[0]);
     return mapRun(rows[0]);
   }
 
@@ -313,6 +327,7 @@ export class PostgresRunStore {
                 requested_by_id, created_at, started_at, completed_at
     `;
     if (!rows[0]) return this.requireRun(runId);
+    await this.requestMissionWake(rows[0]);
     return mapRun(rows[0]);
   }
 
@@ -389,7 +404,76 @@ export class PostgresRunStore {
         `Cannot transition run ${runId} from ${current.status} to ${status}`,
       );
     }
+    if (changes.completed) await this.requestMissionWake(rows[0]);
     return mapRun(rows[0]);
+  }
+
+  private async requestMissionWake(run: RunRow): Promise<void> {
+    if (
+      run.requested_by_kind !== "service" ||
+      run.requested_by_id !== "growth-mission" ||
+      run.capability === growthMissionCapability ||
+      !run.completed_at ||
+      run.input === null ||
+      typeof run.input !== "object" ||
+      !("missionId" in run.input) ||
+      typeof run.input.missionId !== "string"
+    )
+      return;
+    const missionId = run.input.missionId;
+    try {
+      // Persist terminal work BEFORE this optional wake. If the process dies or
+      // the wake fails, the normal cron recovers from the durable child result;
+      // provider work must never be retried because a handoff failed.
+      // Advancing both cursors preserves next_run_at >= next_scheduled_at. The
+      // existing planner emits one off-cycle occurrence, then returns to cron.
+      // Stay beyond a consumed occurrence by a full millisecond; a smaller
+      // offset would be lost when the scheduler converts timestamps to Date.
+      const schedules = await this.sql<Array<{ id: string }>>`
+        UPDATE run_schedules schedule
+           SET next_scheduled_at = GREATEST(${run.completed_at}, schedule.last_scheduled_at + interval '1 millisecond'),
+               next_run_at = GREATEST(${run.completed_at}, schedule.last_scheduled_at + interval '1 millisecond'), updated_at = now()
+          FROM applications application
+         WHERE schedule.application_id = ${run.application_id}
+           AND schedule.company_id = ${run.company_id}
+           AND application.id = schedule.application_id
+           AND application.company_id = schedule.company_id
+           AND application.status = 'active'
+           AND schedule.enabled AND schedule.jitter_seconds = 0
+           AND schedule.template->>'capability' = ${growthMissionCapability}
+           AND schedule.template #>> '{input,missionId}' = ${missionId}
+           AND schedule.next_scheduled_at > GREATEST(${run.completed_at}, schedule.last_scheduled_at + interval '1 millisecond')
+        RETURNING schedule.id
+      `;
+      for (const schedule of schedules)
+        this.logger.info(
+          {
+            eventType: "growth_mission.wake_requested",
+            companyId: run.company_id,
+            applicationId: run.application_id,
+            runId: run.id,
+            missionId,
+            scheduleId: schedule.id,
+            actor: { kind: "service", id: "growth-mission" },
+            terminalStatus: run.status,
+          },
+          "Mission child outcome saved; existing schedule brought forward",
+        );
+    } catch (error) {
+      this.logger.warn(
+        {
+          eventType: "growth_mission.wake_failed",
+          companyId: run.company_id,
+          applicationId: run.application_id,
+          runId: run.id,
+          missionId,
+          actor: { kind: "service", id: "growth-mission" },
+          errorCode: "wake_update_failed",
+          err: normalizeError(error),
+        },
+        "Mission child outcome is saved; normal schedule will recover the handoff",
+      );
+    }
   }
 
   private async requireRun(runId: string): Promise<Run> {
