@@ -61,13 +61,18 @@ else
         proposal: review.proposal,
         previewDiff: review.proposal.diff,
       };
+      // Claims use PostgreSQL now(), not the host clock. Make setup work due
+      // in that clock domain instead of racing a newly generated JS timestamp.
+      const [clock] = await sql<{ created_at: Date }[]>`
+        SELECT date_trunc('milliseconds', now() - interval '1 second') AS created_at`;
+      if (!clock) throw new Error("Missing fixture database clock");
       const action: ExternalAction = {
         id: randomUUID(),
         type: "external_action",
         schemaVersion: "1.0.0",
         companyId: company,
         applicationId: app,
-        createdAt: new Date().toISOString(),
+        createdAt: clock.created_at.toISOString(),
         createdBy: { kind: "human", id: "operator" },
         traceId: randomUUID(),
         causationId: review.proposal.id,
