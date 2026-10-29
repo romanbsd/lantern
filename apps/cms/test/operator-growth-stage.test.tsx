@@ -90,6 +90,126 @@ function response(status: number): Response {
 }
 
 describe("OperatorGrowthStage", () => {
+  it.each(["executing", "awaiting_approval"] as const)(
+    "shows uncertain publication as stopped on %s first load without resubmitting",
+    (state) => {
+      mount({
+        ...fixture.review,
+        state,
+        blockers: ["The publication outcome needs reconciliation."],
+        actionStatus: "reconciling",
+        actionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      });
+      expect(container.querySelector("h2")?.textContent).toBe(
+        "Publication stopped — outcome needs reconciliation",
+      );
+      expect(container.textContent).toContain(
+        "Lantern will not retry or resubmit this change automatically",
+      );
+      expect(container.textContent).toContain(
+        "Measurement will not start until public visibility is verified",
+      );
+      expect(container.querySelector('a[href="/approvals"]')?.textContent).toBe(
+        "View the recorded publication action",
+      );
+      expect(container.querySelector("button")).toBeNull();
+      expect(
+        container.querySelector(
+          `a[href="/applications/${fixture.review.applicationId}/setup"]`,
+        ),
+      ).toBeNull();
+      expect(submitLanternCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it("replaces approval success copy with authoritative uncertain publication state", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(response(200));
+    mount();
+    await act(async () => approvalButton().click());
+    expect(
+      container.querySelector('[aria-live="polite"]')?.textContent,
+    ).not.toBe("");
+    act(() =>
+      root!.render(
+        <OperatorGrowthStage
+          review={{
+            ...fixture.review,
+            state: "executing",
+            actionStatus: "reconciling",
+            actionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          }}
+        />,
+      ),
+    );
+    expect(container.querySelector("h2")?.textContent).toContain(
+      "Publication stopped",
+    );
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+      "",
+    );
+    expect(container.textContent).not.toContain("Lantern will publish");
+    expect(container.textContent).not.toContain("no further setup steps");
+    expect(container.querySelector("button")).toBeNull();
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps verified public observation accurate after a completed approval", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(response(200));
+    mount();
+    await act(async () => approvalButton().click());
+    act(() =>
+      root!.render(
+        <OperatorGrowthStage
+          review={{
+            ...fixture.review,
+            state: "observing",
+            actionStatus: "succeeded",
+          }}
+        />,
+      ),
+    );
+    expect(container.querySelector("h2")?.textContent).toBe(
+      "Public visibility verified — Lantern is measuring outcomes",
+    );
+    expect(container.textContent).not.toContain("Publication stopped");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+      "",
+    );
+    expect(container.querySelector("button")).toBeNull();
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a late approval response overwrite refreshed reconciliation state", async () => {
+    let resolveSubmission!: (result: Response) => void;
+    vi.mocked(submitLanternCommand).mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveSubmission = resolve;
+      }),
+    );
+    mount();
+    await act(async () => approvalButton().click());
+    act(() =>
+      root!.render(
+        <OperatorGrowthStage
+          review={{
+            ...fixture.review,
+            state: "executing",
+            actionStatus: "reconciling",
+          }}
+        />,
+      ),
+    );
+    await act(async () => resolveSubmission(response(200)));
+    expect(container.querySelector("h2")?.textContent).toContain(
+      "Publication stopped",
+    );
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+      "",
+    );
+    expect(container.querySelector("button")).toBeNull();
+    expect(submitLanternCommand).toHaveBeenCalledTimes(1);
+  });
+
   it("does not call an accepted submission published or offer another approval", () => {
     mount({
       ...fixture.review,
