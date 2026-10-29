@@ -2,7 +2,18 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { RunScheduleSchema, growthMissionCapability } from "@lantern/contracts";
+import { createLogger } from "@lantern/observability";
+import { PostgresScheduleStore } from "../src/schedule-store.js";
 import type { AgentMessage, Run } from "@lantern/company-model";
 import {
   InvalidRunTransitionError,
@@ -45,6 +56,392 @@ if (!databaseUrl) {
       (id, company_id, slug, name, status, default_monthly_budget_micros)
       VALUES (${applicationId}, ${companyId}, 'run-store', 'Run Store', 'active', 1000000)`;
     store = new PostgresRunStore(sql);
+  });
+
+  describe("mission child terminal wakes", () => {
+    const scheduleIds: string[] = [];
+    it("does not lose a wake whose completion timestamp matches a consumed cron occurrence", async () => {
+      const { run, schedule } = await fixture();
+      const at = new Date(Math.floor(Date.now() / 300000) * 300000),
+        schedules = new PostgresScheduleStore(sql);
+      await sql`UPDATE run_schedules SET next_scheduled_at=${at},next_run_at=${at} WHERE id=${schedule.id}`;
+      const [prior] = await schedules.claimDue(at, "prior-worker", 1000, 100);
+      expect(prior?.scheduleId).toBe(schedule.id);
+      const tick: Run = {
+        ...sampleRun(randomUUID()),
+        applicationId: run.applicationId,
+        capability: growthMissionCapability,
+        input: schedule.template.input,
+      };
+      await store.createQueued(
+        tick,
+        commandFor(tick),
+        prior!.idempotencyKey,
+        async () => tick.id,
+      );
+      await schedules.markEnqueued(prior!, "prior-worker", tick.id, at);
+      await sql.unsafe(
+        `CREATE FUNCTION same_millisecond_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='${run.id}'::uuid THEN NEW.completed_at:='${at.toISOString()}'::timestamptz; END IF; RETURN NEW; END $$`,
+      );
+      await sql.unsafe(
+        "CREATE TRIGGER same_millisecond_completion BEFORE UPDATE OF completed_at ON agent_runs FOR EACH ROW EXECUTE FUNCTION same_millisecond_completion()",
+      );
+      try {
+        const result = await store.completeIfRunning(run.id, {
+          summary: "Saved in same clock millisecond",
+        });
+        expect(result?.completedAt).toBe(at.toISOString());
+        const woke = await schedules.get(run.applicationId, schedule.id);
+        expect(woke?.nextRunAt).toBe(new Date(at.getTime() + 1).toISOString());
+        const next = await schedules.claimDue(
+          new Date(at.getTime() + 2),
+          "next-worker",
+          1000,
+          100,
+        );
+        expect(next).toHaveLength(1);
+        expect(next[0]?.idempotencyKey).not.toBe(prior!.idempotencyKey);
+      } finally {
+        await sql.unsafe(
+          "DROP TRIGGER same_millisecond_completion ON agent_runs",
+        );
+        await sql.unsafe("DROP FUNCTION same_millisecond_completion()");
+      }
+    });
+    it("coalesces simultaneous terminal signals from two database connections", async () => {
+      const { run, schedule } = await fixture();
+      const second: Run = {
+        ...run,
+        id: randomUUID(),
+        capability: "marketing.aso",
+      };
+      await store.createQueued(
+        second,
+        commandFor(second),
+        `mission:${(run.input as { missionId: string }).missionId}:0:draft`,
+        async () => second.id,
+      );
+      await store.markRunning(second.id);
+      const other = postgres(databaseUrl!, { max: 1, prepare: false });
+      await other.unsafe(`SET search_path TO ${quote(schema)}, public`);
+      try {
+        const results = await Promise.all([
+          store.completeIfRunning(run.id, { summary: "Research saved" }),
+          new PostgresRunStore(other).completeIfRunning(second.id, {
+            summary: "Draft saved",
+          }),
+        ]);
+        expect(results.every((result) => result?.status === "completed")).toBe(
+          true,
+        );
+        const earliest = Math.min(
+          ...results.map((result) => Date.parse(result!.completedAt!)),
+        );
+        const woke = await new PostgresScheduleStore(sql).get(
+          run.applicationId,
+          schedule.id,
+        );
+        expect(Date.parse(woke!.nextRunAt)).toBe(earliest);
+        expect(woke!.nextScheduledAt).toBe(woke!.nextRunAt);
+        const claims = await new PostgresScheduleStore(other).claimDue(
+          new Date(Date.now() + 1),
+          "wake-worker",
+          1000,
+          100,
+        );
+        expect(
+          claims.filter((claim) => claim.scheduleId === schedule.id),
+        ).toHaveLength(1);
+      } finally {
+        await other.end({ timeout: 5 });
+      }
+    });
+    afterEach(async () => {
+      await sql`UPDATE run_schedules SET enabled=false WHERE id=ANY(${sql.array(scheduleIds)}::uuid[])`;
+      scheduleIds.length = 0;
+    });
+    async function fixture(
+      options: {
+        enabled?: boolean;
+        active?: boolean;
+        foreignApplication?: boolean;
+        foreignCompany?: boolean;
+        matchingMission?: boolean;
+        trustedCreator?: boolean;
+        jitterSeconds?: number;
+        self?: boolean;
+      } = {},
+    ) {
+      const appId = randomUUID(),
+        missionId = randomUUID();
+      await sql`INSERT INTO applications (id,company_id,slug,name,status,default_monthly_budget_micros) VALUES (${appId},${companyId},${appId},'Wake child',${options.active === false ? "paused" : "active"},1000000)`;
+      const scheduleCompanyId = options.foreignCompany
+        ? randomUUID()
+        : companyId;
+      if (options.foreignCompany)
+        await sql`INSERT INTO companies (id,slug,name,status) VALUES (${scheduleCompanyId},${scheduleCompanyId},'Foreign','active')`;
+      const scheduleAppId =
+        options.foreignApplication || options.foreignCompany
+          ? randomUUID()
+          : appId;
+      if (scheduleAppId !== appId)
+        await sql`INSERT INTO applications (id,company_id,slug,name,status,default_monthly_budget_micros) VALUES (${scheduleAppId},${scheduleCompanyId},${scheduleAppId},'Foreign mission','active',1000000)`;
+      const now = new Date().toISOString(),
+        future = new Date(
+          Math.ceil(Date.now() / 300000) * 300000 + 3600000,
+        ).toISOString();
+      const schedule = RunScheduleSchema.parse({
+        id: randomUUID(),
+        applicationId: scheduleAppId,
+        companyId: scheduleCompanyId,
+        name: "Growth mission",
+        cronExpression: "*/5 * * * *",
+        timezone: "UTC",
+        jitterSeconds: options.jitterSeconds ?? 0,
+        misfirePolicy: "latest",
+        misfireGraceSeconds: 3600,
+        maxCatchUpRuns: 1,
+        enabled: options.enabled ?? true,
+        template: {
+          role: "growth-mission",
+          capability: growthMissionCapability,
+          recipient: "worker",
+          input: {
+            missionId:
+              options.matchingMission === false ? randomUUID() : missionId,
+            startedAt: now,
+            objective: "Measure sustainable application acquisition.",
+            intervalDays: 7,
+          },
+          schemaRef: "https://lantern.local/schemas/company/1.0.0",
+          schemaHash: "a".repeat(64),
+        },
+        version: 1,
+        nextScheduledAt: future,
+        nextRunAt: future,
+        lastScheduledAt: null,
+        lastRunId: null,
+        skippedOccurrences: 0,
+        createdBy: "test-operator",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await new PostgresScheduleStore(sql).create(schedule);
+      scheduleIds.push(schedule.id);
+      const run: Run = {
+        ...sampleRun(randomUUID()),
+        applicationId: appId,
+        createdBy:
+          options.trustedCreator === false
+            ? { kind: "human", id: "operator" }
+            : { kind: "service", id: "growth-mission" },
+        capability: options.self
+          ? growthMissionCapability
+          : "marketing.research",
+        input: { missionId, cycle: 0 },
+      };
+      await store.createQueued(
+        run,
+        commandFor(run),
+        `mission:${missionId}:0:research`,
+        async () => run.id,
+      );
+      await store.markRunning(run.id);
+      return { run, schedule };
+    }
+    it.each(["completed", "failed", "dead_letter", "cancelled"] as const)(
+      "brings an enabled mission forward after a child is %s",
+      async (status) => {
+        const { run, schedule } = await fixture();
+        const terminal =
+          status === "completed"
+            ? await store.completeIfRunning(run.id, {
+                summary: "Saved research",
+              })
+            : status === "cancelled"
+              ? await store.requestCancellation(run.id, "operator")
+              : await store.fail(
+                  run.id,
+                  {
+                    code: "test_terminal",
+                    message: "Test terminal outcome",
+                    retryable: false,
+                  },
+                  status === "dead_letter",
+                );
+        expect(terminal?.status).toBe(status);
+        const woke = await new PostgresScheduleStore(sql).get(
+          run.applicationId,
+          schedule.id,
+        );
+        expect(woke).toMatchObject({
+          enabled: true,
+          nextScheduledAt: terminal!.completedAt,
+          nextRunAt: terminal!.completedAt,
+          cronExpression: "*/5 * * * *",
+        });
+        expect(Date.parse(woke!.nextRunAt)).toBeLessThan(
+          Date.parse(schedule.nextRunAt),
+        );
+        expect((await store.getById(run.id))?.status).toBe(status);
+      },
+    );
+    it.each([
+      ["disabled schedule", { enabled: false }],
+      ["paused application", { active: false }],
+      ["foreign application", { foreignApplication: true }],
+      ["foreign company", { foreignCompany: true }],
+      ["different mission", { matchingMission: false }],
+      ["untrusted creator", { trustedCreator: false }],
+      ["configured jitter", { jitterSeconds: 30 }],
+      ["mission tick itself", { self: true }],
+    ] as const)("does not wake a %s", async (_name, options) => {
+      const { run, schedule } = await fixture(options);
+      await expect(
+        store.completeIfRunning(run.id, { summary: "Retained result" }),
+      ).resolves.toMatchObject({
+        status: "completed",
+        output: { summary: "Retained result" },
+      });
+      expect(
+        await new PostgresScheduleStore(sql).get(
+          schedule.applicationId,
+          schedule.id,
+        ),
+      ).toMatchObject({
+        nextRunAt: schedule.nextRunAt,
+        nextScheduledAt: schedule.nextScheduledAt,
+        enabled: schedule.enabled,
+      });
+    });
+    it("recovers a wake after restart, coalesces duplicates and returns to the recovery cron", async () => {
+      const { run, schedule } = await fixture();
+      const result = await store.completeIfRunning(run.id, {
+        summary: "Saved",
+      });
+      const now = new Date(Date.parse(result!.completedAt!) + 1),
+        schedules = new PostgresScheduleStore(sql);
+      const [first] = await schedules.claimDue(
+        now,
+        "crashed-worker",
+        1000,
+        100,
+      );
+      expect(first).toMatchObject({
+        applicationId: run.applicationId,
+        scheduleId: schedule.id,
+        attemptCount: 1,
+      });
+      const restart = new PostgresScheduleStore(sql),
+        retryNow = new Date(now.getTime() + 1001);
+      const [recovered] = await restart.claimDue(
+        retryNow,
+        "restarted-worker",
+        1000,
+        100,
+      );
+      expect(recovered).toMatchObject({
+        idempotencyKey: first!.idempotencyKey,
+        attemptCount: 2,
+      });
+      const tick: Run = {
+        ...sampleRun(randomUUID()),
+        applicationId: run.applicationId,
+        capability: growthMissionCapability,
+        input: schedule.template.input,
+      };
+      await store.createQueued(
+        tick,
+        commandFor(tick),
+        recovered!.idempotencyKey,
+        async () => tick.id,
+      );
+      await restart.markEnqueued(
+        recovered!,
+        "restarted-worker",
+        tick.id,
+        retryNow,
+      );
+      const next = await restart.get(run.applicationId, schedule.id);
+      expect(Date.parse(next!.nextScheduledAt)).toBeGreaterThan(now.getTime());
+      expect(new Date(next!.nextScheduledAt).getUTCMinutes() % 5).toBe(0);
+      expect(new Date(next!.nextScheduledAt).getUTCSeconds()).toBe(0);
+      expect(
+        await store.completeIfRunning(run.id, { summary: "Duplicate" }),
+      ).toBeNull();
+      expect(
+        (await restart.get(run.applicationId, schedule.id))?.nextRunAt,
+      ).toBe(next!.nextRunAt);
+      expect(
+        await restart.claimDue(retryNow, "another-worker", 1000, 100),
+      ).toEqual([]);
+    });
+    it("retains completed output when the wake write fails and leaves recovery intact", async () => {
+      const { run, schedule } = await fixture(),
+        logger = createLogger({ service: "wake-test", level: "silent" }),
+        warn = vi.spyOn(logger, "warn");
+      await sql.unsafe(
+        `CREATE FUNCTION reject_mission_wake() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'wake fixture failure'; END $$`,
+      );
+      await sql.unsafe(
+        `CREATE TRIGGER reject_mission_wake BEFORE UPDATE OF next_scheduled_at,next_run_at ON run_schedules FOR EACH ROW EXECUTE FUNCTION reject_mission_wake()`,
+      );
+      try {
+        const output = {
+          summary: "Provider work already completed",
+          actualCostMicros: 123,
+        };
+        await expect(
+          new PostgresRunStore(sql, logger).completeIfRunning(run.id, output),
+        ).resolves.toMatchObject({ status: "completed", output });
+        expect(await store.getById(run.id)).toMatchObject({
+          status: "completed",
+          output,
+        });
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            eventType: "growth_mission.wake_failed",
+            applicationId: run.applicationId,
+            runId: run.id,
+          }),
+          expect.any(String),
+        );
+        expect(
+          (
+            await new PostgresScheduleStore(sql).get(
+              run.applicationId,
+              schedule.id,
+            )
+          )?.nextRunAt,
+        ).toBe(schedule.nextRunAt);
+      } finally {
+        await sql.unsafe("DROP TRIGGER reject_mission_wake ON run_schedules");
+        await sql.unsafe("DROP FUNCTION reject_mission_wake()");
+      }
+    });
+    it("retains late cancelled output without requesting another wake", async () => {
+      const { run, schedule } = await fixture();
+      await store.requestCancellation(run.id, "operator");
+      const before = await new PostgresScheduleStore(sql).get(
+        run.applicationId,
+        schedule.id,
+      );
+      await store.recordCancelledOutput(run.id, {
+        summary: "Settled after cancellation",
+      });
+      expect(await store.getById(run.id)).toMatchObject({
+        status: "cancelled",
+        output: { summary: "Settled after cancellation" },
+      });
+      expect(
+        (
+          await new PostgresScheduleStore(sql).get(
+            run.applicationId,
+            schedule.id,
+          )
+        )?.nextRunAt,
+      ).toBe(before!.nextRunAt);
+    });
   });
 
   afterAll(async () => {
