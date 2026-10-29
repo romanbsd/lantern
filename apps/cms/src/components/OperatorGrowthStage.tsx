@@ -50,12 +50,14 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
   const changed =
     pending?.type === "growth_stage.approve" &&
     pending.input.stageSha256 !== review.stageSha256;
+  const needsReconciliation = review.actionStatus === "reconciling";
   async function approve() {
     if (
       inFlight.current ||
       !ready ||
       changed ||
       !review.stageSha256 ||
+      needsReconciliation ||
       review.state !== "awaiting_approval"
     )
       return;
@@ -82,7 +84,7 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
         setStatus({
           kind: "success",
           message:
-            "Approved. Lantern will publish the reviewed change and monitor the experiment; no further setup steps are needed for this stage.",
+            "Approval recorded. Follow the stage status above for progress or required action.",
         });
       router.refresh();
     } catch (error) {
@@ -120,7 +122,9 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
           id="pilot-stage-heading"
           className="text-3xl font-semibold tracking-tight"
         >
-          {labels[review.state]}
+          {needsReconciliation
+            ? "Publication stopped — outcome needs reconciliation"
+            : labels[review.state]}
         </h2>
         <p className="max-w-prose text-base leading-7">
           {experiment?.message ??
@@ -143,16 +147,20 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
               <li key={blocker}>{blocker}</li>
             ))}
           </ul>
-          <Link
-            className="inline-block font-semibold underline underline-offset-4"
-            href={`${base}/setup`}
-          >
-            Open the required setup
-          </Link>
-          <p className="text-sm text-lantern-muted">
-            Lantern rechecks prerequisites automatically. You do not need to
-            restart the mission.
-          </p>
+          {!needsReconciliation ? (
+            <>
+              <Link
+                className="inline-block font-semibold underline underline-offset-4"
+                href={`${base}/setup`}
+              >
+                Open the required setup
+              </Link>
+              <p className="text-sm text-lantern-muted">
+                Lantern rechecks prerequisites automatically. You do not need to
+                restart the mission.
+              </p>
+            </>
+          ) : null}
         </section>
       ) : null}
       {review.proposal ? (
@@ -324,15 +332,17 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
           What happens next
         </h3>
         <p className="max-w-prose text-base leading-7">
-          {review.state === "executing"
-            ? "The worker verifies current permissions and listing state, publishes the approved change and records the resulting listing. An uncertain provider outcome stops for reconciliation rather than being replayed."
-            : review.state === "awaiting_publication"
-              ? "Google accepted the submission, but this does not prove it is live. Lantern will check the public US English listing during its next observation cycle. Measurement starts only after the approved copy is visible. No further approval or resubmission is needed."
-              : review.state === "observing"
-                ? "Lantern collects store conversion evidence and evaluates the saved criteria. It will report progress and ask you about any consequential next decision."
-                : review.state === "completed"
-                  ? "Review the recorded result and uncertainty before the next proposed stage."
-                  : "Approval binds this measurement plan and authorizes this exact Google Play listing change. Lantern then handles publication, verification and observation. This does not authorize messages, ads or releases."}
+          {needsReconciliation
+            ? "The provider's submission outcome is uncertain. Lantern will not retry or resubmit this change automatically. Inspect the recorded action to reconcile its outcome. Measurement will not start until public visibility is verified."
+            : review.state === "executing"
+              ? "The worker verifies current permissions and listing state, publishes the approved change and records the resulting listing. An uncertain provider outcome stops for reconciliation rather than being replayed."
+              : review.state === "awaiting_publication"
+                ? "Google accepted the submission, but this does not prove it is live. Lantern will check the public US English listing during its next observation cycle. Measurement starts only after the approved copy is visible. No further approval or resubmission is needed."
+                : review.state === "observing"
+                  ? "Lantern collects store conversion evidence and evaluates the saved criteria. It will report progress and ask you about any consequential next decision."
+                  : review.state === "completed"
+                    ? "Review the recorded result and uncertainty before the next proposed stage."
+                    : "Approval binds this measurement plan and authorizes this exact Google Play listing change. Lantern then handles publication, verification and observation. This does not authorize messages, ads or releases."}
         </p>
         {experiment?.storeConversionReadout?.publication?.publicEvidenceId ? (
           <Link
@@ -342,7 +352,8 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
             Read the public-visibility evidence
           </Link>
         ) : null}
-        {review.requireStageApproval &&
+        {!needsReconciliation &&
+        review.requireStageApproval &&
         review.stageSha256 &&
         ["awaiting_approval", "blocked"].includes(review.state) ? (
           <button
@@ -371,7 +382,13 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
           </p>
         ) : null}
         <p role="status" aria-live="polite">
-          {"message" in status ? status.message : ""}
+          {!needsReconciliation &&
+          !(
+            status.kind === "success" && review.state !== "awaiting_approval"
+          ) &&
+          "message" in status
+            ? status.message
+            : ""}
         </p>
         {review.actionId ? (
           <Link
