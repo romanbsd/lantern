@@ -17,6 +17,7 @@ import {
   type CommandStatus,
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
+import { getMissionAttention, MissionAttention } from "./MissionAttention";
 export type MissionRun = Pick<
   NonNullable<Awaited<ReturnType<PostgresRunStore["get"]>>>,
   "id" | "applicationId" | "status" | "output"
@@ -62,7 +63,14 @@ export function OperatorGrowthMission({
   const scopedRun = run?.applicationId === applicationId ? run : null;
   const parsed = GrowthMissionStatusSchema.safeParse(scopedRun?.output);
   const mission = parsed.success ? parsed.data : null;
-  const needsInput = (mission?.requests.length ?? 0) > 0;
+  const attention = getMissionAttention(
+    applicationId,
+    scopedRun,
+    scopedSchedule,
+  );
+  const needsInput = attention.requests.some(
+    (request) => request.kind === "user_input",
+  );
   const currentStages = stages.filter(
     (stage) =>
       stage.applicationId === applicationId &&
@@ -112,27 +120,30 @@ export function OperatorGrowthMission({
     !paused &&
     !needsInspection &&
     !unfinishedStage;
-  const remainingRequests =
-    mission?.requests.filter(
-      (request) => !readyForReview || request.key !== "experiment_approval",
-    ) ?? [];
+  const remainingRequests = attention.requests.filter(
+    (request) => !readyForReview || request.key !== "experiment_approval",
+  );
   const now = paused
     ? "Mission is not running automatically"
     : needsInspection
       ? "Mission needs inspection"
-      : needsInput && !unfinishedStage
-        ? mission?.state === "approval_ready"
-          ? "Listing proposal and draft experiment ready for review"
-          : "Your input is needed to prepare the experiment"
-        : waitingForObservation
-          ? "Draft ready — waiting for the next evidence cycle"
-          : checkInProgress
-            ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
-            : unfinishedStage
-              ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
-              : mission
-                ? "Waiting for the next worker check"
-                : "Waiting for a saved mission status";
+      : readyForReview
+        ? "Listing proposal and draft experiment ready for review"
+        : attention.kind === "awaiting_data" && !unfinishedStage
+          ? "Waiting for reporting data — no new input required"
+          : needsInput && !unfinishedStage
+            ? mission?.state === "approval_ready"
+              ? "Listing proposal and draft experiment ready for review"
+              : "Your input is needed to prepare the experiment"
+            : waitingForObservation
+              ? "Draft ready — waiting for the next evidence cycle"
+              : checkInProgress
+                ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
+                : unfinishedStage
+                  ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
+                  : mission
+                    ? "Waiting for the next worker check"
+                    : "Waiting for a saved mission status";
 
   useEffect(() => {
     try {
@@ -228,6 +239,9 @@ export function OperatorGrowthMission({
       <p role="status" className="mt-1">
         {now}
       </p>
+      {!mission ? (
+        <MissionAttention applicationId={applicationId} attention={attention} />
+      ) : null}
       {mission ? (
         <>
           {readyForReview ? (
@@ -315,11 +329,13 @@ export function OperatorGrowthMission({
                   ? "Waiting for your review. No automatic publication or experiment launch; follow the review steps above."
                   : needsInput && !unfinishedStage
                     ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
-                    : waitingForObservation
-                      ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
-                      : unfinishedStage
-                        ? "Wait for the current stage to finish; the next worker check will decide the following stage."
-                        : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
+                    : attention.kind === "awaiting_data"
+                      ? "Wait for available reporting observations. Lantern rechecks without treating missing data as zero or asking for another setup answer."
+                      : waitingForObservation
+                        ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
+                        : unfinishedStage
+                          ? "Wait for the current stage to finish; the next worker check will decide the following stage."
+                          : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
           </p>
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
           {mission.listingProposalId && !readyForReview ? (
@@ -345,41 +361,12 @@ export function OperatorGrowthMission({
             </p>
           ) : null}
           {remainingRequests.length > 0 ? (
-            <section
-              className="mt-5 space-y-4"
-              aria-labelledby={`mission-input-${applicationId}`}
-            >
-              <h3
-                id={`mission-input-${applicationId}`}
-                className="font-semibold"
-              >
-                Your input is needed
-              </h3>
-              {remainingRequests.map((request) => (
-                <div key={request.key}>
-                  <p className="text-sm font-medium">{request.question}</p>
-                  <p className="mt-1 text-sm text-lantern-muted">
-                    {request.reason}
-                  </p>
-                  <Link
-                    className="mt-1 inline-block text-sm underline"
-                    href={
-                      request.action === "run" && mission.runIds[0]
-                        ? `/applications/${applicationId}/runs/${mission.runIds[0]}`
-                        : `/applications/${applicationId}/${request.action === "run" ? "autonomy/recovery" : request.action}${request.key === "verified_claims" ? "?section=profile" : ""}`
-                    }
-                  >
-                    {request.action === "run"
-                      ? "Inspect saved work"
-                      : request.action === "setup"
-                        ? "Complete setup"
-                        : request.action === "listing"
-                          ? "Review listing proposal"
-                          : "Check measurement coverage"}
-                  </Link>
-                </div>
-              ))}
-            </section>
+            <div className="mt-5">
+              <MissionAttention
+                applicationId={applicationId}
+                attention={{ ...attention, requests: remainingRequests }}
+              />
+            </div>
           ) : null}
           {mission.blockers.length > 0 ? (
             <div className="mt-4">

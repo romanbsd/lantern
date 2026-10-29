@@ -50,7 +50,13 @@ export function OperatorOverview({
 
   return (
     <main className="space-y-8">
-      {pilotStage ? <OperatorGrowthStage review={pilotStage} /> : null}
+      {pilotStage ? (
+        <OperatorGrowthStage
+          review={pilotStage}
+          missionRun={missionRun}
+          missionSchedule={missionSchedule}
+        />
+      ) : null}
       <details open={!pilotStage} className="space-y-6">
         <summary className="cursor-pointer border-t border-lantern-line pt-5 text-base font-semibold underline underline-offset-4">
           Advanced controls, reports and history

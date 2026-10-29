@@ -7,14 +7,25 @@ import {
   PayloadOperatorCommandSchema,
   type GrowthStageReview,
   type PayloadOperatorCommand,
+  type RunSchedule,
 } from "@lantern/contracts";
+import type { MissionRun } from "./OperatorGrowthMission";
+import { getMissionAttention, MissionAttention } from "./MissionAttention";
 import {
   executeOperatorCommand,
   isOutcomeUnknown,
   type CommandStatus,
 } from "../operator-ui/command-response";
 
-export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
+export function OperatorGrowthStage({
+  review,
+  missionRun,
+  missionSchedule,
+}: {
+  review: GrowthStageReview;
+  missionRun?: MissionRun | null;
+  missionSchedule?: RunSchedule | null;
+}) {
   const router = useRouter();
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
   const [pending, setPending] = useState<PayloadOperatorCommand | null>(null);
@@ -51,6 +62,23 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
     pending?.type === "growth_stage.approve" &&
     pending.input.stageSha256 !== review.stageSha256;
   const needsReconciliation = review.actionStatus === "reconciling";
+  // Current publication/observation truth outranks older mission check failures.
+  const showAttention =
+    review.state === "preparing" || review.state === "blocked";
+  const attention = getMissionAttention(
+    review.applicationId,
+    missionRun,
+    missionSchedule,
+  );
+  const attentionHeading = showAttention
+    ? {
+        system_failure: "Lantern needs system attention",
+        user_input: "Your input is needed",
+        awaiting_data: "Waiting for reporting data",
+        approval_required: "Your approval is the next step",
+        safety_pause: "A safety control is pausing work",
+      }[attention.kind ?? "system_failure"]
+    : null;
   async function approve() {
     if (
       inFlight.current ||
@@ -108,7 +136,7 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
     awaiting_publication: "Change submitted — awaiting public visibility",
     observing: "Public visibility verified — Lantern is measuring outcomes",
     completed: "Observation complete",
-    blocked: "A prerequisite needs attention",
+    blocked: "Stage needs attention",
   };
   const experiment = review.experiment;
   const plan = experiment?.storeConversionPlan;
@@ -124,7 +152,9 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
         >
           {needsReconciliation
             ? "Publication stopped — outcome needs reconciliation"
-            : labels[review.state]}
+            : showAttention && attention.kind
+              ? attentionHeading
+              : labels[review.state]}
         </h2>
         <p className="max-w-prose text-base leading-7">
           {experiment?.message ??
@@ -137,6 +167,12 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
           Budgets and safety controls remain active.
         </p>
       </header>
+      {showAttention ? (
+        <MissionAttention
+          applicationId={review.applicationId}
+          attention={attention}
+        />
+      ) : null}
       {review.blockers.length > 0 ? (
         <section aria-labelledby="stage-blockers-heading" className="space-y-3">
           <h3 id="stage-blockers-heading" className="text-lg font-semibold">
@@ -147,7 +183,9 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
               <li key={blocker}>{blocker}</li>
             ))}
           </ul>
-          {!needsReconciliation ? (
+          {!needsReconciliation &&
+          showAttention &&
+          ["user_input", "safety_pause"].includes(attention.kind ?? "") ? (
             <>
               <Link
                 className="inline-block font-semibold underline underline-offset-4"
@@ -334,15 +372,17 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
         <p className="max-w-prose text-base leading-7">
           {needsReconciliation
             ? "The provider's submission outcome is uncertain. Lantern will not retry or resubmit this change automatically. Inspect the recorded action to reconcile its outcome. Measurement will not start until public visibility is verified."
-            : review.state === "executing"
-              ? "The worker verifies current permissions and listing state, publishes the approved change and records the resulting listing. An uncertain provider outcome stops for reconciliation rather than being replayed."
-              : review.state === "awaiting_publication"
-                ? "Google accepted the submission, but this does not prove it is live. Lantern will check the public US English listing during its next observation cycle. Measurement starts only after the approved copy is visible. No further approval or resubmission is needed."
-                : review.state === "observing"
-                  ? "Lantern collects store conversion evidence and evaluates the saved criteria. It will report progress and ask you about any consequential next decision."
-                  : review.state === "completed"
-                    ? "Review the recorded result and uncertainty before the next proposed stage."
-                    : "Approval binds this measurement plan and authorizes this exact Google Play listing change. Lantern then handles publication, verification and observation. This does not authorize messages, ads or releases."}
+            : showAttention && attention.nextAction
+              ? attention.nextAction
+              : review.state === "executing"
+                ? "The worker verifies current permissions and listing state, publishes the approved change and records the resulting listing. An uncertain provider outcome stops for reconciliation rather than being replayed."
+                : review.state === "awaiting_publication"
+                  ? "Google accepted the submission, but this does not prove it is live. Lantern will check the public US English listing during its next observation cycle. Measurement starts only after the approved copy is visible. No further approval or resubmission is needed."
+                  : review.state === "observing"
+                    ? "Lantern collects store conversion evidence and evaluates the saved criteria. It will report progress and ask you about any consequential next decision."
+                    : review.state === "completed"
+                      ? "Review the recorded result and uncertainty before the next proposed stage."
+                      : "Approval binds this measurement plan and authorizes this exact Google Play listing change. Lantern then handles publication, verification and observation. This does not authorize messages, ads or releases."}
         </p>
         {experiment?.storeConversionReadout?.publication?.publicEvidenceId ? (
           <Link

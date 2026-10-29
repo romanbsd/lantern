@@ -101,9 +101,12 @@ export async function prepareGrowthMissionExperiment(
       result.requests.push({
         key: "measurement_baseline",
         action: "measurement",
+        kind: "system_failure",
+        runId: research.id,
         question:
-          "Complete the observed Play baseline before preparing the measurement plan.",
-        reason: error.message,
+          "Lantern could not prepare the measurement plan from the saved records.",
+        reason:
+          "A deterministic validation gate refused preparation. System maintenance must inspect the experiment before retrying; no setup answer is requested.",
       });
       return false;
     }
@@ -141,8 +144,9 @@ export async function prepareGrowthMissionExperiment(
     result.requests.push({
       key: "listing_access",
       action: "listing",
+      kind: "system_failure",
       question:
-        "Collect a complete current default-locale listing including its exact short description.",
+        "The saved default-locale listing is missing its exact short description.",
       reason:
         "The current snapshot cannot safely anchor an exact listing diff.",
     });

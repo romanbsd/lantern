@@ -14,6 +14,16 @@ export const GrowthMissionInputSchema = z
   .strict();
 export type GrowthMissionInput = z.infer<typeof GrowthMissionInputSchema>;
 
+function defaultRequestKind(key: string) {
+  return key === "stage_failure"
+    ? "system_failure"
+    : key === "experiment_approval"
+      ? "approval_required"
+      : key === "external_reads"
+        ? "safety_pause"
+        : "user_input";
+}
+
 export const GrowthMissionRequestSchema = z
   .object({
     key: z.enum([
@@ -28,9 +38,40 @@ export const GrowthMissionRequestSchema = z
     question: z.string().min(1).max(1_000),
     reason: z.string().min(1).max(1_000),
     action: z.enum(["setup", "measurement", "listing", "run"]),
+    runId: z.uuid().optional(),
+    kind: z
+      .enum([
+        "user_input",
+        "awaiting_data",
+        "system_failure",
+        "approval_required",
+        "safety_pause",
+      ])
+      .optional(),
   })
-  .strict();
-export type GrowthMissionRequest = z.infer<typeof GrowthMissionRequestSchema>;
+  .strict()
+  .superRefine((request, context) => {
+    if (
+      ["stage_failure", "experiment_approval", "external_reads"].includes(
+        request.key,
+      ) &&
+      request.kind &&
+      request.kind !== defaultRequestKind(request.key)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["kind"],
+        message:
+          "Mission failure, approval and safety requests cannot be relabeled as another kind",
+      });
+  })
+  .transform((request) => ({
+    ...request,
+    kind: request.kind ?? defaultRequestKind(request.key),
+  }));
+// Producers may omit kind for the known legacy keys; canonical parsing resolves
+// it before persistence/rendering. Unknown keys/kinds remain validation errors.
+export type GrowthMissionRequest = z.input<typeof GrowthMissionRequestSchema>;
 
 export const GrowthMissionStatusSchema = z
   .object({

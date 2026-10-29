@@ -6,6 +6,7 @@ import {
 } from "@lantern/company-model";
 import {
   growthMissionCapability,
+  GrowthMissionStatusSchema,
   publicPlayEvidenceCapability,
   type GrowthMissionRequest,
 } from "@lantern/contracts";
@@ -244,6 +245,98 @@ describe("persistent growth mission", () => {
     });
     expect(await h.tick()).toMatchObject({ requests: [] });
   });
+  it("classifies provider-stage failure and malformed completed receipts as system attention, not setup questions", async () => {
+    for (const malformed of [false, true]) {
+      const h = harness();
+      await h.tick();
+      const child = [...h.rows.values()][0]!;
+      if (malformed) h.finish("collect", { unexpected: "provider payload" });
+      else child.status = "dead_letter";
+      const outcome = GrowthMissionStatusSchema.parse(await h.tick());
+      expect(outcome).toMatchObject({
+        state: "blocked",
+        requests: [
+          expect.objectContaining({
+            kind: "system_failure",
+            action: "run",
+            runId: child.id,
+          }),
+        ],
+      });
+      expect(
+        outcome.requests.some((request) => request.kind === "user_input"),
+      ).toBe(false);
+      expect(h.create).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("keeps missing credentials distinct from a completed empty report and a safety pause", async () => {
+    const h = harness();
+    h.dependencies.readiness.mockResolvedValue({
+      requests: [
+        {
+          key: "analytics_access",
+          action: "setup",
+          question: "Select this app's GA4 property",
+          reason: "No usable credential",
+        },
+      ],
+      collections: [],
+    });
+    expect(await h.tick()).toMatchObject({
+      requests: [expect.objectContaining({ kind: "user_input" })],
+    });
+    const empty = harness();
+    empty.dependencies.readiness.mockResolvedValue({
+      requests: [],
+      collections: [
+        {
+          key: "baseline:connection",
+          capability: "measurement.collect.ga4",
+          input: {},
+        },
+      ],
+    });
+    await empty.tick();
+    empty.finish("baseline:connection", { observationCount: 0 });
+    expect(await empty.tick()).toMatchObject({
+      requests: [expect.objectContaining({ kind: "awaiting_data" })],
+    });
+    const paused = harness();
+    paused.app.controls.externalActionsEnabled = false;
+    expect(await paused.tick()).toMatchObject({
+      state: "paused",
+      requests: [expect.objectContaining({ kind: "safety_pause" })],
+    });
+  });
+
+  it.each(["measurement.collect.ga4", "measurement.collect.store_reports"])(
+    "classifies empty versus unusable %s receipts from recorded counts",
+    async (capability) => {
+      for (const [output, kind] of [
+        [{ observationCount: 0 }, "awaiting_data"],
+        [{ observationCount: 3 }, "system_failure"],
+        [{ unexpected: "private provider payload" }, "system_failure"],
+      ] as const) {
+        const h = harness();
+        h.dependencies.readiness.mockResolvedValue({
+          requests: [],
+          collections: [{ key: "baseline:connection", capability, input: {} }],
+        });
+        await h.tick();
+        h.finish("baseline:connection", output);
+        const result = GrowthMissionStatusSchema.parse(await h.tick());
+        expect(result.requests).toMatchObject([
+          expect.objectContaining({ key: "measurement_baseline", kind }),
+        ]);
+        expect(JSON.stringify(result.requests)).not.toContain(
+          "private provider payload",
+        );
+        expect(h.create).toHaveBeenCalledTimes(2);
+      }
+    },
+  );
+
   it("advances from real evidence to research to concrete draft across reconstructed handlers, without publishing", async () => {
     const h = harness();
     expect(await h.tick()).toMatchObject({ state: "collecting" });
@@ -393,7 +486,12 @@ describe("persistent growth mission", () => {
     expect(await h.tick()).toMatchObject({ state: "paused" });
     h.context.isCancellationRequested = async () => false;
     h.app.configuration.stores.googlePlayPackage = null;
-    expect(await h.tick()).toMatchObject({ state: "blocked" });
+    expect(await h.tick()).toMatchObject({
+      state: "awaiting_input",
+      requests: [
+        expect.objectContaining({ kind: "user_input", key: "listing_access" }),
+      ],
+    });
     expect(h.create).not.toHaveBeenCalled();
   });
 

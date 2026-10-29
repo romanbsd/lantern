@@ -5,6 +5,7 @@ import {
 } from "@lantern/company-model";
 import {
   GrowthMissionInputSchema,
+  GrowthMissionRequestSchema,
   growthMissionCapability,
   publicPlayEvidenceCapability,
   type GrowthMissionStatus,
@@ -108,18 +109,56 @@ export function createGrowthMissionHandler(deps: {
       summary: string,
       runIds: string[] = [],
       blockers: string[] = [],
-    ): GrowthMissionStatus => ({
-      missionId: input.missionId,
-      cycle,
-      state,
-      summary,
-      runIds,
-      blockers,
-      nextObservationAt,
-      requests,
-      listingProposalId,
-      experimentId,
-    });
+    ): GrowthMissionStatus => {
+      const resolved = requests.map((request) =>
+        GrowthMissionRequestSchema.parse(request),
+      );
+      if (
+        state === "blocked" &&
+        !resolved.some((request) => request.kind === "system_failure")
+      )
+        resolved.unshift(
+          GrowthMissionRequestSchema.parse({
+            key: "stage_failure",
+            action: "run",
+            kind: "system_failure",
+            runId: runIds[0] ?? run.id,
+            question: "Lantern stopped at a system check.",
+            reason:
+              "Inspect the saved work before any retry. No setup answer is requested.",
+          }),
+        );
+      if (
+        state === "paused" &&
+        !resolved.some((request) => request.kind === "safety_pause")
+      )
+        resolved.unshift(
+          GrowthMissionRequestSchema.parse({
+            key: "external_reads",
+            action: "setup",
+            kind: "safety_pause",
+            question: "A safety control is pausing this mission.",
+            reason:
+              "Review the application and platform controls. Lantern will not change them automatically.",
+          }),
+        );
+      return {
+        missionId: input.missionId,
+        cycle,
+        state:
+          state === "awaiting_input" &&
+          resolved.some((request) => request.kind === "system_failure")
+            ? "blocked"
+            : state,
+        summary,
+        runIds,
+        blockers,
+        nextObservationAt,
+        requests: resolved,
+        listingProposalId,
+        experimentId,
+      };
+    };
     const app = await deps.loadApplication(run.applicationId);
     if (app?.companyId !== run.companyId)
       throw new NonRetryableAgentError("Mission application scope mismatch");
@@ -133,8 +172,23 @@ export function createGrowthMissionHandler(deps: {
         "Application or platform is paused; no new work admitted.",
       );
     }
-    if (!app.configuration.stores.googlePlayPackage)
-      return result("blocked", "Configure the production Google Play package.");
+    if (!app.configuration.stores.googlePlayPackage) {
+      requests = [
+        {
+          key: "listing_access",
+          action: "setup",
+          kind: "user_input",
+          question:
+            "Set this application's production Google Play package in Setup.",
+          reason:
+            "The mission needs the exact application identity before collecting evidence.",
+        },
+      ];
+      return result(
+        "awaiting_input",
+        "Configure the production Google Play package.",
+      );
+    }
     const history = await deps.runs.listMissionRuns(
       run.applicationId,
       input.missionId,
@@ -163,7 +217,10 @@ export function createGrowthMissionHandler(deps: {
         {
           key: "stage_failure",
           action: "run",
-          question: "Inspect the failed mission stage before retrying it.",
+          kind: "system_failure",
+          runId: failed.id,
+          question:
+            "A mission stage failed or was cancelled; Lantern needs system attention.",
           reason:
             "The provider outcome may be uncertain; the mission will not automatically replay failed work.",
         },
@@ -181,7 +238,7 @@ export function createGrowthMissionHandler(deps: {
           ? "blocked"
           : stageState(inFlight.capability),
         inFlight.status === "waiting"
-          ? "A mission stage needs input; no duplicate work will be started."
+          ? "A mission stage is waiting without an actionable input receipt; Lantern needs system attention."
           : "Waiting for the persisted stage to finish.",
         [inFlight.id],
       );
@@ -267,17 +324,28 @@ export function createGrowthMissionHandler(deps: {
       // A successful empty report is not a baseline and must not be polled again as new work.
       if (
         child.status === "completed" &&
-        intent.capability === "measurement.collect.ga4"
+        [
+          "measurement.collect.ga4",
+          "measurement.collect.store_reports",
+        ].includes(intent.capability)
       ) {
+        const report = z
+          .object({ observationCount: z.number().int().nonnegative() })
+          .safeParse(child.output);
+        const empty = report.success && report.data.observationCount === 0;
         requests = [
           ...requests,
           {
             key: "measurement_baseline",
             action: "measurement",
-            question:
-              "The analytics collection completed but no usable baseline is recorded. Check the selected property, reporting window and data coverage.",
-            reason:
-              "Missing observations are not zero activity. The mission will not repeatedly collect an unchanged empty report.",
+            kind: empty ? "awaiting_data" : "system_failure",
+            runId: child.id,
+            question: empty
+              ? "The reporting collection completed without observations for this window."
+              : "The completed reporting collection has no usable canonical baseline.",
+            reason: empty
+              ? "Missing observations are not zero activity. Lantern rechecks available data without repeatedly collecting the same empty report."
+              : "System maintenance must inspect the saved receipt and measurement population. No new credential or setup answer is requested.",
           },
         ];
       }
@@ -465,10 +533,22 @@ export function createGrowthMissionHandler(deps: {
     if (preparation) {
       requests = [
         ...new Map(
-          [...requests, ...preparation.requests].map((request) => [
-            request.key,
-            request,
-          ]),
+          [
+            ...requests,
+            ...preparation.requests.map((request) => {
+              const reporting = requests.find(
+                (existing) =>
+                  existing.key === "measurement_baseline" &&
+                  (existing.kind === "awaiting_data" ||
+                    existing.kind === "system_failure"),
+              );
+              return request.key === "measurement_baseline" &&
+                reporting &&
+                request.kind !== "system_failure"
+                ? reporting
+                : request;
+            }),
+          ].map((request) => [request.key, request]),
         ).values(),
       ];
       listingProposalId = preparation.listingProposalId;
@@ -507,7 +587,7 @@ export function createGrowthMissionHandler(deps: {
         : listingProposalId
           ? "Verified-wording listing proposal is saved. Complete the measurement request before an approval-ready experiment can be prepared. No publication was performed."
           : requests.length > 0
-            ? "Research and ASO draft are saved. Answer the specific input requests; prerequisites are rechecked automatically on each worker check, without restarting the mission."
+            ? "Research and ASO draft are saved. Follow the classified next steps below; prerequisites are rechecked automatically without restarting the mission."
             : "Research and concrete ASO draft are saved. Review the draft prerequisites; publication requires a separate verified listing proposal and approval. Public observations will refresh on the next cycle; private measurement gaps remain explicit.",
       [collection.id, research.id, draft.id],
       blockers,
