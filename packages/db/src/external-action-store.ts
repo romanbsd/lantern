@@ -6,8 +6,11 @@ import { insertCompanyEvent } from "./company-event-store.js";
 import {
   ExternalActionAutonomyCandidateSchema,
   githubIssueCreateCapability,
+  GooglePlayPublicationActionRequestSchema,
+  googlePlayListingPublicationCapability,
   type ExternalActionAutonomyCandidate,
 } from "@lantern/contracts";
+import { z } from "zod";
 import { gitHubIssueCreateRequestSha256 } from "@lantern/core";
 import { canonicalSha256 } from "./canonical-json.js";
 
@@ -323,6 +326,142 @@ export async function proposeExternalActionInTransaction(
 }
 
 export class PostgresExternalActionStore {
+  /** Human-authorized new dispatch, not a claim that the uncertain attempt failed. */
+  async authorizeGooglePlayRecovery(raw: {
+    applicationId: string;
+    actionId: string;
+    expectedRequestSha256: string;
+    expectedAttempt: number;
+    requestId: string;
+    actor: { kind: "human" | "service"; id: string };
+  }): Promise<ExternalAction> {
+    const input = z
+      .object({
+        applicationId: z.uuid(),
+        actionId: z.uuid(),
+        expectedRequestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+        expectedAttempt: z.number().int().positive(),
+        requestId: z.uuid(),
+        actor: z
+          .object({
+            kind: z.literal("human"),
+            id: z.string().trim().min(1).max(200),
+          })
+          .strict(),
+      })
+      .strict()
+      .parse(raw);
+    return this.sql.begin(async (tx) => {
+      // Hold controls stable until the held action is authorized. Kill release
+      // is a separate existing human command, never an implicit side effect.
+      const [control] = await tx<
+        {
+          company_id: string;
+          status: string;
+          external_actions_enabled: boolean;
+          publishing_enabled: boolean;
+        }[]
+      >`
+        SELECT app.company_id, app.status, controls.external_actions_enabled, controls.publishing_enabled
+          FROM applications app JOIN application_controls controls ON controls.application_id = app.id
+         WHERE app.id = ${input.applicationId} FOR SHARE OF app, controls`;
+      if (!control)
+        throw new ExternalActionNotFoundError("Application controls not found");
+      const [row] = await tx<
+        (ExternalActionRow & { approved_request_sha256: string | null })[]
+      >`
+        SELECT * FROM external_actions WHERE application_id = ${input.applicationId}
+          AND id = ${input.actionId} FOR UPDATE`;
+      if (!row)
+        throw new ExternalActionNotFoundError("External action not found");
+      const action = mapAction(row);
+      const parsed = GooglePlayPublicationActionRequestSchema.safeParse(
+        action.request,
+      );
+      if (
+        action.capability !== googlePlayListingPublicationCapability ||
+        action.companyId !== control.company_id ||
+        !parsed.success ||
+        parsed.data.proposal.applicationId !== input.applicationId ||
+        parsed.data.packageName !== parsed.data.proposal.externalAppId ||
+        canonicalSha256(parsed.data.proposal.targetContent) !==
+          parsed.data.proposal.targetContentSha256 ||
+        canonicalSha256(parsed.data.previewDiff) !==
+          canonicalSha256(parsed.data.proposal.diff) ||
+        canonicalSha256(action.request) !== action.requestSha256 ||
+        action.requestSha256 !== input.expectedRequestSha256
+      )
+        throw new ExternalActionApprovalStateError(
+          "Recovery requires the exact scoped approved Google Play request",
+        );
+      const [receipt] = await tx<{ payload: unknown }[]>`
+        SELECT payload FROM company_events WHERE application_id = ${input.applicationId}
+          AND aggregate_id = ${input.actionId} AND event_type = 'external_action.recovery_authorized'`;
+      const payload = {
+        requestId: input.requestId,
+        requestSha256: input.expectedRequestSha256,
+        previousAttempt: input.expectedAttempt,
+        previousOutcome: "unknown",
+        authorizedAdditionalCommitAttempts: 1,
+        actor: input.actor,
+      };
+      if (receipt) {
+        if (canonicalSha256(receipt.payload) !== canonicalSha256(payload))
+          throw new ExternalActionConflictError(
+            "This action already has a different recovery authorization",
+          );
+        return action;
+      }
+      const [approval] = await tx<{ status: string; request_sha256: string }[]>`
+        SELECT status, request_sha256 FROM external_action_approvals
+         WHERE application_id = ${input.applicationId} AND id = ${action.approvalId}
+           AND external_action_id = ${input.actionId} FOR SHARE`;
+      const [kill] = await tx<{ killed: boolean }[]>`
+        SELECT killed FROM capability_autonomy_kill_controls
+         WHERE application_id = ${input.applicationId} AND capability = ${action.capability} FOR SHARE`;
+      const [stop] = await tx<
+        { stopped: boolean }[]
+      >`SELECT stopped FROM platform_emergency_stop WHERE singleton`;
+      const [other] = await tx<{ id: string }[]>`
+        SELECT id FROM external_actions WHERE application_id = ${input.applicationId}
+         AND action_type = ${action.capability} AND id <> ${input.actionId}
+         AND status IN ('approved','executing','reconciling') LIMIT 1`;
+      if (
+        control.status !== "active" ||
+        !control.external_actions_enabled ||
+        !control.publishing_enabled ||
+        action.status !== "reconciling" ||
+        row.execution_lease_id ||
+        row.execution_attempt_count !== input.expectedAttempt ||
+        approval?.status !== "approved" ||
+        approval.request_sha256 !== action.requestSha256 ||
+        row.approved_request_sha256 !== action.requestSha256 ||
+        !kill?.killed ||
+        !stop ||
+        stop.stopped ||
+        other
+      )
+        throw new ExternalActionApprovalStateError(
+          "Recovery requires a held uncertain action, unchanged approval, enabled controls and no conflicting work",
+        );
+      const [updated] = await tx<ExternalActionRow[]>`
+        UPDATE external_actions SET status = 'approved', next_attempt_at = now(), completed_at = NULL
+         WHERE application_id = ${input.applicationId} AND id = ${input.actionId}
+         RETURNING *`;
+      if (!updated) throw new Error("Recovery update returned no action");
+      await insertCompanyEvent(tx, {
+        companyId: action.companyId,
+        applicationId: action.applicationId,
+        runId: action.runId,
+        eventType: "external_action.recovery_authorized",
+        aggregateType: "external_action",
+        aggregateId: action.id,
+        idempotencyKey: `${action.id}:recovery:${input.requestId}`,
+        payload,
+      });
+      return mapAction(updated);
+    });
+  }
   constructor(private readonly sql: Sql) {}
 
   async get(applicationId: string, id: string): Promise<ExternalAction | null> {

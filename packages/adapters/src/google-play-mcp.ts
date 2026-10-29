@@ -1154,7 +1154,7 @@ function toolErrorMessage(result: CallToolResult, method?: string): string {
     : error?.code;
   const message = error?.message ?? "";
   const reason =
-    /changes(?:NotSentForReview| not sent for review).*not (?:allowed|supported)/i.test(
+    /changes(?:NotSentForReview| not sent for review).*(?:not (?:allowed|supported)|(?:must|should) not be set)/i.test(
       message,
     )
       ? "changes_not_sent_for_review_not_allowed"
