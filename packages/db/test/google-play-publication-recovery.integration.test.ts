@@ -255,7 +255,7 @@ else
       expect((await state(a.app, a.action.id)).row?.status).toBe("reconciling");
       expect((await state(b.app, b.action.id)).row?.status).toBe("reconciling");
     });
-    it("refuses another approved publication in the same application", async () => {
+    it("serializes recovery against a concurrent approval of another publication", async () => {
       const { app, action, input } = await fixture();
       const competing = {
         ...action,
@@ -264,11 +264,20 @@ else
         idempotencyKey: randomUUID(),
       };
       await store.propose(competing, null);
-      await store.resolve(app, competing.id, "approved", "operator", null);
-      await expect(store.authorizeGooglePlayRecovery(input)).rejects.toThrow(
-        "conflicting work",
+      const [recovered, approved] = await Promise.allSettled([
+        store.authorizeGooglePlayRecovery(input),
+        second.resolve(app, competing.id, "approved", "operator", null),
+      ]);
+      expect(recovered.status).toBe("fulfilled");
+      expect(approved.status).toBe("rejected");
+      if (approved.status === "rejected")
+        expect(approved.reason).toMatchObject({
+          name: "ExternalActionConflictError",
+        });
+      expect((await state(app, action.id)).row?.status).toBe("approved");
+      expect((await state(app, competing.id)).row?.status).toBe(
+        "pending_approval",
       );
-      expect((await state(app, action.id)).row?.status).toBe("reconciling");
-      expect((await state(app, action.id)).receipts).toHaveLength(0);
+      expect((await state(app, action.id)).receipts).toHaveLength(1);
     });
   });
