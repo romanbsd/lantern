@@ -394,9 +394,13 @@ export class PostgresExternalActionStore {
         throw new ExternalActionApprovalStateError(
           "Recovery requires the exact scoped approved Google Play request",
         );
-      const [receipt] = await tx<{ payload: unknown }[]>`
+      // An explicit human decision may authorize a later observed attempt, but
+      // neither its nonce nor the consumed attempt's authorization can be reused.
+      const receipts = await tx<{ payload: unknown }[]>`
         SELECT payload FROM company_events WHERE application_id = ${input.applicationId}
-          AND aggregate_id = ${input.actionId} AND event_type = 'external_action.recovery_authorized'`;
+          AND aggregate_id = ${input.actionId} AND event_type = 'external_action.recovery_authorized'
+          AND (payload->>'requestId' = ${input.requestId}
+            OR payload->>'previousAttempt' = ${String(input.expectedAttempt)})`;
       const payload = {
         requestId: input.requestId,
         requestSha256: input.expectedRequestSha256,
@@ -405,8 +409,11 @@ export class PostgresExternalActionStore {
         authorizedAdditionalCommitAttempts: 1,
         actor: input.actor,
       };
-      if (receipt) {
-        if (canonicalSha256(receipt.payload) !== canonicalSha256(payload))
+      if (receipts.length) {
+        if (
+          receipts.length !== 1 ||
+          canonicalSha256(receipts[0]?.payload) !== canonicalSha256(payload)
+        )
           throw new ExternalActionConflictError(
             "This action already has a different recovery authorization",
           );

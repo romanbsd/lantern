@@ -423,7 +423,8 @@ export class GooglePlayMcpListingCollector {
         packageName,
         editId,
         changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
-        changesNotSentForReview: true,
+        // Publication submits the approved metadata for review. The rejection-
+        // recovery flag is not a generic staging switch and Google can reject it.
       });
 
       const readbackEditId = await this.insertEdit(packageName);
