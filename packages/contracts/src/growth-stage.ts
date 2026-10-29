@@ -26,6 +26,7 @@ export const GrowthStageReviewSchema = z
       "preparing",
       "awaiting_approval",
       "executing",
+      "awaiting_publication",
       "observing",
       "completed",
       "blocked",

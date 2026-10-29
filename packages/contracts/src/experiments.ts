@@ -162,6 +162,8 @@ export const StoreConversionReadoutSchema = z
         externalActionId: z.uuid(),
         approvalId: z.uuid(),
         evidenceId: EvidenceIdSchema,
+        // Absent on legacy private-only mutation receipts; never public proof.
+        publicEvidenceId: EvidenceIdSchema.optional(),
         snapshotId: z.uuid(),
         publishedAt: IsoDateTimeSchema,
       })

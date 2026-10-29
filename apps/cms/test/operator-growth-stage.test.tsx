@@ -90,6 +90,23 @@ function response(status: number): Response {
 }
 
 describe("OperatorGrowthStage", () => {
+  it("does not call an accepted submission published or offer another approval", () => {
+    mount({
+      ...fixture.review,
+      state: "awaiting_publication",
+      actionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      actionStatus: "succeeded",
+    });
+    expect(container.textContent).toContain(
+      "Change submitted — awaiting public visibility",
+    );
+    expect(container.textContent).toContain("does not prove it is live");
+    expect(container.textContent).toContain(
+      "No further approval or resubmission is needed",
+    );
+    expect(container.querySelector("button")).toBeNull();
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
   it("renders the proposed change and evidence without submitting on mount", () => {
     mount();
 

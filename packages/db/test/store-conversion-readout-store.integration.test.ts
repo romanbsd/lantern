@@ -35,6 +35,8 @@ suite("observed conversion readout production SQL", () => {
   const actionId = randomUUID();
   const approvalId = randomUUID();
   const evidenceId = randomUUID();
+  const publicEvidenceId = randomUUID();
+  const publicObservedAt = "2026-10-26T13:30:01.000Z";
   const baseSnapshotId = randomUUID();
   const snapshotId = randomUUID();
   const actor = {
@@ -196,6 +198,21 @@ suite("observed conversion readout production SQL", () => {
     await sql`INSERT INTO store_listing_snapshots(application_id,id,platform,external_app_id,version,source_revision,revision_sha256,content,collected_at,request_sha256,request_id,created_by)
       VALUES(${applicationId},${snapshotId},'google_play','com.example.readout',2,${snapshotRevision},${resultingRevision},${sql.json(targetContent)},${publishedAt}::timestamptz,${requestSha},'readout-publication','google-play-publication')`;
     await sql`INSERT INTO store_listing_snapshot_evidence(application_id,snapshot_id,evidence_id) VALUES(${applicationId},${snapshotId},${evidenceId})`;
+    const publicContent = {
+      kind: "public_google_play_snapshot",
+      epistemicStatus: "source_claim",
+      untrusted: true,
+      packageName: "com.example.readout",
+      country: "us",
+      language: "en",
+      url: "https://play.google.com/store/apps/details?id=com.example.readout&hl=en&gl=us",
+      title: "Example",
+      summary: "Grow journal",
+      description: "Public description",
+    };
+    const publicDigest = canonicalSha256(publicContent);
+    await sql`INSERT INTO evidence_records(application_id,id,company_id,source,observed_at,content,content_sha256,confidence,sensitivity,provenance,trace_id,created_by_kind,created_by_id)
+      VALUES(${applicationId},${publicEvidenceId},${companyId},'google-play-public:com.example.readout:us:en',${publicObservedAt}::timestamptz,${sql.json(publicContent)},${publicDigest},1,'internal',${sql.json([{ kind: "tool", source: "google-play-public", observedAt: publicObservedAt, contentSha256: publicDigest }])},${actionId},'service','public-play-collector')`;
 
     const plan = {
       revision: 1,
@@ -437,6 +454,170 @@ suite("observed conversion readout production SQL", () => {
       }
     },
   );
+
+  it.each([
+    "missing",
+    "old",
+    "future",
+    "package",
+    "locale",
+    "copy",
+    "digest",
+    "restricted",
+    "expired",
+    "creator",
+    "provenance",
+  ])(
+    "requires independent public exposure: refuses %s proof despite valid private commit/readback",
+    async (fault) => {
+      const copyId = await makeBoundExperimentCopy();
+      const [original] = await sql<
+        Array<{
+          source: string;
+          observed_at: Date;
+          content: Record<string, unknown>;
+          content_sha256: string;
+          sensitivity: string;
+          expires_at: Date | null;
+          created_by_id: string;
+          provenance: unknown;
+        }>
+      >`
+        SELECT source,observed_at,content,content_sha256,sensitivity,expires_at,created_by_id,provenance FROM evidence_records WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+      if (!original) throw new Error("Missing valid public fixture");
+      const content = {
+        ...original.content,
+        ...(fault === "package" ? { packageName: "com.example.other" } : {}),
+        ...(fault === "locale" ? { language: "fr" } : {}),
+        ...(fault === "copy" ? { summary: "Old copy" } : {}),
+      };
+      const digest =
+        fault === "digest" ? "0".repeat(64) : canonicalSha256(content);
+      const observedAt =
+        fault === "old"
+          ? "2026-10-26T13:29:00.000Z"
+          : fault === "future"
+            ? "2030-01-01T00:00:00.000Z"
+            : publicObservedAt;
+      try {
+        await sql`UPDATE evidence_records SET source=${fault === "missing" ? "unrelated" : original.source},observed_at=${observedAt}::timestamptz,
+          content=${sql.json(content as never)},content_sha256=${digest},sensitivity=${fault === "restricted" ? "restricted" : "internal"},
+          expires_at=${fault === "expired" ? "2026-10-28T00:00:00Z" : null}::timestamptz,
+          created_by_id=${fault === "creator" ? "untrusted-agent" : "public-play-collector"},
+          provenance=${sql.json(fault === "provenance" ? [] : [{ kind: "tool", source: "google-play-public", observedAt, contentSha256: digest }])}
+          WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+        const result = await new PostgresStoreConversionReadoutStore(
+          sql,
+          () => currentTime,
+        ).advance(applicationId, copyId, actor);
+        expect(result.storeConversionReadout).toMatchObject({
+          status: "waiting_publication",
+          publication: null,
+          window: null,
+          aggregate: null,
+          outcome: null,
+        });
+        expect(result.status).toBe("draft");
+      } finally {
+        await sql`UPDATE evidence_records SET source=${original.source},observed_at=${original.observed_at},content=${sql.json(original.content as never)},
+          content_sha256=${original.content_sha256},sensitivity=${original.sensitivity},expires_at=${original.expires_at},created_by_id=${original.created_by_id},provenance=${sql.json(original.provenance as never)}
+          WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+      }
+    },
+  );
+
+  it("anchors the window to public observation rather than private commit time", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout?.publication).toMatchObject({
+      evidenceId,
+      publicEvidenceId,
+      publishedAt: publicObservedAt,
+      externalActionId: actionId,
+      snapshotId,
+    });
+  });
+
+  it("starts after the public observation's UTC day and keeps that anchor on refresh", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const [source] = await sql<
+      Array<{
+        content: Record<string, unknown>;
+        content_sha256: string;
+        provenance: unknown;
+      }>
+    >`
+      SELECT content,content_sha256,provenance FROM evidence_records WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+    if (!source) throw new Error("Missing public fixture");
+    const laterId = randomUUID();
+    const firstPublicAt = "2026-10-27T01:00:00.000Z";
+    try {
+      await sql`UPDATE evidence_records SET observed_at=${firstPublicAt}::timestamptz,
+        provenance=${sql.json([{ kind: "tool", source: "google-play-public", observedAt: firstPublicAt, contentSha256: source.content_sha256 }])}
+        WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+      const store = new PostgresStoreConversionReadoutStore(
+        sql,
+        () => currentTime,
+      );
+      const first = await store.advance(applicationId, copyId, actor);
+      expect(first.storeConversionReadout?.window).toMatchObject({
+        startDay: "2026-10-28",
+        endDay: "2026-10-30",
+      });
+      const nextAt = "2026-10-28T10:00:00.000Z";
+      await sql`INSERT INTO evidence_records(application_id,id,company_id,source,observed_at,content,content_sha256,confidence,sensitivity,provenance,trace_id,created_by_kind,created_by_id)
+        VALUES(${applicationId},${laterId},${companyId},'google-play-public:com.example.readout:us:en',${nextAt}::timestamptz,${sql.json(source.content as never)},${source.content_sha256},1,'internal',${sql.json([{ kind: "tool", source: "google-play-public", observedAt: nextAt, contentSha256: source.content_sha256 }])},${actionId},'service','public-play-collector')`;
+      const next = await store.advance(applicationId, copyId, actor);
+      expect(next.storeConversionReadout?.publication).toEqual(
+        first.storeConversionReadout?.publication,
+      );
+      expect(next.storeConversionReadout?.window).toEqual(
+        first.storeConversionReadout?.window,
+      );
+    } finally {
+      await sql`DELETE FROM evidence_records WHERE application_id=${applicationId} AND id=${laterId}`;
+      await sql`UPDATE evidence_records SET observed_at=${publicObservedAt}::timestamptz,provenance=${sql.json(source.provenance as never)} WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+    }
+  });
+
+  it("does not keep a completed private-only legacy receipt as proof of public exposure", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const store = new PostgresStoreConversionReadoutStore(
+      sql,
+      () => new Date("2026-11-10T00:00:00Z"),
+    );
+    const completed = await store.advance(applicationId, copyId, actor);
+    expect(completed.storeConversionReadout?.status).toBe("completed");
+    const legacy = ExperimentSchema.parse({
+      ...completed,
+      storeConversionReadout: {
+        ...completed.storeConversionReadout,
+        publication: {
+          ...completed.storeConversionReadout?.publication,
+          evidenceId,
+          publicEvidenceId: undefined,
+          publishedAt,
+        },
+      },
+    });
+    await sql`UPDATE experiments SET specification=${sql.json(legacy)} WHERE application_id=${applicationId} AND id=${copyId}`;
+    await sql`UPDATE evidence_records SET source='temporarily-unavailable-public-fixture' WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+    try {
+      const corrected = await store.advance(applicationId, copyId, actor);
+      expect(corrected.storeConversionReadout).toMatchObject({
+        status: "waiting_publication",
+        publication: null,
+        window: null,
+        outcome: null,
+      });
+      expect(corrected.decision).toBe("pending");
+    } finally {
+      await sql`UPDATE evidence_records SET source='google-play-public:com.example.readout:us:en' WHERE application_id=${applicationId} AND id=${publicEvidenceId}`;
+    }
+  });
 
   it("counts an observed zero-visitor day without inventing a ratio and freezes its terminal receipt", async () => {
     const firstDayArtifact = randomUUID();

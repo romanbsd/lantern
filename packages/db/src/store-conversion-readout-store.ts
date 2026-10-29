@@ -110,7 +110,6 @@ export class PostgresStoreConversionReadoutStore {
       const previous = experiment.storeConversionReadout
         ? StoreConversionReadoutSchema.parse(experiment.storeConversionReadout)
         : null;
-      if (previous?.status === "completed") return experiment;
 
       const bindingTarget = plan.binding.publicationTarget;
       const now = this.now();
@@ -135,6 +134,8 @@ export class PostgresStoreConversionReadoutStore {
           applicationId,
           bindingTarget,
           plan.binding.boundAt,
+          now,
+          previous,
         );
         if (publication.kind === "none") {
           readout = waitingReadout(
@@ -153,6 +154,14 @@ export class PostgresStoreConversionReadoutStore {
               "blocked",
               "The plan was not bound before publication approval; no observation window may be started retroactively.",
             );
+          } else if (
+            previous?.status === "completed" &&
+            previous.publication?.publicEvidenceId !== undefined &&
+            previous.publication.publicEvidenceId ===
+              publication.proof.publicEvidenceId &&
+            previous.publication.publishedAt === publication.proof.publishedAt
+          ) {
+            return experiment;
           } else {
             const fixedWindow = makeWindow(
               publication.proof.publishedAt,
@@ -232,6 +241,7 @@ export class PostgresStoreConversionReadoutStore {
               externalActionId: publication.proof.externalActionId,
               approvalId: publication.proof.approvalId,
               evidenceId: publication.proof.evidenceId,
+              publicEvidenceId: publication.proof.publicEvidenceId,
               snapshotId: publication.proof.snapshotId,
               publishedAt: publication.proof.publishedAt,
             };
@@ -341,6 +351,8 @@ async function findPublicationProof(
   applicationId: string,
   target: FrozenTarget,
   boundAt: string,
+  now: Date,
+  previous: StoreConversionReadout | null,
 ): Promise<
   | { kind: "proof"; proof: PublicationProof }
   | { kind: "none"; ambiguous: boolean }
@@ -518,6 +530,85 @@ async function findPublicationProof(
     snapshotEvidence.length !== 1
   )
     return { kind: "none", ambiguous: true };
+  // An edit commit/readback proves the mutation, not public availability. This
+  // collector currently covers US/en only; unsupported targets remain waiting.
+  const localization = proposal.targetContent.localizations[0];
+  if (
+    proposal.targetContent.localizations.length !== 1 ||
+    proposal.targetContent.defaultLocale !== "en-US" ||
+    localization?.locale !== "en-US"
+  )
+    return { kind: "none", ambiguous: false };
+  type PublicRow = {
+    id: string;
+    observed_at: Date;
+    content: unknown;
+    content_sha256: string;
+    provenance: unknown;
+    created_by_kind: string;
+    created_by_id: string;
+  };
+  const readPublic = async (id: string | null) => {
+    const [candidate] = await tx<PublicRow[]>`
+      SELECT evidence.id::text, evidence.observed_at, evidence.content,
+             evidence.content_sha256, evidence.provenance,
+             evidence.created_by_kind, evidence.created_by_id
+      FROM evidence_records evidence
+      JOIN applications app ON app.id=evidence.application_id AND app.company_id=evidence.company_id
+      WHERE evidence.application_id=${applicationId}
+        AND evidence.source=${`google-play-public:${target.externalAppId}:us:en`}
+        AND evidence.sensitivity IN ('public','internal')
+        AND evidence.observed_at > ${row.completed_at}
+        AND evidence.observed_at <= ${now}
+        AND (evidence.expires_at IS NULL OR evidence.expires_at > ${now})
+        AND (${id}::uuid IS NULL OR evidence.id=${id}::uuid)
+      ORDER BY evidence.observed_at DESC, evidence.created_at DESC, evidence.id DESC LIMIT 1`;
+    if (!candidate) return null;
+    const observed = asRecord(candidate.content);
+    const provenance = Array.isArray(candidate.provenance)
+      ? candidate.provenance
+      : [];
+    if (
+      candidate.created_by_kind !== "service" ||
+      candidate.created_by_id !== "public-play-collector" ||
+      canonicalSha256(candidate.content) !== candidate.content_sha256 ||
+      observed.kind !== "public_google_play_snapshot" ||
+      observed.untrusted !== true ||
+      observed.epistemicStatus !== "source_claim" ||
+      observed.packageName !== target.externalAppId ||
+      observed.country !== "us" ||
+      observed.language !== "en" ||
+      observed.url !==
+        `https://play.google.com/store/apps/details?id=${encodeURIComponent(target.externalAppId)}&hl=en&gl=us` ||
+      observed.title !== localization.name ||
+      (localization.shortDescription !== null &&
+        observed.summary !== localization.shortDescription) ||
+      (localization.fullDescription !== null &&
+        observed.description !== localization.fullDescription) ||
+      !provenance.some((item: unknown) => {
+        const source = asRecord(item);
+        return (
+          source.kind === "tool" &&
+          source.source === "google-play-public" &&
+          source.contentSha256 === candidate.content_sha256 &&
+          source.observedAt === candidate.observed_at.toISOString()
+        );
+      })
+    )
+      return null;
+    return candidate;
+  };
+  const anchor = previous?.publication?.publicEvidenceId
+    ? await readPublic(previous.publication.publicEvidenceId)
+    : null;
+  // Preserve a genuinely public terminal receipt, but do not trust legacy
+  // completed receipts backed only by a private mutation observation.
+  const latest =
+    previous?.status === "completed" && anchor
+      ? anchor
+      : await readPublic(null);
+  const exposure = latest ? (anchor ?? latest) : null;
+  if (!exposure) return { kind: "none", ambiguous: false };
   return {
     kind: "proof",
     proof: {
@@ -525,8 +616,9 @@ async function findPublicationProof(
       externalActionId: row.id,
       approvalId: row.approval_id,
       evidenceId: evidenceId as PublicationProof["evidenceId"],
+      publicEvidenceId: exposure.id as PublicationProof["evidenceId"],
       snapshotId,
-      publishedAt: content.data.observedAt,
+      publishedAt: exposure.observed_at.toISOString(),
       requestSha256: row.request_sha256,
       packageName: target.externalAppId,
       resultingRevisionSha256: snapshot.revision_sha256,
