@@ -290,7 +290,11 @@ else
         last_error_code: "provider_review_flag_rejected",
       });
       expect(
-        observed.receipts.map((r) => r.payload.previousAttempt).sort(),
+        observed.receipts
+          .map(
+            (r) => (r.payload as { previousAttempt: number }).previousAttempt,
+          )
+          .sort(),
       ).toEqual([1, 2]);
       expect(await store.claimNextApproved([capability])).toBeNull();
       await expect(
