@@ -318,7 +318,7 @@ describe("canonical pilot stage projection", () => {
       ["approved", "executing"],
       ["executing", "executing"],
       ["reconciling", "executing"],
-      ["succeeded", "observing"],
+      ["succeeded", "awaiting_publication"],
     ]) {
       reads.actions.mockResolvedValue([
         { ...action, companyId: randomUUID() },

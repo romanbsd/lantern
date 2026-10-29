@@ -59,7 +59,12 @@ export class GrowthStageService {
         );
       if (
         stage.actionId &&
-        ["executing", "observing", "completed"].includes(stage.state)
+        [
+          "executing",
+          "awaiting_publication",
+          "observing",
+          "completed",
+        ].includes(stage.state)
       ) {
         return {
           stageSha256: stage.stageSha256,

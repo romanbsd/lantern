@@ -103,7 +103,8 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
       ? "Your approval is the next step"
       : "Ready for automatic continuation",
     executing: "Lantern is carrying out the approved stage",
-    observing: "Change published — Lantern is measuring outcomes",
+    awaiting_publication: "Change submitted — awaiting public visibility",
+    observing: "Public visibility verified — Lantern is measuring outcomes",
     completed: "Observation complete",
     blocked: "A prerequisite needs attention",
   };
@@ -325,12 +326,22 @@ export function OperatorGrowthStage({ review }: { review: GrowthStageReview }) {
         <p className="max-w-prose text-base leading-7">
           {review.state === "executing"
             ? "The worker verifies current permissions and listing state, publishes the approved change and records the resulting listing. An uncertain provider outcome stops for reconciliation rather than being replayed."
-            : review.state === "observing"
-              ? "Lantern collects store conversion evidence and evaluates the saved criteria. It will report progress and ask you about any consequential next decision."
-              : review.state === "completed"
-                ? "Review the recorded result and uncertainty before the next proposed stage."
-                : "Approval binds this measurement plan and authorizes this exact Google Play listing change. Lantern then handles publication, verification and observation. This does not authorize messages, ads or releases."}
+            : review.state === "awaiting_publication"
+              ? "Google accepted the submission, but this does not prove it is live. Lantern will check the public US English listing during its next observation cycle. Measurement starts only after the approved copy is visible. No further approval or resubmission is needed."
+              : review.state === "observing"
+                ? "Lantern collects store conversion evidence and evaluates the saved criteria. It will report progress and ask you about any consequential next decision."
+                : review.state === "completed"
+                  ? "Review the recorded result and uncertainty before the next proposed stage."
+                  : "Approval binds this measurement plan and authorizes this exact Google Play listing change. Lantern then handles publication, verification and observation. This does not authorize messages, ads or releases."}
         </p>
+        {experiment?.storeConversionReadout?.publication?.publicEvidenceId ? (
+          <Link
+            className="inline-block font-semibold underline underline-offset-4"
+            href={`${base}/evidence/${experiment.storeConversionReadout.publication.publicEvidenceId}`}
+          >
+            Read the public-visibility evidence
+          </Link>
+        ) : null}
         {review.requireStageApproval &&
         review.stageSha256 &&
         ["awaiting_approval", "blocked"].includes(review.state) ? (

@@ -283,11 +283,18 @@ export class PostgresGrowthStageStore {
         summary: summary(run.output, 3000),
       }));
     const readout = experiment?.storeConversionReadout;
+    if (readout?.status === "blocked" && readout.blocker)
+      blockers.push(readout.blocker);
     const state: GrowthStageReview["state"] =
       action?.status === "succeeded"
-        ? readout?.status === "completed"
-          ? "completed"
-          : "observing"
+        ? readout?.status === "blocked"
+          ? "blocked"
+          : !readout?.publication?.publicEvidenceId ||
+              readout.status === "waiting_publication"
+            ? "awaiting_publication"
+            : readout.status === "completed"
+              ? "completed"
+              : "observing"
         : action &&
             ["approved", "executing", "reconciling"].includes(action.status)
           ? "executing"

@@ -218,7 +218,7 @@ describe("one exact pilot stage approval", () => {
       Object.assign(f.review, {
         actionId: f.action.id,
         actionStatus: status,
-        state: status === "succeeded" ? "observing" : "executing",
+        state: status === "succeeded" ? "awaiting_publication" : "executing",
       });
       await expect(
         f.service.approve(f.review.applicationId, f.input, {
