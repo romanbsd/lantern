@@ -56,6 +56,146 @@ function mount(existing: RunSchedule | null = null) {
 }
 
 describe("growth mission operator controls", () => {
+  function observingProps() {
+    const output = {
+      missionId,
+      cycle: 0,
+      state: "observing",
+      summary: "Tracking the bound plan: 0/28 closed UTC days.",
+      runIds: [stageId],
+      nextObservationAt: "2026-11-03T00:00:00.000Z",
+      blockers: [],
+      listingProposalId: stageId,
+      experimentId: stageId,
+      requests: [
+        {
+          key: "measurement_baseline",
+          kind: "system_failure",
+          action: "measurement",
+          question: "Inspect the preparation baseline receipt.",
+          reason: "Saved preparation diagnostic.",
+        },
+      ],
+    };
+    return {
+      applicationId: appId,
+      schedule,
+      run: {
+        id: missionId,
+        applicationId: appId,
+        status: "completed" as const,
+        output,
+      },
+      stages: [
+        "evidence.collect.google_play_public",
+        "marketing.research",
+        "marketing.aso",
+      ].map((capability) => ({
+        id: stageId,
+        applicationId: appId,
+        missionId,
+        cycle: 0,
+        capability,
+        status: "completed" as const,
+      })),
+    };
+  }
+  it("describes active observation instead of reopening draft review or preparation", () => {
+    const props = observingProps();
+    const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+    expect(html).toContain("Tracking the bound observation plan");
+    expect(html).toContain("Action owner: Lantern");
+    expect(html).toContain("View observation plan and results");
+    expect(html).toContain(`href="/applications/${appId}/learning"`);
+    expect(html).not.toContain("Draft ready");
+    expect(html).not.toContain("Review draft experiment");
+    expect(html).not.toContain("Refresh public Play Store evidence on");
+    expect(html).not.toContain("Answer the requests below");
+    const element = document.createElement("div");
+    element.innerHTML = html;
+    expect(element.querySelector("time")?.getAttribute("datetime")).toBe(
+      "2026-10-27T10:00:00.000Z",
+    );
+    const diagnostics = [...element.querySelectorAll("details")].find(
+      (detail) =>
+        detail.querySelector("summary")?.textContent ===
+        "Preparation diagnostics (not blocking this observation)",
+    );
+    expect(diagnostics).toBeDefined();
+    expect(diagnostics?.hasAttribute("open")).toBe(false);
+    expect(diagnostics?.textContent).toContain(
+      "Inspect the preparation baseline receipt.",
+    );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    const withOldFailure = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        stages={[{ ...props.stages[0]!, status: "failed" }]}
+      />,
+    );
+    expect(withOldFailure).toContain("Tracking the bound observation plan");
+    expect(withOldFailure).not.toContain("Mission needs inspection");
+  });
+  it("does not hide current blocked or failed checks, pause, foreign scope or safety notices", () => {
+    const props = observingProps();
+    for (const run of [
+      { ...props.run, output: { ...props.run.output, state: "blocked" } },
+      { ...props.run, status: "failed" as const },
+    ]) {
+      const html = renderToStaticMarkup(
+        <OperatorGrowthMission {...props} run={run} />,
+      );
+      expect(html).toContain("Mission needs inspection");
+      expect(html).toContain("No automatic retry");
+      expect(html).not.toContain(
+        "Preparation diagnostics (not blocking this observation)",
+      );
+    }
+    const paused = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        schedule={{ ...schedule, enabled: false }}
+      />,
+    );
+    expect(paused).toContain("None while paused");
+    expect(paused).not.toContain("2026-10-27T10:00:00.000Z");
+    const foreign = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        run={{ ...props.run, applicationId: stageId }}
+      />,
+    );
+    expect(foreign).not.toContain("Tracking the bound observation plan");
+    const safety = document.createElement("div");
+    safety.innerHTML = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        run={{
+          ...props.run,
+          output: {
+            ...props.run.output,
+            requests: [
+              {
+                key: "external_reads",
+                kind: "safety_pause",
+                action: "setup",
+                question: "Review the safety control.",
+                reason: "Control is off.",
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    const diagnostics = [...safety.querySelectorAll("details")].find(
+      (detail) =>
+        detail.querySelector("summary")?.textContent ===
+        "Preparation diagnostics (not blocking this observation)",
+    );
+    expect(diagnostics).toBeUndefined();
+    expect(safety.textContent).toContain("Review the safety control.");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
   it.each(["system_failure", "awaiting_data"])(
     "does not ask for user setup when the classified request is %s",
     (kind) => {
