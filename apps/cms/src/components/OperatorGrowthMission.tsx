@@ -97,8 +97,10 @@ export function OperatorGrowthMission({
       ),
     );
   const paused = !scopedSchedule?.enabled || mission?.state === "paused";
+  const observing =
+    scopedRun?.status === "completed" && mission?.state === "observing";
   const needsInspection =
-    Boolean(failedStage) ||
+    (!observing && Boolean(failedStage)) ||
     mission?.state === "blocked" ||
     (scopedRun != null &&
       ["failed", "dead_letter", "cancelled"].includes(scopedRun.status));
@@ -123,27 +125,35 @@ export function OperatorGrowthMission({
   const remainingRequests = attention.requests.filter(
     (request) => !readyForReview || request.key !== "experiment_approval",
   );
+  const preparationDiagnostics = observing
+    ? remainingRequests.filter((request) => request.kind !== "safety_pause")
+    : [];
+  const currentRequests = observing
+    ? remainingRequests.filter((request) => request.kind === "safety_pause")
+    : remainingRequests;
   const now = paused
     ? "Mission is not running automatically"
     : needsInspection
       ? "Mission needs inspection"
-      : readyForReview
-        ? "Listing proposal and draft experiment ready for review"
-        : attention.kind === "awaiting_data" && !unfinishedStage
-          ? "Waiting for reporting data — no new input required"
-          : needsInput && !unfinishedStage
-            ? mission?.state === "approval_ready"
-              ? "Listing proposal and draft experiment ready for review"
-              : "Your input is needed to prepare the experiment"
-            : waitingForObservation
-              ? "Draft ready — waiting for the next evidence cycle"
-              : checkInProgress
-                ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
-                : unfinishedStage
-                  ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
-                  : mission
-                    ? "Waiting for the next worker check"
-                    : "Waiting for a saved mission status";
+      : observing
+        ? "Tracking the bound observation plan"
+        : readyForReview
+          ? "Listing proposal and draft experiment ready for review"
+          : attention.kind === "awaiting_data" && !unfinishedStage
+            ? "Waiting for reporting data — no new input required"
+            : needsInput && !unfinishedStage
+              ? mission?.state === "approval_ready"
+                ? "Listing proposal and draft experiment ready for review"
+                : "Your input is needed to prepare the experiment"
+              : waitingForObservation
+                ? "Draft ready — waiting for the next evidence cycle"
+                : checkInProgress
+                  ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
+                  : unfinishedStage
+                    ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
+                    : mission
+                      ? "Waiting for the next worker check"
+                      : "Waiting for a saved mission status";
 
   useEffect(() => {
     try {
@@ -325,18 +335,40 @@ export function OperatorGrowthMission({
               ? "None while paused. Resume the mission to allow worker checks."
               : needsInspection
                 ? "Inspect the saved check or failed stage. No automatic retry of failed mission work."
-                : readyForReview
-                  ? "Waiting for your review. No automatic publication or experiment launch; follow the review steps above."
-                  : needsInput && !unfinishedStage
-                    ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
-                    : attention.kind === "awaiting_data"
-                      ? "Wait for available reporting observations. Lantern rechecks without treating missing data as zero or asking for another setup answer."
-                      : waitingForObservation
-                        ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
-                        : unfinishedStage
-                          ? "Wait for the current stage to finish; the next worker check will decide the following stage."
-                          : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
+                : observing
+                  ? "Lantern rechecks the bound observation plan and collects available reporting data at the next scheduled check. Missing days remain pending; this does not restart research or require approval of this stage again."
+                  : readyForReview
+                    ? "Waiting for your review. No automatic publication or experiment launch; follow the review steps above."
+                    : needsInput && !unfinishedStage
+                      ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
+                      : attention.kind === "awaiting_data"
+                        ? "Wait for available reporting observations. Lantern rechecks without treating missing data as zero or asking for another setup answer."
+                        : waitingForObservation
+                          ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
+                          : unfinishedStage
+                            ? "Wait for the current stage to finish; the next worker check will decide the following stage."
+                            : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
           </p>
+          {observing ? (
+            <p className="mt-2 text-sm">
+              Action owner: Lantern.{" "}
+              {paused || !attention.nextRunAt ? (
+                "Automatic checks are paused."
+              ) : (
+                <>
+                  Next automatic check:{" "}
+                  <time dateTime={attention.nextRunAt}>
+                    {new Date(attention.nextRunAt).toLocaleString("en-GB", {
+                      timeZone: "UTC",
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </time>{" "}
+                  (UTC).
+                </>
+              )}
+            </p>
+          ) : null}
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
           {mission.listingProposalId && !readyForReview ? (
             <p className="mt-3 text-sm">
@@ -344,7 +376,9 @@ export function OperatorGrowthMission({
                 className="underline"
                 href={`/applications/${applicationId}/listing`}
               >
-                Review saved listing proposal
+                {observing
+                  ? "View saved listing proposal"
+                  : "Review saved listing proposal"}
               </Link>{" "}
               · {mission.listingProposalId}
             </p>
@@ -355,18 +389,38 @@ export function OperatorGrowthMission({
                 className="underline"
                 href={`/applications/${applicationId}/learning`}
               >
-                Review draft experiment
+                {observing
+                  ? "View observation plan and results"
+                  : "Review draft experiment"}
               </Link>{" "}
               · {mission.experimentId}
             </p>
           ) : null}
-          {remainingRequests.length > 0 ? (
+          {currentRequests.length > 0 ? (
             <div className="mt-5">
               <MissionAttention
                 applicationId={applicationId}
-                attention={{ ...attention, requests: remainingRequests }}
+                attention={{ ...attention, requests: currentRequests }}
               />
             </div>
+          ) : null}
+          {preparationDiagnostics.length > 0 ? (
+            <details className="mt-5 text-sm">
+              <summary className="cursor-pointer">
+                Preparation diagnostics (not blocking this observation)
+              </summary>
+              <p className="mt-2 max-w-prose text-lantern-muted">
+                These saved requests concern preparation, not the current bound
+                observation plan. Keep them for inspection before preparing a
+                future stage; they do not ask you to reapprove this one.
+              </p>
+              <div className="mt-3">
+                <MissionAttention
+                  applicationId={applicationId}
+                  attention={{ ...attention, requests: preparationDiagnostics }}
+                />
+              </div>
+            </details>
           ) : null}
           {mission.blockers.length > 0 ? (
             <div className="mt-4">
