@@ -315,8 +315,19 @@ describe("allowlisted read operations", () => {
         })),
       };
       const handlers = readOnlyHandlers(client, kind, temporary());
-      const listed = (await handlers.list()) as { tools: { name: string }[] };
+      const listed = (await handlers.list()) as {
+        tools: { name: string; description: string }[];
+      };
       expect(listed.tools.map((tool) => tool.name)).toEqual([allowed]);
+      const description = listed.tools[0]!.description;
+      if (["graph", "dependencies", "memory"].includes(kind)) {
+        expect(description).toContain(
+          "Lantern canonical graph/dependency/history",
+        );
+      } else {
+        expect(description).toContain("review checkout context");
+        expect(description).not.toContain("Lantern canonical");
+      }
       await expect(
         handlers.call({ name: "execute_shell_command", arguments: {} }),
       ).rejects.toThrow("not permitted");
