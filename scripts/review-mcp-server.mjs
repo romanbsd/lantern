@@ -54,7 +54,7 @@ export const REVIEW_PAGE_FRAGMENT_CHARS = 4_000;
 // Cursor envelopes re-escape fragments, so allow a 2x page-count margin.
 export const REVIEW_PAGE_MAX_COUNT =
   Math.ceil(REVIEW_SNAPSHOT_MAX_BYTES / REVIEW_PAGE_FRAGMENT_CHARS) * 2;
-const lanternReviewKinds = new Set(["graph", "dependencies", "memory"]);
+const lanternReviewKinds = new Set(Object.keys(reviewTools));
 
 export function parseReviewConfiguration(source) {
   try {

@@ -51,12 +51,19 @@ gateway and are not covered by its response bound.
 | `lantern_dependencies` | Bounded installed-source retrieval                              | Existing Lantern dependency allowlist, same Git common directory only.                                     |
 
 OCR starts MCP children in the reviewed repository. Git root/common-directory
-identity scopes Lantern tools: linked worktrees qualify, an unrelated repository
-named `lantern` does not. For foreign reviews these three gateways advertise no
+identity scopes all six gateways: linked worktrees qualify, an unrelated repository
+named `lantern` does not. For foreign reviews all six gateways advertise no
 tools and reject direct calls without starting their backends. OCR lacks native
 repository filters, so lightweight gateways remain globally registered but inert
 outside Lantern. Hindsight resolves from the canonical Lantern checkout: project-name
 bank naming alone would not isolate an unrelated same-name repository.
+
+Serena, CodeGraph and Context7 are also Lantern-only in this installed toolset.
+Their general usefulness does not enable them globally: unrelated reviews receive
+no schemas, retrieval results or backend startup from these gateways. Reusing
+Hindsight in another project requires a separate explicit integration whose
+repository context and memory bank belong to that project; do not repoint the
+Lantern memory gateway or share its bank.
 
 Serena and CodeGraph analyze the reviewed checkout. Lantern's canonical graph,
 installed dependencies and Hindsight history may differ from a worktree: verify

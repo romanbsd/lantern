@@ -248,7 +248,7 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
       backendConfiguration("memory", identity, canonical.root).env
         .HINDSIGHT_MCP_PROJECT_CWD,
     ).toBe(canonical.root);
-    for (const kind of ["graph", "dependencies", "memory"])
+    for (const kind of Object.keys(reviewTools))
       expect(
         backendConfiguration(
           kind,
@@ -258,9 +258,9 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
       ).toBeNull();
   });
 
-  it.each(["graph", "dependencies", "memory"])(
+  it.each(Object.entries(reviewTools))(
     "advertises no %s tools outside Lantern and refuses direct protocol calls without starting its backend",
-    async (kind) => {
+    async (kind, tools) => {
       const canonical = repository(),
         foreign = repository();
       const client = new Client({ name: "scope-test", version: "1" });
@@ -280,7 +280,7 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
         );
         expect((await client.listTools()).tools).toEqual([]);
         const result = await client.callTool({
-          name: "lantern_index_status",
+          name: tools[0]!,
           arguments: {},
         });
         expect(result.isError).toBe(true);
