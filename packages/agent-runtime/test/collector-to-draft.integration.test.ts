@@ -69,44 +69,53 @@ describePostgres(
   "Google Play discovery collection to growth mission draft",
   () => {
     const schema = `lantern_collector_draft_${randomUUID().replaceAll("-", "")}`;
-    let admin: ReturnType<typeof postgres>;
     let sql: ReturnType<typeof postgres>;
+    const cleanup: Array<() => Promise<unknown>> = [];
 
     beforeAll(async () => {
       if (!databaseUrl)
         throw new Error("Disposable PostgreSQL database required");
-      admin = postgres(databaseUrl, { max: 1, prepare: false });
+      const admin = postgres(databaseUrl, { max: 1, prepare: false });
+      cleanup.push(() => admin.end({ timeout: 5 }));
       await admin.unsafe(`CREATE SCHEMA "${schema}"`);
+      cleanup.push(() => admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`));
       const bootstrap = postgres(databaseUrl, {
         max: 1,
         prepare: false,
         connection: { search_path: `${schema},public` },
       });
-      try {
-        await bootstrap`SELECT pg_advisory_lock(724651987)`;
-        const directory = new URL("../../db/migrations/", import.meta.url);
-        for (const name of readdirSync(directory)
-          .filter((file) => /^\d+.*\.sql$/.test(file))
-          .sort()) {
-          await bootstrap.unsafe(
-            readFileSync(new URL(name, directory), "utf8"),
-          );
-        }
-      } finally {
-        await bootstrap`SELECT pg_advisory_unlock(724651987)`;
-        await bootstrap.end({ timeout: 5 });
+      // Closing this backend also releases its advisory lock on setup failure.
+      // postgres.end() is idempotent, so normal setup may close it early.
+      cleanup.push(() => bootstrap.end({ timeout: 5 }));
+      await bootstrap`SELECT pg_advisory_lock(724651987)`;
+      const directory = new URL("../../db/migrations/", import.meta.url);
+      for (const name of readdirSync(directory)
+        .filter((file) => /^\d+.*\.sql$/.test(file))
+        .sort()) {
+        await bootstrap.unsafe(readFileSync(new URL(name, directory), "utf8"));
       }
+      await bootstrap`SELECT pg_advisory_unlock(724651987)`;
+      await bootstrap.end({ timeout: 5 });
       sql = postgres(databaseUrl, {
         max: 6,
         prepare: false,
         connection: { search_path: `${schema},public` },
       });
+      const initializedSql = sql;
+      cleanup.push(() => initializedSql.end({ timeout: 5 }));
     }, 120_000);
 
     afterAll(async () => {
-      await sql.end({ timeout: 5 });
-      await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
-      await admin.end({ timeout: 5 });
+      const failures: unknown[] = [];
+      for (const release of cleanup.reverse()) {
+        try {
+          await release();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length)
+        throw new AggregateError(failures, "Replay fixture cleanup failed");
     });
 
     it("recovers provider failure, refuses stale/foreign baselines, then prepares one approval-ready draft from collected totals", async () => {
