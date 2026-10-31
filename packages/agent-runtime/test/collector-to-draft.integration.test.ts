@@ -5,6 +5,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   GooglePlayCloudStorageCollector,
   googlePlayCloudStorageReadScope,
+  ga4ReadOnlyScope,
+  type Ga4Report,
+  type Ga4ReportRequest,
 } from "@lantern/adapters";
 import {
   parseCompanyDefinition,
@@ -21,6 +24,8 @@ import {
   StoreListingSnapshotInputSchema,
   IntegrationConnectionInputSchema,
   growthMissionCapability,
+  ga4CollectionCapability,
+  ga4Provider,
   googlePlayCloudStorageProvider,
   publicPlayEvidenceCapability,
   storeReportCollectionCapability,
@@ -28,6 +33,7 @@ import {
 import {
   canonicalSha256,
   PostgresDashboardStore,
+  PostgresAuditStore,
   PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresLifecycleStore,
@@ -36,17 +42,18 @@ import {
   PostgresStoreListingStore,
   type DatabaseClient,
 } from "@lantern/db";
-import { createLogger } from "@lantern/observability";
+import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
   createStoreReportCollectionHandler,
   StoreReportCollectorRegistry,
 } from "../src/store-report-collection.js";
-import { createGrowthMissionHandler } from "../src/growth-mission.js";
-import {
-  loadGrowthMissionConversionBaseline,
-  prepareGrowthMissionExperiment,
-} from "../src/growth-mission-experiment.js";
+import { registerGrowthMission } from "../src/growth-mission.js";
+import { AgentRunCoordinator } from "../src/coordinator.js";
+import { createGa4CollectionHandler } from "../src/ga4-collection.js";
+import type { AgentTransport } from "../src/transport.js";
+import { AgentWorkerRuntime } from "../src/worker-runtime.js";
+import { loadGrowthMissionConversionBaseline } from "../src/growth-mission-experiment.js";
 import { deterministicUuid } from "../src/deterministic-id.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -107,6 +114,16 @@ describePostgres(
       const reportDate = utcDayOffset(collectionAt, -4);
       const primary = await seedApplication("primary");
       const empty = await seedApplication("empty");
+      const primaryGa4 = await collectGa4ReadinessMeasurement(
+        primary,
+        collectionAt,
+      );
+      const emptyGa4 = await collectGa4ReadinessMeasurement(
+        empty,
+        collectionAt,
+      );
+      expect(primaryGa4).toHaveBeenCalledTimes(1);
+      expect(emptyGa4).toHaveBeenCalledTimes(1);
       const failingFetch = storageFetch(true, false, reportDate);
       const primaryCollection = makeCollectionHandler(
         primary,
@@ -225,16 +242,23 @@ describePostgres(
       const primaryMission = await missionHarness(
         primary,
         collected.evidenceId,
+        collected,
         collectionAt,
       );
       const stale = GrowthMissionStatusSchema.parse(
         await primaryMission.tick(),
       );
       expect(stale).toMatchObject({
-        state: "awaiting_input",
+        state: "blocked",
         experimentId: null,
+        requests: [
+          expect.objectContaining({
+            key: "measurement_baseline",
+            kind: "system_failure",
+          }),
+        ],
       });
-      expect(primaryMission.approveStage).not.toHaveBeenCalled();
+      expect(primaryMission.enqueue).not.toHaveBeenCalled();
 
       // A completed empty collection for another application cannot borrow the
       // primary app's fresh export observations.
@@ -251,6 +275,7 @@ describePostgres(
       const isolatedMission = await missionHarness(
         empty,
         empty.evidenceId,
+        emptyOutput,
         collectionAt,
       );
       const isolated = GrowthMissionStatusSchema.parse(
@@ -260,7 +285,7 @@ describePostgres(
         state: "awaiting_input",
         experimentId: null,
       });
-      expect(isolatedMission.approveStage).not.toHaveBeenCalled();
+      expect(isolatedMission.enqueue).not.toHaveBeenCalled();
 
       await sql`UPDATE metric_observations SET fresh_until = now() + interval '2 days'
       WHERE application_id = ${primary.applicationId} AND raw_artifact_id = ${String(collected.artifactId)}`;
@@ -276,8 +301,7 @@ describePostgres(
         experimentId: expect.any(String),
         requests: [expect.objectContaining({ key: "experiment_approval" })],
       });
-      expect(primaryMission.coordinator.create).not.toHaveBeenCalled();
-      expect(primaryMission.approveStage).not.toHaveBeenCalled();
+      expect(primaryMission.enqueue).not.toHaveBeenCalled();
       const storedMission = await primaryMission.persist(ready);
       expect(storedMission).toMatchObject({
         status: "completed",
@@ -289,7 +313,7 @@ describePostgres(
       );
       expect(repeated.listingProposalId).toBe(ready.listingProposalId);
       expect(repeated.experimentId).toBe(ready.experimentId);
-      expect(primaryMission.coordinator.create).not.toHaveBeenCalled();
+      expect(primaryMission.enqueue).not.toHaveBeenCalled();
       expect(recoveredFetch).toHaveBeenCalledTimes(
         successfulProviderRequestCount,
       );
@@ -411,7 +435,7 @@ describePostgres(
         hosts: { primary: null, additional: [] },
         stores: { appleAppId: null, googlePlayPackage: appPackage },
         analytics: {
-          ga4PropertyId: null,
+          ga4PropertyId: "508823119",
           searchConsoleSiteUrl: null,
           firstPartyAnalyticsId: null,
         },
@@ -529,6 +553,21 @@ describePostgres(
         }),
         "collector-replay-fixture",
       );
+      const ga4Connection = await connections.create(
+        applicationId,
+        IntegrationConnectionInputSchema.parse({
+          scope: "application",
+          provider: ga4Provider,
+          displayName: `GA4 fixture ${label}`,
+          capabilities: [ga4CollectionCapability],
+          secretRef: "TEST_ONLY_GA4_SERVICE_ACCOUNT_JSON",
+          grantedScopes: [ga4ReadOnlyScope],
+          accountIdentity: "properties/508823119",
+          manifestRevision: "fixture-v1",
+          enabled: true,
+        }),
+        "collector-replay-fixture",
+      );
       const makeRun = async (suffix: string): Promise<Run> => {
         const id = randomUUID();
         const idempotencyKey = `fixture:${label}:${suffix}`;
@@ -566,6 +605,7 @@ describePostgres(
         packageName: appPackage,
         accountIdentity: appAccount,
         connection,
+        ga4Connection,
         snapshot,
         configuration,
         run: makeRun,
@@ -614,9 +654,79 @@ describePostgres(
       };
     }
 
+    async function collectGa4ReadinessMeasurement(
+      fixture: Awaited<ReturnType<typeof seedApplication>>,
+      collectionAt: Date,
+    ) {
+      const reportDate = utcDayOffset(collectionAt, -1);
+      const collect = vi.fn(
+        async (request: Ga4ReportRequest): Promise<Ga4Report> => ({
+          property: request.property,
+          request,
+          rawBody: JSON.stringify({ fixture: "readiness", date: reportDate }),
+          rowCount: 1,
+          points: [
+            {
+              date: reportDate,
+              metric: "active_users",
+              unit: "count",
+              dimensions: {
+                ga4_property: request.property,
+                stream_id: "12345",
+              },
+              value: "10",
+            },
+          ],
+        }),
+      );
+      const handler = createGa4CollectionHandler({
+        connections: new PostgresIntegrationConnectionStore(sql),
+        measurements: new PostgresMeasurementStore(sql),
+        collectorFor: () => ({ collect }),
+        logger,
+        now: () => collectionAt,
+      });
+      const runId = randomUUID();
+      await sql`INSERT INTO agent_runs(
+    id, company_id, application_id, role, capability, status, input,
+    idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
+  ) VALUES (
+    ${runId}, ${companyId}, ${fixture.applicationId}, 'analytics-collector',
+    ${ga4CollectionCapability}, 'running', ${sql.json({
+      connectionId: fixture.ga4Connection.id,
+      stream: "traffic",
+      metrics: ["activeUsers"],
+      dimensions: ["streamId"],
+      dataStreamIds: [],
+      conversionEvents: [],
+      lookbackDays: 28,
+      overlapDays: 3,
+      freshnessHours: 48,
+      rowLimit: 100,
+      identityCoverage: 0.8,
+      attributionConfidence: 0.65,
+      consentCaveat: "Fixture uses aggregate analytics only.",
+      coverageCaveat: "Fixture is a single-day sample.",
+    })}, ${`ga4-readiness:${fixture.applicationId}`}, ${randomUUID()},
+    'service', 'fixture', ${collectionAt.toISOString()}
+  )`;
+      const run = await new PostgresRunStore(sql).get(
+        fixture.applicationId,
+        runId,
+      );
+      if (!run) throw new Error("GA4 readiness run fixture was not persisted");
+      await handler({
+        run,
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      });
+      return collect;
+    }
+
     async function missionHarness(
       fixture: Awaited<ReturnType<typeof seedApplication>>,
       evidenceId: string,
+      collectionOutput: Record<string, unknown>,
       collectionAt: Date,
     ) {
       const startedAt = new Date(
@@ -642,6 +752,18 @@ describePostgres(
         'service', 'growth-mission', now()
       )`;
       const children = [
+        {
+          id: randomUUID(),
+          capability: storeReportCollectionCapability,
+          role: "analytics-collector",
+          idempotencyKey: `mission:${fixture.missionId}:0:conversion:${fixture.connection.id}`,
+          input: {
+            missionId: fixture.missionId,
+            cycle: 0,
+            connectionId: fixture.connection.id,
+          },
+          output: collectionOutput,
+        },
         {
           id: randomUUID(),
           capability: publicPlayEvidenceCapability,
@@ -699,7 +821,7 @@ describePostgres(
         fixture.applicationId,
         fixture.missionId,
       );
-      expect(retained).toHaveLength(3);
+      expect(retained).toHaveLength(4);
       expect(
         retained.every((child) => {
           const input = child.input;
@@ -714,56 +836,43 @@ describePostgres(
           );
         }),
       ).toBe(true);
-      const coordinator = {
-        create: vi.fn(async () => {
-          throw new Error("Retained completed child must prevent redispatch");
-        }),
-      };
-      const app = {
-        id: fixture.applicationId,
-        companyId,
-        status: "active",
-        controls: {
-          modelActionsEnabled: true,
-          externalActionsEnabled: true,
-          publishingEnabled: false,
-        },
-        configuration: {
-          ...fixture.configuration,
-          growthMission: { requireStageApproval: true },
-        },
-      };
-      const approveStage = vi.fn(async () => null);
-      const handler = createGrowthMissionHandler({
-        runs,
-        coordinator,
-        loadApplication: async () => app,
-        measurements: async (applicationId: string) => {
-          const [row] = await sql<{ count: string; latest: string | null }[]>`
-            SELECT count(*)::text AS count,
-              max(normalized_at::text || ':' || id::text) AS latest
-            FROM metric_observations WHERE application_id = ${applicationId}
-          `;
-          return {
-            count: Number(row?.count ?? 0),
-            signature: canonicalSha256(row ?? {}),
-          };
-        },
-        readiness: async () => ({ requests: [], collections: [] }),
-        hasActiveStoreConversionPlans: async () => false,
-        prepareExperiment: (application, missionId, researchRun) =>
-          prepareGrowthMissionExperiment(
-            { sql } as DatabaseClient,
-            logger,
-            application,
-            missionId,
-            researchRun,
-          ),
-        approveStage,
-        isStopped: async () => false,
-        logger,
-        now: () => collectionAt,
+      const enqueue = vi.fn(async () => {
+        throw new Error("Retained completed child must prevent redispatch");
       });
+      const transport: AgentTransport = {
+        start: async () => undefined,
+        stop: async () => undefined,
+        enqueue,
+        work: async () => undefined,
+        cancel: async () => undefined,
+        recover: async () => "unknown",
+        health: async () => ({ ready: true, queueDepth: 0 }),
+      };
+      const coordinator = new AgentRunCoordinator(
+        runs,
+        transport,
+        () => collectionAt,
+      );
+      const runtime = new AgentWorkerRuntime(runs, transport, logger);
+      const registration = vi.spyOn(runtime, "register");
+      const audit = createAuditRecorder({
+        audit: new PostgresAuditStore(sql),
+        logger,
+        service: "collector-draft-integration",
+      });
+      registerGrowthMission(
+        runtime,
+        { sql } as DatabaseClient,
+        coordinator,
+        logger,
+        audit,
+      );
+      const registered = registration.mock.calls.find(
+        ([capability]) => capability === growthMissionCapability,
+      );
+      if (!registered)
+        throw new Error("Growth mission capability was not registered");
+      const handler = registered[1];
       return {
         tick: () =>
           handler({
@@ -780,8 +889,7 @@ describePostgres(
             throw new Error("Completed mission root could not be read back");
           return stored;
         },
-        coordinator,
-        approveStage,
+        enqueue,
       };
     }
   },
