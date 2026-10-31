@@ -65,6 +65,13 @@ export function OperatorGrowthStage({
   const showPublishedComparison =
     !needsReconciliation &&
     (review.state === "observing" || review.state === "completed");
+  let changeHeading = "The proposed change";
+  if (showPublishedComparison) {
+    changeHeading =
+      review.state === "observing"
+        ? "The listing change under observation"
+        : "The observed listing change";
+  }
   // Current publication/observation truth outranks older mission check failures.
   const showAttention =
     review.state === "preparing" || review.state === "blocked";
@@ -207,11 +214,7 @@ export function OperatorGrowthStage({
       {review.proposal ? (
         <section className="space-y-4" aria-labelledby="stage-change-heading">
           <h3 id="stage-change-heading" className="text-xl font-semibold">
-            {showPublishedComparison
-              ? review.state === "observing"
-                ? "The listing change under observation"
-                : "The observed listing change"
-              : "The proposed change"}
+            {changeHeading}
           </h3>
           {review.proposal.diff.map((entry, index) => (
             <div
