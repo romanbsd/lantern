@@ -1,7 +1,6 @@
 import {
   ApplicationIdSchema,
   ApplicationConfigurationSchema,
-  GrowthMissionStatusSchema,
   type AppTweakCreditSummary,
   HostnamePattern,
   type ApplicationConfiguration,
@@ -41,7 +40,7 @@ import {
   type GooglePlayReleaseLifecycleEvidenceContent,
   type LearningPromotion,
 } from "@lantern/contracts";
-import type { ExternalAction } from "@lantern/company-model";
+import type { ExternalAction, Run } from "@lantern/company-model";
 import {
   applicationOnboardingState,
   evaluateApplicationReadiness,
@@ -76,6 +75,7 @@ import {
   deriveRunFailureHistory,
   type RunFailureHistory,
   type AttentionApplication,
+  summarizeMissionAttention,
   type AttentionItem,
   type AttentionKind,
   type AttentionListingProposal,
@@ -597,7 +597,10 @@ type PortfolioApplicationRow = {
   failed_runs: number;
   last_failed_run_at: Date | null;
   last_failed_run_id: string | null;
-  mission_status: unknown;
+  mission_run_id: string | null;
+  mission_application_id: string | null;
+  mission_run_status: Run["status"] | null;
+  mission_output: unknown;
   mission_assessed_at: Date | null;
   reconciling_actions: number;
   failed_actions: number;
@@ -1860,7 +1863,12 @@ export class PostgresDashboardStore {
                COALESCE(runs.failed_runs, 0)::int AS failed_runs,
                runs.last_failed_run_at,
                runs.last_failed_run_id,
-               mission.output AS mission_status, mission.completed_at AS mission_assessed_at,
+               mission.id AS mission_run_id,
+               mission.application_id::text AS mission_application_id,
+               mission.status AS mission_run_status,
+               mission.output AS mission_output,
+               COALESCE(mission.completed_at, mission.started_at, mission.created_at)
+                 AS mission_assessed_at,
                COALESCE(actions.reconciling, 0)::int AS reconciling_actions,
                COALESCE(actions.failed, 0)::int AS failed_actions,
                COALESCE(measurement.collection_freshness, '[]'::jsonb)
@@ -1896,8 +1904,11 @@ export class PostgresDashboardStore {
               FROM agent_runs WHERE application_id = app.id
           ) runs ON true
           LEFT JOIN LATERAL (
-            SELECT output, completed_at FROM agent_runs
-              WHERE application_id = app.id AND capability = 'growth.mission.tick' AND status = 'completed'
+            SELECT id, application_id, status, output, completed_at, started_at, created_at
+              FROM agent_runs
+                WHERE application_id = app.id
+                  AND capability = 'growth.mission.tick'
+                  AND parent_run_id IS NULL
               ORDER BY created_at DESC, id DESC LIMIT 1
           ) mission ON true
           LEFT JOIN LATERAL (
@@ -2123,7 +2134,18 @@ function mapPortfolioApplication(
 ): AttentionApplication {
   const configuration = ApplicationConfigurationSchema.parse(row.configuration);
   const activation = evaluateApplicationReadiness(configuration, "activation");
-  const mission = GrowthMissionStatusSchema.safeParse(row.mission_status);
+  const mission = summarizeMissionAttention(
+    row.id,
+    row.mission_run_id
+      ? {
+          id: row.mission_run_id,
+          applicationId: row.mission_application_id ?? "",
+          status: row.mission_run_status ?? "failed",
+          output: row.mission_output,
+          assessedAt: row.mission_assessed_at,
+        }
+      : null,
+  );
   return {
     id: row.id,
     slug: row.slug,
@@ -2134,17 +2156,7 @@ function mapPortfolioApplication(
     reservedMicros: row.reserved_micros,
     lastFailedRunAt: row.last_failed_run_at?.toISOString() ?? null,
     lastFailedRunId: row.last_failed_run_id,
-    ...(mission.success &&
-    mission.data.requests.length > 0 &&
-    row.mission_assessed_at
-      ? {
-          missionInput: {
-            missionId: mission.data.missionId,
-            count: mission.data.requests.length,
-            assessedAt: row.mission_assessed_at.toISOString(),
-          },
-        }
-      : {}),
+    ...(mission ? { missionAttention: mission } : {}),
     work: {
       queuedRuns: 0,
       activeRuns: 0,
