@@ -361,6 +361,80 @@ describe("OperatorGrowthStage", () => {
     expect(submitLanternCommand).not.toHaveBeenCalled();
   });
 
+  it("labels observing and completed listing comparisons as published history", () => {
+    for (const state of ["observing", "completed"] as const) {
+      const blocker = "Current store evidence is temporarily unavailable.";
+      const rationale = [
+        "Historical setup prerequisite: complete the saved research step.",
+        "Disproved if observed target not met.",
+      ];
+      mount({
+        ...fixture.review,
+        state,
+        blockers: [blocker],
+        rationale,
+      });
+      const text = container.textContent ?? "";
+      expect(text).toContain(
+        state === "observing"
+          ? "The listing change under observation"
+          : "The observed listing change",
+      );
+      expect(text).toContain("Before this change");
+      expect(text).toContain("Verified published listing");
+      expect(text).not.toContain("Proposed listing");
+      expect(text).not.toContain("Current listing");
+      expect(text).toContain("Pre-publication rationale");
+      expect(text).toContain(rationale[0]);
+      expect(text).toContain(rationale[1]);
+      expect(text).toContain(
+        "Historical prerequisite mentions in saved rationale are retained research context.",
+      );
+      expect(text).toContain(
+        "Current blockers, if any, are listed separately above.",
+      );
+      expect(text).toContain(blocker);
+      expect(text).toContain("How Lantern will judge the result");
+      expect(text).toContain("22%");
+      expect(text).toContain("100 visitors over 28 days");
+      expect(submitLanternCommand).not.toHaveBeenCalled();
+      act(() => root!.unmount());
+      root = undefined;
+    }
+  });
+
+  it.each([
+    ["preparing", null],
+    ["awaiting_approval", null],
+    ["executing", null],
+    ["awaiting_publication", null],
+    ["blocked", null],
+    ["observing", "reconciling"],
+    ["completed", "reconciling"],
+  ] as const)(
+    "retains proposed labels for %s with action status %s",
+    (state, actionStatus) => {
+      mount({
+        ...fixture.review,
+        state,
+        actionStatus,
+        blockers: ["Publication outcome requires review."],
+      });
+      const text = container.textContent ?? "";
+      expect(text).toContain("The proposed change");
+      expect(text).toContain("Why Lantern recommends it");
+      expect(text).not.toContain(
+        "Historical prerequisite mentions in saved rationale are retained",
+      );
+      expect(text).toContain("Current listing");
+      expect(text).toContain("Proposed listing");
+      expect(text).not.toContain("Verified published listing");
+      expect(text).not.toContain("Before this change");
+      expect(text).toContain("Publication outcome requires review.");
+      expect(submitLanternCommand).not.toHaveBeenCalled();
+    },
+  );
+
   it("submits one approval with the current stage digest and blocks an in-flight duplicate", async () => {
     let resolveSubmission!: (result: Response) => void;
     vi.mocked(submitLanternCommand).mockReturnValue(

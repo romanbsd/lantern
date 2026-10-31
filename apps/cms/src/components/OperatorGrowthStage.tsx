@@ -62,6 +62,9 @@ export function OperatorGrowthStage({
     pending?.type === "growth_stage.approve" &&
     pending.input.stageSha256 !== review.stageSha256;
   const needsReconciliation = review.actionStatus === "reconciling";
+  const showPublishedComparison =
+    !needsReconciliation &&
+    (review.state === "observing" || review.state === "completed");
   // Current publication/observation truth outranks older mission check failures.
   const showAttention =
     review.state === "preparing" || review.state === "blocked";
@@ -204,7 +207,11 @@ export function OperatorGrowthStage({
       {review.proposal ? (
         <section className="space-y-4" aria-labelledby="stage-change-heading">
           <h3 id="stage-change-heading" className="text-xl font-semibold">
-            The proposed change
+            {showPublishedComparison
+              ? review.state === "observing"
+                ? "The listing change under observation"
+                : "The observed listing change"
+              : "The proposed change"}
           </h3>
           {review.proposal.diff.map((entry, index) => (
             <div
@@ -217,7 +224,9 @@ export function OperatorGrowthStage({
               <dl className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <dt className="mb-1 text-sm font-medium text-lantern-muted">
-                    Current listing
+                    {showPublishedComparison
+                      ? "Before this change"
+                      : "Current listing"}
                   </dt>
                   <dd className="break-words whitespace-pre-wrap text-base leading-7">
                     {display(entry.oldValue)}
@@ -225,7 +234,9 @@ export function OperatorGrowthStage({
                 </div>
                 <div>
                   <dt className="mb-1 text-sm font-medium text-lantern-moss">
-                    Proposed listing
+                    {showPublishedComparison
+                      ? "Verified published listing"
+                      : "Proposed listing"}
                   </dt>
                   <dd className="break-words whitespace-pre-wrap text-base font-medium leading-7">
                     {display(entry.value)}
@@ -238,11 +249,21 @@ export function OperatorGrowthStage({
       ) : null}
       <section className="space-y-4" aria-labelledby="stage-rationale-heading">
         <h3 id="stage-rationale-heading" className="text-xl font-semibold">
-          Why Lantern recommends it
+          {showPublishedComparison
+            ? "Pre-publication rationale"
+            : "Why Lantern recommends it"}
         </h3>
         <p className="max-w-prose text-sm text-lantern-muted">
           This is a working hypothesis, not proven conversion improvement.
           Source claims are distinct from verified product features.
+          {showPublishedComparison ? (
+            <>
+              {" "}
+              Historical prerequisite mentions in saved rationale are retained
+              research context. Current blockers, if any, are listed separately
+              above.
+            </>
+          ) : null}
         </p>
         {review.rationale.length ? (
           review.rationale.map((reason, index) => (
