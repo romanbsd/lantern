@@ -455,6 +455,174 @@ if (!databaseUrl) {
       }),
     });
     expect(learning?.blockingReviews).toBeUndefined();
+    const missionRunId = "45454545-4545-4545-8545-454545454545";
+    const missionOutput = (state: string, requests: unknown[] = []) => ({
+      missionId: "46464646-4646-4646-8646-464646464646",
+      cycle: 0,
+      state,
+      summary: "Fixture mission state",
+      runIds: [],
+      nextObservationAt: "2026-11-03T00:00:00.000Z",
+      blockers: [],
+      requests,
+    });
+    const classifyMission = async (state: string, requests: unknown[] = []) => {
+      await sql`
+UPDATE agent_runs SET status = 'completed', output = ${sql.json(missionOutput(state, requests))},
+completed_at = now()
+WHERE id = ${missionRunId}
+`;
+      return (await store.portfolioHome()).attention;
+    };
+    const stalePreparationFailure = {
+      key: "stage_failure",
+      kind: "system_failure",
+      action: "run",
+      question: "Internal failure",
+      reason: "The saved preparation failed.",
+    };
+    const approvalRequest = {
+      key: "experiment_approval",
+      kind: "approval_required",
+      action: "run",
+      question: "Review the saved experiment",
+      reason: "The experiment needs operator approval.",
+    };
+    const dataRequest = {
+      key: "measurement_baseline",
+      kind: "awaiting_data",
+      action: "measurement",
+      question: "Wait for enough observations",
+      reason: "The baseline is still collecting.",
+    };
+    const safetyRequest = {
+      key: "external_reads",
+      kind: "safety_pause",
+      action: "run",
+      question: "Review external reads pause",
+      reason: "Safety controls require review.",
+    };
+    let classified = await classifyMission("observing", [
+      stalePreparationFailure,
+      approvalRequest,
+    ]);
+    expect(classified.some((item) => item.kind === "mission_input")).toBe(
+      false,
+    );
+    expect(
+      classified.some((item) => item.id.startsWith("mission-system:")),
+    ).toBe(false);
+    classified = await classifyMission("awaiting_input", [
+      dataRequest,
+      approvalRequest,
+    ]);
+    expect(classified.some((item) => item.kind === "mission_input")).toBe(
+      false,
+    );
+    expect(classified.filter((item) => item.kind === "approval")).toHaveLength(
+      3,
+    );
+    classified = await classifyMission("blocked", [stalePreparationFailure]);
+    expect(classified).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "alert",
+          id: `mission-system:${applicationId}:${missionRunId}`,
+          href: `/applications/${applicationId}/runs/${missionRunId}`,
+          title: "Growth mission needs Lantern maintenance",
+        }),
+      ]),
+    );
+    classified = await classifyMission("paused", [safetyRequest]);
+    expect(classified).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "alert",
+          id: `mission-safety:${applicationId}:${missionRunId}`,
+          title: "Growth mission is paused by safety controls",
+        }),
+      ]),
+    );
+    classified = await classifyMission("awaiting_input", [approvalRequest]);
+    expect(classified.some((item) => item.kind === "mission_input")).toBe(
+      false,
+    );
+    await sql`UPDATE agent_runs SET created_at = '2026-09-02T00:00:00Z' WHERE id = ${missionRunId}`;
+    await sql`
+INSERT INTO agent_runs
+(id, company_id, application_id, parent_run_id, role, capability, status,
+input, output, idempotency_key, trace_id, requested_by_kind, requested_by_id,
+created_at, completed_at)
+VALUES ('48484848-4848-4848-8848-484848484848', ${companyId}, ${applicationId},
+${missionRunId}, 'growth-mission', 'growth.mission.tick', 'completed', '{}',
+${sql.json(
+  missionOutput("awaiting_input", [
+    {
+      key: "analytics_access",
+      action: "setup",
+      question: "Connect analytics",
+      reason: "The child run reports an input request.",
+    },
+  ]),
+)}, 'dashboard-child-mission',
+'48484848-4848-4848-8848-484848484848', 'service', 'growth-mission',
+'2026-09-03T00:00:00Z', now())
+`;
+    const afterNewerChild = await store.portfolioHome();
+    expect(
+      afterNewerChild.attention.some((item) => item.kind === "mission_input"),
+    ).toBe(false);
+    await sql`DELETE FROM agent_runs WHERE id = '48484848-4848-4848-8848-484848484848'`;
+    const olderRootInput = await classifyMission("awaiting_input", [
+      {
+        key: "analytics_access",
+        action: "setup",
+        question: "Connect analytics",
+        reason: "Missing scoped analytics access.",
+      },
+    ]);
+    expect(
+      olderRootInput.filter((item) => item.kind === "mission_input"),
+    ).toEqual([
+      expect.objectContaining({
+        applicationId,
+        title: "Growth mission needs your input (1 request)",
+      }),
+    ]);
+    await sql`
+INSERT INTO agent_runs
+(id, company_id, application_id, role, capability, status, input, output,
+idempotency_key, trace_id, requested_by_kind, requested_by_id, created_at)
+VALUES ('47474747-4747-4747-8747-474747474747', ${companyId}, ${applicationId},
+'growth-mission', 'growth.mission.tick', 'queued', '{}', '{}',
+'dashboard-newer-mission', '47474747-4747-4747-8747-474747474747',
+'service', 'growth-mission', '2026-09-04T00:00:00Z')
+`;
+    let newestRoot = await store.portfolioHome();
+    expect(
+      newestRoot.attention.some((item) => item.kind === "mission_input"),
+    ).toBe(false);
+    await sql`UPDATE agent_runs SET status = 'running', started_at = now() WHERE id = '47474747-4747-4747-8747-474747474747'`;
+    newestRoot = await store.portfolioHome();
+    expect(
+      newestRoot.attention.some((item) => item.kind === "mission_input"),
+    ).toBe(false);
+    await sql`
+UPDATE agent_runs SET status = 'failed', completed_at = now()
+WHERE id = '47474747-4747-4747-8747-474747474747'
+`;
+    newestRoot = await store.portfolioHome();
+    expect(newestRoot.attention).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "alert",
+          id: `mission-system:${applicationId}:47474747-4747-4747-8747-474747474747`,
+          href: `/applications/${applicationId}/runs/47474747-4747-4747-8747-474747474747`,
+        }),
+      ]),
+    );
+    await sql`DELETE FROM agent_runs WHERE id = '47474747-4747-4747-8747-474747474747'`;
+    await sql`DELETE FROM agent_runs WHERE id = ${missionRunId}`;
   });
 
   it("reads validated and corrupt GitHub previews from PostgreSQL without changing stored state", async () => {

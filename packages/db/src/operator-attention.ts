@@ -3,6 +3,8 @@ import type {
   DashboardOperationalAlert,
   DashboardPendingApproval,
 } from "./dashboard-store.js";
+import type { Run } from "@lantern/company-model";
+import { GrowthMissionStatusSchema } from "@lantern/contracts";
 
 export type AttentionKind =
   | "approval"
@@ -46,8 +48,89 @@ export type AttentionApplication = Pick<
 > & {
   lastFailedRunAt?: string | null;
   lastFailedRunId?: string | null;
-  missionInput?: { missionId: string; count: number; assessedAt: string };
+  missionAttention?: MissionAttentionSummary;
 };
+export type MissionAttentionSummary = {
+  runId: string;
+  missionId: string | null;
+  assessedAt: string;
+  userInputCount: number;
+  requiresSystemAttention: boolean;
+  requiresSafetyReview: boolean;
+};
+export type ScopedMissionRun = Pick<Run, "id" | "applicationId" | "status"> & {
+  output?: unknown;
+  assessedAt: Date | string | null;
+};
+/** Classifies only the newest application-scoped growth mission root. */
+export function summarizeMissionAttention(
+  applicationId: string,
+  run: ScopedMissionRun | null,
+): MissionAttentionSummary | null {
+  if (!applicationId.trim()) throw new Error("Application scope is required");
+  if (!run) return null;
+  if (!run.applicationId)
+    throw new Error("Mission run application scope is required");
+  if (run.applicationId !== applicationId) return null;
+  const assessedAt =
+    run.assessedAt instanceof Date
+      ? run.assessedAt.toISOString()
+      : run.assessedAt;
+  if (!assessedAt) throw new Error("Mission run assessment time is required");
+  if (run.status === "queued" || run.status === "running") {
+    return {
+      runId: run.id,
+      missionId: null,
+      assessedAt,
+      userInputCount: 0,
+      requiresSystemAttention: false,
+      requiresSafetyReview: false,
+    };
+  }
+  if (run.status !== "completed") {
+    return {
+      runId: run.id,
+      missionId: null,
+      assessedAt,
+      userInputCount: 0,
+      requiresSystemAttention: true,
+      requiresSafetyReview: false,
+    };
+  }
+  const mission = GrowthMissionStatusSchema.safeParse(run.output);
+  if (!mission.success) {
+    return {
+      runId: run.id,
+      missionId: null,
+      assessedAt,
+      userInputCount: 0,
+      requiresSystemAttention: true,
+      requiresSafetyReview: false,
+    };
+  }
+  const safetyRequest = mission.data.requests.some(
+    (request) => request.kind === "safety_pause",
+  );
+  const observing = mission.data.state === "observing";
+  return {
+    runId: run.id,
+    missionId: mission.data.missionId,
+    assessedAt,
+    userInputCount:
+      mission.data.state === "awaiting_input"
+        ? mission.data.requests.filter(
+            (request) => request.kind === "user_input",
+          ).length
+        : 0,
+    requiresSystemAttention:
+      mission.data.state === "blocked" ||
+      (!observing &&
+        mission.data.requests.some(
+          (request) => request.kind === "system_failure",
+        )),
+    requiresSafetyReview: mission.data.state === "paused" || safetyRequest,
+  };
+}
 
 export type RunFailureHistory = {
   applicationId: string;
@@ -133,17 +216,43 @@ export function deriveAttention(input: AttentionSources): AttentionItem[] {
   const applications = new Map(input.applications.map((app) => [app.id, app]));
   const items: AttentionItem[] = [];
   for (const app of input.applications) {
-    if (!app.missionInput || app.missionInput.count === 0) continue;
-    items.push({
-      id: `mission-input:${app.id}:${app.missionInput.missionId}`,
-      applicationId: app.id,
-      applicationName: app.name,
-      kind: "mission_input",
-      severity: "warning",
-      title: `Growth mission needs your input (${countLabel(app.missionInput.count, "request") ?? "requests"})`,
-      href: applicationHref(app.id),
-      occurredAt: app.missionInput.assessedAt,
-    });
+    const mission = app.missionAttention;
+    if (!mission) continue;
+    if (mission.requiresSystemAttention) {
+      items.push({
+        id: `mission-system:${app.id}:${mission.runId}`,
+        applicationId: app.id,
+        applicationName: app.name,
+        kind: "alert",
+        severity: "error",
+        title: "Growth mission needs Lantern maintenance",
+        href: `${applicationHref(app.id)}/runs/${mission.runId}`,
+        occurredAt: mission.assessedAt,
+      });
+    } else if (mission.requiresSafetyReview) {
+      items.push({
+        id: `mission-safety:${app.id}:${mission.runId}`,
+        applicationId: app.id,
+        applicationName: app.name,
+        kind: "alert",
+        severity: "warning",
+        title: "Growth mission is paused by safety controls",
+        href: applicationHref(app.id),
+        occurredAt: mission.assessedAt,
+      });
+    } else if (mission.userInputCount > 0) {
+      const missionId = mission.missionId ?? mission.runId;
+      items.push({
+        id: `mission-input:${app.id}:${missionId}`,
+        applicationId: app.id,
+        applicationName: app.name,
+        kind: "mission_input",
+        severity: "warning",
+        title: `Growth mission needs your input (${countLabel(mission.userInputCount, "request") ?? "requests"})`,
+        href: applicationHref(app.id),
+        occurredAt: mission.assessedAt,
+      });
+    }
   }
 
   for (const approval of input.pendingApprovals) {

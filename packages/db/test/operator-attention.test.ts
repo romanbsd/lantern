@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   deriveAttention,
   deriveRunFailureHistory,
+  summarizeMissionAttention,
   type AttentionApplication,
   type AttentionSources,
 } from "../src/operator-attention.js";
@@ -14,10 +15,13 @@ describe("deriveAttention", () => {
     const input = sources({
       applications: [
         application({
-          missionInput: {
+          missionAttention: {
+            runId: "22222222-2222-4222-8222-222222222222",
             missionId: "mission-1",
-            count: 3,
+            userInputCount: 3,
             assessedAt: generatedAt,
+            requiresSystemAttention: false,
+            requiresSafetyReview: false,
           },
         }),
       ],
@@ -32,7 +36,7 @@ describe("deriveAttention", () => {
       href: `/applications/${applicationId}`,
       occurredAt: generatedAt,
     });
-    input.applications[0]!.missionInput!.count = 0;
+    input.applications[0]!.missionAttention!.userInputCount = 0;
     expect(
       deriveAttention(input).some((item) => item.kind === "mission_input"),
     ).toBe(false);
@@ -273,6 +277,224 @@ describe("deriveAttention", () => {
         }),
       ),
     ).toThrow("Attention source references unknown application unknown");
+  });
+});
+describe("summarizeMissionAttention", () => {
+  const runId = "22222222-2222-4222-8222-222222222222";
+  const missionId = "33333333-3333-4333-8333-333333333333";
+  const assessedAt = new Date(generatedAt);
+  const userInput = {
+    key: "analytics_access",
+    kind: "user_input",
+    action: "setup",
+    question: "Connect analytics",
+    reason: "The mission needs scoped analytics access.",
+  };
+  const waitingForData = {
+    key: "measurement_baseline",
+    kind: "awaiting_data",
+    action: "measurement",
+    question: "Wait for more data",
+    reason: "The baseline has not accumulated enough observations.",
+  };
+  const approval = {
+    key: "experiment_approval",
+    kind: "approval_required",
+    action: "run",
+    question: "Review the saved experiment",
+    reason: "The experiment requires operator approval.",
+  };
+  const systemFailure = {
+    key: "stage_failure",
+    kind: "system_failure",
+    action: "run",
+    question: "Internal provider failure",
+    reason: "SECRET raw provider body should stay private.",
+  };
+  const safetyPause = {
+    key: "external_reads",
+    kind: "safety_pause",
+    action: "run",
+    question: "External reads are paused",
+    reason: "The safety control requires review.",
+  };
+  const output = (state: string, requests: unknown[] = []) => ({
+    missionId,
+    state,
+    summary: "A private mission summary.",
+    cycle: 1,
+    runIds: [],
+    nextObservationAt: generatedAt,
+    blockers: [],
+    requests,
+  });
+  const scopedRun = (
+    status:
+      | "queued"
+      | "running"
+      | "waiting"
+      | "completed"
+      | "failed"
+      | "cancelled"
+      | "dead_letter",
+    missionOutput: unknown,
+    overrides: {
+      applicationId?: string;
+      assessedAt?: Date | string | null;
+    } = {},
+  ) => ({
+    id: runId,
+    applicationId: overrides.applicationId ?? applicationId,
+    status,
+    output: missionOutput,
+    assessedAt: overrides.assessedAt ?? assessedAt,
+  });
+
+  it("counts only actual user input in awaiting_input and normalizes legacy request kinds", () => {
+    const summary = summarizeMissionAttention(
+      applicationId,
+      scopedRun(
+        "completed",
+        output("awaiting_input", [
+          { ...userInput, kind: undefined },
+          waitingForData,
+          approval,
+        ]),
+      ),
+    );
+    expect(summary).toMatchObject({
+      runId,
+      missionId,
+      userInputCount: 1,
+      requiresSystemAttention: false,
+      requiresSafetyReview: false,
+    });
+    expect(summary?.assessedAt).toBe(generatedAt);
+  });
+
+  it("keeps observing above historical preparation failures and suppresses approval as setup", () => {
+    expect(
+      summarizeMissionAttention(
+        applicationId,
+        scopedRun(
+          "completed",
+          output("observing", [systemFailure, approval, userInput]),
+        ),
+      ),
+    ).toMatchObject({
+      userInputCount: 0,
+      requiresSystemAttention: false,
+      requiresSafetyReview: false,
+    });
+  });
+
+  it("surfaces blocked, failed, and invalid current roots without exposing output", () => {
+    const blocked = summarizeMissionAttention(
+      applicationId,
+      scopedRun("completed", output("blocked", [systemFailure, userInput])),
+    );
+    expect(blocked).toMatchObject({
+      userInputCount: 0,
+      requiresSystemAttention: true,
+    });
+    const failed = summarizeMissionAttention(
+      applicationId,
+      scopedRun("failed", { secret: "provider payload" }),
+    );
+    const invalid = summarizeMissionAttention(
+      applicationId,
+      scopedRun("completed", { error: "SECRET malformed provider body" }),
+    );
+    expect(failed?.requiresSystemAttention).toBe(true);
+    expect(invalid).toMatchObject({
+      requiresSystemAttention: true,
+      missionId: null,
+      userInputCount: 0,
+    });
+    expect(JSON.stringify([failed, invalid])).not.toContain("SECRET");
+    expect(JSON.stringify([failed, invalid])).not.toContain("provider payload");
+    const maintenance = deriveAttention(
+      sources({
+        applications: [application({ missionAttention: invalid ?? undefined })],
+      }),
+    ).find((item) => item.id === `mission-system:${applicationId}:${runId}`);
+    expect(maintenance).toMatchObject({
+      kind: "alert",
+      severity: "error",
+      title: "Growth mission needs Lantern maintenance",
+      href: `/applications/${applicationId}/runs/${runId}`,
+    });
+  });
+
+  it("keeps safety pauses distinct and lets queued or running roots hide stale input", () => {
+    expect(
+      summarizeMissionAttention(
+        applicationId,
+        scopedRun("completed", output("paused")),
+      ),
+    ).toMatchObject({ requiresSafetyReview: true, userInputCount: 0 });
+    for (const status of ["queued", "running"] as const) {
+      expect(
+        summarizeMissionAttention(
+          applicationId,
+          scopedRun(status, output("awaiting_input", [userInput])),
+        ),
+      ).toMatchObject({
+        userInputCount: 0,
+        requiresSystemAttention: false,
+        requiresSafetyReview: false,
+      });
+    }
+    expect(
+      summarizeMissionAttention(
+        applicationId,
+        scopedRun("completed", output("awaiting_input", [safetyPause])),
+      ),
+    ).toMatchObject({
+      userInputCount: 0,
+      requiresSafetyReview: true,
+    });
+    const safety = summarizeMissionAttention(
+      applicationId,
+      scopedRun("completed", output("paused")),
+    );
+    expect(
+      deriveAttention(
+        sources({
+          applications: [
+            application({ missionAttention: safety ?? undefined }),
+          ],
+        }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: `mission-safety:${applicationId}:${runId}`,
+          kind: "alert",
+          severity: "warning",
+          title: "Growth mission is paused by safety controls",
+          href: `/applications/${applicationId}`,
+        }),
+      ]),
+    );
+  });
+
+  it("requires explicit scope and refuses foreign application roots", () => {
+    expect(() => summarizeMissionAttention(" ", null)).toThrow(/scope/i);
+    expect(() =>
+      summarizeMissionAttention(
+        applicationId,
+        scopedRun("completed", output("awaiting_input"), { applicationId: "" }),
+      ),
+    ).toThrow(/scope/i);
+    expect(
+      summarizeMissionAttention(
+        applicationId,
+        scopedRun("completed", output("awaiting_input", [userInput]), {
+          applicationId: "44444444-4444-4444-8444-444444444444",
+        }),
+      ),
+    ).toBeNull();
   });
 });
 
