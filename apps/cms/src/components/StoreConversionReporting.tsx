@@ -16,13 +16,15 @@ export function StoreConversionReporting({
     );
 
   const stateLabel =
-    coverage.sourceState === "source_unavailable"
-      ? "Waiting for reporting data"
-      : coverage.sourceState === "processing_mismatch"
-        ? "Source report is available; processing needs attention"
-        : coverage.sourceState === "covered"
-          ? "Reporting data is available"
-          : "Reporting source status is unknown";
+    coverage.lastAttemptStatus === "failed"
+      ? "Latest collection failed; retained reporting data is shown below"
+      : coverage.sourceState === "source_unavailable"
+        ? "Waiting for reporting data"
+        : coverage.sourceState === "processing_mismatch"
+          ? "Source report is available; processing needs attention"
+          : coverage.sourceState === "covered"
+            ? "Reporting data is available"
+            : "Reporting source status is unknown";
 
   return (
     <section

@@ -592,6 +592,12 @@ describe("OperatorLearning", () => {
     expect(html).toContain("Waiting for reporting data");
     expect(html).toContain("2026-10-24");
     expect(html).toContain("Last successful collection");
+    experiment.storeConversionReadout.reportingCoverage!.lastAttemptStatus =
+      "failed";
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Latest collection failed");
+    expect(html).not.toContain("Waiting for reporting data");
+    expect(html).toContain("2026-10-28T10:00:00.000Z");
     expect(html).toContain(
       experiment.storeConversionReadout.publication!.externalActionId,
     );

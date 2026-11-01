@@ -252,6 +252,22 @@ describe("OperatorGrowthStage", () => {
     );
     expect(html).toContain("2026-10-23");
     expect(html).toContain("2026-11-01T12:00:00.000Z");
+    readout.reportingCoverage!.lastAttemptStatus = "failed";
+    readout.reportingCoverage!.sourceState = "source_unavailable";
+    const failedHtml = renderToStaticMarkup(
+      <OperatorGrowthStage
+        review={{
+          ...fixture.review,
+          experiment: {
+            ...fixture.review.experiment!,
+            storeConversionReadout: readout,
+          },
+        }}
+      />,
+    );
+    expect(failedHtml).toContain("Latest collection failed");
+    expect(failedHtml).not.toContain("Waiting for reporting data");
+    expect(failedHtml).toContain("2026-11-01T11:00:00.000Z");
   });
 
   it.each(["executing", "awaiting_approval"] as const)(
