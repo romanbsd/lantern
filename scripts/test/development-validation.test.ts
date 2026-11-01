@@ -1160,6 +1160,8 @@ describe("serialized development validation", () => {
         };
         phases: Array<{
           testCounts: Array<{ failed: number; skipped: number }>;
+          range: { base: string; head: string };
+          inputSha256: string;
           partial?: boolean;
         }>;
       };
@@ -1193,6 +1195,15 @@ describe("serialized development validation", () => {
         },
         (value: MutableReceipt) => {
           value.phases[1].testCounts[0].skipped = 1;
+        },
+        (value: MutableReceipt) => {
+          value.phases[0].range.base = f.head;
+        },
+        (value: MutableReceipt) => {
+          value.phases[1].range.head = f.base;
+        },
+        (value: MutableReceipt) => {
+          value.phases[2].inputSha256 = "0".repeat(64);
         },
       ]) {
         const value = JSON.parse(

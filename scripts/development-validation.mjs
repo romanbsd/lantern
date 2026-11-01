@@ -328,6 +328,9 @@ function validateResumeReport({ root, path, range, inputSha256, env, suites }) {
       (phase, index) =>
         phase?.name !== PHASES[index] ||
         phase.execution !== "executed" ||
+        phase.range?.base !== range.base ||
+        phase.range?.head !== range.head ||
+        phase.inputSha256 !== inputSha256 ||
         phase.exitCode !== 0 ||
         !/^[a-f0-9]{64}$/.test(phase.logSha256 ?? "") ||
         phase.partial === true ||
