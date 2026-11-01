@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,7 @@ suite("observed conversion readout production SQL", () => {
   const publicObservedAt = "2026-10-26T13:30:01.000Z";
   const baseSnapshotId = randomUUID();
   const snapshotId = randomUUID();
+  const reportingConnectionId = randomUUID();
   const actor = {
     type: "system" as const,
     id: "growth-mission",
@@ -317,22 +318,131 @@ suite("observed conversion readout production SQL", () => {
     day: string,
     metrics: readonly (readonly [string, string, string])[],
     normalizedAt = `${day}T23:59:59Z`,
+    stream = "store_reports",
   ) {
     const artifactId = randomUUID();
     const windowStart = `${day}T00:00:00Z`;
+    const artifactContent = JSON.stringify({
+      normalization: {
+        revision: "google-play-cloud-storage-v4",
+        derivedDays: [day],
+      },
+    });
+    const artifactHash = createHash("sha256")
+      .update(artifactContent)
+      .digest("hex");
     const windowEnd = new Date(
       Date.parse(windowStart) + 24 * 60 * 60 * 1000,
     ).toISOString();
     await sql`INSERT INTO raw_artifacts(application_id,id,company_id,provider,stream,source_id,media_type,encoding,content,content_sha256,byte_size,collected_at,sensitivity,trace_id,created_by_kind,created_by_id)
-      VALUES(${applicationId},${artifactId},${companyId},'google-play-cloud-storage','store_reports',${artifactId},'application/json','utf8','{}',${"c".repeat(64)},2,${normalizedAt},'internal',${artifactId},'service','fixture')`;
+      VALUES(${applicationId},${artifactId},${companyId},'google-play-cloud-storage',${stream},${artifactId},'application/json','utf8',${artifactContent},${artifactHash},${Buffer.byteLength(artifactContent)},${normalizedAt},'internal',${artifactId},'service','fixture')`;
     for (const [metric, unit, value] of metrics) {
       const seriesId = randomUUID();
       const observationId = randomUUID();
       await sql`INSERT INTO metric_series(application_id,id,company_id,provider,stream,metric,unit,dimensions,definition_sha256,trace_id,created_by_kind,created_by_id)
-        VALUES(${applicationId},${seriesId},${companyId},'google-play-cloud-storage','store_reports',${metric},${unit},'{"store":"google_play"}',${canonicalSha256({ metric, day, artifactId })},${seriesId},'service','fixture')`;
+        VALUES(${applicationId},${seriesId},${companyId},'google-play-cloud-storage',${stream},${metric},${unit},'{"store":"google_play"}',${canonicalSha256({ metric, day, artifactId })},${seriesId},'service','fixture')`;
       await sql`INSERT INTO metric_observations(application_id,id,company_id,series_id,window_start,window_end,value,identity_coverage,attribution_confidence,raw_artifact_id,normalization_revision,normalized_at,fresh_until,trace_id,created_by_kind,created_by_id)
         VALUES(${applicationId},${observationId},${companyId},${seriesId},${windowStart},${windowEnd},${value},0,0,${artifactId},'google-play-cloud-storage-v4',${normalizedAt},${normalizedAt},${observationId},'service','fixture')`;
     }
+    return artifactId;
+  }
+
+  async function prepareDiscoveryFeed(
+    derivedDays: readonly string[],
+    options: {
+      status?: string;
+      lastAttemptAt?: string;
+      lastSuccessAt?: string | null;
+      errorCode?: string | null;
+      contentHash?: string;
+      content?: string;
+    } = {},
+  ) {
+    const accountIdentity =
+      "buckets/pubsite_prod_123/applications/com.example.readout";
+    const stream = `store.discovery.${reportingConnectionId}`;
+    await sql`DELETE FROM raw_artifacts WHERE application_id=${applicationId} AND stream=${stream}`;
+    await sql`DELETE FROM collection_cursors WHERE application_id=${applicationId} AND provider='google-play-cloud-storage' AND stream=${stream}`;
+    await sql`INSERT INTO integration_connections(
+      id,company_id,application_id,scope,provider,display_name,capabilities,
+      granted_scopes,account_identity,manifest_revision,enabled,created_by
+    ) VALUES(
+      ${reportingConnectionId},${companyId},${applicationId},'application',
+      'google-play-cloud-storage','Reporting fixture','["measurement.collect.store_reports"]'::jsonb,'[]'::jsonb,
+      ${accountIdentity},'fixture/v1',true,'integration-test'
+    ) ON CONFLICT (id) DO NOTHING`;
+    const lastAttemptAt = options.lastAttemptAt ?? currentTime.toISOString();
+    const cursorValue = {
+      connectionId: reportingConnectionId,
+      accountIdentity,
+      reportKind: "discovery",
+      windowStart: "2026-10-01",
+      windowEnd: "2026-10-29",
+      watermarkExclusive: "2026-10-29T00:00:00.000Z",
+      overlapDays: 5,
+      reportingLagDays: 3,
+      rowCount: 1,
+      noData: derivedDays.length === 0,
+      privacyCaveat: "fixture",
+      coverageCaveat: "fixture",
+    };
+    await sql`INSERT INTO collection_cursors(
+      application_id,id,company_id,provider,stream,cursor,cursor_sha256,
+      last_attempt_at,last_success_at,fresh_until,status,error_code,error_message,
+      provenance,trace_id,created_by_kind,created_by_id,version
+    ) VALUES(
+      ${applicationId},${randomUUID()},${companyId},'google-play-cloud-storage',
+      ${stream},${sql.json(cursorValue)},${canonicalSha256(cursorValue)},
+      ${lastAttemptAt},${options.lastSuccessAt === undefined ? lastAttemptAt : options.lastSuccessAt},
+      ${options.status === "failed" ? null : new Date(Date.parse(lastAttemptAt) + 72 * 60 * 60 * 1000).toISOString()},
+      ${options.status ?? "healthy"},${options.errorCode ?? null},
+      ${options.errorCode ? "fixture failure" : null},'[]'::jsonb,${randomUUID()},
+      'service','integration-test',1
+    )`;
+    const content =
+      options.content ??
+      JSON.stringify({
+        normalization: {
+          revision: "google-play-cloud-storage-v4",
+          derivedDays,
+        },
+      });
+    const contentHash =
+      options.contentHash ?? createHash("sha256").update(content).digest("hex");
+    const artifactId = randomUUID();
+    await sql`INSERT INTO raw_artifacts(
+      application_id,id,company_id,provider,stream,source_id,media_type,
+      encoding,content,content_sha256,byte_size,collected_at,sensitivity,
+      trace_id,created_by_kind,created_by_id
+    ) VALUES(
+      ${applicationId},${artifactId},${companyId},'google-play-cloud-storage',
+      ${stream},${artifactId},'application/json','utf8',${content},${contentHash},
+      ${Buffer.byteLength(content)},${lastAttemptAt},'internal',${randomUUID()},
+      'service','integration-test'
+    )`;
+    return { artifactId, stream, accountIdentity };
+  }
+
+  async function clearFixtureExports() {
+    await sql`DELETE FROM metric_observations
+      WHERE application_id=${applicationId}
+        AND series_id IN (
+          SELECT id FROM metric_series
+          WHERE application_id=${applicationId}
+            AND provider='google-play-cloud-storage'
+            AND stream IN ('store_reports',${`store.discovery.${reportingConnectionId}`})
+        )`;
+    await sql`DELETE FROM metric_series
+      WHERE application_id=${applicationId}
+        AND provider='google-play-cloud-storage'
+        AND stream IN ('store_reports',${`store.discovery.${reportingConnectionId}`})`;
+    await sql`DELETE FROM raw_artifacts
+      WHERE application_id=${applicationId}
+        AND stream IN ('store_reports',${`store.discovery.${reportingConnectionId}`})`;
+    await sql`DELETE FROM collection_cursors
+      WHERE application_id=${applicationId}
+        AND provider='google-play-cloud-storage'
+        AND stream=${`store.discovery.${reportingConnectionId}`}`;
   }
 
   async function insertOtherPublication(
@@ -985,6 +1095,256 @@ suite("observed conversion readout production SQL", () => {
         WHERE application_id=${applicationId} AND id=${otherActionId}`;
     },
   );
+
+  it("shows successful discovery separately from pre-window reporting coverage", async () => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-29T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    const feed = await prepareDiscoveryFeed(["2026-10-24"]);
+    await insertDailyExport(
+      "2026-10-24",
+      [
+        ["store_listing_visitors", "count", "20"],
+        ["store_listing_acquisitions", "count", "4"],
+        ["store_listing_conversion_rate", "ratio", "0.2"],
+      ],
+      "2026-10-24T23:59:00Z",
+      feed.stream,
+    );
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout?.reportingCoverage).toMatchObject({
+      sourceState: "source_unavailable",
+      lastAttemptStatus: "healthy",
+      lastSuccessAt: "2026-10-29T12:00:00.000Z",
+      latestReportingDay: "2026-10-24",
+      latestCanonicalDay: "2026-10-24",
+      nextNeededClosedDay: "2026-10-27",
+    });
+  });
+
+  it("marks raw reporting for a missing day as a processing mismatch", async () => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-29T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    const feed = await prepareDiscoveryFeed([
+      "2026-10-27",
+      "2026-10-29",
+      "2026-10-30",
+    ]);
+    const olderMalformedContent = JSON.stringify({
+      normalization: {
+        revision: "unsupported-revision",
+        derivedDays: ["2026-10-28"],
+      },
+    });
+    await sql`INSERT INTO raw_artifacts(
+      application_id,id,company_id,provider,stream,source_id,media_type,
+      encoding,content,content_sha256,byte_size,collected_at,sensitivity,
+      trace_id,created_by_kind,created_by_id
+    ) VALUES(
+      ${applicationId},${randomUUID()},${companyId},'google-play-cloud-storage',
+      ${feed.stream},'older-malformed','application/json','utf8',
+      ${olderMalformedContent},${"f".repeat(64)},${Buffer.byteLength(olderMalformedContent)},
+      '2026-10-28T12:00:00.000Z','internal',${randomUUID()},'service','integration-test'
+    )`;
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout?.reportingCoverage).toMatchObject({
+      sourceState: "processing_mismatch",
+      latestReportingDay: "2026-10-27",
+      latestReportingArtifactId: feed.artifactId,
+      latestCanonicalDay: null,
+      nextNeededClosedDay: "2026-10-27",
+    });
+  });
+
+  it.each([
+    ["checksum", { contentHash: "f".repeat(64) }],
+    [
+      "summary",
+      {
+        content: JSON.stringify({
+          normalization: {
+            revision: "google-play-cloud-storage-v4",
+            derivedDays: ["2026-10-27", "invalid-day"],
+          },
+        }),
+      },
+    ],
+  ])("keeps invalid %s summaries unknown", async (_label, options) => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-29T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    await prepareDiscoveryFeed(["2026-10-27"], options);
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout?.reportingCoverage).toMatchObject({
+      sourceState: "unknown",
+      latestReportingDay: null,
+      nextNeededClosedDay: "2026-10-27",
+    });
+  });
+
+  it("retains the last success independently from a failed latest attempt", async () => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-29T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    await prepareDiscoveryFeed(["2026-10-24"], {
+      status: "failed",
+      errorCode: "store_report.unavailable",
+      lastSuccessAt: "2026-10-28T10:00:00.000Z",
+    });
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout?.reportingCoverage).toMatchObject({
+      sourceState: "source_unavailable",
+      lastAttemptStatus: "failed",
+      lastAttemptErrorCode: "store_report.unavailable",
+      lastAttemptAt: "2026-10-29T12:00:00.000Z",
+      lastSuccessAt: "2026-10-28T10:00:00.000Z",
+    });
+  });
+
+  it("ignores a foreign application's discovery cursor and raw artifact", async () => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-29T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    const foreignApplicationId = randomUUID();
+    const foreignConnectionId = randomUUID();
+    const accountIdentity =
+      "buckets/pubsite_prod_123/applications/com.example.readout";
+    const stream = `store.discovery.${foreignConnectionId}`;
+    const cursorValue = {
+      connectionId: foreignConnectionId,
+      accountIdentity,
+      reportKind: "discovery",
+      windowStart: "2026-10-01",
+      windowEnd: "2026-10-29",
+      watermarkExclusive: "2026-10-29T00:00:00.000Z",
+      overlapDays: 5,
+      reportingLagDays: 3,
+      rowCount: 1,
+      noData: false,
+      privacyCaveat: "fixture",
+      coverageCaveat: "fixture",
+    };
+    await sql`INSERT INTO applications(id,company_id,slug,name,status,default_monthly_budget_micros)
+      VALUES(${foreignApplicationId},${companyId},${`foreign-${foreignApplicationId.slice(0, 8)}`},'Foreign fixture','active',1000000)`;
+    await sql`INSERT INTO integration_connections(
+      id,company_id,application_id,scope,provider,display_name,capabilities,
+      granted_scopes,account_identity,manifest_revision,enabled,created_by
+    ) VALUES(
+      ${foreignConnectionId},${companyId},${foreignApplicationId},'application',
+      'google-play-cloud-storage','Foreign fixture','["measurement.collect.store_reports"]'::jsonb,'[]'::jsonb,
+      ${accountIdentity},'fixture/v1',true,'integration-test'
+    )`;
+    await sql`INSERT INTO collection_cursors(
+      application_id,id,company_id,provider,stream,cursor,cursor_sha256,
+      last_attempt_at,last_success_at,fresh_until,status,provenance,trace_id,
+      created_by_kind,created_by_id,version
+    ) VALUES(
+      ${foreignApplicationId},${randomUUID()},${companyId},'google-play-cloud-storage',
+      ${stream},${sql.json(cursorValue)},${canonicalSha256(cursorValue)},
+      ${currentTime.toISOString()},${currentTime.toISOString()},
+      ${new Date(currentTime.getTime() + 72 * 60 * 60 * 1000).toISOString()},'healthy','[]'::jsonb,
+      ${randomUUID()},'service','integration-test',1
+    )`;
+    const content = JSON.stringify({
+      normalization: {
+        revision: "google-play-cloud-storage-v4",
+        derivedDays: ["2026-10-27"],
+      },
+    });
+    await sql`INSERT INTO raw_artifacts(
+      application_id,id,company_id,provider,stream,source_id,media_type,
+      encoding,content,content_sha256,byte_size,collected_at,sensitivity,
+      trace_id,created_by_kind,created_by_id
+    ) VALUES(
+      ${foreignApplicationId},${randomUUID()},${companyId},'google-play-cloud-storage',
+      ${stream},'foreign-source','application/json','utf8',${content},
+      ${createHash("sha256").update(content).digest("hex")},${Buffer.byteLength(content)},
+      ${currentTime.toISOString()},'internal',${randomUUID()},'service','integration-test'
+    )`;
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout?.reportingCoverage).toMatchObject({
+      sourceState: "unknown",
+      discoveryCursorId: null,
+      latestReportingDay: null,
+      nextNeededClosedDay: "2026-10-27",
+    });
+  });
+
+  it("excludes an open UTC day and does not rewrite unchanged diagnostics", async () => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-27T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    await prepareDiscoveryFeed([]);
+    const store = new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    );
+    const first = await store.advance(applicationId, copyId, actor);
+    expect(first.storeConversionReadout?.reportingCoverage).toMatchObject({
+      sourceState: "unknown",
+      nextNeededClosedDay: null,
+    });
+    const [initial] = await sql<Array<{ version: number }>>`
+      SELECT version FROM experiments WHERE application_id=${applicationId} AND id=${copyId}
+    `;
+    currentTime = new Date("2026-10-27T18:00:00.000Z");
+    const second = await store.advance(applicationId, copyId, actor);
+    const [after] = await sql<Array<{ version: number }>>`
+      SELECT version FROM experiments WHERE application_id=${applicationId} AND id=${copyId}
+    `;
+    expect(second.storeConversionReadout?.reportingCoverage?.asOf).toBe(
+      first.storeConversionReadout?.reportingCoverage?.asOf,
+    );
+    expect(after?.version).toBe(initial?.version);
+    currentTime = new Date("2026-11-05T00:00:00.000Z");
+  });
+
+  it("refreshes the diagnostic as-of time once the UTC date changes", async () => {
+    await clearFixtureExports();
+    currentTime = new Date("2026-10-29T12:00:00.000Z");
+    const copyId = await makeBoundExperimentCopy();
+    await prepareDiscoveryFeed(["2026-10-24"]);
+    const store = new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    );
+    const first = await store.advance(applicationId, copyId, actor);
+    const [initial] = await sql<Array<{ version: number }>>`
+      SELECT version FROM experiments WHERE application_id=${applicationId} AND id=${copyId}
+    `;
+    currentTime = new Date("2026-10-30T12:00:00.000Z");
+    const second = await store.advance(applicationId, copyId, actor);
+    const [after] = await sql<Array<{ version: number }>>`
+      SELECT version FROM experiments WHERE application_id=${applicationId} AND id=${copyId}
+    `;
+    expect(second.storeConversionReadout?.reportingCoverage).toMatchObject({
+      asOf: "2026-10-30T12:00:00.000Z",
+      sourceState: "source_unavailable",
+      latestReportingDay: "2026-10-24",
+      nextNeededClosedDay: "2026-10-27",
+    });
+    expect(first.storeConversionReadout?.reportingCoverage?.asOf).toBe(
+      "2026-10-29T12:00:00.000Z",
+    );
+    expect(after?.version).toBe((initial?.version ?? 0) + 1);
+    currentTime = new Date("2026-11-05T00:00:00.000Z");
+  });
 
   it("treats a differing post-publication snapshot as a known confound", async () => {
     const copyId = await makeBoundExperimentCopy();
