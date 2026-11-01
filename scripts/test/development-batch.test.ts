@@ -117,6 +117,45 @@ describe("development batch ledger", () => {
     expect(status.due).toBe(false);
   });
 
+  it("propagates final-check recovery and keeps failed recovery batches blocked", async () => {
+    const f = fixture();
+    await admit(f, "task-recovery");
+    const parsed = parseBatchOptions([
+      "validate",
+      "--from",
+      f.baseline,
+      "--review-report",
+      "review.json",
+      "--reason",
+      "final-review-recovery",
+      "--resume-final-check",
+      "original.json",
+    ]);
+    expect(parsed.resumeFinalCheck).toBe("original.json");
+    const reportPath = join(f.root, ".lantern-dev", "failed-recovery.json");
+    const blocked = await validateBatch({
+      root: f.root,
+      ...parsed,
+      runner: async (options) => {
+        expect(options.resumeFinalCheck).toBe("original.json");
+        const report = {
+          schemaVersion: 2,
+          kind: "validation-suite",
+          status: "failed",
+          acceptance: false,
+          range: { base: f.baseline, head: f.git("rev-parse", "HEAD") },
+          inputSha256: fingerprint(f.root),
+          reportPath,
+        };
+        writeFileSync(reportPath, JSON.stringify(report));
+        return report;
+      },
+    });
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.tasks).toHaveLength(1);
+    expect(blocked.baseline).toBe(f.baseline);
+    expect(blocked.history).toEqual([]);
+  });
   it("routes the real CLI receipt through the clean-source guard before any ledger write", () => {
     const f = fixture();
     mkdirSync(join(f.root, "scripts"));

@@ -321,6 +321,7 @@ export function parseBatchOptions(args) {
             "--review-report",
             "--delegate-authorization",
             "--reason",
+            "--resume-final-check",
             "--state",
           ])
         : new Set(["--state"]);
@@ -458,6 +459,7 @@ export async function validateBatch({
   from,
   reviewReport,
   delegateAuthorization,
+  resumeFinalCheck,
   reason,
   state,
   runner: injectedRunner,
@@ -500,7 +502,13 @@ export async function validateBatch({
       ? {}
       : await import("./development-validation.mjs");
     const options = injectedRunner
-      ? { reason, from: ledger.baseline, reviewReport, delegateAuthorization }
+      ? {
+          reason,
+          from: ledger.baseline,
+          reviewReport,
+          delegateAuthorization,
+          resumeFinalCheck,
+        }
       : parseValidationOptions([
           "--reason",
           reason,
@@ -510,6 +518,9 @@ export async function validateBatch({
           reviewReport,
           ...(delegateAuthorization
             ? ["--delegate-authorization", delegateAuthorization]
+            : []),
+          ...(resumeFinalCheck
+            ? ["--resume-final-check", resumeFinalCheck]
             : []),
         ]);
     const before = fingerprint(root);
@@ -648,7 +659,7 @@ export function main(argv = process.argv.slice(2)) {
 if (isMain(import.meta.url)) {
   if (process.argv.includes("--help"))
     process.stdout.write(
-      "node scripts/development-batch.mjs status [--state PATH]\nnode scripts/development-batch.mjs admit --receipt PATH [--state PATH]\nnode scripts/development-batch.mjs validate --from BASE --review-report PATH --reason CODE [--delegate-authorization PATH] [--state PATH]\nTask receipts are focused evidence. Only canonical full validation with clean review acceptance resets a batch.\n",
+      "node scripts/development-batch.mjs status [--state PATH]\nnode scripts/development-batch.mjs admit --receipt PATH [--state PATH]\nnode scripts/development-batch.mjs validate --from BASE --review-report PATH --reason CODE [--delegate-authorization PATH] [--resume-final-check REPORT] [--state PATH]\nTask receipts are focused evidence. Only canonical full validation with clean review acceptance resets a batch.\n",
     );
   else
     main().catch((error) => {

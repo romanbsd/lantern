@@ -127,6 +127,98 @@ function cleanReview(f: ReturnType<typeof fixture>) {
   );
   return path;
 }
+type ValidationPhaseReceipt = {
+  name: string;
+  execution: string;
+  elapsedMs: number;
+  exitCode: number;
+  log: string;
+  logSha256: string;
+  testCounts: Array<{ passed: number; failed: number; skipped: number }>;
+  testFileCounts: number[];
+};
+type ValidationSuiteReceipt = {
+  reportPath: string;
+  status: string;
+  acceptance: boolean;
+  failureStage?: string;
+  error?: string;
+  phases: ValidationPhaseReceipt[];
+  resumedFrom?: { reportPath: string; reportSha256: string };
+};
+type FailedReviewFixture = {
+  report: ValidationSuiteReceipt;
+  aggregate: { reportPath: string };
+  authorizationPath: string;
+  groupPath: string;
+  reviewEnv: NodeJS.ProcessEnv;
+  previousPath: string | undefined;
+  markerPath: string;
+};
+async function failedFinalReview(
+  f: ReturnType<typeof makeDelegateFixture>,
+  mutateLogOnResume = false,
+): Promise<FailedReviewFixture> {
+  useArtifactDirectory(f.root, ".lantern-dev");
+  const markerPath = join(f.root, ".lantern-dev/recovery-log-marker");
+  if (mutateLogOnResume) {
+    const binary = readFileSync(f.ocrBinary, "utf8");
+    const hook = `import fs from "node:fs";\nconst marker=${JSON.stringify(markerPath)};\nif(args[0]==="--version"&&fs.existsSync(marker)){const counter=marker+".count";const count=Number(fs.existsSync(counter)?fs.readFileSync(counter,"utf8"):"0")+1;fs.writeFileSync(counter,String(count));if(count>=4)fs.appendFileSync(fs.readFileSync(marker,"utf8"),"changed-during-review");}\n`;
+    writeFileSync(
+      f.ocrBinary,
+      binary.replace(
+        "const args=process.argv.slice(2);",
+        `const args=process.argv.slice(2);\n${hook}`,
+      ),
+      { mode: 0o700 },
+    );
+  }
+  const { result, aggregate } = makeDelegateProof(f);
+  const ocrPath = join(dirname(f.ocrBinary), "ocr");
+  symlinkSync(f.ocrBinary, ocrPath);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
+  const reviewEnv = { ...env, PATH: process.env.PATH };
+  const groupPath = join(result.artifactRoot, "group-1.json");
+  let report: ValidationSuiteReceipt;
+  try {
+    report = (await validateDevelopment(
+      parseValidationOptions([
+        "--reason",
+        "final-review-recovery",
+        "--from",
+        f.base,
+        "--review-report",
+        aggregate.reportPath,
+        "--delegate-authorization",
+        result.authorizationPath,
+      ]),
+      {
+        root: f.root,
+        env: reviewEnv,
+        databaseLock,
+        runner: async (name, _command, _args, context) => {
+          if (name === "quality") {
+            rmSync(ocrPath);
+          }
+          return phase(String(name), String(context.directory));
+        },
+      },
+    )) as ValidationSuiteReceipt;
+  } finally {
+    process.env.PATH = previousPath;
+    if (!existsSync(ocrPath)) symlinkSync(f.ocrBinary, ocrPath);
+  }
+  return {
+    report,
+    aggregate: aggregate as { reportPath: string },
+    authorizationPath: result.authorizationPath as string,
+    groupPath,
+    reviewEnv,
+    previousPath,
+    markerPath,
+  };
+}
 describe("serialized development validation", () => {
   it("prepares the provider-free delegate request through the Lantern CLI", () => {
     const f = makeDelegateFixture();
@@ -581,6 +673,19 @@ describe("serialized development validation", () => {
     expect(
       options("HEAD", "--phase", "quality", "--phase", "build").phases,
     ).toEqual(["build", "quality"]);
+    expect(() =>
+      options(
+        "HEAD",
+        "--resume-final-check",
+        "original.json",
+        "--phase",
+        "build",
+        "--phase",
+        "postgres",
+        "--phase",
+        "quality",
+      ),
+    ).toThrow(/cannot be combined/);
   });
   it("discovers actual guard imports/calls, not comments or strings", () => {
     expect(
@@ -837,4 +942,283 @@ describe("serialized development validation", () => {
     });
     expect(second.phases).toHaveLength(1);
   });
+  it("recovers only final strict review verification without dispatching phases again", async () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    const pathBefore = process.env.PATH;
+    try {
+      const {
+        report: original,
+        aggregate,
+        authorizationPath,
+        reviewEnv,
+        previousPath,
+      } = await failedFinalReview(f);
+      process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
+      expect(original.failureStage, original.error).toBe("final-review");
+      expect(original.phases.map((phase) => phase.execution)).toEqual([
+        "executed",
+        "executed",
+        "executed",
+      ]);
+      const originalBytes = readFileSync(original.reportPath);
+      let runnerCalls = 0;
+      let lockCalls = 0;
+      const recovered = (await validateDevelopment(
+        options(
+          f.base,
+          "--review-report",
+          aggregate.reportPath,
+          "--delegate-authorization",
+          authorizationPath,
+          "--resume-final-check",
+          original.reportPath,
+        ),
+        {
+          root: f.root,
+          env: reviewEnv,
+          databaseLock: async () => {
+            lockCalls++;
+            throw new Error("must not acquire PostgreSQL lock");
+          },
+          runner: async () => {
+            runnerCalls++;
+            throw new Error("must not dispatch phases");
+          },
+        },
+      )) as ValidationSuiteReceipt;
+      expect(runnerCalls).toBe(0);
+      expect(lockCalls).toBe(0);
+      expect(readFileSync(original.reportPath)).toEqual(originalBytes);
+      expect(recovered).toMatchObject({
+        status: "passed",
+        acceptance: true,
+        resumedFrom: { reportPath: original.reportPath },
+      });
+      expect(recovered.resumedFrom?.reportSha256).toMatch(/^[a-f0-9]{64}$/);
+      for (const [index, phase] of original.phases.entries()) {
+        expect(recovered.phases[index]).toMatchObject({
+          execution: "reused",
+          sourceElapsedMs: phase.elapsedMs,
+          elapsedMs: 0,
+          executionElapsedMs: 0,
+          logSha256: phase.logSha256,
+          testCounts: phase.testCounts,
+          testFileCounts: phase.testFileCounts,
+        });
+      }
+    } finally {
+      process.env.PATH = pathBefore;
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  });
+  it("rechecks reused logs after current review verification", async () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    const pathBefore = process.env.PATH;
+    try {
+      const {
+        report: original,
+        aggregate,
+        authorizationPath,
+        reviewEnv,
+        previousPath,
+        markerPath,
+      } = await failedFinalReview(f, true);
+      process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
+      writeFileSync(markerPath, original.phases[0].log);
+      const originalBytes = readFileSync(original.reportPath);
+      let runnerCalls = 0;
+      let lockCalls = 0;
+      const recovered = (await validateDevelopment(
+        options(
+          f.base,
+          "--review-report",
+          aggregate.reportPath,
+          "--delegate-authorization",
+          authorizationPath,
+          "--resume-final-check",
+          original.reportPath,
+        ),
+        {
+          root: f.root,
+          env: reviewEnv,
+          databaseLock: async () => {
+            lockCalls++;
+            throw new Error("must not acquire PostgreSQL lock");
+          },
+          runner: async () => {
+            runnerCalls++;
+            throw new Error("must not dispatch phases");
+          },
+        },
+      )) as ValidationSuiteReceipt;
+      expect(recovered.status).toBe("failed");
+      expect(recovered.acceptance).toBe(false);
+      expect(recovered.error).toMatch(/phase log changed/);
+      expect(runnerCalls).toBe(0);
+      expect(lockCalls).toBe(0);
+      expect(readFileSync(original.reportPath)).toEqual(originalBytes);
+    } finally {
+      process.env.PATH = pathBefore;
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  }, 15_000);
+  it("refuses changed recovery inputs and tampered phase evidence before any dispatch", async () => {
+    const f = makeDelegateFixture();
+    directories.push(f.root);
+    const pathBefore = process.env.PATH;
+    try {
+      const {
+        report: original,
+        aggregate,
+        authorizationPath,
+        reviewEnv,
+        previousPath,
+        groupPath,
+      } = await failedFinalReview(f);
+      process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
+      const sourcePath = join(f.root, "src/app.mjs");
+      const sourceBytes = readFileSync(sourcePath);
+      const logPath = original.phases[0].log;
+      const logBytes = readFileSync(logPath);
+      const reportBytes = readFileSync(original.reportPath);
+      const baseArgs: string[] = [
+        "--review-report",
+        aggregate.reportPath,
+        "--delegate-authorization",
+        authorizationPath,
+        "--resume-final-check",
+        original.reportPath,
+      ];
+      const attempt = async (
+        extraEnv: NodeJS.ProcessEnv = reviewEnv,
+        from: string = f.base,
+      ): Promise<ValidationSuiteReceipt> => {
+        let calls = 0;
+        const result = (await validateDevelopment(options(from, ...baseArgs), {
+          root: f.root,
+          env: extraEnv,
+          databaseLock: async () => {
+            calls++;
+            throw new Error("must not lock");
+          },
+          runner: async () => {
+            calls++;
+            throw new Error("must not run phases");
+          },
+        })) as ValidationSuiteReceipt;
+        expect(result.status).toBe("failed");
+        expect(result.acceptance).toBe(false);
+        expect(calls).toBe(0);
+        return result;
+      };
+      expect(
+        (await attempt({ ...reviewEnv, RECOVERY_CANARY: "changed" })).error,
+      ).toMatch(/not eligible/);
+      await attempt(reviewEnv, f.head).then((result) =>
+        expect(result.error).toMatch(/review|range|eligible/i),
+      );
+      writeFileSync(sourcePath, "changed source");
+      expect((await attempt()).error).toMatch(/eligible|clean committed/);
+      writeFileSync(sourcePath, sourceBytes);
+      writeFileSync(
+        logPath,
+        Buffer.concat([logBytes, Buffer.from("tampered")]),
+      );
+      expect((await attempt()).error).toMatch(/hash/);
+      writeFileSync(logPath, logBytes);
+      rmSync(logPath);
+      expect((await attempt()).error).toMatch(/ENOENT|not exist/i);
+      writeFileSync(logPath, logBytes);
+      rmSync(logPath);
+      symlinkSync(aggregate.reportPath, logPath);
+      expect((await attempt()).error).toMatch(/symlink/);
+      rmSync(logPath);
+      writeFileSync(logPath, logBytes);
+      const groupBytes = readFileSync(groupPath);
+      writeFileSync(groupPath, Buffer.concat([groupBytes, Buffer.from(" ")]));
+      expect((await attempt()).error).toMatch(/hash|changed|artifact/i);
+      writeFileSync(groupPath, groupBytes);
+      const altered = JSON.parse(reportBytes.toString("utf8"));
+      altered.phases[0].partial = true;
+      writeFileSync(original.reportPath, JSON.stringify(altered));
+      expect((await attempt()).error).toMatch(/eligible/);
+      writeFileSync(original.reportPath, reportBytes);
+      type MutableReceipt = {
+        schemaVersion: number;
+        cleanupError?: string;
+        range: { head: string };
+        integrity: {
+          nodeVersion: string;
+          platform: string;
+          arch: string;
+          root: string;
+          sourceFingerprint: string;
+        };
+        phases: Array<{
+          testCounts: Array<{ failed: number; skipped: number }>;
+          partial?: boolean;
+        }>;
+      };
+      for (const mutate of [
+        (value: MutableReceipt) => {
+          value.schemaVersion = 1;
+        },
+        (value: MutableReceipt) => {
+          value.cleanupError = "failed cleanup";
+        },
+        (value: MutableReceipt) => {
+          value.range.head = f.base;
+        },
+        (value: MutableReceipt) => {
+          value.integrity.nodeVersion = "changed-node";
+        },
+        (value: MutableReceipt) => {
+          value.integrity.platform = "changed-platform";
+        },
+        (value: MutableReceipt) => {
+          value.integrity.arch = "changed-arch";
+        },
+        (value: MutableReceipt) => {
+          value.integrity.root = "/different-root";
+        },
+        (value: MutableReceipt) => {
+          value.integrity.sourceFingerprint = "0".repeat(64);
+        },
+        (value: MutableReceipt) => {
+          value.phases[1].testCounts[0].failed = 1;
+        },
+        (value: MutableReceipt) => {
+          value.phases[1].testCounts[0].skipped = 1;
+        },
+      ]) {
+        const value = JSON.parse(
+          reportBytes.toString("utf8"),
+        ) as MutableReceipt;
+        mutate(value);
+        writeFileSync(original.reportPath, JSON.stringify(value));
+        expect((await attempt()).error).toMatch(/not eligible/);
+        writeFileSync(original.reportPath, reportBytes);
+      }
+      const toolBytes = readFileSync(f.ocrBinary);
+      writeFileSync(
+        f.ocrBinary,
+        Buffer.concat([toolBytes, Buffer.from("\n// changed")]),
+        { mode: 0o700 },
+      );
+      expect((await attempt()).error).toMatch(/OCR binary|not eligible/);
+      writeFileSync(f.ocrBinary, toolBytes, { mode: 0o700 });
+      const recursive = JSON.parse(reportBytes.toString("utf8"));
+      recursive.resumedFrom = { reportPath: original.reportPath };
+      writeFileSync(original.reportPath, JSON.stringify(recursive));
+      expect((await attempt()).error).toMatch(/eligible|reused/);
+    } finally {
+      process.env.PATH = pathBefore;
+      cleanupDelegateFixture(f);
+      directories.splice(directories.indexOf(f.root), 1);
+    }
+  }, 15_000);
 });
