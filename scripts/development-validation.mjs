@@ -4,9 +4,20 @@ import {
   mkdirSync,
   rmSync,
   realpathSync,
+  lstatSync,
+  accessSync,
 } from "node:fs";
-import { join, relative, isAbsolute, sep, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import {
+  join,
+  relative,
+  isAbsolute,
+  sep,
+  resolve,
+  dirname,
+  delimiter,
+} from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { platform, arch } from "node:os";
 import postgres from "postgres";
 import ts from "typescript";
 import { databaseUrlForTests } from "../test-support/database-url.ts";
@@ -42,6 +53,7 @@ export function parseValidationOptions(args) {
     reviewReport: undefined,
     delegateAuthorization: undefined,
     previous: undefined,
+    resumeFinalCheck: undefined,
   };
   const keys = {
     "--reason": "reason",
@@ -50,17 +62,22 @@ export function parseValidationOptions(args) {
     "--review-report": "reviewReport",
     "--delegate-authorization": "delegateAuthorization",
     "--previous": "previous",
+    "--resume-final-check": "resumeFinalCheck",
   };
   const supplied = new Set();
+  let phaseOptionSupplied = false;
   for (let i = 0; i < args.length; i++) {
     const key = keys[args[i]],
       value = args[++i];
     if (!key || !value || value.startsWith("--"))
       throw new Error(
-        "Use --reason, --from, --phase, --review-report, --delegate-authorization or --previous with a value",
+        "Use --reason, --from, --phase, --review-report, --delegate-authorization, --previous or --resume-final-check with a value",
       );
-    if (key === "phases") options.phases.push(value);
-    else if (supplied.has(key)) throw new Error("Duplicate validation option");
+    if (key === "phases") {
+      options.phases.push(value);
+      phaseOptionSupplied = true;
+    } else if (supplied.has(key))
+      throw new Error("Duplicate validation option");
     else {
       options[key] = value;
       supplied.add(key);
@@ -77,6 +94,15 @@ export function parseValidationOptions(args) {
   )
     throw new Error("Phases must be unique postgres, quality or build values");
   options.phases = PHASES.filter((p) => options.phases.includes(p));
+  if (
+    options.resumeFinalCheck &&
+    (options.previous ||
+      phaseOptionSupplied ||
+      options.phases.length !== PHASES.length)
+  )
+    throw new Error(
+      "--resume-final-check cannot be combined with --previous or --phase",
+    );
   return options;
 }
 export function postgresSuites(root) {
@@ -194,6 +220,192 @@ function artifactJson(root, path) {
     );
   return { value: JSON.parse(readFileSync(target, "utf8")), target };
 }
+function sha256(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+function environmentFingerprint(env) {
+  const hash = createHash("sha256");
+  for (const [key, value] of Object.entries(env).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    hash
+      .update(key)
+      .update("\0")
+      .update(value ?? "")
+      .update("\0");
+  }
+  return hash.digest("hex");
+}
+function reviewToolFingerprint(env) {
+  for (const directory of (env.PATH ?? "").split(delimiter)) {
+    if (!directory) continue;
+    const candidate = join(directory, "ocr");
+    try {
+      accessSync(candidate, 1);
+      const actual = realpathSync(candidate);
+      return createHash("sha256")
+        .update(actual)
+        .update("\0")
+        .update(readFileSync(actual))
+        .digest("hex");
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+  }
+  return null;
+}
+function regularArtifact(root, path, { report = false } = {}) {
+  const artifactRoot = join(root, ".lantern-dev");
+  const absolute = resolve(root, path);
+  const rel = relative(artifactRoot, absolute);
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
+    throw new Error("Resume evidence must be inside .lantern-dev");
+  const parts = rel.split(sep);
+  if (
+    !lstatSync(artifactRoot).isDirectory() ||
+    lstatSync(artifactRoot).isSymbolicLink()
+  )
+    throw new Error(
+      "Resume evidence artifact root must be a regular directory",
+    );
+  let cursor = artifactRoot;
+  for (const part of parts) {
+    cursor = join(cursor, part);
+    const stat = lstatSync(cursor);
+    if (stat.isSymbolicLink())
+      throw new Error("Resume evidence cannot use symlinks");
+    if (cursor !== absolute && !stat.isDirectory())
+      throw new Error("Resume evidence path must contain only directories");
+    if (cursor === absolute && !stat.isFile())
+      throw new Error("Resume evidence must be a regular file");
+  }
+  if (
+    report &&
+    (parts.length !== 2 ||
+      parts[1] !== "report.json" ||
+      !/^validation-suite-[a-z0-9-]+$/.test(parts[0]))
+  )
+    throw new Error(
+      "Original validation report must be report.json in a validation-suite artifact directory",
+    );
+  git(root, ["check-ignore", "--quiet", "--", relative(root, absolute)]);
+  return absolute;
+}
+function assertSameReview(current, original) {
+  if (
+    !original ||
+    current.status !== "clean" ||
+    current.lane !== original.lane ||
+    current.sessionId !== original.sessionId ||
+    current.evidenceSha256 !== original.evidenceSha256
+  )
+    throw new Error(
+      "Current strict review evidence must match the original review identity",
+    );
+}
+function validateResumeReport({ root, path, range, inputSha256, env, suites }) {
+  const target = regularArtifact(root, path, { report: true });
+  const original = JSON.parse(readFileSync(target, "utf8"));
+  const integrity = original.integrity;
+  if (
+    original.kind !== "validation-suite" ||
+    original.schemaVersion !== 2 ||
+    original.status !== "failed" ||
+    original.acceptance !== false ||
+    original.range?.base !== range.base ||
+    original.range?.head !== range.head ||
+    original.inputSha256 !== inputSha256 ||
+    original.nodeVersion !== process.version ||
+    original.failureStage !== "final-review" ||
+    original.cleanupError ||
+    original.partial === true ||
+    !integrity ||
+    integrity.version !== 1 ||
+    !Array.isArray(original.phases) ||
+    original.phases.length !== PHASES.length ||
+    original.phases.some(
+      (phase, index) =>
+        phase?.name !== PHASES[index] ||
+        phase.execution !== "executed" ||
+        phase.exitCode !== 0 ||
+        !/^[a-f0-9]{64}$/.test(phase.logSha256 ?? "") ||
+        phase.partial === true ||
+        phase.testCounts?.some(
+          (count) =>
+            count.failed > 0 ||
+            (phase.name === "postgres" && count.skipped > 0),
+        ),
+    ) ||
+    JSON.stringify(original.postgresSuites) !== JSON.stringify(suites) ||
+    integrity.root !== realpathSync(root) ||
+    integrity.range?.base !== range.base ||
+    integrity.range?.head !== range.head ||
+    integrity.sourceFingerprint !== inputSha256 ||
+    integrity.nodeVersion !== process.version ||
+    integrity.platform !== platform() ||
+    integrity.arch !== arch() ||
+    integrity.environmentSha256 !== environmentFingerprint(env) ||
+    integrity.reviewToolFingerprint !== reviewToolFingerprint(process.env)
+  )
+    throw new Error(
+      "Original report is not eligible for final-review recovery",
+    );
+  if (
+    original.resumedFrom ||
+    original.phases.some((phase) => phase.sourceElapsedMs !== undefined)
+  )
+    throw new Error("Cannot resume from a reused validation receipt");
+  for (const phase of original.phases) {
+    const logPath = regularArtifact(root, phase.log);
+    if (dirname(logPath) !== dirname(target))
+      throw new Error(
+        "Original phase log must stay inside its validation-suite directory",
+      );
+    const log = readFileSync(logPath, "utf8");
+    if (sha256(log) !== phase.logSha256)
+      throw new Error("Original phase log hash does not match its receipt");
+    const counts = phase.name === "build" ? [] : testCounts(log);
+    const files = phase.name === "build" ? [] : testFileCounts(log);
+    if (
+      JSON.stringify(counts) !== JSON.stringify(phase.testCounts) ||
+      JSON.stringify(files) !== JSON.stringify(phase.testFileCounts) ||
+      (phase.name !== "build" &&
+        (!counts.length ||
+          counts.some(
+            (count) =>
+              count.failed ||
+              count.passed < 1 ||
+              (phase.name === "postgres" && count.skipped),
+          ))) ||
+      (phase.name === "postgres" &&
+        (files.length !== 1 || files[0] !== suites.length))
+    )
+      throw new Error(
+        "Original phase log counts do not match verified phase evidence",
+      );
+  }
+  return { original, target, sha256: sha256(readFileSync(target)) };
+}
+function recheckResumeArtifacts(root, target, reportSha256, original) {
+  if (
+    sha256(readFileSync(regularArtifact(root, target, { report: true }))) !==
+    reportSha256
+  )
+    throw new Error(
+      "Original validation report changed during final-review recovery",
+    );
+  for (const phase of original.phases) {
+    const logPath = regularArtifact(root, phase.log);
+    if (
+      dirname(logPath) !== dirname(target) ||
+      sha256(readFileSync(logPath)) !== phase.logSha256
+    )
+      throw new Error(
+        "Original phase log changed during final-review recovery",
+      );
+  }
+}
 export function reviewEvidence(root, path, range, hash, authorizationPath) {
   if (!path) {
     if (authorizationPath)
@@ -247,8 +459,13 @@ export function reviewEvidence(root, path, range, hash, authorizationPath) {
     throw new Error("Raw OCR evidence is not complete and clean");
   return {
     status: "clean",
+    lane: "native",
     sessionId: result.sessionId,
     selected: result.selected,
+    evidenceSha256: createHash("sha256")
+      .update(readFileSync(target))
+      .update(readFileSync(join(target, "..", "ocr.json")))
+      .digest("hex"),
     reportPath: target,
   };
 }
@@ -281,17 +498,29 @@ export async function validateDevelopment(
     removeLock = rmSync,
   } = {},
 ) {
+  const invocationEnv = { ...env };
   const directory = artifactDirectory(root, "validation-suite"),
     reportPath = join(directory, "report.json");
   const range = resolveRange(root, options.from),
     inputSha256 = fingerprint(root);
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "validation-suite",
     eventType: "development.validation.completed",
     range,
     inputSha256,
     nodeVersion: process.version,
+    integrity: {
+      version: 1,
+      root: realpathSync(root),
+      range,
+      sourceFingerprint: inputSha256,
+      nodeVersion: process.version,
+      platform: platform(),
+      arch: arch(),
+      environmentSha256: environmentFingerprint(invocationEnv),
+      reviewToolFingerprint: reviewToolFingerprint(process.env),
+    },
     reason: options.reason,
     phases: [],
     status: "failed",
@@ -299,6 +528,7 @@ export async function validateDevelopment(
   };
   const lockPath = join(root, ".lantern-dev", "validation.lock");
   let ownLock = false;
+  let failureStage = "preflight";
   try {
     mkdirSync(lockPath, { mode: 0o700 });
     ownLock = true;
@@ -333,128 +563,200 @@ export async function validateDevelopment(
       inputSha256,
       options.delegateAuthorization,
     );
-    const sqlRequired = options.phases.some((p) => p !== "quality");
-    const databaseUrl = sqlRequired
-      ? databaseUrlForTests({ ...env, LANTERN_INTEGRATION_TESTS: "1" })
-      : undefined;
     const suites = options.phases.includes("postgres")
       ? postgresSuites(root)
       : [];
     if (options.phases.includes("postgres") && !suites.length)
       throw new Error("No gated PostgreSQL suites were discovered");
     report.postgresSuites = suites;
-    const execute = async () => {
-      for (const name of options.phases) {
-        const phaseEnv = { ...env };
-        delete phaseEnv.LANTERN_INTEGRATION_TESTS;
-        delete phaseEnv.DATABASE_URL;
-        delete phaseEnv.LANTERN_DATABASE_URL;
-        delete phaseEnv.PAYLOAD_DATABASE_URL;
-        let command, args;
-        if (name === "postgres") {
-          Object.assign(phaseEnv, {
+    if (options.resumeFinalCheck) {
+      failureStage = "final-review";
+      const {
+        original,
+        target,
+        sha256: originalReportSha256,
+      } = validateResumeReport({
+        root,
+        path: options.resumeFinalCheck,
+        range,
+        inputSha256,
+        env: invocationEnv,
+        suites,
+      });
+      assertSameReview(report.review, original.review);
+      report.resumedFrom = {
+        reportPath: target,
+        reportSha256: originalReportSha256,
+      };
+      report.phases = original.phases.map((phase) => ({
+        ...phase,
+        sourceElapsedMs: phase.elapsedMs,
+        elapsedMs: 0,
+        executionElapsedMs: 0,
+        execution: "reused",
+      }));
+      if (
+        fingerprint(root) !== inputSha256 ||
+        git(root, ["rev-parse", "HEAD"]) !== range.head
+      )
+        throw new Error("Source changed before final-review recovery");
+      const current = reviewEvidence(
+        root,
+        options.reviewReport,
+        range,
+        inputSha256,
+        options.delegateAuthorization,
+      );
+      assertSameReview(current, original.review);
+      recheckResumeArtifacts(root, target, originalReportSha256, original);
+      if (
+        fingerprint(root) !== inputSha256 ||
+        git(root, ["rev-parse", "HEAD"]) !== range.head
+      )
+        throw new Error("Source changed during final-review recovery");
+      report.status = "passed";
+      report.acceptance = true;
+    } else {
+      const sqlRequired = options.phases.some((p) => p !== "quality");
+      const databaseUrl = sqlRequired
+        ? databaseUrlForTests({
+            ...invocationEnv,
             LANTERN_INTEGRATION_TESTS: "1",
-            DATABASE_URL: databaseUrl,
+          })
+        : undefined;
+      failureStage = "phase-execution";
+      const execute = async () => {
+        for (const name of options.phases) {
+          const phaseIndex =
+            report.phases.push({
+              name,
+              execution: "executing",
+              range,
+              inputSha256,
+            }) - 1;
+          writeReport(reportPath, report);
+          const phaseEnv = { ...invocationEnv };
+          delete phaseEnv.LANTERN_INTEGRATION_TESTS;
+          delete phaseEnv.DATABASE_URL;
+          delete phaseEnv.LANTERN_DATABASE_URL;
+          delete phaseEnv.PAYLOAD_DATABASE_URL;
+          let command, args;
+          if (name === "postgres") {
+            Object.assign(phaseEnv, {
+              LANTERN_INTEGRATION_TESTS: "1",
+              DATABASE_URL: databaseUrl,
+            });
+            command = "./node_modules/.bin/vitest";
+            args = [
+              "run",
+              ...suites,
+              "--maxWorkers=1",
+              "--no-file-parallelism",
+              "--testTimeout=15000",
+            ];
+          } else if (name === "quality") {
+            command = "./scripts/quality.sh";
+            args = [];
+          } else {
+            Object.assign(phaseEnv, {
+              PAYLOAD_DATABASE_URL: databaseUrl,
+              LANTERN_DATABASE_URL: databaseUrl,
+              PAYLOAD_SECRET: invocationEnv.PAYLOAD_SECRET || randomUUID(),
+              LANTERN_CMS_COMMAND_SECRET:
+                invocationEnv.LANTERN_CMS_COMMAND_SECRET || randomUUID(),
+            });
+            command = "./scripts/build.sh";
+            args = [];
+          }
+          const result = await runner(name, command, args, {
+            root,
+            directory,
+            env: phaseEnv,
           });
-          command = "./node_modules/.bin/vitest";
-          args = [
-            "run",
-            ...suites,
-            "--maxWorkers=1",
-            "--no-file-parallelism",
-            "--testTimeout=15000",
-          ];
-        } else if (name === "quality") {
-          command = "./scripts/quality.sh";
-          args = [];
-        } else {
-          Object.assign(phaseEnv, {
-            PAYLOAD_DATABASE_URL: databaseUrl,
-            LANTERN_DATABASE_URL: databaseUrl,
-            PAYLOAD_SECRET: env.PAYLOAD_SECRET || randomUUID(),
-            LANTERN_CMS_COMMAND_SECRET:
-              env.LANTERN_CMS_COMMAND_SECRET || randomUUID(),
-          });
-          command = "./scripts/build.sh";
-          args = [];
+          if (!result || !Number.isInteger(result.exitCode))
+            throw new Error("Phase runner returned no valid exit outcome");
+          const log = readFileSync(result.log, "utf8");
+          const counts = name === "build" ? [] : testCounts(log);
+          const files = name === "build" ? [] : testFileCounts(log);
+          const phase = {
+            ...result,
+            testCounts: counts,
+            testFileCounts: files,
+            execution: "executed",
+            executionElapsedMs: result.elapsedMs,
+            logSha256: sha256(log),
+            range,
+            inputSha256,
+          };
+          report.phases[phaseIndex] = phase;
+          writeReport(reportPath, report);
+          if (result.exitCode !== 0) return;
+          if (
+            name !== "build" &&
+            (!counts.length ||
+              counts.some((c) => c.failed > 0) ||
+              counts.every((c) => c.passed === 0))
+          )
+            throw new Error(
+              "Successful test phase is missing nonzero passing test evidence",
+            );
+          if (
+            name === "postgres" &&
+            (files.length !== 1 ||
+              files[0] !== suites.length ||
+              counts.some((c) => c.skipped > 0))
+          )
+            throw new Error(
+              "PostgreSQL evidence omits discovered suites or skips required cases",
+            );
+          if (
+            fingerprint(root) !== inputSha256 ||
+            git(root, ["rev-parse", "HEAD"]) !== range.head
+          ) {
+            report.status = "stale";
+            return;
+          }
         }
-        const result = await runner(name, command, args, {
-          root,
-          directory,
-          env: phaseEnv,
-        });
-        if (!result || !Number.isInteger(result.exitCode))
-          throw new Error("Phase runner returned no valid exit outcome");
-        const log = readFileSync(result.log, "utf8");
-        const counts = name === "build" ? [] : testCounts(log);
-        const files = name === "build" ? [] : testFileCounts(log);
-        const phase = { ...result, testCounts: counts, testFileCounts: files };
-        report.phases.push(phase);
-        writeReport(reportPath, report);
-        if (result.exitCode !== 0) return;
         if (
-          name !== "build" &&
-          (!counts.length ||
-            counts.some((c) => c.failed > 0) ||
-            counts.every((c) => c.passed === 0))
-        )
-          throw new Error(
-            "Successful test phase is missing nonzero passing test evidence",
-          );
-        if (
-          name === "postgres" &&
-          (files.length !== 1 ||
-            files[0] !== suites.length ||
-            counts.some((c) => c.skipped > 0))
-        )
-          throw new Error(
-            "PostgreSQL evidence omits discovered suites or skips required cases",
-          );
+          report.phases.length === options.phases.length &&
+          report.phases.every((p) => p.exitCode === 0)
+        ) {
+          report.status = "passed";
+          report.acceptance = full && report.review.status === "clean";
+        }
+      };
+      if (sqlRequired) await databaseLock(databaseUrl, execute);
+      else await execute();
+      if (report.status === "passed") {
+        failureStage = "final-review";
         if (
           fingerprint(root) !== inputSha256 ||
           git(root, ["rev-parse", "HEAD"]) !== range.head
         ) {
           report.status = "stale";
-          return;
+          report.acceptance = false;
+        } else if (options.reviewReport) {
+          const current = reviewEvidence(
+            root,
+            options.reviewReport,
+            range,
+            inputSha256,
+            options.delegateAuthorization,
+          );
+          if (
+            current.lane !== report.review.lane ||
+            current.sessionId !== report.review.sessionId ||
+            current.evidenceSha256 !== report.review.evidenceSha256
+          )
+            throw new Error("Review evidence changed during validation");
         }
-      }
-      if (
-        report.phases.length === options.phases.length &&
-        report.phases.every((p) => p.exitCode === 0)
-      ) {
-        report.status = "passed";
-        report.acceptance = full && report.review.status === "clean";
-      }
-    };
-    if (sqlRequired) await databaseLock(databaseUrl, execute);
-    else await execute();
-    if (report.status === "passed") {
-      if (
-        fingerprint(root) !== inputSha256 ||
-        git(root, ["rev-parse", "HEAD"]) !== range.head
-      ) {
-        report.status = "stale";
-        report.acceptance = false;
-      } else if (options.reviewReport) {
-        const current = reviewEvidence(
-          root,
-          options.reviewReport,
-          range,
-          inputSha256,
-          options.delegateAuthorization,
-        );
-        if (
-          current.lane !== report.review.lane ||
-          current.sessionId !== report.review.sessionId ||
-          current.evidenceSha256 !== report.review.evidenceSha256
-        )
-          throw new Error("Review evidence changed during validation");
       }
     }
   } catch (error) {
     report.status = "failed";
     report.acceptance = false;
     report.error = errorMessage(error);
+    if (failureStage === "final-review") report.failureStage = failureStage;
   } finally {
     if (ownLock) {
       try {
@@ -473,7 +775,7 @@ export async function validateDevelopment(
 if (isMain(import.meta.url)) {
   if (process.argv.includes("--help"))
     process.stdout.write(
-      "node scripts/development-validation.mjs --reason initial [--from BASE] [--phase postgres|quality|build] [--review-report REPORT [--delegate-authorization AUTHORIZATION]] [--previous REPORT]\nDefault: serialized build, postgres, quality. Supply a disposable test DATABASE_URL. Full acceptance also needs current clean OCR evidence. Delegate evidence requires a separate user authorization file. No live provider calls or cached gates.\n",
+      "node scripts/development-validation.mjs --reason initial [--from BASE] [--phase postgres|quality|build] [--review-report REPORT [--delegate-authorization AUTHORIZATION]] [--previous REPORT] [--resume-final-check REPORT]\nDefault: serialized build, postgres, quality. Supply a disposable test DATABASE_URL. Full acceptance also needs current clean OCR evidence. Delegate evidence requires a separate user authorization file. No live provider calls or cached gates.\n",
     );
   else {
     try {

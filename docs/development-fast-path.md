@@ -143,6 +143,12 @@ the batch only on exact-source `acceptance:true`; failed, stale, missing or part
 proof blocks further admissions. Fix commits can be validated with fresh current
 review; divergent history cannot reset the ledger. Full validation is required
 before release/deployment even below the count/age thresholds.
+When those three phases passed and the canonical runner failed only during final
+strict review verification, pass `--resume-final-check <original-report>` to
+`dev:batch validate`. It rechecks current strict review evidence and the original
+phase logs without executing the gates again. Recovery receipts are additive and
+explicitly mark phases as reused; they do not reset the batch unless the ordinary
+full-validation checks still return exact-source `acceptance:true`.
 
 Batching does not currently reuse arbitrary old review proofs across changed
 dependencies. Prefer one review at a cohesive delivery boundary; the final combined

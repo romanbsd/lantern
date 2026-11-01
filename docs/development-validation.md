@@ -161,6 +161,20 @@ invalidate successful evidence and stop later phases; hard failures stay failed.
 Every invocation executes the requested gates anew. To explain a rerun, supply
 `--previous` with the prior validation-suite report and a new non-secret reason
 code; the link never reuses old phase success as new evidence.
+If all three canonical phases completed successfully and only the final strict
+review verification failed, `--resume-final-check <original-report>` can repeat
+that final proof without rerunning build, PostgreSQL, or quality. The original
+must be a new integrity-bearing failed receipt with `failureStage: final-review`.
+The runner verifies the exact source range, head, root, runtime, full environment
+fingerprint and review-tool fingerprint, then hashes and recounts every original
+phase log and checks the PostgreSQL suite inventory. Logs must remain regular
+files in the original ignored artifact directory. Recovery requires the current
+strict review proof with the same lane, session and evidence digest; it writes a
+separate receipt that marks every phase `reused`, preserves the original elapsed
+time as `sourceElapsedMs`, and records zero new execution time. A failed recovery
+must be retried from the original executed receipt. Legacy receipts and recovery
+receipts are ineligible, and `--resume-final-check` cannot be combined with
+`--phase` or `--previous`.
 
 ## Ownership and failure recovery
 
