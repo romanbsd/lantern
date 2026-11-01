@@ -40,6 +40,7 @@ import { Stat } from "../operator-ui/stat";
 import { StatusPill } from "../operator-ui/status-pill";
 import { LearningPromotionsSection } from "./LearningPromotionsSection";
 import { OpportunityDerivationDetails } from "./OpportunityDerivationDetails";
+import { StoreConversionReporting } from "./StoreConversionReporting";
 
 type FormStatus = CommandStatus;
 
@@ -997,11 +998,20 @@ function ObservedConversionProgress({
         </p>
       ) : null}
       <p className="text-sm">
-        Collection freshness: {readout.collectionFreshness}.{" "}
-        {readout.missingDays.length > 0
-          ? `${String(readout.missingDays.length)} closed daily reports are missing; missing data is not zero activity.`
-          : null}
+        Collection freshness: {readout.collectionFreshness}.
       </p>
+      {readout.reportingCoverage ? (
+        <p className="text-sm">
+          {closedMissingDayCount(readout)} closed daily reports are missing;
+          open and future days are excluded. Missing data is not zero activity.
+        </p>
+      ) : readout.missingDays.length > 0 ? (
+        <p className="text-sm">
+          The saved readout lists missing daily reports, but its closed-day
+          cutoff is unavailable. Missing data is not zero activity.
+        </p>
+      ) : null}
+      <StoreConversionReporting coverage={readout.reportingCoverage} />
       {readout.blocker ? (
         <p role="status" className="text-sm">
           {readout.blocker}
@@ -1040,6 +1050,15 @@ function ObservedConversionProgress({
       </details>
     </section>
   );
+}
+
+function closedMissingDayCount(readout: StoreConversionReadout): number {
+  const asOf = readout.reportingCoverage?.asOf;
+  if (!asOf) return 0;
+  const cutoff = Date.parse(asOf);
+  return readout.missingDays.filter(
+    (day) => Date.parse(`${day}T00:00:00.000Z`) + 86_400_000 <= cutoff,
+  ).length;
 }
 
 function OutcomesSection({ learning }: { learning: ApplicationLearning }) {

@@ -8,6 +8,7 @@ import type {
   GrowthStageReview,
   PayloadOperatorCommand,
 } from "@lantern/contracts";
+import { StoreConversionReadoutSchema } from "@lantern/contracts";
 import { growthStageFixture } from "../../../test-support/growth-stage-fixture.js";
 import { OperatorGrowthStage } from "../src/components/OperatorGrowthStage.js";
 import type { MissionRun } from "../src/components/OperatorGrowthMission.js";
@@ -201,6 +202,58 @@ function response(status: number): Response {
 }
 
 describe("OperatorGrowthStage", () => {
+  it("shows reporting coverage in the primary measurement explanation", () => {
+    const readout = StoreConversionReadoutSchema.parse({
+      revision: 1,
+      status: "collecting",
+      planSha256: "0".repeat(64),
+      bindRequestId: "11111111-1111-4111-8111-111111111111",
+      publication: null,
+      window: null,
+      days: [],
+      coveredDays: 0,
+      missingDays: [],
+      aggregate: null,
+      collectionFreshness: "unknown",
+      reportingCoverage: {
+        asOf: "2026-11-01T12:00:00.000Z",
+        sourceState: "processing_mismatch",
+        discoveryCursorId: "22222222-2222-4222-8222-222222222222",
+        lastAttemptAt: "2026-11-01T11:00:00.000Z",
+        lastAttemptStatus: "healthy",
+        lastAttemptErrorCode: null,
+        lastSuccessAt: "2026-11-01T11:00:00.000Z",
+        latestReportingDay: "2026-10-24",
+        latestReportingArtifactId: "33333333-3333-4333-8333-333333333333",
+        latestCanonicalDay: "2026-10-22",
+        latestCanonicalArtifactId: "44444444-4444-4444-8444-444444444444",
+        latestCanonicalObservationIds: [],
+        nextNeededClosedDay: "2026-10-23",
+      },
+      blocker: null,
+      outcome: null,
+      completedAt: null,
+      learning: null,
+    });
+    const html = renderToStaticMarkup(
+      <OperatorGrowthStage
+        review={{
+          ...fixture.review,
+          experiment: {
+            ...fixture.review.experiment!,
+            storeConversionReadout: readout,
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("How Lantern will judge the result");
+    expect(html).toContain(
+      "Source report is available; processing needs attention",
+    );
+    expect(html).toContain("2026-10-23");
+    expect(html).toContain("2026-11-01T12:00:00.000Z");
+  });
+
   it.each(["executing", "awaiting_approval"] as const)(
     "shows uncertain publication as stopped on %s first load without resubmitting",
     (state) => {

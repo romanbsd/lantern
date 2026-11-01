@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { createHash } from "node:crypto";
 import {
   ExperimentSchema,
   GooglePlayPublicationActionRequestSchema,
@@ -8,8 +9,10 @@ import {
   StoreListingContentSchema,
   googlePlayMcpProvider,
   googlePlayMcpAdapterRevision,
+  parseGooglePlayCloudStorageAccountIdentity,
   type Experiment,
   type StoreConversionReadout,
+  type StoreConversionReportingCoverage,
 } from "@lantern/contracts";
 import {
   storeListingContentSha256,
@@ -45,6 +48,25 @@ type DailyRow = {
   normalized_at: Date;
   fresh_until: Date;
   provider: string;
+};
+
+type ReportingCursorRow = {
+  connection_id: string;
+  account_identity: string;
+  cursor_id: string | null;
+  cursor: unknown;
+  cursor_sha256: string | null;
+  last_attempt_at: Date | null;
+  last_attempt_status: string | null;
+  last_attempt_error_code: string | null;
+  last_success_at: Date | null;
+};
+
+type ReportingArtifactRow = {
+  id: string;
+  content: string | null;
+  content_sha256: string;
+  collected_at: Date;
 };
 
 const DAY_MS = 86_400_000;
@@ -84,10 +106,14 @@ export class PostgresStoreConversionReadoutStore {
     const experimentId = uuid(rawExperimentId, "experiment");
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
-      const [row] = await tx<Array<{ specification: unknown }>>`
-        SELECT specification FROM experiments
-         WHERE application_id = ${applicationId} AND id = ${experimentId}
-         FOR UPDATE
+      const [row] = await tx<
+        Array<{ specification: unknown; company_id: string }>
+      >`
+      SELECT experiment.specification, application.company_id::text
+      FROM experiments experiment
+      JOIN applications application ON application.id = experiment.application_id
+      WHERE experiment.application_id = ${applicationId} AND experiment.id = ${experimentId}
+      FOR UPDATE OF experiment
       `;
       if (!row)
         throw new StoreConversionReadoutError(
@@ -201,6 +227,19 @@ export class PostgresStoreConversionReadoutStore {
               plan.durationDays,
               days,
             );
+            const loadedReportingCoverage = await loadReportingCoverage(
+              tx,
+              applicationId,
+              row.company_id,
+              bindingTarget.externalAppId,
+              fixedWindow.startDay,
+              plan.durationDays,
+              now,
+            );
+            const reportingCoverage = stableReportingCoverageTimestamp(
+              previous?.reportingCoverage,
+              loadedReportingCoverage,
+            );
             const aggregate = aggregateDays(days);
             const fresh = days.some((day) => day.freshUntil > now.getTime());
             const complete = missingDays.length === 0;
@@ -285,6 +324,7 @@ export class PostgresStoreConversionReadoutStore {
               aggregate,
               collectionFreshness:
                 days.length === 0 ? "unknown" : fresh ? "fresh" : "stale",
+              reportingCoverage,
               blocker,
               outcome,
               completedAt: terminal ? now.toISOString() : null,
@@ -686,6 +726,7 @@ async function loadDailySeries(
   startDay: string,
   endExclusive: string,
   now: Date,
+  stream?: string,
 ): Promise<
   Array<StoreConversionReadout["days"][number] & { freshUntil: number }>
 > {
@@ -701,12 +742,14 @@ async function loadDailySeries(
       JOIN raw_artifacts artifact
         ON artifact.application_id = observation.application_id
        AND artifact.id = observation.raw_artifact_id
+      AND artifact.stream = series.stream
      WHERE observation.application_id = ${applicationId}
        AND series.provider = 'google-play-cloud-storage'
        AND artifact.provider = 'google-play-cloud-storage'
        AND series.dimensions = '{"store":"google_play"}'::jsonb
        AND series.metric IN ('store_listing_visitors', 'store_listing_acquisitions', 'store_listing_conversion_rate')
        AND observation.normalization_revision = 'google-play-cloud-storage-v4'
+      AND (${stream ?? null}::text IS NULL OR series.stream = ${stream ?? null})
        AND observation.window_start >= ${startDay}::timestamptz
        AND observation.window_end <= ${endExclusive}::timestamptz
        AND observation.window_start = date_trunc('day', observation.window_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
@@ -816,6 +859,209 @@ async function loadDailySeries(
     }
   }
   return result.sort((a, b) => a.day.localeCompare(b.day));
+}
+
+async function loadReportingCoverage(
+  tx: Sql,
+  applicationId: string,
+  companyId: string,
+  packageName: string,
+  startDay: string,
+  durationDays: number,
+  now: Date,
+): Promise<StoreConversionReportingCoverage> {
+  const rows = await tx<ReportingCursorRow[]>`
+    SELECT connection.id::text AS connection_id,
+      connection.account_identity,
+      cursor.id::text AS cursor_id, cursor.cursor, cursor.cursor_sha256,
+      cursor.last_attempt_at, cursor.status AS last_attempt_status,
+      cursor.error_code AS last_attempt_error_code, cursor.last_success_at
+    FROM integration_connections connection
+    LEFT JOIN collection_cursors cursor
+      ON cursor.application_id = connection.application_id
+      AND cursor.company_id = connection.company_id
+      AND cursor.provider = 'google-play-cloud-storage'
+      AND cursor.stream = 'store.discovery.' || connection.id::text
+    WHERE connection.application_id = ${applicationId}
+      AND connection.company_id = ${companyId}
+      AND connection.provider = 'google-play-cloud-storage'
+    ORDER BY cursor.last_attempt_at DESC NULLS LAST, connection.id
+  `;
+  const scope = rows.find((row) => {
+    try {
+      return (
+        parseGooglePlayCloudStorageAccountIdentity(row.account_identity)
+          .packageName === packageName
+      );
+    } catch {
+      return false;
+    }
+  });
+  const cursorValue = isJsonRecord(scope?.cursor) ? scope.cursor : null;
+  const validCursor = Boolean(
+    scope?.cursor_id &&
+    scope.cursor_sha256 &&
+    cursorValue &&
+    canonicalSha256(cursorValue) === scope.cursor_sha256 &&
+    cursorValue.connectionId === scope.connection_id &&
+    cursorValue.accountIdentity === scope.account_identity &&
+    cursorValue.reportKind === "discovery",
+  );
+  const validScope = validCursor ? scope : undefined;
+  const cursorId = validScope?.cursor_id ?? null;
+  const discoveryStream = scope
+    ? `store.discovery.${scope.connection_id}`
+    : undefined;
+  const canonicalDays = discoveryStream
+    ? await loadDailySeries(
+        tx,
+        applicationId,
+        "1970-01-01",
+        now.toISOString().slice(0, 10),
+        now,
+        discoveryStream,
+      )
+    : [];
+  const scopedMissingDays = listMissingDays(
+    startDay,
+    durationDays,
+    canonicalDays,
+  );
+  const nextNeededClosedDay = scopedMissingDays.find((day) =>
+    isClosedUtcDay(day, now),
+  );
+  const artifacts = scope
+    ? await tx<ReportingArtifactRow[]>`
+        SELECT id::text, content, content_sha256, collected_at
+        FROM raw_artifacts
+        WHERE application_id = ${applicationId}
+          AND company_id = ${companyId}
+          AND provider = 'google-play-cloud-storage'
+          AND stream = ${`store.discovery.${scope.connection_id}`}
+        ORDER BY collected_at DESC, id DESC
+        LIMIT 1
+      `
+    : [];
+  const rawDays = new Map<string, string>();
+  let hasUnknownSummary = false;
+  for (const artifact of artifacts) {
+    const summary = verifiedDerivedDays(artifact, now);
+    if (!summary || summary.length === 0) {
+      hasUnknownSummary = true;
+      continue;
+    }
+    for (const day of summary) {
+      if (!rawDays.has(day)) rawDays.set(day, artifact.id);
+    }
+  }
+  const latestReportingDay = [...rawDays.keys()].sort().at(-1) ?? null;
+  const latestReportingArtifactId = latestReportingDay
+    ? (rawDays.get(latestReportingDay) ?? null)
+    : null;
+  const latestCanonical = canonicalDays.at(-1) ?? null;
+  const nextNeededHasRaw = nextNeededClosedDay
+    ? rawDays.has(nextNeededClosedDay)
+    : false;
+  let sourceState: StoreConversionReportingCoverage["sourceState"] = "unknown";
+  if (nextNeededHasRaw) {
+    sourceState = "processing_mismatch";
+  } else if (
+    nextNeededClosedDay &&
+    artifacts.length > 0 &&
+    !hasUnknownSummary
+  ) {
+    sourceState = "source_unavailable";
+  } else if (!nextNeededClosedDay && (latestReportingDay || latestCanonical)) {
+    sourceState = "covered";
+  }
+  if (hasUnknownSummary && sourceState === "source_unavailable")
+    sourceState = "unknown";
+
+  return {
+    asOf: now.toISOString(),
+    sourceState: validCursor ? sourceState : "unknown",
+    discoveryCursorId: cursorId,
+    lastAttemptAt: validScope?.last_attempt_at?.toISOString() ?? null,
+    lastAttemptStatus: validScope?.last_attempt_status ?? null,
+    lastAttemptErrorCode: validScope?.last_attempt_error_code ?? null,
+    lastSuccessAt: validScope?.last_success_at?.toISOString() ?? null,
+    latestReportingDay,
+    latestReportingArtifactId,
+    latestCanonicalDay: latestCanonical?.day ?? null,
+    latestCanonicalArtifactId: latestCanonical?.rawArtifactId ?? null,
+    latestCanonicalObservationIds: latestCanonical
+      ? [
+          latestCanonical.visitorsObservationId,
+          latestCanonical.acquisitionsObservationId,
+          ...(latestCanonical.ratioObservationId
+            ? [latestCanonical.ratioObservationId]
+            : []),
+        ]
+      : [],
+    nextNeededClosedDay: nextNeededClosedDay ?? null,
+  };
+}
+
+function stableReportingCoverageTimestamp(
+  previous: StoreConversionReportingCoverage | undefined,
+  current: StoreConversionReportingCoverage,
+): StoreConversionReportingCoverage {
+  if (!previous) return current;
+  return previous.asOf.slice(0, 10) === current.asOf.slice(0, 10) &&
+    canonicalSha256({ ...previous, asOf: current.asOf }) ===
+      canonicalSha256(current)
+    ? { ...current, asOf: previous.asOf }
+    : current;
+}
+
+function verifiedDerivedDays(
+  artifact: ReportingArtifactRow,
+  now: Date,
+): string[] | null {
+  if (!artifact.content) return null;
+  const digest = createHash("sha256")
+    .update(artifact.content, "utf8")
+    .digest("hex");
+  if (digest !== artifact.content_sha256) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(artifact.content);
+  } catch {
+    return null;
+  }
+  if (!isJsonRecord(value) || !isJsonRecord(value.normalization)) return null;
+  const normalization = value.normalization;
+  if (
+    normalization.revision !== "google-play-cloud-storage-v4" ||
+    !Array.isArray(normalization.derivedDays) ||
+    normalization.derivedDays.length === 0 ||
+    new Set(normalization.derivedDays).size !==
+      normalization.derivedDays.length ||
+    !normalization.derivedDays.every(isUtcDay)
+  )
+    return null;
+  const closedBy = Math.min(artifact.collected_at.getTime(), now.getTime());
+  return normalization.derivedDays.filter(
+    (day) => Date.parse(`${day}T00:00:00.000Z`) + DAY_MS <= closedBy,
+  );
+}
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isUtcDay(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return (
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
+
+function isClosedUtcDay(day: string, now: Date): boolean {
+  return Date.parse(`${day}T00:00:00.000Z`) + DAY_MS <= now.getTime();
 }
 
 function waitingReadout(

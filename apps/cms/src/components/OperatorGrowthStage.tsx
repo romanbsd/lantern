@@ -10,6 +10,7 @@ import {
   type RunSchedule,
 } from "@lantern/contracts";
 import type { MissionRun } from "./OperatorGrowthMission";
+import { StoreConversionReporting } from "./StoreConversionReporting";
 import { getMissionAttention, MissionAttention } from "./MissionAttention";
 import {
   executeOperatorCommand,
@@ -367,6 +368,10 @@ export function OperatorGrowthStage({
           <p className="max-w-prose text-sm leading-6 text-lantern-muted">
             {plan.coverage}
           </p>
+          <StoreConversionReporting
+            coverage={experiment.storeConversionReadout?.reportingCoverage}
+            unavailableMessage="Reporting coverage is unavailable until a measurement readout is saved."
+          />
           {Number(plan.baseline.visitors) < experiment.minimumSample ? (
             <p className="max-w-prose text-sm leading-6">
               The baseline has only {plan.baseline.visitors} observed visitors.

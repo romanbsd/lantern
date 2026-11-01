@@ -144,6 +144,32 @@ export type StoreConversionReadoutDay = z.infer<
   typeof StoreConversionReadoutDaySchema
 >;
 
+const StoreConversionReportingCoverageSchema = z
+  .object({
+    asOf: IsoDateTimeSchema,
+    sourceState: z.enum([
+      "unknown",
+      "covered",
+      "source_unavailable",
+      "processing_mismatch",
+    ]),
+    discoveryCursorId: z.uuid().nullable(),
+    lastAttemptAt: IsoDateTimeSchema.nullable(),
+    lastAttemptStatus: z.string().min(1).max(100).nullable(),
+    lastAttemptErrorCode: z.string().min(1).max(200).nullable(),
+    lastSuccessAt: IsoDateTimeSchema.nullable(),
+    latestReportingDay: StoreConversionDaySchema.nullable(),
+    latestReportingArtifactId: z.uuid().nullable(),
+    latestCanonicalDay: StoreConversionDaySchema.nullable(),
+    latestCanonicalArtifactId: z.uuid().nullable(),
+    latestCanonicalObservationIds: z.array(z.uuid()).max(3),
+    nextNeededClosedDay: StoreConversionDaySchema.nullable(),
+  })
+  .strict();
+export type StoreConversionReportingCoverage = z.infer<
+  typeof StoreConversionReportingCoverageSchema
+>;
+
 /** Service-owned observational progress; it never changes experiment lifecycle or causal decisions. */
 export const StoreConversionReadoutSchema = z
   .object({
@@ -190,6 +216,7 @@ export const StoreConversionReadoutSchema = z
       .strict()
       .nullable(),
     collectionFreshness: z.enum(["unknown", "fresh", "stale"]),
+    reportingCoverage: StoreConversionReportingCoverageSchema.optional(),
     blocker: z.string().min(1).max(1_000).nullable(),
     outcome: z
       .enum(["target_met", "target_not_met", "inconclusive"])

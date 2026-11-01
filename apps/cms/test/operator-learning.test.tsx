@@ -557,9 +557,27 @@ describe("OperatorLearning", () => {
       },
       days: [],
       coveredDays: 0,
-      missingDays: ["2026-10-28"],
+      missingDays: ["2026-10-28", "2026-10-29"],
       aggregate: { visitors: "42", acquisitions: "7", ratio: "0.166666666667" },
       collectionFreshness: "stale",
+      reportingCoverage: {
+        asOf: "2026-10-29T12:00:00.000Z",
+        sourceState: "source_unavailable",
+        discoveryCursorId: "32323232-3232-4232-8232-323232323232",
+        lastAttemptAt: "2026-10-29T10:00:00.000Z",
+        lastAttemptStatus: "unavailable",
+        lastAttemptErrorCode: "store_report.unavailable",
+        lastSuccessAt: "2026-10-28T10:00:00.000Z",
+        latestReportingDay: "2026-10-24",
+        latestReportingArtifactId: "33333333-3333-4333-8333-333333333333",
+        latestCanonicalDay: "2026-10-24",
+        latestCanonicalArtifactId: "34343434-3434-4434-8434-343434343434",
+        latestCanonicalObservationIds: [
+          "35353535-3535-4535-8535-353535353535",
+          "36363636-3636-4636-8636-363636363636",
+        ],
+        nextNeededClosedDay: "2026-10-28",
+      },
       blocker: "The latest export is missing a closed daily report.",
       outcome: null,
       completedAt: null,
@@ -569,7 +587,11 @@ describe("OperatorLearning", () => {
     expect(html).toContain("Measuring observed conversion");
     expect(html).toContain("42 observed visitors / 100 required");
     expect(html).toContain("2026-11-25");
-    expect(html).toContain("missing data is not zero activity");
+    expect(html).toContain("Missing data is not zero activity.");
+    expect(html).toContain("1 closed daily reports are missing");
+    expect(html).toContain("Waiting for reporting data");
+    expect(html).toContain("2026-10-24");
+    expect(html).toContain("Last successful collection");
     expect(html).toContain(
       experiment.storeConversionReadout.publication!.externalActionId,
     );
