@@ -112,7 +112,7 @@ export function createAppleMcpFetch(
           : undefined;
       return new Response(null, {
         status:
-          typeof status === "number" && status >= 400 && status <= 599
+          typeof status === "number" && status >= 300 && status <= 599
             ? status
             : 502,
       });
