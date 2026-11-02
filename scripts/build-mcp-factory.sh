@@ -4,9 +4,9 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source_dir="$root_dir/vendor/mcp-factory"
 tools_dir="${LANTERN_TOOLS_DIR:-$root_dir/var/tools}"
-servers=(google-play-mcp google-analytics-mcp app-store-connect-mcp)
+servers="google-play-mcp google-analytics-mcp app-store-connect-mcp"
 
-for server in "${servers[@]}"; do
+for server in $servers; do
   if [[ ! -f "$source_dir/$server/Cargo.toml" ]]; then
     echo "MCP factory submodule is missing $server; run: git submodule update --init vendor/mcp-factory" >&2
     exit 1
@@ -22,7 +22,7 @@ cargo build --locked --release --manifest-path "$source_dir/Cargo.toml" \
   -p google-play-mcp -p google-analytics-mcp -p app-store-connect-mcp
 
 install -d -m 0755 "$tools_dir"
-for server in "${servers[@]}"; do
+for server in $servers; do
   # Named configs support manual use. Lantern's Analytics/Apple sessions always
   # select their own private config rather than inheriting Play's legacy default.
   install -m 0755 "$build_dir/release/$server" "$tools_dir/$server"
