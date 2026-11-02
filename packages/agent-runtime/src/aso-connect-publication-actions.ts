@@ -1,6 +1,7 @@
+import { resolve } from "node:path";
 import {
   AsoConnectError,
-  AppleStoreListingCollector,
+  createAppleMcpListingCollector,
   AppleStoreListingError,
   AppleStoreCollectorError,
   createAppleTokenProvider,
@@ -291,12 +292,14 @@ export function registerAsoConnectPublicationActionAdapter(
           const collectionOptions = applePublicationPreflightOptions(
             baseSnapshot.sourceRevision,
           );
-          const native = await new AppleStoreListingCollector(
-            createAppleTokenProvider(secretJson),
-            options.timeoutMs,
-            fetch,
-            logger.child({ component: "apple-publication-preflight" }),
-          ).collect(proposal.externalAppId, "IOS", collectionOptions);
+          const native = await createAppleMcpListingCollector({
+            command:
+              environment.LANTERN_APP_STORE_CONNECT_MCP_COMMAND?.trim() ??
+              resolve("var/tools/app-store-connect-mcp"),
+            tokenProvider: createAppleTokenProvider(secretJson),
+            timeoutMs: options.timeoutMs,
+            logger: logger.child({ component: "apple-publication-preflight" }),
+          }).collect(proposal.externalAppId, "IOS", collectionOptions);
           receipt = native.providerResultSha256Input;
         } catch (error) {
           if (

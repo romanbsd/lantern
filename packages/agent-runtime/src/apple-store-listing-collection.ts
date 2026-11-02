@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type {
   Evidence,
   IntegrationConnection,
@@ -6,7 +7,7 @@ import type {
 } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import {
-  AppleStoreListingCollector,
+  createAppleMcpListingCollector,
   AppleStoreListingError,
   createAppleTokenProvider,
   downloadAppleStoreScreenshot,
@@ -338,12 +339,14 @@ export function registerAppleStoreListingCollectionCapability(
         const { appId } = parseAppleAppAccountIdentity(
           connection.accountIdentity,
         );
-        return new AppleStoreListingCollector(
-          createAppleTokenProvider(secret),
+        return createAppleMcpListingCollector({
+          command:
+            environment.LANTERN_APP_STORE_CONNECT_MCP_COMMAND?.trim() ??
+            resolve("var/tools/app-store-connect-mcp"),
+          tokenProvider: createAppleTokenProvider(secret),
           timeoutMs,
-          fetch,
-          logger.child({ component: "apple-store-listing" }),
-        ).collect(appId, platform, {
+          logger: logger.child({ component: "apple-store-listing" }),
+        }).collect(appId, platform, {
           includeScreenshots: includeScreenshots === true,
         });
       },

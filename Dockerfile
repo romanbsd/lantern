@@ -40,11 +40,16 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters \
   ./scripts/build.sh
 
-FROM rust:1.99-slim-trixie AS google-play-mcp-build
+FROM rust:1.99-slim-trixie AS mcp-factory-build
 WORKDIR /source
 COPY vendor/mcp-factory ./
-RUN cargo build --locked --release \
-  --manifest-path google-play-mcp/Cargo.toml
+RUN cargo build --locked --release --target-dir /tmp/mcp-target \
+      -p google-play-mcp -p google-analytics-mcp -p app-store-connect-mcp \
+    && mkdir -p /out \
+    && for server in google-play-mcp google-analytics-mcp app-store-connect-mcp; do \
+         install -m 0755 "/tmp/mcp-target/release/$server" "/out/$server" || exit 1; \
+       done \
+    && rm -rf /tmp/mcp-target
 
 # Runtime base for the worker image: Python 3.12 (matching the native venv for
 # bounded Growth OS child processes) plus Node.js 26 pinned to the version used
@@ -91,6 +96,8 @@ ENV NODE_ENV=production \
   LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
   LANTERN_WORKER_HEALTH_PORT=3212 \
   LANTERN_GOOGLE_PLAY_MCP_COMMAND=/usr/local/bin/google-play-mcp \
+  LANTERN_GOOGLE_ANALYTICS_MCP_COMMAND=/usr/local/bin/google-analytics-mcp \
+  LANTERN_APP_STORE_CONNECT_MCP_COMMAND=/usr/local/bin/app-store-connect-mcp \
     LANTERN_APP_MARKET_MCP_COMMAND=/app/vendor/app-market-mcp/dist/index.js \
     LANTERN_ASO_CONNECT_COMMAND=/app/scripts/run-aso-connect-mcp.sh
 WORKDIR /app
@@ -101,10 +108,8 @@ RUN python3 -m venv /opt/growth-os \
 COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
 COPY --from=build --chown=node:node /workspace/packages ./packages
-COPY --from=google-play-mcp-build --chmod=755 \
-  /source/google-play-mcp/target/release/google-play-mcp \
-  /usr/local/bin/google-play-mcp
-COPY --from=google-play-mcp-build --chmod=644 \
+COPY --from=mcp-factory-build --chmod=755 /out/ /usr/local/bin/
+COPY --from=mcp-factory-build --chmod=644 \
   /source/google-play-mcp/config.toml /usr/local/bin/config.toml
 COPY --from=build --chown=node:node --chmod=755 \
     /workspace/vendor/app-market-mcp/dist /app/vendor/app-market-mcp/dist

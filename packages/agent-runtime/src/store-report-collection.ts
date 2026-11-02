@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import {
-  AppleAppStoreConnectCollector,
+  createAppleMcpReportCollector,
   AppleStoreCollectorError,
   createAppleTokenProvider,
   createGooglePlayServiceAccountTokenProvider,
@@ -235,12 +236,14 @@ export function registerStoreReportCollectionCapability(
         );
       throw error;
     }
-    return new AppleAppStoreConnectCollector(
-      createAppleTokenProvider(secret),
-      appStoreConnectTimeoutMs,
-      fetch,
-      logger.child({ component: "apple-app-store-connect" }),
-    );
+    return createAppleMcpReportCollector({
+      command:
+        environment.LANTERN_APP_STORE_CONNECT_MCP_COMMAND?.trim() ??
+        resolve("var/tools/app-store-connect-mcp"),
+      tokenProvider: createAppleTokenProvider(secret),
+      timeoutMs: appStoreConnectTimeoutMs,
+      logger: logger.child({ component: "apple-app-store-connect" }),
+    });
   });
   registry.register(googlePlayConsoleProvider, (connection) => {
     if (!connection.secretRef)

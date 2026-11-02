@@ -270,11 +270,17 @@ For listing snapshots, initialize and build the pinned in-house MCP runtime:
 
 ```sh
 git submodule update --init vendor/mcp-factory
-LANTERN_TOOLS_DIR=/opt/lantern/tools ./scripts/build-google-play-mcp.sh
+LANTERN_TOOLS_DIR=/opt/lantern/tools ./scripts/build-mcp-factory.sh
 ```
 
 Set `LANTERN_GOOGLE_PLAY_MCP_COMMAND=/opt/lantern/tools/google-play-mcp` and
 `LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db`
+
+The same build installs Analytics and Apple. Set
+`LANTERN_GOOGLE_ANALYTICS_MCP_COMMAND=/opt/lantern/tools/google-analytics-mcp` and
+`LANTERN_APP_STORE_CONNECT_MCP_COMMAND=/opt/lantern/tools/app-store-connect-mcp`.
+Cargo intermediates are deleted after installation; no shared developer target
+directory is deleted. See [the provider guide](mcp-factory-providers.md).
 
 Build the credential-free public Apple market sensor from its pinned submodule:
 
