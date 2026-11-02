@@ -25,6 +25,7 @@ import {
   AppleStoreCollectorError,
   AppleStoreListingCollector,
 } from "@lantern/adapters";
+import * as adapters from "@lantern/adapters";
 import {
   canonicalSha256,
   PostgresStoreListingStore,
@@ -514,7 +515,7 @@ else {
       async (mode, expectedOptions) => {
         const test = await fixture(mode);
         const collect = vi
-          .spyOn(AppleStoreListingCollector.prototype, "collect")
+          .fn()
           .mockRejectedValue(
             new AppleStoreCollectorError(
               "controlled preflight stop",
@@ -522,6 +523,12 @@ else {
               false,
             ),
           );
+        const factory = vi
+          .spyOn(adapters, "createAppleMcpListingCollector")
+          .mockReturnValue({
+            collect,
+            verifyAccount: () => Promise.resolve(),
+          });
         const registry = new ExternalActionAdapterRegistry();
         try {
           registerAsoConnectPublicationActionAdapter(
@@ -575,7 +582,7 @@ else {
           expect(snapshots[0]?.count).toBe(1);
           expect(evidence[0]?.count).toBe(0);
         } finally {
-          collect.mockRestore();
+          factory.mockRestore();
         }
       },
     );
