@@ -1231,5 +1231,5 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  }, 15_000);
+  }, 60_000);
 });

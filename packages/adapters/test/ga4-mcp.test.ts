@@ -59,7 +59,7 @@ describe("GA4 MCP adapter", () => {
         dateRanges: [
           { startDate: request.startDate, endDate: request.endDate },
         ],
-        limit: 5000,
+        limit: "5000",
         dimensionFilter: expect.objectContaining({
           andGroup: expect.objectContaining({
             expressions: expect.arrayContaining([
@@ -84,6 +84,7 @@ describe("GA4 MCP adapter", () => {
       }),
     });
     expect(report.rawBody).toBe(JSON.stringify(response));
+    expect(report.request.rowLimit).toBe(5000);
     expect(report.points[0]).toMatchObject({
       metric: "active_users",
       value: "17",

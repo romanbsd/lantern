@@ -13,6 +13,13 @@ git submodule update --init vendor/mcp-factory
 node scripts/check-mcp-factory.mjs
 ```
 
+After building the application packages, add `--contracts` to the check command
+to validate Lantern's production GA4 request and all four Apple mutations against
+the built servers' input schemas. This uses simulated responses and makes no
+provider call. In particular,
+protobuf `int64` limits must be encoded as strings on the MCP wire while Lantern
+retains numeric row limits in its canonical request.
+
 Use `./scripts/build-mcp-factory.sh --verify` to run the shared core's Rust tests
 before building, reusing the same temporary release target. The shared HTTP
 client disables automatic redirects and implicit retries: one tool call is one
