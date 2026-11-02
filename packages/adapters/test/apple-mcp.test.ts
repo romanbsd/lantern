@@ -13,6 +13,26 @@ const resource = (
 ) => ({ id, type, attributes });
 
 describe("Apple MCP read transport", () => {
+  it("preserves redirect refusal when the guarded MCP client returns a 307", async () => {
+    const callTool = vi.fn(() =>
+      Promise.resolve({
+        isError: true,
+        structuredContent: { status: 307 },
+        content: [],
+      }),
+    );
+    const collector = new AppleStoreListingCollector(
+      { getToken: () => Promise.resolve("token") },
+      1000,
+      createAppleMcpFetch({ callTool }),
+    );
+    await expect(collector.verifyAccount("123")).rejects.toMatchObject({
+      kind: "contract",
+      retryable: false,
+      statusCode: 307,
+    });
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
   it("collects an exact canonical app listing through generated MCP tools", async () => {
     const values: Record<string, unknown> = {
       apps_getInstance: {
