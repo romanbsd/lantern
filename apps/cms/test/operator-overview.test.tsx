@@ -879,12 +879,14 @@ describe("ApplicationWorkspaceHeader", () => {
       "learning",
       "campaigns",
       "economics",
+      "alerts",
     ].map((segment) =>
       nav.indexOf(`/applications/${applicationId}/${segment}"`),
     );
     expect(order.every((index) => index > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(nav.match(/<a /g)).toHaveLength(14);
+    expect(nav).toContain(">Alerts</a>");
+    expect(nav.match(/<a /g)).toHaveLength(15);
   });
 });
 
