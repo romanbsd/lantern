@@ -334,6 +334,8 @@ function sourceFileEvidence(root, range, paths) {
     fail("Official delegate preview does not match Git changed paths exactly");
   return paths.map((path) => {
     const absolute = join(root, path);
+    const headEntry = git(root, ["ls-tree", range.head, "--", path]);
+    const gitlink = /^160000 commit ([a-f0-9]{40,64})\t/.exec(headEntry);
     let stat;
     try {
       stat = lstatSync(absolute);
@@ -344,18 +346,32 @@ function sourceFileEvidence(root, range, paths) {
       if (headEntry || !/^100(?:644|755) blob /.test(baseEntry))
         fail(`Changed path is missing from the checked-out source: ${path}`);
     }
-    if (stat && (!stat.isFile() || stat.isSymbolicLink()))
+    if (gitlink) {
+      if (
+        !stat?.isDirectory() ||
+        stat.isSymbolicLink() ||
+        realpathSync(absolute) !== absolute ||
+        git(absolute, ["rev-parse", "--show-toplevel"]) !== absolute ||
+        git(absolute, ["rev-parse", "HEAD"]) !== gitlink[1] ||
+        git(absolute, ["status", "--porcelain", "--untracked-files=normal"])
+      )
+        fail(
+          `Changed submodule must be clean and checked out at its exact Gitlink: ${path}`,
+        );
+    } else if (stat && (!stat.isFile() || stat.isSymbolicLink()))
       fail(`Changed path is not a regular checked-out file: ${path}`);
-    const content = execFileSync(
-      "git",
-      ["show", `${stat ? range.head : range.base}:${path}`],
-      {
-        cwd: root,
-        encoding: "buffer",
-        stdio: ["ignore", "pipe", "pipe"],
-        maxBuffer: MAX_ARTIFACT_BYTES,
-      },
-    );
+    const content = gitlink
+      ? Buffer.from(`${headEntry}\n`)
+      : execFileSync(
+          "git",
+          ["show", `${stat ? range.head : range.base}:${path}`],
+          {
+            cwd: root,
+            encoding: "buffer",
+            stdio: ["ignore", "pipe", "pipe"],
+            maxBuffer: MAX_ARTIFACT_BYTES,
+          },
+        );
     if (content.length > MAX_ARTIFACT_BYTES)
       fail(`Changed source exceeds the per-file bound: ${path}`);
     const diff = execFileSync(
