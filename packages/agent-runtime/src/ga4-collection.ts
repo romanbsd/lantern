@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import {
   createGa4ServiceAccountTokenProvider,
   Ga4CollectorError,
-  Ga4DataApiCollector,
+  withStdioGa4Mcp,
   ga4NormalizationRevision,
   ga4Provider,
   ga4ReadOnlyScope,
@@ -183,12 +184,31 @@ export function registerGa4CollectionCapability(
             );
           throw error;
         }
-        return new Ga4DataApiCollector(
-          createGa4ServiceAccountTokenProvider(secret),
-          timeoutMs,
-          fetch,
-          logger.child({ component: "ga4" }),
-        );
+        const tokenProvider = createGa4ServiceAccountTokenProvider(secret);
+        const configuredCommand =
+          environment.LANTERN_GOOGLE_ANALYTICS_MCP_COMMAND?.trim();
+        const command =
+          configuredCommand && configuredCommand.length > 0
+            ? configuredCommand
+            : resolve("var/tools/google-analytics-mcp");
+        const componentLogger = logger.child({ component: "ga4" });
+        return {
+          collect: (request) =>
+            withStdioGa4Mcp(
+              {
+                command,
+                timeoutMs,
+                baseUrl: "https://analyticsdata.googleapis.com",
+                profile: "analyticsdata_read",
+                bearerToken: "",
+                logger: componentLogger,
+              },
+              tokenProvider,
+              timeoutMs,
+              componentLogger,
+              (collector) => collector.collect(request),
+            ),
+        };
       },
     }),
   );

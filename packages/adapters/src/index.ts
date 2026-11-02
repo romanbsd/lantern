@@ -23,6 +23,8 @@ export * from "./chatwoot-webhooks.js";
 export * from "./chatwoot-support-investigation.js";
 export * from "./chatwoot-support-actions.js";
 export * from "./ga4.js";
+export * from "./ga4-mcp.js";
+export * from "./mcp-factory.js";
 export * from "./lifecycle-measurement-results.js";
 export * from "./manifest.js";
 export * from "./pagespeed.js";
@@ -40,3 +42,7 @@ export * from "./github-issue-write.js";
 export * from "./adport.js";
 export * from "./google-play-screenshots.js";
 export * from "./google-play-public.js";
+export {
+  createAppleMcpListingCollector,
+  createAppleMcpReportCollector,
+} from "./apple-mcp.js";

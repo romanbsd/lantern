@@ -261,9 +261,15 @@ Google Play API and export verification remain pending.
 
 The in-house Google Play MCP is pinned as `vendor/mcp-factory` and supplies the
 read side of the Google Play listing workspace. Initialize submodules, run
-`./scripts/build-google-play-mcp.sh`, and set
+`./scripts/build-mcp-factory.sh`, and set
 `LANTERN_GOOGLE_PLAY_MCP_COMMAND` to the printed binary path. Docker builds the
-same binary into the worker image. Configure an application-scoped
+same three binaries (Play, Google Analytics and App Store Connect) into the worker
+image with one shared Cargo build. The build installs executables, then removes
+its temporary target directory, including on failure. The older
+`build-google-play-mcp.sh` command remains an alias. See
+[provider MCP operation](docs/mcp-factory-providers.md) for credentials,
+transport boundaries and the remaining Apple write migration.
+Configure an application-scoped
 `google-play-mcp` connection with capability
 `store_listing.collect.google_play`, account identity
 `applications/<android-package-name>`, the Android Publisher OAuth scope,
