@@ -36,6 +36,7 @@ export * from "./memory-quality.js";
 export * from "./localization.js";
 export * from "./market-claims.js";
 export * from "./operator.js";
+export * from "./operational-alert-triage.js";
 export * from "./opportunity-planning.js";
 export * from "./posthog.js";
 export * from "./patterns.js";

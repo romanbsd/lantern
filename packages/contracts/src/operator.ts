@@ -157,6 +157,10 @@ import {
   EveFleetAgentPatchSchema,
 } from "./eve-fleet.js";
 import { GitHubIssueCreateProposalInputSchema } from "./github-issue-publication.js";
+import {
+  OperationalAlertRecoveryResolveInputSchema,
+  OperationalAlertTriageReadInputSchema,
+} from "./operational-alert-triage.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
@@ -590,6 +594,20 @@ export type OneOffResearchRunInput = z.infer<
 >;
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("operational_alert.triage.read"),
+      applicationId: ApplicationIdSchema,
+      input: OperationalAlertTriageReadInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("operational_alert.recovery.resolve"),
+      applicationId: ApplicationIdSchema,
+      input: OperationalAlertRecoveryResolveInputSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("research.run_once"),

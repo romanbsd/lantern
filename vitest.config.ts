@@ -49,6 +49,8 @@ export default defineConfig({
           ? []
           : [
               "packages/db/src/budget-store.ts",
+              // Its SQL branches are exercised by the guarded operational-alert triage PG matrix.
+              "packages/db/src/operational-alert-triage-store.ts",
               // Workspace and grant atomicity is covered by the guarded real-PG suite.
               "packages/db/src/account-access-store.ts",
               "packages/db/src/account-application-store.ts",

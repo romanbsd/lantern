@@ -45,6 +45,7 @@ import type { MastodonRecoveryAttributionService } from "./mastodon-recovery-att
 import type { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acceptance-service.js";
 import type { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
 import type { GitHubIssueProposalService } from "./github-issue-proposal-service.js";
+import type { OperationalAlertTriageService } from "./operational-alert-triage-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
@@ -59,6 +60,7 @@ export type OperatorCommandServices = {
     ): Promise<unknown>;
   };
   appTweakCredits?: AppTweakCreditService;
+  operationalAlerts?: OperationalAlertTriageService;
   mastodonDispatchGaps?: MastodonDispatchGapService;
   mastodonRecoveryAcceptances?: MastodonRecoveryAcceptanceService;
   mastodonRecoveryAttributions?: MastodonRecoveryAttributionService;
@@ -155,6 +157,11 @@ function buildOperatorCommandHandlers(
       services.billedToolRecovery,
       "Billed-tool recovery is unavailable",
     );
+  const operationalAlerts = () =>
+    requireService(
+      services.operationalAlerts,
+      "Operational alert triage is unavailable",
+    );
   const collectionQueues = () =>
     requireService(
       services.collectionQueues,
@@ -244,6 +251,14 @@ function buildOperatorCommandHandlers(
   };
 
   return {
+    "operational_alert.triage.read": (command) =>
+      operationalAlerts().read(command.applicationId),
+    "operational_alert.recovery.resolve": (command, actorId) =>
+      operationalAlerts().resolve(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
     "research.run_once": (command, actorId) =>
       requireService(
         services.researchRuns,
