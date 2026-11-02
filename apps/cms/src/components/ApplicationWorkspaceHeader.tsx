@@ -59,6 +59,7 @@ const workspaceTabGroups = [
     ["Economics", "economics"],
     ["Autonomy", "autonomy"],
     ["Reliability", "reliability"],
+    ["Alerts", "alerts"],
   ],
 ] as const;
 

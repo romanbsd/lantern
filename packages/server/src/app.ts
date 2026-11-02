@@ -16,6 +16,8 @@ import { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
 import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import { AppTweakCreditService } from "./apptweak-credit-service.js";
 import { PostgresAppTweakCreditStore } from "@lantern/db";
+import { PostgresOperationalAlertTriageStore } from "@lantern/db";
+import { OperationalAlertTriageService } from "./operational-alert-triage-service.js";
 import {
   BilledToolCallService,
   GrowthStageService,
@@ -994,6 +996,10 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    operationalAlerts: new OperationalAlertTriageService(
+      new PostgresOperationalAlertTriageStore(options.database.sql),
+      logger.child({ component: "operational-alert-triage" }),
+    ),
     growthStages: new GrowthStageService(options.database, recordAudit),
     mastodonDispatchGaps: new MastodonDispatchGapService(
       new PostgresMastodonDispatchGapStore(options.database.sql),

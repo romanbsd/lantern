@@ -144,6 +144,7 @@ import {
   PaidMediaDraftConflictError,
   PaidMediaDraftNotFoundError,
   PaidMediaDraftStaleRevisionError,
+  OperationalAlertTriageConflictError,
 } from "@lantern/db";
 import {
   PaidMediaBindingRejectedError,
@@ -519,7 +520,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentRequestConflictError ||
     error instanceof GoalCommitmentLinkRequestConflictError ||
     error instanceof RepositoryBindingConflictError ||
-    error instanceof CodingSandboxConflictError
+    error instanceof CodingSandboxConflictError ||
+    error instanceof OperationalAlertTriageConflictError
   ) {
     return knownError(
       error,
