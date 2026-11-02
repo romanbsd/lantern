@@ -12,6 +12,7 @@ import {
   readdirSync,
   linkSync,
   unlinkSync,
+  mkdirSync,
 } from "node:fs";
 import { join } from "node:path";
 import {
@@ -109,6 +110,51 @@ function legacyRecoveryProof(f) {
 }
 
 describe("provider-free explicit OCR delegate proof", () => {
+  it("binds an initialized gitlink and refuses dirty or mismatched submodule source", () => {
+    const f = fixture(".ocr-review", ["src/app.mjs", "vendor/library"]);
+    authorizePrimary(f);
+    const submodule = join(f.root, "vendor/library");
+    unlinkSync(submodule);
+    mkdirSync(submodule);
+    const subgit = (...args) =>
+      execFileSync("git", args, { cwd: submodule, encoding: "utf8" }).trim();
+    subgit("init", "-q");
+    subgit("config", "user.name", "Fixture");
+    subgit("config", "user.email", "fixture@example.invalid");
+    writeFileSync(join(submodule, "source.txt"), "pinned source");
+    subgit("add", ".");
+    subgit("commit", "-qm", "upstream");
+    const pin = subgit("rev-parse", "HEAD");
+    f.git("update-index", "--cacheinfo", "160000", pin, "vendor/library");
+    f.git("commit", "-qm", "pin provider");
+    f.head = f.git("rev-parse", "HEAD");
+    const refreshAuthorization = () => {
+      f.inputSha256 = fingerprint(f.root);
+      const auth = JSON.parse(readFileSync(f.authorizationPath, "utf8"));
+      auth.range.head = f.head;
+      auth.inputSha256 = f.inputSha256;
+      writeFileSync(f.authorizationPath, JSON.stringify(auth), { mode: 0o600 });
+    };
+    refreshAuthorization();
+    const { result } = prepareDelegateFixture(f);
+    const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+    const entry = request.selected.find(
+      (entry) => entry.path === "vendor/library",
+    );
+    assert.equal(
+      entry.contentSha256,
+      createHash("sha256")
+        .update(`${f.git("ls-tree", f.head, "--", "vendor/library")}\n`)
+        .digest("hex"),
+    );
+    writeFileSync(join(submodule, "source.txt"), "dirty source");
+    refreshAuthorization();
+    assert.throws(() => prepareDelegateFixture(f), /clean committed checkout/);
+    subgit("add", ".");
+    subgit("commit", "-qm", "unreviewed upstream");
+    refreshAuthorization();
+    assert.throws(() => prepareDelegateFixture(f), /clean committed checkout/);
+  });
   it("binds a deleted regular file to its base content and current diff", () => {
     const f = fixture();
     authorizePrimary(f);
