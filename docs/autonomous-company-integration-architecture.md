@@ -278,11 +278,14 @@ policy-guarded writes.
 
 Source: https://github.com/ynnickw/adport
 
-### ASO Connect + app-market-mcp --- store execution and market intelligence
+### Focused store MCPs --- execution, ASO and market intelligence
 
-Use two orthogonal MCP adapters instead of deploying another autonomous ASO
+Use orthogonal MCP adapters instead of deploying another autonomous ASO
 application. ASO Connect supplies bounded App Store metadata validation,
-keyword/rank operations, and approval-gated App Store Connect writes.
+keyword/rank operations and metadata readback. The in-house App Store Connect
+MCP executes Lantern's exact approved metadata updates and locale creates;
+Lantern's existing publication workflow owns validation, planning and outcome
+reconciliation. Its shared MCP factory build also supplies Google Play and GA4.
 app-market-mcp supplies credential-free public-market observations such as
 competitor sets, share of search, keyword matrices, studio activity, charts,
 screenshots, and rank movement. Lantern remains the only owner of historical
@@ -295,7 +298,7 @@ MCP/native adapters rather than waiting for app-market-mcp's roadmap.
 Neither ASO Connect's local history nor app-market-mcp's JSON watchlists are
 authoritative. Adapters import immutable, application-scoped snapshots with
 source revision, storefront, collection time, coverage limits, and provenance.
-ASO Connect mutations must still use Lantern's intent -> preview/diff ->
+All store mutations must still use Lantern's intent -> preview/diff ->
 approval -> request -> response -> resulting-state workflow.
 
 ASO Copilot is an MIT-licensed transitional reference for rank-history,
@@ -1811,7 +1814,8 @@ rewriting.
 
 ### Decision G --- Lantern owns the ASO loop; MCP tools stay orthogonal
 
-Use ASO Connect for narrowly granted App Store operations and app-market-mcp
+Use ASO Connect for ASO validation/readback, the in-house Apple MCP for exact
+approved writes, and app-market-mcp
 for public market intelligence. Lantern persists normalized evidence and owns
 history, proposals, approvals, experiments, attribution, outcomes, and
 learning. ASO Copilot is temporary/reference-only; AppAgent is excluded from

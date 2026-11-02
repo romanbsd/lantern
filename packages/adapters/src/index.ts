@@ -46,3 +46,7 @@ export {
   createAppleMcpListingCollector,
   createAppleMcpReportCollector,
 } from "./apple-mcp.js";
+export {
+  createAppleMcpPublicationScope,
+  withStdioAppleMcpPublication,
+} from "./apple-mcp-publication.js";

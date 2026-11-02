@@ -293,6 +293,10 @@ function harness(
     createdAt: publication.observedAt,
   };
   const dependencies = {
+    publicationTransport: {
+      source: "mcp-factory-app-store-connect" as const,
+      revision: "apple-mcp-publication-v1",
+    },
     connections: {
       get: vi.fn(async () =>
         overrides.connection === undefined ? connection : overrides.connection,
@@ -431,6 +435,17 @@ describe("ASO Connect publication external action", () => {
         applicationId,
         source: "aso:aso_connect:metadata_publication",
         causationId: test.action.id,
+        provenance: expect.arrayContaining([
+          expect.objectContaining({
+            source: "mcp-factory-app-store-connect",
+            revision: "apple-mcp-publication-v1",
+            contentSha256: canonicalSha256(publication),
+          }),
+          expect.objectContaining({
+            source: asoConnectProvider,
+            revision: asoConnectAdapterRevision,
+          }),
+        ]),
         sensitivity: "internal",
       },
       input: {

@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import {
   AsoConnectError,
   createAppleMcpListingCollector,
+  createAppleMcpPublicationScope,
+  withStdioAppleMcpPublication,
   AppleStoreListingError,
   AppleStoreCollectorError,
   createAppleTokenProvider,
@@ -82,6 +84,10 @@ export function createAsoConnectPublicationActionAdapter(dependencies: {
     secretJson: string;
   }): Promise<AsoConnectPublicationResult>;
   now?: () => Date;
+  publicationTransport?: {
+    source: "mcp-factory-app-store-connect";
+    revision: string;
+  };
 }): ExternalActionAdapter {
   const now = dependencies.now ?? (() => new Date());
   return {
@@ -223,6 +229,17 @@ export function createAsoConnectPublicationActionAdapter(dependencies: {
             contentSha256: canonicalSha256(publication),
             revision: asoConnectAdapterRevision,
           },
+          ...(dependencies.publicationTransport
+            ? [
+                {
+                  kind: "tool",
+                  source: dependencies.publicationTransport.source,
+                  revision: dependencies.publicationTransport.revision,
+                  observedAt,
+                  contentSha256: canonicalSha256(publication),
+                },
+              ]
+            : []),
         ],
         source: "aso:aso_connect:metadata_publication",
         observedAt,
@@ -277,6 +294,10 @@ export function registerAsoConnectPublicationActionAdapter(
   registry.register(
     asoConnectPublicationCapability,
     createAsoConnectPublicationActionAdapter({
+      publicationTransport: {
+        source: "mcp-factory-app-store-connect",
+        revision: "apple-mcp-publication-v1",
+      },
       connections,
       listings,
       loadApplication: (applicationId) =>
@@ -314,19 +335,49 @@ export function registerAsoConnectPublicationActionAdapter(
             { cause: error },
           );
         }
-        return withStdioAsoConnect(
+        return withStdioAppleMcpPublication(
           {
-            command: options.command,
-            ...(options.args ? { args: options.args } : {}),
+            command:
+              environment.LANTERN_APP_STORE_CONNECT_MCP_COMMAND?.trim() ??
+              resolve("var/tools/app-store-connect-mcp"),
             timeoutMs: options.timeoutMs,
             secretJson,
-            ...(options.nodeCommand
-              ? { nodeCommand: options.nodeCommand }
-              : {}),
-            logger,
+            scope: createAppleMcpPublicationScope({
+              applicationId: proposal.applicationId,
+              bundleId,
+              appId: proposal.externalAppId,
+              nativeReceipt: receipt,
+              locales: proposal.targetContent.localizations.map(
+                ({ locale }) => locale,
+              ),
+            }),
+            logger: logger.child({
+              component: "apple-mcp-publication",
+              applicationId: proposal.applicationId,
+              proposalId: proposal.id,
+            }),
           },
-          async (client) =>
-            client.publishProposal(proposal, bundleId, baseSnapshot, receipt),
+          (publicationWriter) =>
+            withStdioAsoConnect(
+              {
+                publicationWriter,
+                command: options.command,
+                ...(options.args ? { args: options.args } : {}),
+                timeoutMs: options.timeoutMs,
+                secretJson,
+                ...(options.nodeCommand
+                  ? { nodeCommand: options.nodeCommand }
+                  : {}),
+                logger,
+              },
+              async (client) =>
+                client.publishProposal(
+                  proposal,
+                  bundleId,
+                  baseSnapshot,
+                  receipt,
+                ),
+            ),
         );
       },
     }),

@@ -674,6 +674,8 @@ export type StdioAsoConnectOptions = {
   secretJson?: string;
   nodeCommand?: string;
   logger?: LanternLogger;
+  publicationWriter?: AsoConnectExactLocaleCreator &
+    Pick<AsoConnectInvoker, "callTool">;
 };
 
 const AppleCreateLocalizationResponseSchema = z
@@ -837,6 +839,20 @@ function missingExactLocaleCreator(): never {
   );
 }
 
+export function createAsoConnectPublicationInvoker(
+  reader: AsoConnectInvoker,
+  writer: Pick<AsoConnectInvoker, "callTool">,
+): AsoConnectInvoker {
+  return {
+    listTools: () => reader.listTools(),
+    callTool: (name, args) =>
+      name === "asc_update_version_localization" ||
+      name === "asc_update_app_info_localization"
+        ? writer.callTool(name, args)
+        : reader.callTool(name, args),
+  };
+}
+
 export async function withStdioAsoConnect<T>(
   options: StdioAsoConnectOptions,
   execute: (client: AsoConnectClient) => Promise<T>,
@@ -893,22 +909,26 @@ export async function withStdioAsoConnect<T>(
             maxTotalTimeout: options.timeoutMs,
           })
         ).tools,
-      callTool: async (name, arguments_) =>
-        extractAsoConnectToolResult(
+      callTool: async (name, arguments_) => {
+        return extractAsoConnectToolResult(
           (await connectedClient.callTool(
             { name, arguments: arguments_ },
             undefined,
             { timeout: options.timeoutMs, maxTotalTimeout: options.timeoutMs },
           )) as CallToolResult,
-        ),
+        );
+      },
     };
     const adapter = new AsoConnectClient(
-      invoker,
+      options.publicationWriter
+        ? createAsoConnectPublicationInvoker(invoker, options.publicationWriter)
+        : invoker,
       options.logger,
       () => new Date(),
-      options.secretJson
-        ? createExactAppleLocaleCreator(options.secretJson, options.timeoutMs)
-        : undefined,
+      options.publicationWriter ??
+        (options.secretJson
+          ? createExactAppleLocaleCreator(options.secretJson, options.timeoutMs)
+          : undefined),
     );
     await adapter.verify();
     return await execute(adapter);

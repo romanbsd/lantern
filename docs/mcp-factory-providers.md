@@ -1,7 +1,7 @@
 # In-house provider MCPs
 
 Lantern pins Play, Google Analytics and App Store Connect together in
-`vendor/mcp-factory` at `0f0c208e588eb21c8c9c3776419827be89f21b78`.
+`vendor/mcp-factory` at `01bc5f9c49f37f75e1539d6fe5514d38f67b9e45`.
 The parent submodule revision is the build source of truth; provider domain
 contracts and connection manifest revisions are independent of package version.
 
@@ -12,6 +12,11 @@ git submodule update --init vendor/mcp-factory
 ./scripts/build-mcp-factory.sh
 node scripts/check-mcp-factory.mjs
 ```
+
+Use `./scripts/build-mcp-factory.sh --verify` to run the shared core's Rust tests
+before building, reusing the same temporary release target. The shared HTTP
+client disables automatic redirects and implicit retries: one tool call is one
+HTTP attempt. Unknown mutation outcomes require reconciliation by Lantern.
 
 One locked release workspace build shares dependencies across all three servers.
 It installs into `var/tools` (override `LANTERN_TOOLS_DIR`), then deletes only its
@@ -73,11 +78,17 @@ Two operations remain explicitly native: newer screenshot placements reads
 operation choices, not failure fallback. Credential/account health checks remain
 direct checks and do not certify MCP executable availability.
 
-Apple approved metadata/localization writes still use ASO Connect. Their next
-cutover must map each exact approved step to a raw MCP mutation, preserve request
-and response receipts, reconcile unknown outcomes without replay, and verify
-stale snapshot refusal. Do not replace this with `metadata_apply`: it is a
-multi-operation workflow and defaults to writing without explicit `dryRun:true`.
+Approved Apple updates and locale creates now use a scope-bound MCP writer.
+ASO Connect still validates metadata and supplies readback through Lantern's
+existing deterministic publication workflow. The writer accepts only the two
+raw localization updates and two raw locale creates, bound to the fresh app,
+version, app-info and localization IDs and approved target locales. Unknown
+responses, identity mismatches and transport failures require reconciliation;
+there is no fallback to ASO Connect writes. Result evidence includes both the
+ASO readback source and MCP execution transport. See
+[the write slice](slice-mcp-apple-approved-writes.md). Do not use
+`metadata_apply`: it is a multi-operation workflow and defaults to writing
+without explicit `dryRun:true`.
 ASO Skills and `app-market-mcp` retain their knowledge and public-market roles.
 
 ## Validation boundaries

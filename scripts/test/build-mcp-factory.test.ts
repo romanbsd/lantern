@@ -47,22 +47,17 @@ ${fail ? "exit 73" : servers.map((name) => `printf '#!/bin/sh\\necho ${name}\\n'
 `,
     { mode: 0o755 },
   );
-  const run = () =>
-    spawnSync(
-      "bash",
-      [join(root, "scripts/build-mcp-factory.sh")],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${join(root, "bin")}:${process.env.PATH ?? "/usr/bin:/bin"}`,
-          FIXTURE_ROOT: root,
-          TMPDIR: join(root, "scratch"),
-          LANTERN_TOOLS_DIR: join(root, "tools"),
-        },
+  const run = (args: string[] = []) =>
+    spawnSync("bash", [join(root, "scripts/build-mcp-factory.sh"), ...args], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${join(root, "bin")}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        FIXTURE_ROOT: root,
+        TMPDIR: join(root, "scratch"),
+        LANTERN_TOOLS_DIR: join(root, "tools"),
       },
-      15_000,
-    );
+    });
   return {
     root,
     run,
@@ -71,6 +66,23 @@ ${fail ? "exit 73" : servers.map((name) => `printf '#!/bin/sh\\necho ${name}\\n'
 }
 
 describe("shared MCP build", () => {
+  it("verifies the core and builds all servers in the same owned target", () => {
+    const f = fixture();
+    try {
+      expect(f.run(["--verify"]).status).toBe(0);
+      const args = readFileSync(join(f.root, "arguments"), "utf8").split("\n");
+      expect(args.filter((arg) => arg === "test")).toHaveLength(1);
+      expect(args.filter((arg) => arg === "build")).toHaveLength(1);
+      const targets = args.flatMap((arg, i) =>
+        arg === "--target-dir" ? [args[i + 1]] : [],
+      );
+      expect(targets).toHaveLength(2);
+      expect(targets[0]).toBe(targets[1]);
+      expect(readdirSync(join(f.root, "scratch"))).toEqual([]);
+    } finally {
+      f.cleanup();
+    }
+  }, 15_000);
   it("builds all servers once, installs executable outputs and separate configs, removes intermediates", () => {
     const f = fixture();
     try {
