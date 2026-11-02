@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CallToolResult } from "@modelcontextprotocol/client";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { exportPKCS8, generateKeyPair } from "jose";
 import {
   AppleMcpPublicationWriter,
   createAppleMcpPublicationScope,
+  withStdioAppleMcpPublication,
   type AppleMcpPublicationScope,
 } from "../src/apple-mcp-publication.js";
 
@@ -34,6 +39,97 @@ const result = (id: string, locale: string, type: string): CallToolResult => ({
 });
 
 describe("Apple MCP publication writer", () => {
+  it.each([false, true])(
+    "uses the private release session and cleans up after callback failure=%s",
+    async (failCallback) => {
+      const directory = mkdtempSync(join(tmpdir(), "apple-publication-test-"));
+      const observation = join(directory, "session.json");
+      const { privateKey } = await generateKeyPair("ES256", {
+        extractable: true,
+      });
+      const server = `
+const fs = require('node:fs');
+const readline = require('node:readline');
+const rl = readline.createInterface({input:process.stdin});
+rl.on('line', line => {
+  const message = JSON.parse(line);
+  const reply = result => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:message.id,result})+'\\n');
+  if (message.method === 'initialize') reply({protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}});
+  if (message.method === 'tools/call') {
+    const path = process.env.MCP_FACTORY_CONFIG;
+    fs.writeFileSync(process.argv[1], JSON.stringify({
+      config:path, mode:fs.statSync(path).mode & 511,
+      contents:fs.readFileSync(path,'utf8'),
+      issuer:JSON.parse(Buffer.from(process.env.LANTERN_MCP_BEARER_TOKEN.split('.')[1],'base64url').toString()).iss,
+      tool:message.params.name, input:message.params.arguments
+    }));
+    reply({content:[{type:'text',text:JSON.stringify({data:{id:'info-en',type:'appInfoLocalizations',attributes:{locale:'en-US'}}})}]});
+  }
+});`;
+      const callbackError = new Error("fixture callback failure");
+      try {
+        const operation = withStdioAppleMcpPublication(
+          {
+            command: process.execPath,
+            args: ["-e", server, observation],
+            timeoutMs: 5_000,
+            secretJson: JSON.stringify({
+              issuerId: "10000000-0000-4000-8000-000000000001",
+              keyId: "ABC123",
+              privateKey: await exportPKCS8(privateKey),
+            }),
+            scope: scope(),
+          },
+          async (writer) => {
+            const updated = await writer.callTool(
+              "asc_update_app_info_localization",
+              {
+                localizationId: "info-en",
+                bundleId: "com.example.app",
+                source: "lantern",
+                name: "Approved name",
+              },
+            );
+            if (failCallback) throw callbackError;
+            return updated;
+          },
+        );
+        if (failCallback) await expect(operation).rejects.toBe(callbackError);
+        else
+          await expect(operation).resolves.toEqual({
+            id: "info-en",
+            locale: "en-US",
+          });
+        const session = JSON.parse(readFileSync(observation, "utf8")) as {
+          config: string;
+          mode: number;
+          contents: string;
+          issuer: string;
+          tool: string;
+          input: unknown;
+        };
+        expect(session.mode).toBe(0o600);
+        expect(session.contents).toContain("release_raw");
+        expect(session.contents).toContain(
+          "https://api.appstoreconnect.apple.com",
+        );
+        expect(session.issuer).toBe("10000000-0000-4000-8000-000000000001");
+        expect(session.tool).toBe("appInfoLocalizations_updateInstance");
+        expect(session.input).toEqual({
+          id: "info-en",
+          data: {
+            type: "appInfoLocalizations",
+            id: "info-en",
+            attributes: { name: "Approved name" },
+          },
+        });
+        expect(existsSync(session.config)).toBe(false);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("maps the two update and two exact-create methods to bounded raw operations", async () => {
     const callTool = vi.fn(
       async (name: string, args: Readonly<Record<string, unknown>>) => {
