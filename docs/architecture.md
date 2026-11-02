@@ -1533,16 +1533,16 @@ Other provider writes remain disabled until their adapters enforce this flow:
 
 ### Approval-gated App Store metadata publication
 
-Missing Apple localizations use a Lantern-owned exact writer against Apple's
-official App Store Connect API. The existing approval transaction preflights
+Apple localization updates and creates use a Lantern-owned scoped writer through
+the in-house App Store Connect MCP. The existing approval transaction preflights
 every locale before dispatch, then creates app-info and editable-version
-resources from only explicit proposal fields. ASO Connect remains the validator,
-reader, and existing-localization updater; its create helper is deliberately not
+resources from only explicit proposal fields. ASO Connect remains the validator
+and reader; its create helper is deliberately not
 used because it can copy primary-locale support and marketing URLs that Lantern
 did not preview or approve. Created content is verified through exact readback,
 and any partial or uncertain creation moves the action to reconciliation.
 
-ASO Connect is an isolated actuator, not a decision maker or state authority.
+The MCP writer is an isolated actuator, not a decision maker or state authority.
 The listing proposal, preview diff, request digest, approval, action status,
 evidence, and resulting snapshot remain in Lantern PostgreSQL. The worker
 receives credentials only after the exact request has been approved. It
@@ -1557,6 +1557,7 @@ sequenceDiagram
   participant DB as Lantern PostgreSQL
   participant W as External-action worker
   participant ASO as ASO Connect MCP
+  participant MCP as In-house Apple MCP
   participant ASC as App Store Connect
 
   O->>API: Stage current proposal + stable request ID
@@ -1567,8 +1568,8 @@ sequenceDiagram
   W->>ASO: Validate and read every requested locale
   ASO->>ASC: Read current/editable metadata
   loop Only fields not already at approved value
-    W->>ASO: Bounded localization PATCH
-    ASO->>ASC: Official API mutation
+    W->>MCP: Exact approved localization update or create
+    MCP->>ASC: One official API attempt, no redirect or retry
   end
   W->>ASO: Read every locale back
   ASO->>ASC: Authoritative resulting-state read

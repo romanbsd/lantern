@@ -12,11 +12,16 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import {
   AsoConnectClient,
+  createAsoConnectPublicationInvoker,
   AsoConnectError,
   extractAsoConnectToolResult,
   asoConnectAllowedToolNames,
   type AsoConnectInvoker,
 } from "../src/aso-connect.js";
+import {
+  AppleMcpPublicationWriter,
+  createAppleMcpPublicationScope,
+} from "../src/apple-mcp-publication.js";
 
 const proposal: StoreListingProposal = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -168,6 +173,86 @@ describe("AsoConnectClient", () => {
     },
     keywordCount: 2,
   };
+  it.each([false, true])(
+    "routes approved updates through MCP while ASO remains read-only (lost response: %s)",
+    async (lostResponse) => {
+      let subtitle = "Journal";
+      const reader = invoker(async (name) => {
+        if (name === "validate_metadata") return validPublication;
+        if (name === "asc_get_current_metadata")
+          return writableMetadata(subtitle);
+        throw new Error(`Read adapter must not mutate: ${name}`);
+      });
+      const raw = {
+        callTool: vi.fn(async () => {
+          subtitle = "Mindful microdosing";
+          if (lostResponse)
+            throw new Error("provider applied update but response was lost");
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify({
+                  data: {
+                    id: "app-info-locale",
+                    type: "appInfoLocalizations",
+                    attributes: { locale: "en-US" },
+                  },
+                }),
+              },
+            ],
+          };
+        }),
+      };
+      const scope = createAppleMcpPublicationScope({
+        applicationId: proposal.applicationId,
+        bundleId: "com.example.spore",
+        appId: proposal.externalAppId,
+        nativeReceipt,
+        locales: ["en-US"],
+      });
+      const writer = new AppleMcpPublicationWriter(raw, scope);
+      const client = new AsoConnectClient(
+        createAsoConnectPublicationInvoker(reader, writer),
+      );
+      const result = client.publishProposal(
+        proposal,
+        "com.example.spore",
+        baseSnapshot,
+        nativeReceipt,
+      );
+      if (lostResponse)
+        await expect(result).rejects.toMatchObject({
+          kind: "reconciliation_required",
+          retryable: false,
+        });
+      else
+        await expect(result).resolves.toMatchObject({
+          kind: "metadata_publication",
+          resultingMetadata: [{ current: { subtitle: "Mindful microdosing" } }],
+        });
+      expect(raw.callTool).toHaveBeenCalledExactlyOnceWith(
+        "appInfoLocalizations_updateInstance",
+        {
+          id: "app-info-locale",
+          data: {
+            id: "app-info-locale",
+            type: "appInfoLocalizations",
+            attributes: { subtitle: "Mindful microdosing" },
+          },
+        },
+      );
+      expect(
+        vi
+          .mocked(reader.callTool)
+          .mock.calls.every(
+            ([name]) =>
+              name === "validate_metadata" ||
+              name === "asc_get_current_metadata",
+          ),
+      ).toBe(true);
+    },
+  );
   it.each([
     [
       "app",
