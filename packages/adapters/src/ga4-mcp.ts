@@ -86,9 +86,16 @@ export class Ga4McpCollector {
           { cause: error },
         );
       }
+      if (!body || typeof body !== "object" || Array.isArray(body))
+        throw new Ga4CollectorError(
+          "GA4 request body must be an object",
+          "configuration",
+          false,
+        );
       const result = await this.invoker.callTool(ga4McpRunReportTool, {
         property: request.property,
-        body,
+        // Discovery represents protobuf int64 values as decimal strings.
+        body: { ...body, limit: String(request.rowLimit) },
       });
       const raw = extractGa4McpToolResult(result);
       const serialized = typeof raw === "string" ? raw : JSON.stringify(raw);
