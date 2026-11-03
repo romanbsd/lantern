@@ -479,20 +479,26 @@ export function createGrowthMissionHandler(deps: {
                 ? "Raw reporting data is present, but canonical observations do not match it."
                 : null,
         ].filter((value): value is string => value !== null);
+        const reportingRequest: GrowthMissionRequest = {
+          key: "measurement_reporting",
+          action: "measurement",
+          kind,
+          question:
+            kind === "awaiting_data"
+              ? "Wait for store conversion reporting data."
+              : "Inspect store conversion reporting coverage.",
+          reason: (
+            details.join(" ") || "Reporting coverage remains incomplete."
+          ).slice(0, 1_000),
+          runId: run.id,
+        };
         requests = [
-          {
-            key: "measurement_reporting",
-            action: "measurement",
-            kind,
-            question:
-              kind === "awaiting_data"
-                ? "Wait for store conversion reporting data."
-                : "Inspect store conversion reporting coverage.",
-            reason: (
-              details.join(" ") || "Reporting coverage remains incomplete."
-            ).slice(0, 1_000),
-            runId: run.id,
-          },
+          ...new Map(
+            [...requests, reportingRequest].map((request) => [
+              request.key,
+              request,
+            ]),
+          ).values(),
         ];
       }
       const state = tracked.some((item) => item.status === "blocked")
@@ -508,6 +514,9 @@ export function createGrowthMissionHandler(deps: {
         })
         .join("; ")
         .slice(0, 1_900);
+      const currentReportingRequest = requests.find(
+        (request) => request.key === "measurement_reporting",
+      );
       deps.logger.info(
         {
           eventType: "growth_mission.store_conversion_tracking_advanced",
@@ -527,9 +536,9 @@ export function createGrowthMissionHandler(deps: {
       const trackingResult = result(
         state,
         state === "blocked" ||
-          requests.some((request) => request.kind === "system_failure")
+          currentReportingRequest?.kind === "system_failure"
           ? `Tracking bound observed plans; reporting needs system attention. No additional paid researcher or ASO loop started. ${summary}`
-          : requests.length > 0
+          : currentReportingRequest
             ? `Tracking bound observed plans; waiting for current reporting coverage. No additional paid researcher or ASO loop started. ${summary}`
             : `Tracking bound observed plans; no additional paid researcher or ASO loop started. ${summary}`,
         [collection.id],

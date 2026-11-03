@@ -618,6 +618,63 @@ describe("persistent growth mission", () => {
     );
     expect(h.create).toHaveBeenCalledTimes(1);
   });
+  it("retains readiness and preparation requests alongside current reporting coverage", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.dependencies.readiness.mockResolvedValue({
+      requests: [
+        {
+          key: "external_reads",
+          action: "setup",
+          kind: "safety_pause",
+          question: "Review external read permission.",
+          reason: "This safety control is off.",
+        },
+        {
+          key: "measurement_baseline",
+          action: "measurement",
+          kind: "system_failure",
+          question: "Inspect the previous measurement preparation receipt.",
+          reason: "Retain this preparation diagnostic.",
+        },
+      ],
+      collections: [],
+    });
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+        reportingCoverage: reportingCoverage("source_unavailable"),
+      },
+    ]);
+    const result = await h.tick();
+    expect(result.state).toBe("observing");
+    expect(result.requests[0]).toMatchObject({
+      key: "external_reads",
+      kind: "safety_pause",
+    });
+    expect(result.requests[1]).toMatchObject({
+      key: "measurement_baseline",
+      kind: "system_failure",
+    });
+    expect(result.requests[2]).toMatchObject({
+      key: "measurement_reporting",
+      kind: "awaiting_data",
+    });
+    expect(result.summary).toContain("waiting for current reporting coverage");
+    expect(result.summary).not.toContain("reporting needs system attention");
+    expect(result.requests).toHaveLength(3);
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
   it("marks incomplete reporting coverage without a receipt as unverified", async () => {
     const h = harness();
     await h.tick();
