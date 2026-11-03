@@ -578,6 +578,76 @@ describe("persistent growth mission", () => {
     expect(await h.tick()).toMatchObject({ state: "observing", requests: [] });
     expect(h.create).toHaveBeenCalledTimes(1);
   });
+  it("prioritizes a later processing mismatch over an earlier unavailable feed", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+        reportingCoverage: reportingCoverage("source_unavailable"),
+      },
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+        reportingCoverage: reportingCoverage("processing_mismatch"),
+      },
+    ]);
+    const result = await h.tick();
+    expect(result.requests).toHaveLength(1);
+    expect(result.requests[0]).toMatchObject({
+      key: "measurement_reporting",
+      kind: "system_failure",
+    });
+    expect(result.requests[0]?.reason).toContain(
+      "canonical observations do not match",
+    );
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+  it("marks incomplete reporting coverage without a receipt as unverified", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+      },
+    ]);
+    const result = await h.tick();
+    expect(result.requests).toMatchObject([
+      { key: "measurement_reporting", kind: "awaiting_data" },
+    ]);
+    expect(result.requests[0]?.reason).toContain(
+      "Provider reporting availability is unverified.",
+    );
+    expect(result.requests[0]?.reason).not.toMatch(
+      /reporting day: \d{4}-\d{2}-\d{2}/,
+    );
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
   it("does not report gaps for experiment days that are not closed yet", async () => {
     const h = harness();
     await h.tick();
