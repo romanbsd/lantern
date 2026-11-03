@@ -12,7 +12,10 @@ import {
 } from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
 import { randomUUID } from "node:crypto";
-import { createGrowthMissionHandler } from "../src/growth-mission.js";
+import {
+  createGrowthMissionHandler,
+  mapGrowthMissionTracking,
+} from "../src/growth-mission.js";
 import type { MissionCollectionIntent } from "../src/growth-mission-readiness.js";
 import {
   constrainGrowthMissionResult,
@@ -33,6 +36,28 @@ const input = {
   objective: "Improve verified Mycologist Google Play positioning",
 };
 const logger = createLogger({ service: "mission-test", level: "silent" });
+function reportingCoverage(
+  sourceState:
+    "unknown" | "covered" | "source_unavailable" | "processing_mismatch",
+) {
+  return {
+    asOf: now.toISOString(),
+    sourceState,
+    discoveryCursorId: null,
+    lastAttemptAt: now.toISOString(),
+    lastAttemptStatus: "completed",
+    lastAttemptErrorCode: null,
+    lastSuccessAt: null,
+    latestReportingDay:
+      sourceState === "processing_mismatch" ? "2026-10-24" : null,
+    latestReportingArtifactId:
+      sourceState === "processing_mismatch" ? randomUUID() : null,
+    latestCanonicalDay: null,
+    latestCanonicalArtifactId: null,
+    latestCanonicalObservationIds: [],
+    nextNeededClosedDay: "2026-10-25",
+  };
+}
 
 function run(extra: Partial<Run> = {}): Run {
   return parseCompanyDefinition<Run>("Run", {
@@ -481,6 +506,118 @@ describe("persistent growth mission", () => {
     );
   });
 
+  it.each([
+    ["unknown", "awaiting_data"],
+    ["source_unavailable", "awaiting_data"],
+    ["processing_mismatch", "system_failure"],
+  ] as const)(
+    "surfaces %s reporting coverage as %s without starting research",
+    async (sourceState, kind) => {
+      const h = harness();
+      await h.tick();
+      h.finish("collect", {
+        evidenceId: randomUUID(),
+        signalSha256: "a".repeat(64),
+      });
+      h.dependencies.trackStoreConversions.mockResolvedValue([
+        {
+          experimentId: randomUUID(),
+          proposalId: randomUUID(),
+          status: "collecting",
+          outcome: null,
+          coveredDays: 1,
+          requiredDays: 28,
+          blocker: null,
+          reportingCoverage: reportingCoverage(sourceState),
+        },
+      ]);
+      const result = await h.tick();
+      expect(result).toMatchObject({
+        state: "observing",
+        requests: [{ key: "measurement_reporting", kind }],
+      });
+      expect(result.requests[0]?.reason).toContain("Next needed reporting day");
+      expect(h.create).toHaveBeenCalledTimes(1);
+      expect(
+        [...h.rows.values()].map((child) => child.capability),
+      ).not.toContain("marketing.research");
+    },
+  );
+  it("clears reporting request on the next tick when coverage recovers", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+        reportingCoverage: reportingCoverage("source_unavailable"),
+      },
+    ]);
+    expect((await h.tick()).requests).toHaveLength(1);
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 28,
+        requiredDays: 28,
+        blocker: null,
+        reportingCoverage: reportingCoverage("covered"),
+      },
+    ]);
+    expect(await h.tick()).toMatchObject({ state: "observing", requests: [] });
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+  it("does not report gaps for experiment days that are not closed yet", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    const coverage = reportingCoverage("source_unavailable");
+    coverage.nextNeededClosedDay = null;
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+        reportingCoverage: coverage,
+      },
+    ]);
+    expect(await h.tick()).toMatchObject({ state: "observing", requests: [] });
+  });
+  it("maps reporting coverage from the canonical readout in the registration mapper", () => {
+    const coverage = reportingCoverage("source_unavailable");
+    expect(
+      mapGrowthMissionTracking({
+        id: randomUUID(),
+        storeConversionPlan: { durationDays: 28, binding: {} },
+        storeConversionReadout: {
+          status: "collecting",
+          outcome: null,
+          coveredDays: 1,
+          window: { durationDays: 28 },
+          blocker: null,
+          reportingCoverage: coverage,
+        },
+      }),
+    ).toMatchObject({ reportingCoverage: coverage });
+  });
   it.each(["failed", "dead_letter", "cancelled", "waiting"] as const)(
     "does not replay a %s child in a later cycle",
     async (status) => {

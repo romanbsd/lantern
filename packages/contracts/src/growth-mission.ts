@@ -21,7 +21,9 @@ function defaultRequestKind(key: string) {
       ? "approval_required"
       : key === "external_reads"
         ? "safety_pause"
-        : "user_input";
+        : key === "measurement_reporting"
+          ? "awaiting_data"
+          : "user_input";
 }
 
 export const GrowthMissionRequestSchema = z
@@ -34,6 +36,7 @@ export const GrowthMissionRequestSchema = z
       "external_reads",
       "stage_failure",
       "experiment_approval",
+      "measurement_reporting",
     ]),
     question: z.string().min(1).max(1_000),
     reason: z.string().min(1).max(1_000),
@@ -51,6 +54,18 @@ export const GrowthMissionRequestSchema = z
   })
   .strict()
   .superRefine((request, context) => {
+    if (
+      request.key === "measurement_reporting" &&
+      request.kind &&
+      !["awaiting_data", "system_failure"].includes(request.kind)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["kind"],
+        message:
+          "Reporting status must remain waiting-data or system attention",
+      });
+    }
     if (
       ["stage_failure", "experiment_approval", "external_reads"].includes(
         request.key,

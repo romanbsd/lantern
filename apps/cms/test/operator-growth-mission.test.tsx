@@ -136,6 +136,73 @@ describe("growth mission operator controls", () => {
     expect(withOldFailure).toContain("Tracking the bound observation plan");
     expect(withOldFailure).not.toContain("Mission needs inspection");
   });
+  it("shows current reporting wait during observation while collapsing old failure diagnostics", () => {
+    const props = observingProps();
+    props.run.output = {
+      ...props.run.output,
+      requests: [
+        {
+          key: "measurement_baseline",
+          kind: "system_failure",
+          action: "measurement",
+          question: "Inspect the old preparation receipt.",
+          reason: "Historical diagnostic only.",
+        },
+        {
+          key: "measurement_reporting",
+          kind: "awaiting_data",
+          action: "measurement",
+          question: "Wait for store conversion reporting data.",
+          reason:
+            "Next needed reporting day: 2026-10-25. Latest provider reporting day: 2026-10-24.",
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+    const element = document.createElement("div");
+    element.innerHTML = html;
+    expect(html).toContain(
+      "Waiting for reporting data — no new input required",
+    );
+    expect(html).toContain("Action owner: Data provider");
+    expect(html).toContain("Wait for store conversion reporting data.");
+    const diagnostics = [...element.querySelectorAll("details")].find(
+      (detail) =>
+        detail.querySelector("summary")?.textContent ===
+        "Preparation diagnostics (not blocking this observation)",
+    );
+    expect(diagnostics).toBeDefined();
+    expect(diagnostics?.hasAttribute("open")).toBe(false);
+    expect(diagnostics?.textContent).toContain("Historical diagnostic only.");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    const mismatch = renderToStaticMarkup(
+      <OperatorGrowthMission
+        {...props}
+        run={{
+          ...props.run,
+          output: {
+            ...props.run.output,
+            requests: [
+              {
+                key: "measurement_reporting",
+                kind: "system_failure",
+                action: "measurement",
+                question: "Inspect store conversion reporting coverage.",
+                reason:
+                  "Raw reporting data is present, but canonical observations do not match it.",
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    expect(mismatch).toContain("Mission needs inspection");
+    expect(mismatch).toContain("Action owner: Lantern maintenance");
+    expect(mismatch).not.toContain(
+      "Waiting for reporting data — no new input required",
+    );
+  });
+
   it("does not hide current blocked or failed checks, pause, foreign scope or safety notices", () => {
     const props = observingProps();
     for (const run of [
