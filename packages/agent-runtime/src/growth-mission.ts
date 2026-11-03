@@ -448,25 +448,30 @@ export function createGrowthMissionHandler(deps: {
           tracked.flatMap((item) => (item.blocker ? [item.blocker] : [])),
         ),
       ];
-      const reportingGap = tracked.find(
-        (item) =>
-          item.coveredDays < item.requiredDays &&
-          item.reportingCoverage?.nextNeededClosedDay != null,
-      );
-      if (reportingGap?.reportingCoverage) {
+      const hasCurrentReportingGap = (item: (typeof tracked)[number]) =>
+        item.coveredDays < item.requiredDays &&
+        (item.reportingCoverage == null ||
+          item.reportingCoverage.nextNeededClosedDay != null);
+      const reportingGap =
+        tracked.find(
+          (item) =>
+            hasCurrentReportingGap(item) &&
+            item.reportingCoverage?.sourceState === "processing_mismatch",
+        ) ?? tracked.find(hasCurrentReportingGap);
+      if (reportingGap) {
         const coverage = reportingGap.reportingCoverage;
         const kind =
-          coverage.sourceState === "processing_mismatch"
+          coverage?.sourceState === "processing_mismatch"
             ? "system_failure"
             : "awaiting_data";
-        const day = coverage.nextNeededClosedDay;
-        const latest = coverage.latestReportingDay;
-        const lastAttempt = coverage.lastAttemptAt;
+        const day = coverage?.nextNeededClosedDay;
+        const latest = coverage?.latestReportingDay;
+        const lastAttempt = coverage?.lastAttemptAt;
         const details = [
           day ? `Next needed reporting day: ${day}.` : null,
           latest ? `Latest provider reporting day: ${latest}.` : null,
           lastAttempt ? `Last reporting check: ${lastAttempt}.` : null,
-          coverage.sourceState === "unknown"
+          !coverage || coverage.sourceState === "unknown"
             ? "Provider reporting availability is unverified."
             : coverage.sourceState === "source_unavailable"
               ? "Reporting data is not currently available from the provider."
