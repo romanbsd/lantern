@@ -107,7 +107,7 @@ export function OperatorGrowthMission({
     (!observing && Boolean(failedStage)) ||
     mission?.state === "blocked" ||
     (observing &&
-      mission?.requests.some(
+      mission.requests.some(
         (request) =>
           request.key === "measurement_reporting" &&
           request.kind === "system_failure",
