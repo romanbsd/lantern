@@ -12,6 +12,7 @@ describe("canonical mission attention classification", () => {
     ["analytics_access", "user_input"],
     ["verified_claims", "user_input"],
     ["measurement_baseline", "user_input"],
+    ["measurement_reporting", "awaiting_data"],
     ["stage_failure", "system_failure"],
     ["experiment_approval", "approval_required"],
     ["external_reads", "safety_pause"],
@@ -45,6 +46,18 @@ describe("canonical mission attention classification", () => {
           ...request,
           key,
           kind: "user_input",
+        }).success,
+      ).toBe(false);
+    },
+  );
+  it.each(["user_input", "approval_required", "safety_pause"])(
+    "refuses reporting request kind %s",
+    (kind) => {
+      expect(
+        GrowthMissionRequestSchema.safeParse({
+          ...request,
+          key: "measurement_reporting",
+          kind,
         }).success,
       ).toBe(false);
     },

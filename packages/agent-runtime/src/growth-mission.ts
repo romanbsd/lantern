@@ -10,6 +10,7 @@ import {
   publicPlayEvidenceCapability,
   type GrowthMissionStatus,
   type GrowthMissionRequest,
+  type StoreConversionReportingCoverage,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
@@ -46,6 +47,48 @@ type MissionRuns = Pick<
   "listMissionRuns" | "getByIdempotency"
 >;
 type Measurements = { count: number; signature: string };
+type GrowthMissionTrackedExperiment = {
+  id: string;
+  storeConversionPlan?:
+    | {
+        durationDays: number;
+        binding: {
+          publicationTarget?: { proposalId?: string | null } | null | undefined;
+        } | null;
+      }
+    | null
+    | undefined;
+  storeConversionReadout?:
+    | {
+        status: "waiting_publication" | "collecting" | "blocked" | "completed";
+        outcome: "target_met" | "target_not_met" | "inconclusive" | null;
+        coveredDays: number;
+        window: { durationDays: number } | null;
+        blocker: string | null;
+        reportingCoverage?: StoreConversionReportingCoverage | undefined;
+      }
+    | null
+    | undefined;
+};
+export function mapGrowthMissionTracking(
+  experiment: GrowthMissionTrackedExperiment,
+) {
+  const plan = experiment.storeConversionPlan;
+  const readout = experiment.storeConversionReadout;
+  if (!plan?.binding || !readout) return null;
+  return {
+    experimentId: experiment.id,
+    proposalId: plan.binding.publicationTarget?.proposalId ?? null,
+    status: readout.status,
+    outcome: readout.outcome,
+    coveredDays: readout.coveredDays,
+    requiredDays: readout.window?.durationDays ?? plan.durationDays,
+    blocker: readout.blocker,
+    ...(readout.reportingCoverage
+      ? { reportingCoverage: readout.reportingCoverage }
+      : {}),
+  };
+}
 const active = new Set<Run["status"]>(["queued", "running", "waiting"]);
 const dayMs = 86_400_000;
 
@@ -84,6 +127,7 @@ export function createGrowthMissionHandler(deps: {
       coveredDays: number;
       requiredDays: number;
       blocker: string | null;
+      reportingCoverage?: StoreConversionReportingCoverage;
     }>
   >;
   isStopped: () => Promise<boolean>;
@@ -404,6 +448,48 @@ export function createGrowthMissionHandler(deps: {
           tracked.flatMap((item) => (item.blocker ? [item.blocker] : [])),
         ),
       ];
+      const reportingGap = tracked.find(
+        (item) =>
+          item.coveredDays < item.requiredDays &&
+          item.reportingCoverage?.nextNeededClosedDay != null,
+      );
+      if (reportingGap?.reportingCoverage) {
+        const coverage = reportingGap.reportingCoverage;
+        const kind =
+          coverage.sourceState === "processing_mismatch"
+            ? "system_failure"
+            : "awaiting_data";
+        const day = coverage.nextNeededClosedDay;
+        const latest = coverage.latestReportingDay;
+        const lastAttempt = coverage.lastAttemptAt;
+        const details = [
+          day ? `Next needed reporting day: ${day}.` : null,
+          latest ? `Latest provider reporting day: ${latest}.` : null,
+          lastAttempt ? `Last reporting check: ${lastAttempt}.` : null,
+          coverage.sourceState === "unknown"
+            ? "Provider reporting availability is unverified."
+            : coverage.sourceState === "source_unavailable"
+              ? "Reporting data is not currently available from the provider."
+              : coverage.sourceState === "processing_mismatch"
+                ? "Raw reporting data is present, but canonical observations do not match it."
+                : null,
+        ].filter((value): value is string => value !== null);
+        requests = [
+          {
+            key: "measurement_reporting",
+            action: "measurement",
+            kind,
+            question:
+              kind === "awaiting_data"
+                ? "Wait for store conversion reporting data."
+                : "Inspect store conversion reporting coverage.",
+            reason: (
+              details.join(" ") || "Reporting coverage remains incomplete."
+            ).slice(0, 1_000),
+            runId: run.id,
+          },
+        ];
+      }
       const state = tracked.some((item) => item.status === "blocked")
         ? "blocked"
         : "observing";
@@ -435,7 +521,12 @@ export function createGrowthMissionHandler(deps: {
       );
       const trackingResult = result(
         state,
-        `Tracking bound observed plans; no additional paid researcher or ASO loop started. ${summary}`,
+        state === "blocked" ||
+          requests.some((request) => request.kind === "system_failure")
+          ? `Tracking bound observed plans; reporting needs system attention. No additional paid researcher or ASO loop started. ${summary}`
+          : requests.length > 0
+            ? `Tracking bound observed plans; waiting for current reporting coverage. No additional paid researcher or ASO loop started. ${summary}`
+            : `Tracking bound observed plans; no additional paid researcher or ASO loop started. ${summary}`,
         [collection.id],
         blockers,
       );
@@ -697,20 +788,8 @@ export function registerGrowthMission(
           db.sql,
         ).advanceForApplication(applicationId, actor);
         return experiments.flatMap((experiment) => {
-          const plan = experiment.storeConversionPlan;
-          const readout = experiment.storeConversionReadout;
-          if (!plan?.binding || !readout) return [];
-          return [
-            {
-              experimentId: experiment.id,
-              proposalId: plan.binding.publicationTarget?.proposalId ?? null,
-              status: readout.status,
-              outcome: readout.outcome,
-              coveredDays: readout.coveredDays,
-              requiredDays: readout.window?.durationDays ?? plan.durationDays,
-              blocker: readout.blocker,
-            },
-          ];
+          const mapped = mapGrowthMissionTracking(experiment);
+          return mapped ? [mapped] : [];
         });
       },
     }),

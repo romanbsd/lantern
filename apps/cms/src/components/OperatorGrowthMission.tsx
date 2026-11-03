@@ -17,7 +17,11 @@ import {
   type CommandStatus,
 } from "../operator-ui/command-response";
 import { Card } from "../operator-ui/card";
-import { getMissionAttention, MissionAttention } from "./MissionAttention";
+import {
+  getMissionAttention,
+  missionAttentionKind,
+  MissionAttention,
+} from "./MissionAttention";
 export type MissionRun = Pick<
   NonNullable<Awaited<ReturnType<PostgresRunStore["get"]>>>,
   "id" | "applicationId" | "status" | "output"
@@ -102,6 +106,12 @@ export function OperatorGrowthMission({
   const needsInspection =
     (!observing && Boolean(failedStage)) ||
     mission?.state === "blocked" ||
+    (observing &&
+      mission?.requests.some(
+        (request) =>
+          request.key === "measurement_reporting" &&
+          request.kind === "system_failure",
+      )) ||
     (scopedRun != null &&
       ["failed", "dead_letter", "cancelled"].includes(scopedRun.status));
   const checkInProgress =
@@ -126,34 +136,58 @@ export function OperatorGrowthMission({
     (request) => !readyForReview || request.key !== "experiment_approval",
   );
   const preparationDiagnostics = observing
-    ? remainingRequests.filter((request) => request.kind !== "safety_pause")
+    ? remainingRequests.filter(
+        (request) =>
+          request.kind !== "safety_pause" &&
+          request.key !== "measurement_reporting",
+      )
     : [];
   const currentRequests = observing
-    ? remainingRequests.filter((request) => request.kind === "safety_pause")
+    ? remainingRequests.filter(
+        (request) =>
+          request.kind === "safety_pause" ||
+          request.key === "measurement_reporting",
+      )
     : remainingRequests;
+  const currentAttentionKind = missionAttentionKind(currentRequests);
+  const currentAttention = {
+    ...attention,
+    requests: currentRequests,
+    kind: currentAttentionKind,
+    nextAction:
+      currentAttentionKind === "system_failure"
+        ? "Inspect saved reporting coverage and diagnose before any retry."
+        : currentAttentionKind === "awaiting_data"
+          ? "Wait for the scheduled reporting check. Missing days are not zero activity."
+          : null,
+  };
   const now = paused
     ? "Mission is not running automatically"
     : needsInspection
       ? "Mission needs inspection"
-      : observing
-        ? "Tracking the bound observation plan"
-        : readyForReview
-          ? "Listing proposal and draft experiment ready for review"
-          : attention.kind === "awaiting_data" && !unfinishedStage
-            ? "Waiting for reporting data — no new input required"
-            : needsInput && !unfinishedStage
-              ? mission?.state === "approval_ready"
-                ? "Listing proposal and draft experiment ready for review"
-                : "Your input is needed to prepare the experiment"
-              : waitingForObservation
-                ? "Draft ready — waiting for the next evidence cycle"
-                : checkInProgress
-                  ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
-                  : unfinishedStage
-                    ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
-                    : mission
-                      ? "Waiting for the next worker check"
-                      : "Waiting for a saved mission status";
+      : observing && currentAttention.kind === "awaiting_data"
+        ? "Waiting for reporting data — no new input required"
+        : observing && currentAttention.kind === "system_failure"
+          ? "Mission needs system attention"
+          : observing
+            ? "Tracking the bound observation plan"
+            : readyForReview
+              ? "Listing proposal and draft experiment ready for review"
+              : attention.kind === "awaiting_data" && !unfinishedStage
+                ? "Waiting for reporting data — no new input required"
+                : needsInput && !unfinishedStage
+                  ? mission?.state === "approval_ready"
+                    ? "Listing proposal and draft experiment ready for review"
+                    : "Your input is needed to prepare the experiment"
+                  : waitingForObservation
+                    ? "Draft ready — waiting for the next evidence cycle"
+                    : checkInProgress
+                      ? `Worker check: ${scopedRun.status.replaceAll("_", " ")}`
+                      : unfinishedStage
+                        ? `${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label ?? "Mission stage"}: ${unfinishedStage.status.replaceAll("_", " ")}`
+                        : mission
+                          ? "Waiting for the next worker check"
+                          : "Waiting for a saved mission status";
 
   useEffect(() => {
     try {
@@ -336,7 +370,11 @@ export function OperatorGrowthMission({
               : needsInspection
                 ? "Inspect the saved check or failed stage. No automatic retry of failed mission work."
                 : observing
-                  ? "Lantern rechecks the bound observation plan and collects available reporting data at the next scheduled check. Missing days remain pending; this does not restart research or require approval of this stage again."
+                  ? currentAttention.kind === "awaiting_data"
+                    ? "Wait for the scheduled reporting check. Missing days remain pending; this does not restart research or require stage approval again."
+                    : currentAttention.kind === "system_failure"
+                      ? currentAttention.nextAction
+                      : "Lantern rechecks the bound observation plan and collects available reporting data at the next scheduled check. Missing days remain pending; this does not restart research or require approval of this stage again."
                   : readyForReview
                     ? "Waiting for your review. No automatic publication or experiment launch; follow the review steps above."
                     : needsInput && !unfinishedStage
@@ -400,7 +438,7 @@ export function OperatorGrowthMission({
             <div className="mt-5">
               <MissionAttention
                 applicationId={applicationId}
-                attention={{ ...attention, requests: currentRequests }}
+                attention={currentAttention}
               />
             </div>
           ) : null}

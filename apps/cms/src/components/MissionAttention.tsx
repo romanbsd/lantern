@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  GrowthMissionRequestSchema,
   GrowthMissionStatusSchema,
   type RunSchedule,
 } from "@lantern/contracts";
@@ -35,21 +36,14 @@ export function getMissionAttention(
           },
         ]
       : (mission?.requests ?? []);
-  const order = [
-    "system_failure",
-    "safety_pause",
-    "user_input",
-    "approval_required",
-    "awaiting_data",
-  ] as const;
-  const kind =
-    order.find((candidate) =>
-      requests.some((request) => request.kind === candidate),
-    ) ?? null;
+  const classifiedRequests = requests.map((request) =>
+    GrowthMissionRequestSchema.parse(request),
+  );
+  const kind = missionAttentionKind(classifiedRequests);
   const scopedSchedule =
     schedule?.applicationId === applicationId ? schedule : null;
   return {
-    requests,
+    requests: classifiedRequests,
     kind,
     nextAction: kind ? messages[kind].next : null,
     runId:
@@ -85,6 +79,21 @@ const messages = {
     next: "No new answer is needed. Lantern rechecks available observations; missing data is not zero activity.",
   },
 };
+type ClassifiedRequest = ReturnType<typeof GrowthMissionRequestSchema.parse>;
+export function missionAttentionKind(requests: ClassifiedRequest[]) {
+  const order = [
+    "system_failure",
+    "safety_pause",
+    "user_input",
+    "approval_required",
+    "awaiting_data",
+  ] as const;
+  return (
+    order.find((candidate) =>
+      requests.some((request) => request.kind === candidate),
+    ) ?? null
+  );
+}
 
 export function MissionAttention({
   applicationId,
