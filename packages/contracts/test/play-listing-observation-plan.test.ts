@@ -27,7 +27,7 @@ const plan = {
       metric: "store_listing_unique_user_install_clicks",
       observationId: "55555555-5555-4555-8555-555555555555",
       artifactId: "77777777-7777-4777-8777-777777777777",
-      value: "20",
+      value: "20000000000000000",
       unit: "count",
     },
     {
@@ -102,5 +102,60 @@ describe("PlayListingObservationPlanSchema", () => {
         ],
       }).success,
     ).toBe(false);
+  });
+
+  it("accepts exact and standard rounded rate-to-count consistency without numeric count conversion", () => {
+    const withValues = (visitors: string, clicks: string, rate: string) => ({
+      ...plan,
+      metrics: [
+        { ...plan.metrics[0], value: visitors },
+        { ...plan.metrics[1], value: clicks },
+        { ...plan.metrics[2], value: rate },
+      ],
+    });
+    expect(
+      PlayListingObservationPlanSchema.safeParse(withValues("100", "20", "0.2"))
+        .success,
+    ).toBe(true);
+    expect(
+      PlayListingObservationPlanSchema.safeParse(withValues("7", "1", "0.1429"))
+        .success,
+    ).toBe(true);
+    expect(
+      PlayListingObservationPlanSchema.safeParse(
+        withValues("100", "20", "0.20005"),
+      ).success,
+    ).toBe(true);
+    expect(
+      PlayListingObservationPlanSchema.safeParse(
+        withValues("100000000000000000", "20000000000000000", "0.2"),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("rejects contradictory counts, invalid count relationships, and noncanonical ratios", () => {
+    const withValues = (visitors: string, clicks: string, rate: string) => ({
+      ...plan,
+      metrics: [
+        { ...plan.metrics[0], value: visitors },
+        { ...plan.metrics[1], value: clicks },
+        { ...plan.metrics[2], value: rate },
+      ],
+    });
+    for (const input of [
+      withValues("100", "20", "0.8"),
+      withValues("0", "0", "0"),
+      withValues("100", "101", "1"),
+      withValues("100", "20", "+0.2"),
+      withValues("100", "20", "0x1"),
+      withValues("100", "20", " 0.2"),
+      withValues("100", "20", "2e-1"),
+      withValues("100", "20", "NaN"),
+      withValues("100", "20", "Infinity"),
+      withValues("100", "20", "0.12345678901"),
+    ])
+      expect(PlayListingObservationPlanSchema.safeParse(input).success).toBe(
+        false,
+      );
   });
 });

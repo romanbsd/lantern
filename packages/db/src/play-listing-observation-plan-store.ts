@@ -27,6 +27,7 @@ const metricNames = Object.keys(playListingMetrics) as PlayListingMetric[];
 const limitations = [
   "The CSV has no provider-certified application, package, or filter identity; scope is operator-declared.",
   "Install clicks are intent and are not completed acquisitions.",
+  "The rate must match clicks divided by visitors within 0.005 percentage points; source precision is not retained.",
   "Daily unique-user values are not summed into period-unique users; missing values remain unknown.",
   "This is descriptive observation only and does not establish causal lift.",
 ] as const;
@@ -357,31 +358,10 @@ export class PostgresPlayListingObservationPlanStore {
     )
       reasons.push("mismatched_window_or_population");
 
-    const byMetric = new Map(selected.map((row) => [row.metric, row]));
-    const visitors = byMetric.get("store_listing_install_intent_visitors");
-    const clicks = byMetric.get("store_listing_unique_user_install_clicks");
-    const rate = byMetric.get("store_listing_install_click_through_rate");
-    const countValid = (row: SourceRow | undefined) =>
-      !!row && row.unit === "count" && /^(0|[1-9][0-9]{0,17})$/.test(row.value);
-    const rateValue = Number(rate?.value);
-    if (
-      !countValid(visitors) ||
-      visitors?.value === "0" ||
-      !countValid(clicks) ||
-      rate?.unit !== "ratio" ||
-      !Number.isFinite(rateValue) ||
-      rateValue < 0 ||
-      rateValue > 1
-    )
-      reasons.push("invalid_value");
-    if (
-      visitors &&
-      clicks &&
-      countValid(visitors) &&
-      countValid(clicks) &&
-      BigInt(clicks.value) > BigInt(visitors.value)
-    )
-      reasons.push("invalid_value");
+    const candidate = PlayListingObservationPlanSchema.safeParse(
+      this.buildPlan(app, packageName, selected, day, first),
+    );
+    if (!candidate.success) reasons.push("invalid_value");
     if (reasons.length > 0) {
       if (
         reasons.some(
@@ -390,9 +370,9 @@ export class PostgresPlayListingObservationPlanStore {
         )
       )
         return notReady(...reasons);
-      const partial = this.buildPlan(app, packageName, selected, day, first);
+      if (!candidate.success) return notReady(...reasons);
       return PlayListingObservationPlanReadSchema.parse({
-        plan: partial,
+        plan: candidate.data,
         evidenceId: null,
         sourceAgeDays: Math.max(
           0,
@@ -403,8 +383,9 @@ export class PostgresPlayListingObservationPlanStore {
         notReadyReasons: [...new Set(reasons)],
       });
     }
+    if (!candidate.success) return notReady("invalid_value");
     return PlayListingObservationPlanReadSchema.parse({
-      plan: this.buildPlan(app, packageName, selected, day, first),
+      plan: candidate.data,
       evidenceId: null,
       sourceAgeDays: Math.max(
         0,
@@ -424,7 +405,7 @@ export class PostgresPlayListingObservationPlanStore {
     const sourceImportedAt = new Date(
       Math.max(...selected.map((row) => row.artifact_collected_at.getTime())),
     ).toISOString();
-    return PlayListingObservationPlanSchema.parse({
+    return {
       revision: playListingObservationPlanRevision,
       status: "draft",
       applicationId: app.id,
@@ -452,6 +433,6 @@ export class PostgresPlayListingObservationPlanStore {
         minimumSample: null,
         durationDays: null,
       },
-    });
+    };
   }
 }
