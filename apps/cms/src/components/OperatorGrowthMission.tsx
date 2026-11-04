@@ -347,7 +347,11 @@ export function OperatorGrowthMission({
         <p className="text-sm text-lantern-muted">{scheduledCheck}</p>
       </section>
       {!mission ? (
-        <MissionAttention applicationId={applicationId} attention={attention} />
+        <MissionAttention
+          applicationId={applicationId}
+          attention={attention}
+          showSchedule={false}
+        />
       ) : null}
       {mission ? (
         <>
@@ -458,6 +462,7 @@ export function OperatorGrowthMission({
               <MissionAttention
                 applicationId={applicationId}
                 attention={currentAttention}
+                showSchedule={false}
               />
             </div>
           ) : null}
@@ -475,6 +480,7 @@ export function OperatorGrowthMission({
                 <MissionAttention
                   applicationId={applicationId}
                   attention={{ ...attention, requests: preparationDiagnostics }}
+                  showSchedule={false}
                 />
               </div>
             </details>
