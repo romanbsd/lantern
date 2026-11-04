@@ -11,6 +11,7 @@ import type {
 import { StoreConversionReadoutSchema } from "@lantern/contracts";
 import { growthStageFixture } from "../../../test-support/growth-stage-fixture.js";
 import { OperatorGrowthStage } from "../src/components/OperatorGrowthStage.js";
+import { getMissionAttention } from "../src/components/MissionAttention.js";
 import type { MissionRun } from "../src/components/OperatorGrowthMission.js";
 import type { RunSchedule } from "@lantern/contracts";
 
@@ -47,26 +48,27 @@ describe("primary mission attention", () => {
     ["user_input", "Your input is needed", "You"],
     ["safety_pause", "A safety control is pausing work", "Authorized operator"],
   ])(
-    "shows %s with its owner and next check, outside advanced controls",
+    "shows %s with its owner and saved request, outside advanced controls",
     (kind, heading, owner) => {
       const run = attentionRun(kind);
+      const schedule = {
+        applicationId: run.applicationId,
+        enabled: true,
+        nextRunAt: "2026-10-30T10:00:00.000Z",
+      } as RunSchedule;
       const html = renderToStaticMarkup(
         <OperatorGrowthStage
           review={{ ...fixture.review, state: "blocked" }}
           missionRun={run}
-          missionSchedule={
-            {
-              applicationId: run.applicationId,
-              enabled: true,
-              nextRunAt: "2026-10-30T10:00:00.000Z",
-            } as RunSchedule
-          }
+          missionSchedule={schedule}
         />,
       );
       expect(html).toContain(heading);
       expect(html).toContain(`Action owner: ${owner}`);
-      expect(html).toContain("Next automatic check:");
-      expect(html).toContain('dateTime="2026-10-30T10:00:00.000Z"');
+      expect(html).toContain("Specific saved next step");
+      expect(
+        getMissionAttention(run.applicationId, run, schedule).nextRunAt,
+      ).toBe("2026-10-30T10:00:00.000Z");
       if (kind !== "user_input")
         expect(html).not.toContain("Your input is needed");
       if (kind === "system_failure")
