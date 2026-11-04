@@ -157,13 +157,13 @@ export class PostgresEveRunBindingStore {
              usage_accounting = CASE WHEN ${update.usage !== undefined}
                THEN ${update.usage?.accounting == null ? null : this.sql.json(update.usage.accounting)}
                ELSE usage_accounting END,
-             pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : this.sql.json(update.pendingInputRequests as never)}, pending_input_requests),
+             pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : this.sql.json(update.pendingInputRequests)}, pending_input_requests),
              output = CASE WHEN ${update.output !== undefined}
-               THEN ${update.output === undefined ? null : this.sql.json(update.output as never)} ELSE output END,
+               THEN ${update.output === undefined ? null : this.sql.json(update.output)} ELSE output END,
              completed_message = CASE WHEN ${update.completedMessage !== undefined}
                THEN ${update.completedMessage ?? null} ELSE completed_message END,
              error = CASE WHEN ${update.error !== undefined}
-               THEN ${update.error === undefined ? null : this.sql.json(update.error as never)} ELSE error END,
+               THEN ${update.error === undefined ? null : this.sql.json(update.error)} ELSE error END,
              updated_at = now()
        WHERE application_id = ${applicationId} AND run_id = ${runId}
          AND stream_index <= ${update.streamIndex}
@@ -261,13 +261,13 @@ export class PostgresEveRunBindingStore {
                cache_write_tokens = ${interpretedUsage.cacheWriteTokens},
                cost_micros = ${interpretedUsage.costMicros},
                usage_accounting = ${tx.json(accounting)},
-               pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : tx.json(update.pendingInputRequests as never)}, pending_input_requests),
+               pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : tx.json(update.pendingInputRequests)}, pending_input_requests),
                output = CASE WHEN ${update.output !== undefined}
-                 THEN ${update.output === undefined ? null : tx.json(update.output as never)} ELSE output END,
+                 THEN ${update.output === undefined ? null : tx.json(update.output)} ELSE output END,
                completed_message = CASE WHEN ${update.completedMessage !== undefined}
                  THEN ${update.completedMessage ?? null} ELSE completed_message END,
                error = CASE WHEN ${update.error !== undefined}
-                 THEN ${update.error === undefined ? null : tx.json(update.error as never)} ELSE error END,
+                 THEN ${update.error === undefined ? null : tx.json(update.error)} ELSE error END,
                updated_at = now()
          WHERE application_id = ${applicationId} AND run_id = ${runId}
          RETURNING *

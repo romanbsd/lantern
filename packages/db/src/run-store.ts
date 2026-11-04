@@ -506,7 +506,7 @@ export class PostgresRunStore {
              started_at = CASE WHEN ${changes.started ?? false} THEN now() ELSE started_at END,
              completed_at = CASE WHEN ${changes.completed ?? false} THEN now() ELSE completed_at END,
              attempt_count = attempt_count + ${changes.incrementAttempt ? 1 : 0}
-       WHERE id = ${runId} AND status = ANY(${this.sql.array([...allowed])}::agent_run_status[])
+       WHERE id = ${runId} AND status = ANY(${[...allowed]}::agent_run_status[])
       RETURNING id, company_id, application_id, parent_run_id, role,
                 role_revision, capability, status, input, output, error, trace_id,
                 causation_id, correlation_id, requested_by_kind,

@@ -200,9 +200,9 @@ export class PostgresAttributionConfidenceStore implements AttributionConfidence
           ${transaction.json(assessment.subject)}, ${assessment.evaluatorName},
           ${assessment.evaluatorVersion}, ${idempotencyKey}, ${assessment.requestSha256},
           ${assessment.grade}, ${transaction.json(assessment.dimensions)},
-          ${transaction.array(assessment.reasonCodes)},
-          ${transaction.array(assessment.authorizedUses)},
-          ${transaction.array(assessment.evidenceIds)}::uuid[], ${assessment.evaluatedAt},
+          ${assessment.reasonCodes},
+          ${assessment.authorizedUses},
+          ${assessment.evidenceIds}::uuid[], ${assessment.evaluatedAt},
           ${assessment.supersedesAssessmentId}, ${assessment.createdBy}
         )
         ON CONFLICT (application_id, request_sha256) DO NOTHING

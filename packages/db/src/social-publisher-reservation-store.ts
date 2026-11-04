@@ -93,6 +93,6 @@ export class PostgresSocialPublisherReservationStore implements SocialPublisherR
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication-account:${companyId}:${accountIdentity}`}, 0))`;
       return await fn();
     });
-    return result as T;
+    return result;
   }
 }

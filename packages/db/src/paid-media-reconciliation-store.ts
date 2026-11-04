@@ -459,7 +459,7 @@ export class PostgresPaidMediaReconciliationStore {
       ) VALUES (
         ${finding.applicationId}, ${finding.companyId}, ${finding.bindingId},
         ${finding.kind}, ${finding.severity}, ${finding.dedupeKey},
-        ${this.sql.json(finding.details as never)}, ${finding.observedAt},
+        ${this.sql.json(finding.details)}, ${finding.observedAt},
         ${finding.observedAt}, ${finding.runId}
       )
       ON CONFLICT (application_id, binding_id, kind, dedupe_key) DO UPDATE
