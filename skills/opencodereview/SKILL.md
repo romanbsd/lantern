@@ -113,8 +113,11 @@ import {
   assembleCodexAttestation,
   prepareCodexAttestation,
 } from "./skills/opencodereview/scripts/delegate-review.mjs";
+import { useArtifactDirectory } from "./skills/opencodereview/scripts/review-lib.mjs";
 
 const requestPath = "/checkout/.lantern-dev/delegate-review-.../request.json";
+const root = "/checkout";
+useArtifactDirectory(root, ".lantern-dev");
 const prepared = prepareCodexAttestation({ requestPath });
 // Send prepared.prompt and prepared.schema to the independent selected reviewer.
 // The host writes this ignored file only after observing the CLI thread.started event.
@@ -138,6 +141,14 @@ const result = assembleCodexAttestation({
 });
 // `result.proof` is returned only after the existing aggregate verifier passes.
 ```
+
+Project adapters that use a custom artifact root must register it explicitly
+before preparation or assembly. Lantern uses
+`useArtifactDirectory(root, ".lantern-dev")` from
+`scripts/review-lib.mjs`; call it in each process that invokes these helpers.
+The helper does not infer a custom root from the request path or relax its
+artifact-root containment check. Projects without an adapter keep the
+`.ocr-review` default.
 
 For an explicitly authorized `reviewMode: "primary"` request with no native
 review artifacts, pass `nativeEvidence: []` instead. Preparation rechecks the
