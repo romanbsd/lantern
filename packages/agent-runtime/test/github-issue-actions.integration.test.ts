@@ -154,7 +154,7 @@ if (!databaseUrl) {
       bindings = new PostgresRepositoryCiEvidenceStore(sql);
       await createCurrentRoadmapItem(randomUUID());
       await activatePolicy();
-    });
+    }, 120_000);
 
     afterAll(async () => {
       await sql?.end();

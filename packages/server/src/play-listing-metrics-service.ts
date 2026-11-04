@@ -413,7 +413,18 @@ export function createPlayListingMetricsService(
           }
         : null;
     },
-    audit: (transaction, event) =>
-      new PostgresAuditStore(transaction).record(event),
+    audit: async (transaction, event) => {
+      // Ingest inserts the immutable request artifact before this callback.
+      // Its uniqueness check serializes concurrent identical imports, including
+      // requests whose initial receipt lookup both ran before the first commit.
+      const [existing] = await transaction<{ id: string }[]>`
+        SELECT id FROM audit_events
+        WHERE application_id = ${event.applicationId ?? null}
+          AND company_id = ${event.companyId ?? null}
+          AND event_type = ${event.eventType}
+          AND request_id = ${event.requestId ?? null}
+        LIMIT 1`;
+      if (!existing) await new PostgresAuditStore(transaction).record(event);
+    },
   });
 }
