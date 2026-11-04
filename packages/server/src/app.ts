@@ -1,3 +1,4 @@
+import { createPlayListingMetricsService } from "./play-listing-metrics-service.js";
 import express, {
   type ErrorRequestHandler,
   type Express,
@@ -996,6 +997,10 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    playListingMetrics: createPlayListingMetricsService(
+      options.database.sql,
+      logger,
+    ),
     operationalAlerts: new OperationalAlertTriageService(
       new PostgresOperationalAlertTriageStore(options.database.sql),
       logger.child({ component: "operational-alert-triage" }),

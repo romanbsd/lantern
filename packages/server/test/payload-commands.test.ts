@@ -1,3 +1,4 @@
+import type { PlayListingMetricsService } from "../src/play-listing-metrics-service.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import {
@@ -2438,5 +2439,74 @@ describe("Payload command boundary", () => {
     expect(response.status).toBe(400);
     expect(response.body.error).toBe("invalid_request");
     expect(state.updateBudgetLimit).not.toHaveBeenCalled();
+  });
+});
+
+describe("Play listing CSV authenticated command boundary", () => {
+  it("requires service authentication and forwards the actor and application through the shared dispatcher", async () => {
+    const { default: express } = await import("express");
+    const { createPayloadCommandsRouter } =
+      await import("../src/routes/payload-commands.js");
+    const { OperatorCommandService } =
+      await import("../src/operator-command-service.js");
+    const { createLogger } = await import("@lantern/observability");
+    const preview = vi.fn(async () => ({ preview: true }));
+    const ingest = vi.fn(async () => ({ imported: true }));
+    const commands = new OperatorCommandService({
+      playListingMetrics: {
+        preview,
+        import: ingest,
+      } as unknown as PlayListingMetricsService,
+    });
+    const app = express();
+    app.use(express.json());
+    app.use(
+      "/commands",
+      createPayloadCommandsRouter({
+        secrets: [commandSecret],
+        serviceId,
+        commands,
+        logger: createLogger({ service: "test", level: "silent" }),
+      }),
+    );
+    const input = {
+      csv: "Date\n",
+      requestId: "33333333-3333-4333-8333-333333333333",
+      expectedPackageName: "org.example.app",
+      previewSha256: "a".repeat(64),
+      scopeConfirmed: true,
+    };
+    const body = {
+      actor: { id: "payload-user:staff" },
+      command: { type: "play_listing_csv.import", applicationId, input },
+    };
+    expect((await request(app).post("/commands").send(body)).status).toBe(401);
+    expect(ingest).not.toHaveBeenCalled();
+    const response = await request(app)
+      .post("/commands")
+      .set("authorization", `Bearer ${commandSecret}`)
+      .set("x-lantern-service-id", serviceId)
+      .send(body);
+    expect(response.status).toBe(200);
+    expect(response.body.result).toEqual({ imported: true });
+    expect(ingest).toHaveBeenCalledWith(
+      applicationId,
+      input,
+      "payload-user:staff",
+    );
+    const read = await request(app)
+      .post("/commands")
+      .set("authorization", `Bearer ${commandSecret}`)
+      .set("x-lantern-service-id", serviceId)
+      .send({
+        actor: body.actor,
+        command: {
+          type: "play_listing_csv.preview",
+          applicationId,
+          input: { csv: "Date\n" },
+        },
+      });
+    expect(read.status).toBe(200);
+    expect(preview).toHaveBeenCalledWith(applicationId, { csv: "Date\n" });
   });
 });

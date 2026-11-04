@@ -1,3 +1,4 @@
+import { PlayListingMetricsConflictError } from "./play-listing-metrics-service.js";
 import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
 import { OneOffResearchRunStateError } from "./one-off-research-run-service.js";
 import {
@@ -200,6 +201,14 @@ export type HttpErrorClassification = {
 export function classifyHttpError(
   error: unknown,
 ): HttpErrorClassification | null {
+  if (error instanceof PlayListingMetricsConflictError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: error.message,
+      body: { error: error.name, message: error.message },
+    };
+  }
   if (error instanceof GitHubIssueIntentAdmissionError) {
     return {
       status: 409,

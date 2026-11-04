@@ -1,3 +1,4 @@
+import type { PlayListingMetricsService } from "./play-listing-metrics-service.js";
 import {
   PayloadOperatorCommandSchema,
   type PayloadOperatorCommand,
@@ -52,6 +53,7 @@ export type { ExternalActionCommandStore } from "./operator-command-types.js";
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  playListingMetrics?: PlayListingMetricsService;
   growthStages?: {
     approve(
       applicationId: string,
@@ -397,6 +399,16 @@ function buildOperatorCommandHandlers(
         actorId,
         command.requestId,
       ),
+    "play_listing_csv.preview": (command) =>
+      requireService(
+        services.playListingMetrics,
+        "Play listing CSV import is unavailable",
+      ).preview(command.applicationId, command.input),
+    "play_listing_csv.import": (command, actorId) =>
+      requireService(
+        services.playListingMetrics,
+        "Play listing CSV import is unavailable",
+      ).import(command.applicationId, command.input, actorId),
     "store_report_collection.queue": (command, actorId) =>
       collectionQueues().queueStoreReportCollection(
         command.applicationId,

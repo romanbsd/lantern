@@ -1,3 +1,7 @@
+import {
+  PlayListingCsvPreviewInputSchema,
+  PlayListingCsvImportInputSchema,
+} from "./play-listing-metrics.js";
 import { z } from "zod";
 import { GrowthStageApprovalInputSchema } from "./growth-stage.js";
 import { SupportAutomationConfigurationSchema } from "./support-acknowledgements.js";
@@ -594,6 +598,20 @@ export type OneOffResearchRunInput = z.infer<
 >;
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("play_listing_csv.preview"),
+      applicationId: ApplicationIdSchema,
+      input: PlayListingCsvPreviewInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("play_listing_csv.import"),
+      applicationId: ApplicationIdSchema,
+      input: PlayListingCsvImportInputSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("operational_alert.triage.read"),
