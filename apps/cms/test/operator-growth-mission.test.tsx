@@ -368,6 +368,40 @@ describe("growth mission operator controls", () => {
       ).not.toContain("Your next step: review the proposed listing");
     }
   });
+  it("does not promise stage evaluation when a saved mission is paused under an enabled schedule", () => {
+    const html = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={schedule}
+        run={
+          {
+            id: missionId,
+            applicationId: appId,
+            status: "completed",
+            output: {
+              missionId,
+              cycle: 0,
+              state: "paused",
+              summary: "The application is paused.",
+              runIds: [],
+              nextObservationAt: "2026-11-03T00:00:00.000Z",
+              blockers: [],
+              requests: [],
+            },
+          } as MissionRun
+        }
+      />,
+    );
+    expect(html).toContain("Mission is not running automatically");
+    expect(html).toContain(
+      "The enabled schedule may check status, but a status check alone does not resume the mission or advance stages.",
+    );
+    expect(html).toContain("Next scheduled check:");
+    expect(html).toContain("Pause mission");
+    expect(html).not.toContain("At the next scheduled worker check, evaluate");
+    expect(html).not.toContain("the next evidence cycle");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
   it("states maintenance and schedule uncertainty for invalid or foreign-scope mission data", () => {
     const invalid = renderToStaticMarkup(
       <OperatorGrowthMission
