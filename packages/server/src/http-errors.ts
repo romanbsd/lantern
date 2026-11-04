@@ -1,3 +1,4 @@
+import { PlayListingCsvRuntimeError } from "@lantern/adapters";
 import { PlayListingMetricsConflictError } from "./play-listing-metrics-service.js";
 import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
 import { OneOffResearchRunStateError } from "./one-off-research-run-service.js";
@@ -201,6 +202,14 @@ export type HttpErrorClassification = {
 export function classifyHttpError(
   error: unknown,
 ): HttpErrorClassification | null {
+  if (error instanceof PlayListingCsvRuntimeError) {
+    return {
+      status: 503,
+      eventType: "http.request.upstream_error",
+      logMessage: error.message,
+      body: { error: error.name, message: error.message },
+    };
+  }
   if (error instanceof PlayListingMetricsConflictError) {
     return {
       status: 409,

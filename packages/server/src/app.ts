@@ -999,7 +999,7 @@ export function createApp(options: {
   const commands = new OperatorCommandService({
     playListingMetrics: createPlayListingMetricsService(
       options.database.sql,
-      logger,
+      logger.child({ component: "play-listing-metrics" }),
     ),
     operationalAlerts: new OperationalAlertTriageService(
       new PostgresOperationalAlertTriageStore(options.database.sql),

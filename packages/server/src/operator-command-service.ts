@@ -154,6 +154,11 @@ function requireService<T>(value: T | undefined, message: string): T {
 function buildOperatorCommandHandlers(
   services: OperatorCommandServices,
 ): OperatorCommandHandlerMap {
+  const playListingMetrics = () =>
+    requireService(
+      services.playListingMetrics,
+      "Play listing CSV operations are unavailable",
+    );
   const billedToolRecovery = () =>
     requireService(
       services.billedToolRecovery,
@@ -400,15 +405,13 @@ function buildOperatorCommandHandlers(
         command.requestId,
       ),
     "play_listing_csv.preview": (command) =>
-      requireService(
-        services.playListingMetrics,
-        "Play listing CSV import is unavailable",
-      ).preview(command.applicationId, command.input),
+      playListingMetrics().preview(command.applicationId, command.input),
     "play_listing_csv.import": (command, actorId) =>
-      requireService(
-        services.playListingMetrics,
-        "Play listing CSV import is unavailable",
-      ).import(command.applicationId, command.input, actorId),
+      playListingMetrics().import(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
     "store_report_collection.queue": (command, actorId) =>
       collectionQueues().queueStoreReportCollection(
         command.applicationId,

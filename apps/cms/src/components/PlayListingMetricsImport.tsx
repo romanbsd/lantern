@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   PlayListingCsvPreviewSchema,
   PlayListingCsvReceiptSchema,
@@ -32,9 +33,18 @@ export function PlayListingMetricsImport({
   applicationName: string;
   latestReceipt?: PlayListingCsvReceipt | null;
 }) {
+  const router = useRouter();
   const [csv, setCsv] = useState<string | null>(null);
   const [preview, setPreview] = useState<PlayListingCsvPreview | null>(null);
-  const [receipt, setReceipt] = useState(latestReceipt);
+  const [savedReceipt, setReceipt] = useState<PlayListingCsvReceipt | null>(
+    null,
+  );
+  const receipt = [latestReceipt, savedReceipt]
+    .filter(
+      (item): item is PlayListingCsvReceipt =>
+        item != null && item.applicationId === applicationId,
+    )
+    .sort((left, right) => right.importedAt.localeCompare(left.importedAt))[0];
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
@@ -42,7 +52,7 @@ export function PlayListingMetricsImport({
   // The ref closes the same-render double-submit window as well as React's disabled state.
   const inFlight = useRef(false);
   async function choose(file?: File) {
-    if (inFlight.current) return;
+    if (!file || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setCsv(null);
@@ -51,9 +61,10 @@ export function PlayListingMetricsImport({
     requestId.current = null;
     setStatus({ kind: "idle" });
     try {
-      if (!file) return;
       if (file.size > playListingCsvByteLimit)
-        throw new Error("Choose a UTF-8 CSV no larger than 128 KiB.");
+        throw new Error(
+          "Choose a UTF-8 CSV within the byte limit shown above.",
+        );
       const content = new TextDecoder("utf-8", {
         fatal: true,
         ignoreBOM: true,
@@ -63,7 +74,7 @@ export function PlayListingMetricsImport({
       setStatus({
         kind: "error",
         message:
-          "Cannot read this file. Choose a UTF-8 CSV no larger than 128 KiB.",
+          "Cannot read this file. Choose a UTF-8 CSV within the byte limit shown above.",
       });
     } finally {
       inFlight.current = false;
@@ -114,6 +125,7 @@ export function PlayListingMetricsImport({
           });
         }
       } else {
+        requestId.current = null;
         setPreview(null);
         setConfirmed(false);
         const outcome = await executeOperatorCommand(
@@ -157,13 +169,15 @@ export function PlayListingMetricsImport({
         Export time series (CSV). This import makes no external calls.
       </p>
       <label className="block space-y-2 text-sm font-medium">
-        Daily time-series CSV
+        Daily time-series CSV (up to {playListingCsvByteLimit / 1024} KiB)
         <input
           type="file"
           accept=".csv,text/csv"
           disabled={busy}
           onChange={(event) => {
-            void choose(event.target.files?.[0]);
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            void choose(file);
           }}
           className="block w-full text-sm"
         />
@@ -254,7 +268,7 @@ export function PlayListingMetricsImport({
           <button
             type="button"
             className="underline underline-offset-4"
-            onClick={() => window.location.reload()}
+            onClick={() => router.refresh()}
           >
             Reload measurements
           </button>
