@@ -1378,27 +1378,91 @@ suite("observed conversion readout production SQL", () => {
   });
 
   it("does not confound unchanged content when a later snapshot has a new source revision", async () => {
-    const copyId = await makeBoundExperimentCopy();
-    const [published] = await sql<Array<{ content: unknown; revision_sha256: string }>>`
-      SELECT content,revision_sha256 FROM store_listing_snapshots
-      WHERE application_id=${applicationId} AND id=${snapshotId}
-    `;
-    if (!published) throw new Error("Missing publication snapshot fixture");
-    const later = await insertLaterListingSnapshot(
-      published.content,
-      "later-listing-source-revision",
-    );
-    expect(later.revisionSha256).not.toBe(published.revision_sha256);
+    const previousTime = currentTime;
+    currentTime = new Date("2026-10-30T00:00:00.000Z");
+    try {
+      await clearFixtureExports();
+      const copyId = await makeBoundExperimentCopy();
+      const [published] = await sql<
+        Array<{ content: unknown; revision_sha256: string }>
+      >`
+        SELECT content,revision_sha256 FROM store_listing_snapshots
+        WHERE application_id=${applicationId} AND id=${snapshotId}
+      `;
+      const [approved] = await sql<Array<{ content: unknown }>>`
+        SELECT request #> '{proposal,targetContent}' AS content
+        FROM external_actions
+        WHERE application_id=${applicationId} AND id=${actionId}
+      `;
+      if (!published || !approved)
+        throw new Error("Missing approved publication fixture");
+      const approvedContent = StoreListingContentSchema.parse(approved.content);
+      const publishedContent = StoreListingContentSchema.parse(
+        published.content,
+      );
+      expect(publishedContent).toEqual(approvedContent);
 
-    const result = await new PostgresStoreConversionReadoutStore(
-      sql,
-      () => currentTime,
-    ).advance(applicationId, copyId, actor);
-    expect(result.storeConversionReadout).toMatchObject({
-      status: "collecting",
-      outcome: null,
-    });
-    expect(result.storeConversionReadout?.blocker).not.toContain("snapshot");
+      const later = await insertLaterListingSnapshot(
+        publishedContent,
+        "later-listing-source-revision",
+      );
+      const [retained] = await sql<
+        Array<{ content: unknown; revision_sha256: string }>
+      >`
+        SELECT content,revision_sha256 FROM store_listing_snapshots
+        WHERE application_id=${applicationId} AND id=${later.id}
+      `;
+      if (!retained) throw new Error("Missing later listing snapshot fixture");
+      expect(StoreListingContentSchema.parse(retained.content)).toEqual(
+        approvedContent,
+      );
+      expect(
+        storeListingContentSha256(
+          StoreListingContentSchema.parse(retained.content),
+        ),
+      ).toBe(storeListingContentSha256(approvedContent));
+      expect(retained.revision_sha256).not.toBe(published.revision_sha256);
+      expect(later.revisionSha256).toBe(retained.revision_sha256);
+
+      const result = await new PostgresStoreConversionReadoutStore(
+        sql,
+        () => currentTime,
+      ).advance(applicationId, copyId, actor);
+      expect(result.storeConversionReadout).toMatchObject({
+        status: "collecting",
+        planSha256: "c".repeat(64),
+        window: {
+          startDay: "2026-10-27",
+          endDay: "2026-10-29",
+          reportingDeadlineDay: "2026-11-05",
+          durationDays: 2,
+        },
+        coveredDays: 0,
+        missingDays: ["2026-10-27", "2026-10-28"],
+        aggregate: null,
+        collectionFreshness: "unknown",
+        blocker:
+          "The fixed measurement window is complete; waiting for missing exports through 2026-11-05 UTC.",
+        outcome: null,
+        completedAt: null,
+        learning: null,
+      });
+      expect(result.status).toBe("draft");
+      expect(result.decision).toBe("pending");
+
+      const [stored] = await sql<Array<{ specification: unknown }>>`
+        SELECT specification FROM experiments
+        WHERE application_id=${applicationId} AND id=${copyId}
+      `;
+      const persisted = ExperimentSchema.parse(stored?.specification);
+      expect(persisted.status).toBe("draft");
+      expect(persisted.decision).toBe("pending");
+      expect(persisted.storeConversionReadout).toEqual(
+        result.storeConversionReadout,
+      );
+    } finally {
+      currentTime = previousTime;
+    }
   });
 
   it("retains a real post-publication locale field change as a known confound", async () => {
