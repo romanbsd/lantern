@@ -74,6 +74,36 @@ const failedMeasurement: ApplicationMeasurement = {
   ],
 };
 
+const workingConnectionMeasurement: ApplicationMeasurement = {
+  ...emptyMeasurement,
+  collections: [
+    {
+      provider: "google-analytics-data",
+      stream: "traffic",
+      status: "healthy",
+      watermarkAt: "2026-11-03T08:00:00.000Z",
+      lastAttemptAt: "2026-11-03T08:00:00.000Z",
+      lastSuccessAt: "2026-11-03T08:00:00.000Z",
+      freshUntil: "2026-11-04T08:00:00.000Z",
+      errorCode: null,
+      errorMessage: null,
+    },
+  ],
+  integrationConnections: [
+    {
+      id: "12121212-1212-4121-8121-121212121212",
+      scope: "application",
+      provider: "google-analytics-data",
+      displayName: "Analytics — awaiting Viewer permission",
+      accountIdentity: "GA4 property",
+      secretRef: null,
+      enabled: true,
+      healthStatus: "healthy",
+      lastCheckedAt: "2026-11-03T08:00:00.000Z",
+    },
+  ],
+};
+
 const emptyChartWindow: ApplicationChartWindow = {
   applicationId,
   range: {
@@ -128,6 +158,29 @@ describe("OperatorMeasurement", () => {
     expect(html).not.toContain("Apply privacy request");
     expect(html).not.toContain("Customer voice privacy request");
     expect(html).not.toContain("No collection cursors are available.");
+  });
+
+  it("uses provider identity and current health/collection receipts instead of a configured permission claim", () => {
+    const html = renderToStaticMarkup(
+      <OperatorMeasurement
+        measurement={workingConnectionMeasurement}
+        chartWindow={emptyChartWindow}
+      />,
+    );
+    const element = document.createElement("div");
+    element.innerHTML = html;
+    const heading = element.querySelector("h3");
+    expect(heading?.textContent).toBe("google-analytics-data connection");
+    expect(html).toContain(
+      "Configured name (metadata): Analytics — awaiting Viewer permission",
+    );
+    expect(html).toContain("Latest connection health receipt: healthy");
+    expect(html).toContain("Collection evidence");
+    expect(html).toContain("Fresh");
+    expect(html).toContain("traffic");
+    expect(html).not.toContain(
+      "google-analytics-data connection — awaiting Viewer permission",
+    );
   });
 
   it("shows an empty cursor list without mounting Chart", () => {

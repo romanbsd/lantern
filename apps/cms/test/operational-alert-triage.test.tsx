@@ -107,6 +107,51 @@ describe("OperatorOperationalAlerts", () => {
     document.body.innerHTML = "";
   });
 
+  it("keeps resolved alert cards collapsed by default and toggles history without a mutation", async () => {
+    const resolvedAlerts = Array.from({ length: 64 }, (_, index) => ({
+      ...alert,
+      id: `a${String(index).padStart(7, "0")}-0000-4000-8000-000000000000`,
+      status: "resolved" as const,
+      resolvedAt: timestamp,
+    }));
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json({
+        result: {
+          alerts: resolvedAlerts,
+          candidates: [],
+          history: readResult.history,
+        },
+      }),
+    );
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<OperatorOperationalAlerts applicationId={applicationId} />);
+    });
+    expect(host.textContent).toContain("0 open alerts · 64 resolved alerts");
+    expect(host.textContent).toContain(
+      "No open operational alerts for this application.",
+    );
+    expect(host.querySelectorAll("#operational-alert-list li")).toHaveLength(0);
+    expect(host.querySelector(`a[href*="${failedRunId}"]`)).not.toBeNull();
+    expect(host.querySelector(`a[href*="${recoveryId}"]`)).not.toBeNull();
+
+    const toggle = host.querySelector<HTMLButtonElement>(
+      "button[aria-controls='operational-alert-list']",
+    )!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll("#operational-alert-list li")).toHaveLength(
+      64,
+    );
+    expect(vi.mocked(submitLanternCommand)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]![0].type).toBe(
+      "operational_alert.triage.read",
+    );
+    await act(async () => root.unmount());
+  });
+
   it("shows history, freezes the full intent after an unknown result, and retries malformed success unchanged", async () => {
     vi.mocked(submitLanternCommand)
       .mockResolvedValueOnce(Response.json({ result: readResult }))

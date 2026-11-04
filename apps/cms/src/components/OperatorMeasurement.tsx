@@ -176,6 +176,9 @@ function ConnectionsSection({
               <CollectorConnectionCard
                 applicationId={measurement.id}
                 connection={connection}
+                collections={measurement.collections.filter(
+                  (collection) => collection.provider === connection.provider,
+                )}
               />
             </li>
           ))}
@@ -188,9 +191,11 @@ function ConnectionsSection({
 function CollectorConnectionCard({
   applicationId,
   connection,
+  collections,
 }: {
   applicationId: string;
   connection: CollectorConnection;
+  collections: ApplicationMeasurement["collections"];
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
@@ -222,16 +227,19 @@ function CollectorConnectionCard({
       <article className="space-y-4">
         <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
           <div>
-            <h3 className="font-semibold">{connection.displayName}</h3>
+            <h3 className="font-semibold">{connection.provider} connection</h3>
+            <p className="mt-1 text-xs text-lantern-muted">
+              Configured name (metadata): {connection.displayName}
+            </p>
             <p className="mt-1 text-sm text-lantern-muted">
               {connection.provider} · {connection.scope} ·{" "}
               {connection.accountIdentity}
             </p>
             <p className="mt-1 text-xs text-lantern-muted">
-              Health: {connection.healthStatus}
+              Latest connection health receipt: {connection.healthStatus}
               {connection.lastCheckedAt
                 ? ` · ${formatIso(connection.lastCheckedAt)}`
-                : ""}
+                : " · check time unknown"}
             </p>
           </div>
           <StatusPill
@@ -239,6 +247,32 @@ function CollectorConnectionCard({
             tone={connection.enabled ? "success" : "neutral"}
           />
         </header>
+        <section aria-label={`${connection.provider} collection receipts`}>
+          <h4 className="text-sm font-medium">Collection evidence</h4>
+          {collections.length === 0 ? (
+            <p className="mt-1 text-xs text-lantern-muted">
+              No collection receipt is available for this provider.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-2">
+              {collections.map((collection) => (
+                <li
+                  key={`${collection.provider}:${collection.stream}`}
+                  className="flex flex-wrap items-center gap-2 text-xs"
+                >
+                  <span>{collection.stream}</span>
+                  <StatusPill {...collectionStatusDisplay(collection.status)} />
+                  <span className="text-lantern-muted">
+                    last success {formatIso(collection.lastSuccessAt)}
+                    {collection.freshUntil
+                      ? ` · fresh until ${formatIso(collection.freshUntil)}`
+                      : " · freshness unknown"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
         <div className="flex flex-wrap gap-2">
           {connection.provider !== customerVoiceFeedProvider &&
           connection.provider !== chatwootProvider ? (
@@ -380,7 +414,7 @@ function Ga4CollectionControls({
         void collect(event);
       }}
       className="space-y-3"
-      aria-label={`Collect GA4 for ${connection.displayName}`}
+      aria-label={`Collect GA4 for ${connection.provider}`}
     >
       <strong>Collect GA4 report</strong>
       {formLabel("Report stream", `ga4-report-${connection.id}`)}
@@ -534,7 +568,7 @@ function SearchConsoleCollectionControls({
         void collect(event);
       }}
       className="space-y-3"
-      aria-label={`Collect Search Console for ${connection.displayName}`}
+      aria-label={`Collect Search Console for ${connection.provider}`}
     >
       <strong>Collect Search Console report</strong>
       {formLabel("Report stream", `search-console-report-${connection.id}`)}
@@ -695,7 +729,7 @@ function StoreReportCollectionControls({
         void collect(event);
       }}
       className="space-y-3"
-      aria-label={`Collect store reports for ${connection.displayName}`}
+      aria-label={`Collect store reports for ${connection.provider}`}
     >
       <strong>
         Collect{" "}
@@ -848,7 +882,7 @@ function CustomerVoiceCollectionControls({
         void collect(event);
       }}
       className="space-y-3"
-      aria-label={`Collect customer voice for ${connection.displayName}`}
+      aria-label={`Collect customer voice for ${connection.provider}`}
     >
       <strong>
         {connection.provider === customerVoiceFeedProvider
@@ -999,7 +1033,8 @@ function formLabel(label: string, controlName: string) {
   );
 }
 
-function formatIso(iso: string): string {
+function formatIso(iso: string | null): string {
+  if (!iso) return "unknown";
   const value = new Date(iso);
   return Number.isNaN(value.getTime()) ? iso : value.toISOString();
 }
