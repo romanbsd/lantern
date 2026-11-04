@@ -519,9 +519,23 @@ if (!databaseUrl) {
         sourceAgeDays: 8,
         notReadyReasons: ["source_stale"],
       });
-      expect(await staleStore.prepare(applicationId)).toMatchObject({
-        evidenceId: corrected.evidenceId,
+      expect(await staleStore.prepare(applicationId)).toEqual({
+        plan: null,
+        evidenceId: null,
+        sourceAgeDays: null,
         notReadyReasons: ["source_stale"],
+      });
+      const afterStalePrepareCount = await sql<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM evidence_records
+         WHERE application_id=${applicationId}
+           AND source='growth-mission.play-listing-observation-plan.v1'
+      `;
+      expect(afterStalePrepareCount[0]?.count).toBe(correctedCount[0]?.count);
+      expect(await staleStore.read(applicationId)).toMatchObject({
+        evidenceId: corrected.evidenceId,
+        sourceAgeDays: 8,
+        notReadyReasons: ["source_stale"],
+        plan: corrected.plan,
       });
       await sql`
         UPDATE application_configurations
