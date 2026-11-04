@@ -1,4 +1,10 @@
 import {
+  PlayListingCsvReceiptSchema,
+  playListingCsvProvider,
+  playListingCsvStream,
+  type PlayListingCsvReceipt,
+} from "@lantern/contracts";
+import {
   ApplicationIdSchema,
   ApplicationConfigurationSchema,
   type AppTweakCreditSummary,
@@ -423,6 +429,7 @@ export type AppMarketScanStatus = {
 };
 
 export type ApplicationMeasurement = {
+  playListingCsvImport?: PlayListingCsvReceipt | null;
   id: string;
   name: string;
   collections: DashboardApplication["measurement"]["collections"];
@@ -488,6 +495,7 @@ type ListingVersionRow = {
 };
 
 type MeasurementCollectionRow = {
+  cursor_data?: unknown;
   provider: string;
   stream: string;
   status: DashboardApplication["measurement"]["collections"][number]["status"];
@@ -1657,7 +1665,7 @@ export class PostgresDashboardStore {
             ELSE 'healthy'
           END AS status,
           cursor.watermark_at, cursor.last_attempt_at, cursor.last_success_at,
-          cursor.fresh_until, cursor.error_code, cursor.error_message
+          cursor.fresh_until, cursor.error_code, cursor.error_message, cursor.cursor AS cursor_data
           FROM collection_cursors cursor
          WHERE cursor.application_id = ${applicationId}
          ORDER BY cursor.provider, cursor.stream
@@ -1677,7 +1685,18 @@ export class PostgresDashboardStore {
       `,
     ]);
 
+    const imported = collectionRows.find(
+      (row) =>
+        row.provider === playListingCsvProvider &&
+        row.stream === playListingCsvStream,
+    );
+    const cursor = imported?.cursor_data as { receipt?: unknown } | undefined;
+    const receipt = PlayListingCsvReceiptSchema.safeParse(cursor?.receipt);
     return {
+      playListingCsvImport:
+        receipt.success && receipt.data.applicationId === applicationId
+          ? receipt.data
+          : null,
       id: identity.id,
       name: identity.name,
       collections: collectionRows.map(mapMeasurementCollection),
