@@ -144,7 +144,7 @@ function measurementForAlpha(
   connections: ApplicationMeasurement["integrationConnections"],
 ): ApplicationMeasurement {
   return {
-    id: "app-1",
+    id: "11111111-1111-4111-8111-111111111111",
     name: "Alpha",
     collections: [],
     integrationConnections: connections,
@@ -816,7 +816,7 @@ describe("DashboardCommands", () => {
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "ga4_collection.queue",
       requestId: expect.any(String),
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         connectionId: "e1111111-1111-4111-8111-111111111111",
         stream: "conversions",
@@ -894,7 +894,7 @@ describe("DashboardCommands", () => {
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "search_console_collection.queue",
       requestId: expect.any(String),
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         connectionId,
         stream: "queries",
@@ -957,7 +957,7 @@ describe("DashboardCommands", () => {
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "store_report_collection.queue",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         connectionId,
         provider: "apple-app-store-connect",
@@ -1010,7 +1010,7 @@ describe("DashboardCommands", () => {
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
       type: "store_report_collection.queue",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         provider: "google-play-console",
         expectedAccountIdentity: "applications/com.example.spore",
@@ -1033,7 +1033,7 @@ describe("DashboardCommands", () => {
     await waitForCommandCall();
     expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toMatchObject({
       type: "customer_voice_collection.queue",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         provider: "google-play-console",
         expectedAccountIdentity: "applications/com.example.spore",
@@ -1090,7 +1090,7 @@ describe("DashboardCommands", () => {
     await waitForCommandCall();
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
       type: "customer_voice_collection.queue",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         provider: "customer-voice-feed",
         expectedAccountIdentity: endpoint,
@@ -1150,7 +1150,7 @@ describe("DashboardCommands", () => {
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
       type: "customer_voice_collection.queue",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         provider: "chatwoot",
         expectedAccountIdentity: accountIdentity,
@@ -1203,7 +1203,7 @@ describe("DashboardCommands", () => {
 
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
       type: "store_report_collection.queue",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: {
         provider: "google-play-cloud-storage",
         expectedAccountIdentity: accountIdentity,
@@ -1388,7 +1388,7 @@ describe("DashboardCommands", () => {
     await waitForCommandCall();
     expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
       type: "integration_connection.check",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       input: { connectionId: "e1111111-1111-4111-8111-111111111111" },
     });
 
@@ -1397,7 +1397,7 @@ describe("DashboardCommands", () => {
     );
     expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toEqual({
       type: "integration_connection.enabled",
-      applicationId: "app-1",
+      applicationId: "11111111-1111-4111-8111-111111111111",
       connectionId: "e1111111-1111-4111-8111-111111111111",
       input: { enabled: false },
     });
