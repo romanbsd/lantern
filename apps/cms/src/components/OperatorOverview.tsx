@@ -50,6 +50,13 @@ export function OperatorOverview({
 
   return (
     <main className="space-y-8">
+      <OperatorGrowthMission
+        key={overview.id}
+        applicationId={overview.id}
+        schedule={missionSchedule}
+        run={missionRun}
+        stages={missionStages}
+      />
       {pilotStage ? (
         <OperatorGrowthStage
           review={pilotStage}
@@ -63,13 +70,6 @@ export function OperatorOverview({
         </summary>
         <div className="mt-6 space-y-8">
           {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
-          <OperatorGrowthMission
-            key={overview.id}
-            applicationId={overview.id}
-            schedule={missionSchedule}
-            run={missionRun}
-            stages={missionStages}
-          />
           <RunFailureHistoryPanel
             records={
               overview.runFailureHistory ? [overview.runFailureHistory] : []

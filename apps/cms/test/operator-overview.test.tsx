@@ -12,6 +12,7 @@ import type {
   ApplicationChartWindow,
   ApplicationOverview,
 } from "@lantern/db";
+import type { RunSchedule } from "@lantern/contracts";
 import {
   ApplicationWorkspaceHeader,
   ApplicationWorkspaceNav,
@@ -121,6 +122,70 @@ const emptyChartWindow: ApplicationChartWindow = {
   collectors: [],
 };
 
+const observingMissionRun = {
+  id: "33333333-3333-4333-8333-333333333333",
+  applicationId,
+  status: "completed" as const,
+  output: {
+    missionId: "44444444-4444-4444-8444-444444444444",
+    state: "observing" as const,
+    summary: "Tracking the approved observation plan.",
+    cycle: 1,
+    runIds: [],
+    nextObservationAt: "2026-11-04T18:00:00.000Z",
+    blockers: [],
+    requests: [],
+  },
+};
+
+const observingMissionSchedule = {
+  id: "55555555-5555-4555-8555-555555555555" as RunSchedule["id"],
+  companyId: "66666666-6666-4666-8666-666666666666",
+  applicationId: applicationId as RunSchedule["applicationId"],
+  version: 1,
+  name: "Growth mission check",
+  cronExpression: "0 9 * * *",
+  timezone: "UTC",
+  jitterSeconds: 0,
+  misfirePolicy: "latest" as const,
+  misfireGraceSeconds: 300,
+  maxCatchUpRuns: 1,
+  enabled: true,
+  template: {
+    role: "growth-analyst",
+    capability: "growth.mission.tick",
+    recipient: "growth-analyst",
+    input: {},
+    schemaRef: "growth-mission-v1",
+    schemaHash: "a".repeat(64),
+  },
+  nextScheduledAt: "2026-11-05T09:00:00.000Z",
+  nextRunAt: "2026-11-05T09:00:00.000Z",
+  lastScheduledAt: null,
+  lastRunId: null,
+  skippedOccurrences: 0,
+  createdBy: "operator:test",
+  createdAt: "2026-11-01T09:00:00.000Z",
+  updatedAt: "2026-11-04T09:00:00.000Z",
+};
+
+const observingPilotStage = {
+  applicationId,
+  companyId: "66666666-6666-4666-8666-666666666666",
+  stageSha256: null,
+  requireStageApproval: true,
+  state: "observing" as const,
+  proposal: null,
+  experiment: null,
+  rationale: [],
+  research: [],
+  evidence: [],
+  connectionId: null,
+  actionId: null,
+  actionStatus: null,
+  blockers: [],
+};
+
 const draftOverview: ApplicationOverview = {
   id: applicationId,
   name: "Spore",
@@ -172,6 +237,77 @@ const cards: readonly ApplicationCard[] = [
 ];
 
 describe("OperatorOverview", () => {
+  it("keeps the current mission step and scheduled check visible outside closed advanced details", () => {
+    const html = renderToStaticMarkup(
+      <OperatorOverview
+        overview={draftOverview}
+        chartWindow={emptyChartWindow}
+        missionRun={observingMissionRun}
+        missionSchedule={observingMissionSchedule}
+        pilotStage={observingPilotStage}
+      />,
+    );
+    const container = document.createElement("div");
+    container.innerHTML = html;
+
+    const advancedSummary = [...container.querySelectorAll("summary")].find(
+      (summary) =>
+        summary.textContent === "Advanced controls, reports and history",
+    );
+    const advancedDetails = advancedSummary?.parentElement as
+      HTMLDetailsElement | undefined;
+    const nextStep = container.querySelector<HTMLElement>(
+      '[aria-label="Autonomous next step"]',
+    );
+
+    expect(advancedDetails).toBeInstanceOf(HTMLDetailsElement);
+    expect(advancedDetails?.open).toBe(false);
+    expect(
+      [...container.querySelectorAll("h2")].filter(
+        (heading) => heading.textContent === "Autonomous growth mission",
+      ),
+    ).toHaveLength(1);
+    expect(nextStep).not.toBeNull();
+    expect(nextStep?.closest("details")).toBeNull();
+    expect(nextStep?.textContent).toContain(
+      "At the next scheduled worker check, evaluate analytics baseline",
+    );
+    expect(nextStep?.querySelector("time")?.dateTime).toBe(
+      observingMissionSchedule.nextRunAt,
+    );
+    expect(
+      container.querySelector('[aria-labelledby="pilot-stage-heading"]'),
+    ).not.toBeNull();
+  });
+
+  it("keeps the mission visible and advanced details open when no pilot stage exists", () => {
+    const html = renderToStaticMarkup(
+      <OperatorOverview
+        overview={draftOverview}
+        chartWindow={emptyChartWindow}
+        missionRun={observingMissionRun}
+        missionSchedule={observingMissionSchedule}
+      />,
+    );
+    const container = document.createElement("div");
+    container.innerHTML = html;
+
+    const advancedSummary = [...container.querySelectorAll("summary")].find(
+      (summary) =>
+        summary.textContent === "Advanced controls, reports and history",
+    );
+    expect(advancedSummary?.parentElement).toBeInstanceOf(HTMLDetailsElement);
+    expect((advancedSummary?.parentElement as HTMLDetailsElement).open).toBe(
+      true,
+    );
+    expect(
+      container.querySelectorAll('[aria-label="Autonomous next step"]'),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector('[aria-labelledby="pilot-stage-heading"]'),
+    ).toBeNull();
+  });
+
   it("shows scoped research results above decisions and escapes model text", () => {
     const html = renderToStaticMarkup(
       <OperatorOverview
