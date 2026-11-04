@@ -87,6 +87,59 @@ commands and full acceptance gates are in the Lantern checkout's
 `docs/development-validation.md`. The reusable helper API is in
 [`scripts/delegate-review.mjs`](scripts/delegate-review.mjs).
 
+For a frozen request, `prepareCodexAttestation({ requestPath })` returns a strict
+JSON Schema and prompt bound to the exact request file digest, plus deterministic
+request-relative names for the response, group envelope, and native wrapper/raw
+artifacts. Pass both `prompt` and `schema` to the independently host-selected
+Codex reviewer. The schema is generated per request; never copy it to another
+request. It asks Codex for judgments, exact selected/excluded path coverage,
+native-comment dispositions, findings, failures, and its before/after source
+assertion. Codex must not transcribe file hashes.
+
+After the host has the actual response bytes and launch identity, use:
+
+```js
+import { readFileSync } from "node:fs";
+import {
+  assembleCodexAttestation,
+  prepareCodexAttestation,
+} from "./skills/opencodereview/scripts/delegate-review.mjs";
+
+const requestPath = "/checkout/.lantern-dev/delegate-review-.../request.json";
+const prepared = prepareCodexAttestation({ requestPath });
+// Send prepared.prompt and prepared.schema to the independent selected reviewer.
+const result = assembleCodexAttestation({
+  requestPath,
+  requestSha256: prepared.requestSha256,
+  attestationBytes: readFileSync("/checkout/.lantern-dev/codex-response.json"),
+  reviewerIdentity: {
+    model: "gpt-6-luna", // actual host-selected model
+    threadId: "<host-reported-thread-id>",
+    agentId: "<host-reported-agent-id>",
+  },
+  authorizationPath: "/checkout/.lantern-dev/delegate-review-.../authorization.json",
+  nativeEvidence: [
+    { role: "wrapper", path: "/checkout/.lantern-dev/native/report.json" },
+    { role: "raw", path: "/checkout/.lantern-dev/native/raw.json" },
+  ], // recovery mode: pass the actual immutable pair
+});
+// `result.proof` is returned only after the existing aggregate verifier passes.
+```
+
+For an explicitly authorized `reviewMode: "primary"` request with no native
+review artifacts, pass `nativeEvidence: []` instead. Preparation rechecks the
+frozen official preview/rules and authorization with provider-free OCR commands.
+
+`assembleCodexAttestation` preserves the response bytes and digest, rejects a
+stale request, changed source, identity mismatch, incomplete/duplicate path
+coverage, findings, failures, or incomplete native dispositions, computes
+before/after content and diff hashes from the verified frozen source, writes the
+deterministic group envelope, and runs `writeDelegateAggregate` plus
+`verifyDelegateReview`. Native evidence is copied to request-digest filenames;
+existing same-name bytes must match exactly. Do not edit the generated group or
+native artifacts to make a proof pass. The returned `proof` keeps
+`nativeAcceptance: false` and does not rewrite native findings.
+
 Full review, resume, grouped recovery and fixes share a persistent allowance:
 5,000,000 reported tokens and 20 active review minutes by default. The default
 file stays in the checkout's ignored artifact directory across commit changes.

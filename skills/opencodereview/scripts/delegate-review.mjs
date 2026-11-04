@@ -421,6 +421,333 @@ function writePrivate(path, bytes, { maxBytes = MAX_ARTIFACT_BYTES } = {}) {
   return { path, sha256: sha256(bytes) };
 }
 
+function writeDeterministicPrivate(path, bytes) {
+  try {
+    const existing = privateRegularFile(path);
+    if (!existing.bytes.equals(bytes))
+      fail("A deterministic Codex artifact already exists with different bytes");
+    return { path: existing.path, sha256: sha256(existing.bytes) };
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return writePrivate(path, bytes);
+}
+
+function codexRequest(requestPath, expectedRequestSha256, ocrBinary) {
+  const requestFile = privateRegularFile(requestPath);
+  const request = jsonBytes(requestFile.bytes, "Delegate request");
+  const requestSha256 = sha256(requestFile.bytes);
+  if (
+    request.schemaVersion !== 1 ||
+    request.kind !== REQUEST_KIND ||
+    request.reviewerModel !== REVIEWER_MODEL ||
+    (expectedRequestSha256 !== undefined &&
+      requestSha256 !== expectedRequestSha256)
+  )
+    fail("Codex attestation preparation does not match the frozen request");
+  const root = canonicalRoot(request.root);
+  const range = exactRange(root, request.range);
+  if (
+    request.sourceHead !== range.head ||
+    request.inputSha256 !== fingerprint(root)
+  )
+    fail("Frozen delegate request is stale for the current source and head");
+  const files = [...request.selected, ...request.excluded].sort((a, b) =>
+    comparePaths(a.path, b.path),
+  );
+  const artifactRoot = privateDirectory(dirname(requestFile.path));
+  assertInside(artifactBase(root), artifactRoot);
+  const authorizationRef = artifactReference(
+    root,
+    artifactRoot,
+    request.authorization,
+    "Delegate authorization",
+  );
+  const previewRef = artifactReference(
+    root,
+    artifactRoot,
+    request.preview,
+    "Delegate preview",
+  );
+  const rulesRef = artifactReference(
+    root,
+    artifactRoot,
+    request.rules,
+    "Delegate rules",
+  );
+  const authorization = validateAuthorization(
+    jsonBytes(authorizationRef.bytes, "Delegate authorization", MAX_AUTH_BYTES),
+    root,
+    range,
+    request.inputSha256,
+  );
+  if (
+    authorization.reviewMode !== verifiedReviewMode(request, "Delegate request") ||
+    JSON.stringify(authorization.reviewLimits) !== JSON.stringify(request.reviewLimits)
+  )
+    fail("Frozen delegate request differs from its separately supplied authorization");
+  verifyOfficialPreparation(
+    root,
+    artifactRoot,
+    { value: request, preview: previewRef, rules: rulesRef },
+    range,
+    ocrBinary,
+  );
+  assertSameFiles(
+    currentFileEvidence(root, range, files),
+    files,
+    "Current Git source",
+  );
+  return {
+    bytes: requestFile.bytes,
+    path: requestFile.path,
+    root,
+    range,
+    request,
+    requestSha256,
+    artifactRoot,
+  };
+}
+
+function codexAttestationSchema(frozen) {
+  const request = frozen.request;
+  const selected = request.selected.map((item) => item.path).sort(comparePaths);
+  const excluded = request.excluded.map((item) => item.path).sort(comparePaths);
+  const schema = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "schemaVersion",
+      "kind",
+      "requestSha256",
+      "reviewerModel",
+      "threadId",
+      "agentId",
+      "status",
+      "selectedPaths",
+      "excludedPathsReviewed",
+      "inputSha256Before",
+      "inputSha256After",
+      "nativeCommentDispositions",
+      "findings",
+      "failed",
+      "waived",
+      "toolFailures",
+    ],
+    properties: {
+      schemaVersion: { const: 1 },
+      kind: { const: GROUP_KIND },
+      requestSha256: { const: frozen.requestSha256 },
+      reviewerModel: { const: request.reviewerModel },
+      threadId: { type: "string", minLength: 1 },
+      agentId: { type: "string", minLength: 1 },
+      status: { enum: ["clean", "findings", "incomplete"] },
+      selectedPaths: {
+        type: "array",
+        minItems: selected.length,
+        maxItems: selected.length,
+        uniqueItems: true,
+        items: { enum: selected },
+      },
+      excludedPathsReviewed: {
+        type: "array",
+        minItems: excluded.length,
+        maxItems: excluded.length,
+        uniqueItems: true,
+        items: { enum: excluded },
+      },
+      inputSha256Before: { const: request.inputSha256 },
+      inputSha256After: { const: request.inputSha256 },
+      nativeCommentDispositions: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["rawSha256", "commentIndex", "verdict", "reason", "evidence"],
+          properties: {
+            rawSha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+            commentIndex: { type: "integer", minimum: 0 },
+            verdict: { enum: ["not_actionable", "resolved"] },
+            reason: { type: "string", minLength: 1, maxLength: 2048 },
+            evidence: {
+              type: "array",
+              minItems: 1,
+              maxItems: 5,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["path", "line"],
+                properties: {
+                  path: { type: "string", minLength: 1 },
+                  line: { type: "integer", minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+      },
+      findings: { type: "array" },
+      failed: { type: "integer", minimum: 0 },
+      waived: { type: "integer", minimum: 0 },
+      toolFailures: { type: "integer", minimum: 0 },
+    },
+  };
+  const prompt = [
+    "Review only the frozen request and return one JSON object matching the supplied schema.",
+    "Report your actual independent judgment. Do not claim a path was reviewed unless you inspected it.",
+    "Include every selected path and every excluded path you inspected exactly once; report gaps, findings, failures, and native comment dispositions honestly.",
+    "Do not create or transcribe source hashes. The host assembles objective file hashes from the frozen request.",
+    `Frozen request SHA-256: ${frozen.requestSha256}`,
+    `Reviewer model: ${request.reviewerModel}`,
+    `Selected paths: ${JSON.stringify(selected)}`,
+    `Excluded paths: ${JSON.stringify(excluded)}`,
+  ].join("\n");
+  return {
+    schema,
+    prompt,
+    requestSha256: frozen.requestSha256,
+    attestationPath: `codex-attestation-${frozen.requestSha256}.json`,
+    groupPath: `codex-group-${frozen.requestSha256}.json`,
+    nativeEvidencePaths: [
+      `native-wrapper-${frozen.requestSha256}.json`,
+      `native-raw-${frozen.requestSha256}.json`,
+    ],
+  };
+}
+
+/** Prepare strict current-request-bound Codex response materials. */
+export function prepareCodexAttestation({ requestPath, ocrBinary }) {
+  const initial = codexRequest(requestPath, undefined, ocrBinary);
+  return codexAttestationSchema(initial);
+}
+
+/** Preserve an actual Codex response and assemble objective hashes for the existing verifier. */
+export function assembleCodexAttestation({
+  requestPath,
+  requestSha256,
+  attestationBytes,
+  reviewerIdentity,
+  authorizationPath,
+  nativeEvidence = [],
+  ocrBinary,
+}) {
+  const frozen = codexRequest(requestPath, requestSha256, ocrBinary);
+  if (
+    !isRecord(reviewerIdentity) ||
+    reviewerIdentity.model !== frozen.request.reviewerModel ||
+    !nonempty(reviewerIdentity.threadId) ||
+    !nonempty(reviewerIdentity.agentId)
+  )
+    fail("Host-selected Codex reviewer model, thread, and agent identity are required");
+  const rawBytes = Buffer.isBuffer(attestationBytes)
+    ? attestationBytes
+    : typeof attestationBytes === "string"
+      ? Buffer.from(attestationBytes)
+      : null;
+  if (!rawBytes) fail("Actual Codex attestation bytes are required");
+  const value = jsonBytes(rawBytes, "Codex attestation");
+  const expected = codexAttestationSchema(frozen).schema;
+  const allowed = new Set(expected.required);
+  if (
+    Object.keys(value).some((key) => !allowed.has(key)) ||
+    expected.required.some((key) => !Object.hasOwn(value, key)) ||
+    value.schemaVersion !== 1 ||
+    value.kind !== GROUP_KIND ||
+    value.requestSha256 !== frozen.requestSha256 ||
+    value.reviewerModel !== reviewerIdentity.model ||
+    value.threadId !== reviewerIdentity.threadId ||
+    value.agentId !== reviewerIdentity.agentId ||
+    value.status !== "clean"
+  )
+    fail("Codex attestation is malformed, stale, or mismatches the host-selected reviewer");
+  const selected = frozen.request.selected.map((item) => item.path).sort(comparePaths);
+  const excluded = frozen.request.excluded.map((item) => item.path).sort(comparePaths);
+  const exactPaths = (actual, wanted) =>
+    Array.isArray(actual) &&
+    actual.length === wanted.length &&
+    new Set(actual).size === actual.length &&
+    [...actual].sort(comparePaths).every((path, index) => path === wanted[index]);
+  if (
+    !exactPaths(value.selectedPaths, selected) ||
+    !exactPaths(value.excludedPathsReviewed, excluded) ||
+    value.inputSha256Before !== frozen.request.inputSha256 ||
+    value.inputSha256After !== frozen.request.inputSha256 ||
+    !Array.isArray(value.nativeCommentDispositions) ||
+    !Array.isArray(value.findings) ||
+    value.findings.length !== 0 ||
+    !Number.isSafeInteger(value.failed) ||
+    !Number.isSafeInteger(value.waived) ||
+    !Number.isSafeInteger(value.toolFailures) ||
+    value.failed !== 0 ||
+    value.waived !== 0 ||
+    value.toolFailures !== 0
+  )
+    fail("Codex attestation does not provide exact frozen coverage and complete judgments");
+  const current = currentFileEvidence(
+    frozen.root,
+    frozen.range,
+    [...frozen.request.selected, ...frozen.request.excluded].sort((a, b) =>
+      comparePaths(a.path, b.path),
+    ),
+  );
+  const fileHashes = current.map(({ path, contentSha256, diffSha256 }) => ({
+    path,
+    contentSha256,
+    diffSha256,
+  }));
+  const rawRefPath = join(
+    frozen.artifactRoot,
+    `codex-attestation-${frozen.requestSha256}.json`,
+  );
+  const rawRef = writeDeterministicPrivate(rawRefPath, rawBytes);
+  const group = {
+    ...value,
+    inputSha256Before: frozen.request.inputSha256,
+    inputSha256After: frozen.request.inputSha256,
+    fileSha256Before: fileHashes,
+    fileSha256After: fileHashes,
+    reviewerAttestation: {
+      path: relative(frozen.artifactRoot, rawRef.path),
+      sha256: rawRef.sha256,
+    },
+  };
+  const groupPath = join(
+    frozen.artifactRoot,
+    `codex-group-${frozen.requestSha256}.json`,
+  );
+  const groupBytes = Buffer.from(`${JSON.stringify(group, null, 2)}\n`);
+  const groupRef = writeDeterministicPrivate(groupPath, groupBytes);
+  if (!authorizationPath)
+    fail("Separate authorizationPath is required for Codex proof verification");
+  const aggregate = writeDelegateAggregate({
+    requestPath: frozen.path,
+    groups: [groupRef.path],
+    nativeEvidence,
+  });
+  const proof = verifyDelegateReview({
+    root: frozen.root,
+    reportPath: aggregate.reportPath,
+    authorizationPath,
+    range: frozen.range,
+    inputSha256: frozen.request.inputSha256,
+    ocrBinary,
+  });
+  return {
+    ...groupRef,
+    groupPath: groupRef.path,
+    attestationPath: rawRef.path,
+    attestationSha256: rawRef.sha256,
+    reviewerIdentity: {
+      model: reviewerIdentity.model,
+      threadId: reviewerIdentity.threadId,
+      agentId: reviewerIdentity.agentId,
+    },
+    aggregate,
+    proof,
+  };
+}
+
 function artifactReference(root, artifactRoot, ref, label) {
   if (
     !isRecord(ref) ||
@@ -1070,7 +1397,7 @@ export function writeDelegateAggregate({
     fail("Native evidence references must be an array");
   if (reviewMode === "recovery" && nativeEvidence.length === 0)
     fail("Native wrapper and raw OCR references are required as provenance");
-  const invocationId = randomUUID();
+  const requestDigest = sha256(requestFile.bytes);
   const groupRefs = groups.map((path) => {
     const file = privateRegularFile(path);
     assertInside(artifactRoot, file.path);
@@ -1079,16 +1406,13 @@ export function writeDelegateAggregate({
       sha256: sha256(file.bytes),
     };
   });
-  const nativeRefs = nativeEvidence.map((entry, index) => {
+  const nativeRefs = nativeEvidence.map((entry) => {
     if (!isRecord(entry) || !["wrapper", "raw"].includes(entry.role))
       fail("Native evidence role must be wrapper or raw");
     const file = privateRegularFile(entry.path);
     const parsed = jsonBytes(file.bytes, "Native evidence");
-    const copied = writePrivate(
-      join(
-        artifactRoot,
-        `native-${entry.role}-${invocationId}-${index + 1}.json`,
-      ),
+    const copied = writeDeterministicPrivate(
+      join(artifactRoot, `native-${entry.role}-${requestDigest}.json`),
       file.bytes,
     );
     return {
