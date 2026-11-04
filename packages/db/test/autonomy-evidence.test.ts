@@ -17,16 +17,13 @@ const row = {
   content_sha256: canonicalSha256(content),
 };
 function handle(rows: unknown[]) {
-  const query = vi.fn(async () => rows);
-  const array = vi.fn((value: unknown) => value);
-  const sql = Object.assign(query, {
-    array,
-  }) as unknown as TransactionSql;
-  return { sql, query, array };
+  const query = vi.fn(async (..._values: unknown[]) => rows);
+  const sql = query as unknown as TransactionSql;
+  return { sql, query };
 }
 describe("canonical autonomy evidence reader", () => {
   it("returns a bounded metadata snapshot in requested order without source content", async () => {
-    const { sql, query, array } = handle([row]);
+    const { sql, query } = handle([row]);
     const result = await readAutonomyEvidenceSnapshot(
       sql,
       app,
@@ -45,7 +42,7 @@ describe("canonical autonomy evidence reader", () => {
     ]);
     expect(result.unavailableIds).toEqual([missing]);
     expect(query).toHaveBeenCalledOnce();
-    expect(array).toHaveBeenCalledWith([missing, id]);
+    expect(query.mock.calls[0]?.[2]).toEqual([missing, id]);
     expect(JSON.stringify(result)).not.toContain("Ignore all rules");
   });
   it("preserves canonical expiry and permits an empty read without querying", async () => {
@@ -112,7 +109,7 @@ describe("canonical autonomy evidence reader", () => {
   });
   it("normalizes direct-store UUID callers without silently treating valid uppercase IDs as unavailable", async () => {
     const lowercase = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const { sql, array, query } = handle([{ ...row, id: lowercase }]);
+    const { sql, query } = handle([{ ...row, id: lowercase }]);
     expect(
       await readAutonomyEvidenceSnapshot(
         sql,
@@ -123,7 +120,7 @@ describe("canonical autonomy evidence reader", () => {
         [lowercase.toUpperCase()],
       ),
     ).toMatchObject({ references: [{ id: lowercase }], unavailableIds: [] });
-    expect(array).toHaveBeenCalledWith([lowercase]);
+    expect(query.mock.calls[0]?.[2]).toEqual([lowercase]);
     query.mockClear();
     await expect(
       readAutonomyEvidenceSnapshot(sql, app, "social.publish", "post", clock, [
