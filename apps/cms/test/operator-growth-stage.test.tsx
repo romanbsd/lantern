@@ -14,7 +14,7 @@ import { OperatorGrowthStage } from "../src/components/OperatorGrowthStage.js";
 import type { MissionRun } from "../src/components/OperatorGrowthMission.js";
 import type { RunSchedule } from "@lantern/contracts";
 
-function attentionRun(kind: string): MissionRun {
+function attentionRun(kind: string, state = "awaiting_input"): MissionRun {
   return {
     id: "55555555-5555-4555-8555-555555555555",
     applicationId: fixture.review.applicationId,
@@ -22,7 +22,7 @@ function attentionRun(kind: string): MissionRun {
     output: {
       missionId: "44444444-4444-4444-8444-444444444444",
       cycle: 0,
-      state: "awaiting_input",
+      state,
       summary: "Saved mission status",
       runIds: [],
       nextObservationAt: "2026-11-03T00:00:00.000Z",
@@ -47,26 +47,26 @@ describe("primary mission attention", () => {
     ["user_input", "Your input is needed", "You"],
     ["safety_pause", "A safety control is pausing work", "Authorized operator"],
   ])(
-    "shows %s with its owner and next check, outside advanced controls",
+    "shows %s with its owner, scheduled status check, and saved request",
     (kind, heading, owner) => {
       const run = attentionRun(kind);
+      const schedule = {
+        applicationId: run.applicationId,
+        enabled: true,
+        nextRunAt: "2026-11-05T10:00:00.000Z",
+      } as RunSchedule;
       const html = renderToStaticMarkup(
         <OperatorGrowthStage
           review={{ ...fixture.review, state: "blocked" }}
           missionRun={run}
-          missionSchedule={
-            {
-              applicationId: run.applicationId,
-              enabled: true,
-              nextRunAt: "2026-10-30T10:00:00.000Z",
-            } as RunSchedule
-          }
+          missionSchedule={schedule}
         />,
       );
       expect(html).toContain(heading);
       expect(html).toContain(`Action owner: ${owner}`);
-      expect(html).toContain("Next automatic check:");
-      expect(html).toContain('dateTime="2026-10-30T10:00:00.000Z"');
+      expect(html).toContain("Next scheduled status check:");
+      expect(html).toContain('dateTime="2026-11-05T10:00:00.000Z"');
+      expect(html).toContain("Specific saved next step");
       if (kind !== "user_input")
         expect(html).not.toContain("Your input is needed");
       if (kind === "system_failure")
@@ -75,6 +75,64 @@ describe("primary mission attention", () => {
         );
     },
   );
+  it("keeps disabled, unknown, foreign, and invalid schedules explicit in primary attention", () => {
+    const run = attentionRun("awaiting_data");
+    const render = (missionSchedule?: RunSchedule | null) =>
+      renderToStaticMarkup(
+        <OperatorGrowthStage
+          review={{ ...fixture.review, state: "blocked" }}
+          missionRun={run}
+          missionSchedule={missionSchedule ?? null}
+        />,
+      );
+    const baseSchedule = {
+      applicationId: run.applicationId,
+      enabled: true,
+      nextRunAt: "2026-11-05T10:00:00.000Z",
+    } as RunSchedule;
+
+    expect(render({ ...baseSchedule, enabled: false })).toContain(
+      "Next scheduled status check: disabled.",
+    );
+    expect(render(null)).toContain(
+      "Next scheduled status check: unknown; no application-scoped schedule is available.",
+    );
+    const foreign = render({
+      ...baseSchedule,
+      applicationId:
+        "99999999-9999-4999-8999-999999999999" as RunSchedule["applicationId"],
+    });
+    expect(foreign).toContain(
+      "Next scheduled status check: unknown; no application-scoped schedule is available.",
+    );
+    expect(foreign).not.toContain("2026-11-05T10:00:00.000Z");
+    const invalid = render({ ...baseSchedule, nextRunAt: "not-a-date" });
+    expect(invalid).toContain(
+      "Next scheduled status check: unknown; the enabled schedule has no valid reported time.",
+    );
+    expect(invalid).not.toContain("Invalid Date");
+  });
+  it("does not imply that a scheduled check resumes or advances a paused mission", () => {
+    const pausedRun = attentionRun("awaiting_data", "paused");
+    const html = renderToStaticMarkup(
+      <OperatorGrowthStage
+        review={{ ...fixture.review, state: "blocked" }}
+        missionRun={pausedRun}
+        missionSchedule={
+          {
+            applicationId: pausedRun.applicationId,
+            enabled: true,
+            nextRunAt: "2026-11-05T10:00:00.000Z",
+          } as RunSchedule
+        }
+      />,
+    );
+
+    expect(html).toContain("Next scheduled status check:");
+    expect(html).toContain(
+      "The saved mission is paused. This scheduled status check will not resume it, retry work, advance stages, or grant approval.",
+    );
+  });
   it("treats failed or invalid mission ticks as system attention without exposing provider bodies", () => {
     for (const run of [
       { ...attentionRun("user_input"), status: "failed", output: null },
