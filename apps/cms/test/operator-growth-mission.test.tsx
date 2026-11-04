@@ -224,7 +224,9 @@ describe("growth mission operator controls", () => {
         schedule={{ ...schedule, enabled: false }}
       />,
     );
-    expect(paused).toContain("None while paused");
+    expect(paused).toContain(
+      "No automatic check will run while this application schedule is disabled.",
+    );
     expect(paused).not.toContain("2026-10-27T10:00:00.000Z");
     const foreign = renderToStaticMarkup(
       <OperatorGrowthMission
@@ -306,7 +308,7 @@ describe("growth mission operator controls", () => {
           ? "Action owner: Lantern maintenance"
           : "Action owner: Data provider",
       );
-      expect(html).toContain("Next automatic check:");
+      expect(html).toContain("Next scheduled check:");
       if (kind === "system_failure")
         expect(html).toContain(`/applications/${appId}/runs/${stageId}`);
     },
@@ -343,7 +345,7 @@ describe("growth mission operator controls", () => {
     expect(html).toContain(`href="/applications/${appId}/listing"`);
     expect(html).toContain(`href="/applications/${appId}/learning"`);
     expect(html).toContain(
-      "Waiting for your review. No automatic publication or experiment launch",
+      "Wait for your review of the saved proposal. Lantern will not publish or launch the experiment automatically.",
     );
     expect(html).toContain("measurement plan");
     expect(html).not.toContain("Answer the requests below");
@@ -365,6 +367,71 @@ describe("growth mission operator controls", () => {
         renderToStaticMarkup(<OperatorGrowthMission {...blocked} />),
       ).not.toContain("Your next step: review the proposed listing");
     }
+  });
+  it("states maintenance and schedule uncertainty for invalid or foreign-scope mission data", () => {
+    const invalid = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={{ ...schedule, nextRunAt: "" }}
+        run={
+          {
+            id: missionId,
+            applicationId: appId,
+            status: "completed",
+            output: { state: "observing" },
+          } as MissionRun
+        }
+      />,
+    );
+    expect(invalid).toContain("Mission needs inspection");
+    expect(invalid).toContain(
+      "Lantern maintenance must inspect the saved check",
+    );
+    expect(invalid).toContain(
+      "Next scheduled check: unknown; the enabled schedule has no reported time.",
+    );
+    expect(invalid).not.toContain("At the next scheduled worker check");
+
+    const invalidScheduleTime = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={{ ...schedule, nextRunAt: "not-a-date" }}
+        run={null}
+      />,
+    );
+    expect(invalidScheduleTime).toContain(
+      "Next scheduled check: unknown; the enabled schedule has no reported time.",
+    );
+    expect(invalidScheduleTime).not.toContain("Invalid Date");
+
+    const foreign = renderToStaticMarkup(
+      <OperatorGrowthMission
+        applicationId={appId}
+        schedule={{ ...schedule, applicationId: stageId } as RunSchedule}
+        run={
+          {
+            id: missionId,
+            applicationId: stageId,
+            status: "completed",
+            output: {
+              missionId,
+              cycle: 0,
+              state: "observing",
+              summary: "Foreign scope receipt.",
+              runIds: [],
+              nextObservationAt: "2026-11-03T00:00:00.000Z",
+              blockers: [],
+              requests: [],
+            },
+          } as MissionRun
+        }
+      />,
+    );
+    expect(foreign).not.toContain("Foreign scope receipt.");
+    expect(foreign).toContain(
+      "Next scheduled check: unknown; no application-scoped schedule is available.",
+    );
+    expect(foreign).not.toContain("2026-10-27T10:00:00.000Z");
   });
   it("proactively asks specific questions and explains automatic resumption instead of weekly waiting", () => {
     const html = renderToStaticMarkup(
@@ -440,7 +507,9 @@ describe("growth mission operator controls", () => {
     };
     const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
     expect(html).toContain("Draft ready — waiting for the next evidence cycle");
-    expect(html).toContain("Refresh public Play Store evidence on 2026-11-03");
+    expect(html).toContain(
+      "Wait for the next scheduled check to refresh public evidence",
+    );
     expect(html).toContain("A check is not a new model call");
     expect(html).toContain("Private metrics missing");
     expect(html).toContain("separate approval");
@@ -468,7 +537,9 @@ describe("growth mission operator controls", () => {
         schedule={{ ...schedule, enabled: false }}
       />,
     );
-    expect(paused).toContain("None while paused");
+    expect(paused).toContain(
+      "No automatic check will run while this application schedule is disabled.",
+    );
     expect(paused).not.toContain("Refresh public Play Store evidence on");
     for (const excluded of [
       stages.map((stage) => ({ ...stage, applicationId: stageId })),

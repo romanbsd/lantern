@@ -146,23 +146,6 @@ export function MissionAttention({
           </section>
         );
       })}
-      <p className="text-sm text-lantern-muted">
-        {attention.nextRunAt ? (
-          <>
-            Next automatic check:{" "}
-            <time dateTime={attention.nextRunAt}>
-              {new Date(attention.nextRunAt).toLocaleString("en-GB", {
-                timeZone: "UTC",
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
-            </time>{" "}
-            (UTC).
-          </>
-        ) : (
-          "Automatic checks are paused."
-        )}
-      </p>
     </section>
   );
 }

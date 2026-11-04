@@ -39,6 +39,7 @@ export function OperatorOperationalAlerts({
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showResolved, setShowResolved] = useState(false);
   const activeRequestId = useRef<string | null>(null);
   const attemptId = useRef(0);
   const readId = useRef(0);
@@ -85,6 +86,7 @@ export function OperatorOperationalAlerts({
     activeRequestId.current = null;
     setPending(null);
     setData(null);
+    setShowResolved(false);
     void read();
     return () => {
       readId.current += 1;
@@ -183,6 +185,9 @@ export function OperatorOperationalAlerts({
       item.recoveries,
     ]),
   );
+  const openAlerts = data.alerts.filter((alert) => alert.status === "open");
+  const resolvedAlerts = data.alerts.filter((alert) => alert.status !== "open");
+  const visibleAlerts = showResolved ? data.alerts : openAlerts;
 
   return (
     <section className="space-y-5" aria-labelledby="alerts-title">
@@ -192,17 +197,31 @@ export function OperatorOperationalAlerts({
         </h1>
         <p>Failed runs and verified recovery evidence for this application.</p>
         <p className="text-sm text-lantern-muted">
-          Open alerts appear first. Showing up to 200 alerts and 200 recovery
-          receipts.
+          {openAlerts.length} open alerts · {resolvedAlerts.length} resolved
+          alerts in the loaded history. Showing up to 200 alerts and 200
+          recovery receipts.
         </p>
       </header>
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      {data.alerts.length === 0 ? (
-        <p>No operational alerts recorded for this application.</p>
+      <button
+        type="button"
+        aria-expanded={showResolved}
+        aria-controls="operational-alert-list"
+        className="rounded border border-lantern-line-strong px-3 py-2 text-sm underline underline-offset-4"
+        onClick={() => setShowResolved((value) => !value)}
+      >
+        {showResolved ? "Hide" : "Show"} resolved alerts (
+        {resolvedAlerts.length})
+      </button>
+      {visibleAlerts.length === 0 ? (
+        <>
+          <p>No open operational alerts for this application.</p>
+          <ul id="operational-alert-list" />
+        </>
       ) : (
-        <ul className="space-y-4">
-          {data.alerts.map((alert) => {
+        <ul id="operational-alert-list" className="space-y-4">
+          {visibleAlerts.map((alert) => {
             const available =
               recoveriesByAlert.get(
                 `${alert.id}:${String(alert.occurrenceCount)}`,
