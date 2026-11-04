@@ -177,7 +177,6 @@ function fakeSql(options: FakeOptions = {}) {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     return callback(sql);
   };
-  sql.array = (values) => values as never;
   sql.json = (value) => value as never;
   return { sql, statements };
 }

@@ -310,7 +310,7 @@ if (!admissionDatabaseUrl) {
         campaign_revision,deliverable_revision,constraint_pack_key,constraint_pack_revision,constraint_pack_platform,constraint_pack_placement,
         account_ref,locale,copy,thread,media,checklist,source_evidence_ids,request_id,request_sha256,created_by,created_at)
         VALUES (${applicationId},${saved.packageId},${campaignId},${saved.deliverableId},1,${saved.sha256},1,1,'mastodon_post',1,'mastodon','status',
-        ${saved.accountRef},${saved.locale},${saved.copy},'[]','[]','[]',${sql.array(saved.sourceEvidenceIds)}::uuid[],${randomUUID()},${"b".repeat(64)},'operator',${saved.createdAt})`;
+        ${saved.accountRef},${saved.locale},${saved.copy},'[]','[]','[]',${saved.sourceEvidenceIds}::uuid[],${randomUUID()},${"b".repeat(64)},'operator',${saved.createdAt})`;
       if (evidenceKind !== "missing") {
         const at = new Date(Date.now() - 500).toISOString();
         const content = {

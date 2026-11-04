@@ -183,7 +183,7 @@ export async function readBilledToolRecoverySnapshots(
     FROM billed_tool_calls c
     LEFT JOIN budget_reservations r ON r.application_id = c.application_id AND r.id = c.budget_reservation_id
     LEFT JOIN budget_call_attributions a ON a.application_id = c.application_id AND a.reservation_id = r.id
-    WHERE c.application_id = ${app} AND c.id = ANY(${sql.array([...ids])}::uuid[])`;
+    WHERE c.application_id = ${app} AND c.id = ANY(${[...ids]}::uuid[])`;
 }
 
 export function evaluateBilledToolRecoverySnapshot(

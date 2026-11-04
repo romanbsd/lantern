@@ -165,7 +165,7 @@ if (!databaseUrl) {
         ${memoryId}, ${companyId}, ${applicationId}, 'semantic',
         'application', ${applicationId}, 'internal', ${experiment.learning},
         ${experiment.confidence}, ${promotion.createdAt}, ${promotion.validUntil},
-        ${sql.array([evidenceId])}::uuid[], '[]'::jsonb, ${requestId},
+        ${[evidenceId]}::uuid[], '[]'::jsonb, ${requestId},
         ${experimentId}, ${promotionId}, 'human', 'operator-1',
         ${promotion.createdAt}
       )
@@ -343,7 +343,7 @@ if (!databaseUrl) {
             ${memoryId}, ${companyId}, ${applicationId}, 'semantic',
             'application', ${applicationId}, 'internal', ${value.learning},
             ${value.confidence}, ${value.createdAt}, NULL,
-            ${sql.array([...value.evidenceIds])}::uuid[], '[]'::jsonb,
+            ${[...value.evidenceIds]}::uuid[], '[]'::jsonb,
             ${requestId}, ${uniqueExperimentId}, ${id}, 'human', 'operator-1',
             ${value.createdAt}
           )

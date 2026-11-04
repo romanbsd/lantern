@@ -674,7 +674,7 @@ async function insertArtifact(
       ${external ? "s3" : null}, ${storageKey},
       ${artifact.contentSha256}, ${artifact.byteSize}, ${artifact.collectedAt},
       ${artifact.sourceUpdatedAt}, ${artifact.sensitivity},
-      ${sql.json(artifact.provenance as never)}, ${artifact.traceId},
+      ${sql.json(artifact.provenance)}, ${artifact.traceId},
       ${artifact.causationId}, ${artifact.correlationId},
       ${artifact.createdBy.kind}, ${artifact.createdBy.id}, ${artifact.createdAt}
     )
@@ -716,7 +716,7 @@ async function insertSeries(
       ${series.applicationId}, ${series.id}, ${series.companyId}, ${series.provider},
       ${series.stream}, ${series.metric}, ${series.unit},
       ${sql.json(series.dimensions)}, ${series.definitionSha256},
-      ${sql.json(series.provenance as never)}, ${series.traceId}, ${series.causationId},
+      ${sql.json(series.provenance)}, ${series.traceId}, ${series.causationId},
       ${series.correlationId}, ${series.createdBy.kind}, ${series.createdBy.id},
       ${series.createdAt}
     )
@@ -748,7 +748,7 @@ async function insertObservation(
       ${item.windowStart}, ${item.windowEnd}, ${item.value}, ${item.identityCoverage},
       ${item.attributionConfidence}, ${item.rawArtifactId},
       ${item.normalizationRevision}, ${item.normalizedAt}, ${item.freshUntil},
-      ${sql.json(item.provenance as never)}, ${item.traceId}, ${item.causationId},
+      ${sql.json(item.provenance)}, ${item.traceId}, ${item.causationId},
       ${item.correlationId}, ${item.createdBy.kind}, ${item.createdBy.id}, ${item.createdAt}
     )
     ON CONFLICT (application_id, id) DO UPDATE SET id = EXCLUDED.id
@@ -808,7 +808,7 @@ async function upsertCursor(
         ${cursor.stream}, ${sql.json(cursor.cursor)}, ${cursor.cursorSha256},
         ${cursor.watermarkAt}, ${cursor.lastAttemptAt}, ${cursor.lastSuccessAt},
         ${cursor.freshUntil}, ${cursor.status}, ${cursor.errorCode}, ${cursor.errorMessage},
-        ${sql.json(cursor.provenance as never)}, ${cursor.traceId}, ${cursor.causationId},
+        ${sql.json(cursor.provenance)}, ${cursor.traceId}, ${cursor.causationId},
         ${cursor.correlationId}, ${cursor.createdBy.kind}, ${cursor.createdBy.id},
         ${cursor.createdAt}, ${cursor.updatedAt}, ${cursor.version}
       )
@@ -850,7 +850,7 @@ async function upsertCursor(
            watermark_at = ${cursor.watermarkAt}, last_attempt_at = ${cursor.lastAttemptAt},
            last_success_at = ${cursor.lastSuccessAt}, fresh_until = ${cursor.freshUntil},
            status = ${cursor.status}, error_code = ${cursor.errorCode},
-           error_message = ${cursor.errorMessage}, provenance = ${sql.json(cursor.provenance as never)},
+           error_message = ${cursor.errorMessage}, provenance = ${sql.json(cursor.provenance)},
            trace_id = ${cursor.traceId}, causation_id = ${cursor.causationId},
            correlation_id = ${cursor.correlationId}, created_by_kind = ${cursor.createdBy.kind},
            created_by_id = ${cursor.createdBy.id}, updated_at = ${cursor.updatedAt},

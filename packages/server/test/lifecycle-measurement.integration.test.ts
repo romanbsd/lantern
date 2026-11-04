@@ -4188,7 +4188,7 @@ if (!databaseUrl) {
     const citedRows = await sql<{ id: string; content_sha256: string }[]>`
       SELECT id, content_sha256 FROM evidence_records
        WHERE application_id = ${applicationId}
-         AND id = ANY(${sql.array(citedIds)}::uuid[])
+         AND id = ANY(${citedIds}::uuid[])
     `;
     const digestById = new Map(
       citedRows.map((row) => [row.id, row.content_sha256]),

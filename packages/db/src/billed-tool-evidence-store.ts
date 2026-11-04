@@ -156,8 +156,8 @@ export class PostgresBilledToolEvidenceStore {
         SELECT e.id::text AS evidence_id, o.id::text AS observation_id, e.content, e.content_sha256, o.specification
         FROM evidence_records e JOIN observation_evidence oe ON oe.application_id = e.application_id AND oe.evidence_id = e.id
         JOIN observations o ON o.application_id = oe.application_id AND o.id = oe.observation_id
-        WHERE e.application_id = ${applicationId} AND e.id = ANY(${tx.array(input.links.map((link) => link.evidenceId))}::uuid[])
-          AND o.id = ANY(${tx.array(input.links.map((link) => link.observationId))}::uuid[])
+        WHERE e.application_id = ${applicationId} AND e.id = ANY(${input.links.map((link) => link.evidenceId)}::uuid[])
+          AND o.id = ANY(${input.links.map((link) => link.observationId)}::uuid[])
           AND e.causation_id = ${billedToolCallId} AND e.source = ${unifapiSerpEvidenceSource}
         FOR SHARE OF e, oe, o`
         : [];
@@ -216,8 +216,8 @@ export class PostgresBilledToolEvidenceStore {
       if (input.links.length)
         await tx`INSERT INTO billed_tool_evidence_links (application_id, billed_tool_call_id, evidence_id, observation_id)
           SELECT ${applicationId}::uuid, ${billedToolCallId}::uuid, evidence_id, observation_id
-          FROM unnest(${tx.array(input.links.map((link) => link.evidenceId))}::uuid[],
-            ${tx.array(input.links.map((link) => link.observationId))}::uuid[]) AS links(evidence_id, observation_id)`;
+          FROM unnest(${input.links.map((link) => link.evidenceId)}::uuid[],
+            ${input.links.map((link) => link.observationId)}::uuid[]) AS links(evidence_id, observation_id)`;
       return receipt;
     });
   }
