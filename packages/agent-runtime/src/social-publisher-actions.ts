@@ -1019,7 +1019,7 @@ export function registerSocialPublisherActionAdapter(
           await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication-account:${companyId}:${accountIdentity}`}, 0))`;
           return await fn();
         });
-        return result as T;
+        return result;
       },
       createClient: (host, accessToken) =>
         new MastodonClient(host, accessToken, {
