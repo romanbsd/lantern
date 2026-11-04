@@ -13,6 +13,28 @@ import {
 export const playListingObservationPlanRevision =
   "play-listing-observation-plan.v1";
 
+const ratioToleranceDenominator = 20_000n;
+
+function isUnsignedRatio(value: string): boolean {
+  return /^(?:0(?:\.\d{1,10})?|1(?:\.0{1,10})?)$/.test(value);
+}
+
+function ratioMatchesCounts(
+  rate: string,
+  visitors: string,
+  clicks: string,
+): boolean {
+  if (!isUnsignedRatio(rate)) return false;
+  const [whole = "0", fraction = ""] = rate.split(".");
+  const scale = 10n ** BigInt(fraction.length);
+  const rateNumerator = BigInt(`${whole}${fraction}`);
+  const difference = rateNumerator * BigInt(visitors) - BigInt(clicks) * scale;
+  const absoluteDifference = difference < 0n ? -difference : difference;
+  return (
+    absoluteDifference * ratioToleranceDenominator <= BigInt(visitors) * scale
+  );
+}
+
 export const PlayListingObservationMetricSchema = z
   .object({
     metric: PlayListingMetricSchema,
@@ -82,12 +104,7 @@ export const PlayListingObservationPlanSchema = z
           path: ["metrics"],
           message: `${metric} must preserve an unsigned integer count`,
         });
-      if (
-        item.unit === "ratio" &&
-        (!Number.isFinite(Number(item.value)) ||
-          Number(item.value) < 0 ||
-          Number(item.value) > 1)
-      )
+      if (item.unit === "ratio" && !isUnsignedRatio(item.value))
         ctx.addIssue({
           code: "custom",
           path: ["metrics"],
@@ -108,6 +125,23 @@ export const PlayListingObservationPlanSchema = z
         code: "custom",
         path: ["metrics"],
         message: "Visitors must be positive and clicks cannot exceed visitors",
+      });
+    const rate = byMetric.get("store_listing_install_click_through_rate");
+    if (
+      visitors &&
+      clicks &&
+      rate &&
+      /^(0|[1-9][0-9]{0,17})$/.test(visitors.value) &&
+      /^(0|[1-9][0-9]{0,17})$/.test(clicks.value) &&
+      BigInt(visitors.value) > 0n &&
+      BigInt(clicks.value) <= BigInt(visitors.value) &&
+      !ratioMatchesCounts(rate.value, visitors.value, clicks.value)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["metrics"],
+        message:
+          "Click-through rate must match clicks divided by visitors within 0.005 percentage points",
       });
   });
 
