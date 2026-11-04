@@ -40,7 +40,7 @@ export async function readAutonomyEvidenceSnapshot(
       >`
     SELECT e.id::text, e.observed_at, e.expires_at, e.content, e.content_sha256
     FROM evidence_records e JOIN applications a ON a.id = e.application_id AND a.company_id = e.company_id
-    WHERE e.application_id = ${applicationId} AND e.id = ANY(${sql.array(ids)}::uuid[])
+    WHERE e.application_id = ${applicationId} AND e.id = ANY(${ids}::uuid[])
       AND e.sensitivity = 'public' AND e.observed_at <= ${asOf}::timestamptz
       AND e.created_at <= ${asOf}::timestamptz
       AND (e.expires_at IS NULL OR e.expires_at > ${asOf}::timestamptz)`

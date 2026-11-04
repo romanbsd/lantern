@@ -237,7 +237,7 @@ export class PostgresEvidenceStore {
     if (evidenceIds.length === 0) return;
     const rows = await this.sql<Array<{ id: string }>>`
       SELECT id FROM evidence_records
-      WHERE application_id = ${applicationId} AND id = ANY(${this.sql.array([...evidenceIds])}::uuid[])
+      WHERE application_id = ${applicationId} AND id = ANY(${[...evidenceIds]}::uuid[])
         AND (expires_at IS NULL OR expires_at > clock_timestamp())
     `;
     const found = new Set(rows.map((row) => row.id));
@@ -327,7 +327,7 @@ export async function recordEvidenceInTransaction(
       ${evidence.applicationId}, ${evidence.id}, ${evidence.companyId},
       ${evidence.source}, ${evidence.observedAt}, ${transaction.json(evidence.content)}, ${evidence.contentSha256},
       ${evidence.confidence}, ${evidence.sensitivity}, ${evidence.artifactId ?? null},
-      ${evidence.expiresAt ?? null}, ${transaction.json(evidence.provenance as never)},
+      ${evidence.expiresAt ?? null}, ${transaction.json(evidence.provenance)},
       ${evidence.traceId}, ${evidence.causationId}, ${evidence.correlationId},
       ${evidence.createdBy.kind}, ${evidence.createdBy.id}, ${evidence.createdAt}
     )

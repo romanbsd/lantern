@@ -250,7 +250,7 @@ export class PostgresReleaseArtifactStore implements ReleaseArtifactStore {
       const evidence = await tx<Array<{ id: string; content: unknown }>>`
         SELECT id, content FROM evidence_records
          WHERE application_id = ${applicationId}
-           AND id = ANY(${tx.array(evidenceIds)}::uuid[])
+           AND id = ANY(${evidenceIds}::uuid[])
       `;
       if (
         new Set(evidence.map((item) => item.id)).size !==
@@ -301,7 +301,7 @@ export class PostgresReleaseArtifactStore implements ReleaseArtifactStore {
         UPDATE release_artifacts
            SET status = ${status}, revision = revision + 1,
                artifact_evidence_id = ${request.artifactEvidenceId},
-               test_evidence_ids = ${tx.array(request.testEvidenceIds)}::uuid[],
+               test_evidence_ids = ${request.testEvidenceIds}::uuid[],
                observed_sha256 = ${attestation.sha256},
                observed_byte_size = ${attestation.byteSize},
                verified_at = ${now}, verified_by = ${actorId},

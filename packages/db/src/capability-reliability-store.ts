@@ -885,7 +885,7 @@ async function readFacts(
           await transaction<{ id: string }[]>`
             SELECT id FROM evidence_records
             WHERE application_id = ${input.applicationId}
-              AND id = ANY(${transaction.array(evidenceIds)}::uuid[])
+              AND id = ANY(${evidenceIds}::uuid[])
               AND observed_at < ${input.cutoff}
           `
         ).map((row) => row.id)

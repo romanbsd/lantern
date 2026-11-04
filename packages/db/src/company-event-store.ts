@@ -109,7 +109,7 @@ export class PostgresCompanyEventStore {
          WHERE published_at IS NULL AND dead_lettered_at IS NULL
            AND next_attempt_at <= now()
            AND (locked_until IS NULL OR locked_until <= now())
-           AND event_type = ANY(${this.sql.array([...eventTypes])}::text[])
+           AND event_type = ANY(${[...eventTypes]}::text[])
          ORDER BY next_attempt_at, occurred_at, id
          FOR UPDATE SKIP LOCKED
          LIMIT ${Math.min(Math.max(limit, 1), 1_000)}
