@@ -93,8 +93,17 @@ request-relative names for the response, group envelope, and native wrapper/raw
 artifacts. Pass both `prompt` and `schema` to the independently host-selected
 Codex reviewer. The schema is generated per request; never copy it to another
 request. It asks Codex for judgments, exact selected/excluded path coverage,
-native-comment dispositions, findings, failures, and its before/after source
-assertion. Codex must not transcribe file hashes.
+native-comment dispositions, findings, failures, and a `sourceUnchanged`
+assertion. Partial path coverage is representable for an incomplete response;
+the assembler accepts only clean status with exact full coverage and
+`sourceUnchanged: true`. Codex must not transcribe file hashes.
+
+The response schema does not ask the reviewer to self-report its identity. The
+host supplies the actual selected model, thread, and agent identity separately
+as `reviewerIdentity`, sourced from host launch evidence. For Codex CLI, the
+host may write an ignored identity file after receiving `thread.started`, then
+read that file when assembling the proof. Never guess a thread ID or accept
+identity text from the reviewer response.
 
 After the host has the actual response bytes and launch identity, use:
 
@@ -108,16 +117,20 @@ import {
 const requestPath = "/checkout/.lantern-dev/delegate-review-.../request.json";
 const prepared = prepareCodexAttestation({ requestPath });
 // Send prepared.prompt and prepared.schema to the independent selected reviewer.
+// The host writes this ignored file only after observing the CLI thread.started event.
+const reviewerIdentity = JSON.parse(
+  readFileSync(
+    "/checkout/.lantern-dev/delegate-review-.../reviewer-identity.json",
+    "utf8",
+  ),
+);
 const result = assembleCodexAttestation({
   requestPath,
   requestSha256: prepared.requestSha256,
   attestationBytes: readFileSync("/checkout/.lantern-dev/codex-response.json"),
-  reviewerIdentity: {
-    model: "gpt-6-luna", // actual host-selected model
-    threadId: "<host-reported-thread-id>",
-    agentId: "<host-reported-agent-id>",
-  },
-  authorizationPath: "/checkout/.lantern-dev/delegate-review-.../authorization.json",
+  reviewerIdentity,
+  authorizationPath:
+    "/checkout/.lantern-dev/delegate-review-.../authorization.json",
   nativeEvidence: [
     { role: "wrapper", path: "/checkout/.lantern-dev/native/report.json" },
     { role: "raw", path: "/checkout/.lantern-dev/native/raw.json" },
@@ -135,9 +148,12 @@ stale request, changed source, identity mismatch, incomplete/duplicate path
 coverage, findings, failures, or incomplete native dispositions, computes
 before/after content and diff hashes from the verified frozen source, writes the
 deterministic group envelope, and runs `writeDelegateAggregate` plus
-`verifyDelegateReview`. Native evidence is copied to request-digest filenames;
-existing same-name bytes must match exactly. Do not edit the generated group or
-native artifacts to make a proof pass. The returned `proof` keeps
+`verifyDelegateReview`. The host supplies objective group hash metadata only
+after the source matches the frozen request and the reviewer asserted
+`sourceUnchanged: true`. The generated prompt includes the absolute request,
+preview, rules, and context paths. Native evidence is copied to request-digest
+filenames; existing same-name bytes must match exactly. Do not edit the
+generated group or native artifacts to make a proof pass. The returned `proof` keeps
 `nativeAcceptance: false` and does not rewrite native findings.
 
 Full review, resume, grouped recovery and fixes share a persistent allowance:

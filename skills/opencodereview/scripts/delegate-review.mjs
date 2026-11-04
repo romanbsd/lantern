@@ -425,7 +425,9 @@ function writeDeterministicPrivate(path, bytes) {
   try {
     const existing = privateRegularFile(path);
     if (!existing.bytes.equals(bytes))
-      fail("A deterministic Codex artifact already exists with different bytes");
+      fail(
+        "A deterministic Codex artifact already exists with different bytes",
+      );
     return { path: existing.path, sha256: sha256(existing.bytes) };
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -482,10 +484,14 @@ function codexRequest(requestPath, expectedRequestSha256, ocrBinary) {
     request.inputSha256,
   );
   if (
-    authorization.reviewMode !== verifiedReviewMode(request, "Delegate request") ||
-    JSON.stringify(authorization.reviewLimits) !== JSON.stringify(request.reviewLimits)
+    authorization.reviewMode !==
+      verifiedReviewMode(request, "Delegate request") ||
+    JSON.stringify(authorization.reviewLimits) !==
+      JSON.stringify(request.reviewLimits)
   )
-    fail("Frozen delegate request differs from its separately supplied authorization");
+    fail(
+      "Frozen delegate request differs from its separately supplied authorization",
+    );
   verifyOfficialPreparation(
     root,
     artifactRoot,
@@ -521,14 +527,10 @@ function codexAttestationSchema(frozen) {
       "schemaVersion",
       "kind",
       "requestSha256",
-      "reviewerModel",
-      "threadId",
-      "agentId",
       "status",
       "selectedPaths",
       "excludedPathsReviewed",
-      "inputSha256Before",
-      "inputSha256After",
+      "sourceUnchanged",
       "nativeCommentDispositions",
       "findings",
       "failed",
@@ -536,39 +538,53 @@ function codexAttestationSchema(frozen) {
       "toolFailures",
     ],
     properties: {
-      schemaVersion: { const: 1 },
-      kind: { const: GROUP_KIND },
-      requestSha256: { const: frozen.requestSha256 },
-      reviewerModel: { const: request.reviewerModel },
-      threadId: { type: "string", minLength: 1 },
-      agentId: { type: "string", minLength: 1 },
-      status: { enum: ["clean", "findings", "incomplete"] },
+      schemaVersion: { type: "integer", const: 1 },
+      kind: { type: "string", const: GROUP_KIND },
+      requestSha256: {
+        type: "string",
+        const: frozen.requestSha256,
+      },
+      status: {
+        type: "string",
+        enum: ["clean", "findings", "incomplete"],
+      },
       selectedPaths: {
         type: "array",
-        minItems: selected.length,
+        minItems: 0,
         maxItems: selected.length,
         uniqueItems: true,
-        items: { enum: selected },
+        items: { type: "string", enum: selected },
       },
       excludedPathsReviewed: {
         type: "array",
-        minItems: excluded.length,
+        minItems: 0,
         maxItems: excluded.length,
         uniqueItems: true,
-        items: { enum: excluded },
+        items: { type: "string", enum: excluded },
       },
-      inputSha256Before: { const: request.inputSha256 },
-      inputSha256After: { const: request.inputSha256 },
+      sourceUnchanged: { type: "boolean" },
       nativeCommentDispositions: {
         type: "array",
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["rawSha256", "commentIndex", "verdict", "reason", "evidence"],
+          required: [
+            "rawSha256",
+            "commentIndex",
+            "verdict",
+            "reason",
+            "evidence",
+          ],
           properties: {
-            rawSha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+            rawSha256: {
+              type: "string",
+              pattern: "^[a-f0-9]{64}$",
+            },
             commentIndex: { type: "integer", minimum: 0 },
-            verdict: { enum: ["not_actionable", "resolved"] },
+            verdict: {
+              type: "string",
+              enum: ["not_actionable", "resolved"],
+            },
             reason: { type: "string", minLength: 1, maxLength: 2048 },
             evidence: {
               type: "array",
@@ -587,7 +603,23 @@ function codexAttestationSchema(frozen) {
           },
         },
       },
-      findings: { type: "array" },
+      findings: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["path", "line", "severity", "message"],
+          properties: {
+            path: { type: "string", minLength: 1 },
+            line: { type: "integer", minimum: 1 },
+            severity: {
+              type: "string",
+              enum: ["low", "medium", "high", "critical"],
+            },
+            message: { type: "string", minLength: 1 },
+          },
+        },
+      },
       failed: { type: "integer", minimum: 0 },
       waived: { type: "integer", minimum: 0 },
       toolFailures: { type: "integer", minimum: 0 },
@@ -597,9 +629,13 @@ function codexAttestationSchema(frozen) {
     "Review only the frozen request and return one JSON object matching the supplied schema.",
     "Report your actual independent judgment. Do not claim a path was reviewed unless you inspected it.",
     "Include every selected path and every excluded path you inspected exactly once; report gaps, findings, failures, and native comment dispositions honestly.",
-    "Do not create or transcribe source hashes. The host assembles objective file hashes from the frozen request.",
+    "Set sourceUnchanged to true only if the reviewed source remained unchanged; otherwise report false and use status incomplete.",
+    "Do not create or transcribe source hashes. The host measures before/after hashes from the frozen request and current checkout.",
     `Frozen request SHA-256: ${frozen.requestSha256}`,
-    `Reviewer model: ${request.reviewerModel}`,
+    `Frozen request file: ${frozen.path}`,
+    `Official preview file: ${resolve(frozen.artifactRoot, request.preview.path)}`,
+    `Official rules file: ${resolve(frozen.artifactRoot, request.rules.path)}`,
+    `Review context file: ${resolve(frozen.artifactRoot, request.context.path)}`,
     `Selected paths: ${JSON.stringify(selected)}`,
     `Excluded paths: ${JSON.stringify(excluded)}`,
   ].join("\n");
@@ -639,7 +675,9 @@ export function assembleCodexAttestation({
     !nonempty(reviewerIdentity.threadId) ||
     !nonempty(reviewerIdentity.agentId)
   )
-    fail("Host-selected Codex reviewer model, thread, and agent identity are required");
+    fail(
+      "Host-selected Codex reviewer model, thread, and agent identity are required",
+    );
   const rawBytes = Buffer.isBuffer(attestationBytes)
     ? attestationBytes
     : typeof attestationBytes === "string"
@@ -655,24 +693,28 @@ export function assembleCodexAttestation({
     value.schemaVersion !== 1 ||
     value.kind !== GROUP_KIND ||
     value.requestSha256 !== frozen.requestSha256 ||
-    value.reviewerModel !== reviewerIdentity.model ||
-    value.threadId !== reviewerIdentity.threadId ||
-    value.agentId !== reviewerIdentity.agentId ||
     value.status !== "clean"
   )
-    fail("Codex attestation is malformed, stale, or mismatches the host-selected reviewer");
-  const selected = frozen.request.selected.map((item) => item.path).sort(comparePaths);
-  const excluded = frozen.request.excluded.map((item) => item.path).sort(comparePaths);
+    fail(
+      "Codex attestation is malformed, stale, or mismatches the host-selected reviewer",
+    );
+  const selected = frozen.request.selected
+    .map((item) => item.path)
+    .sort(comparePaths);
+  const excluded = frozen.request.excluded
+    .map((item) => item.path)
+    .sort(comparePaths);
   const exactPaths = (actual, wanted) =>
     Array.isArray(actual) &&
     actual.length === wanted.length &&
     new Set(actual).size === actual.length &&
-    [...actual].sort(comparePaths).every((path, index) => path === wanted[index]);
+    [...actual]
+      .sort(comparePaths)
+      .every((path, index) => path === wanted[index]);
   if (
     !exactPaths(value.selectedPaths, selected) ||
     !exactPaths(value.excludedPathsReviewed, excluded) ||
-    value.inputSha256Before !== frozen.request.inputSha256 ||
-    value.inputSha256After !== frozen.request.inputSha256 ||
+    value.sourceUnchanged !== true ||
     !Array.isArray(value.nativeCommentDispositions) ||
     !Array.isArray(value.findings) ||
     value.findings.length !== 0 ||
@@ -683,19 +725,35 @@ export function assembleCodexAttestation({
     value.waived !== 0 ||
     value.toolFailures !== 0
   )
-    fail("Codex attestation does not provide exact frozen coverage and complete judgments");
-  const current = currentFileEvidence(
-    frozen.root,
-    frozen.range,
-    [...frozen.request.selected, ...frozen.request.excluded].sort((a, b) =>
-      comparePaths(a.path, b.path),
-    ),
+    fail(
+      "Codex attestation does not provide exact frozen coverage and complete judgments",
+    );
+  const frozenFiles = [
+    ...frozen.request.selected,
+    ...frozen.request.excluded,
+  ].sort((a, b) => comparePaths(a.path, b.path));
+  const current = currentFileEvidence(frozen.root, frozen.range, frozenFiles);
+  assertSameFiles(current, frozenFiles, "Current Git source");
+  const inputSha256After = fingerprint(frozen.root);
+  if (
+    inputSha256After !== frozen.request.inputSha256 ||
+    git(frozen.root, ["rev-parse", "HEAD"]) !== frozen.range.head
+  )
+    fail("Source changed during Codex attestation assembly");
+  const fileHashesBefore = frozenFiles.map(
+    ({ path, contentSha256, diffSha256 }) => ({
+      path,
+      contentSha256,
+      diffSha256,
+    }),
   );
-  const fileHashes = current.map(({ path, contentSha256, diffSha256 }) => ({
-    path,
-    contentSha256,
-    diffSha256,
-  }));
+  const fileHashesAfter = current.map(
+    ({ path, contentSha256, diffSha256 }) => ({
+      path,
+      contentSha256,
+      diffSha256,
+    }),
+  );
   const rawRefPath = join(
     frozen.artifactRoot,
     `codex-attestation-${frozen.requestSha256}.json`,
@@ -704,9 +762,12 @@ export function assembleCodexAttestation({
   const group = {
     ...value,
     inputSha256Before: frozen.request.inputSha256,
-    inputSha256After: frozen.request.inputSha256,
-    fileSha256Before: fileHashes,
-    fileSha256After: fileHashes,
+    inputSha256After,
+    reviewerModel: reviewerIdentity.model,
+    agentId: reviewerIdentity.agentId,
+    threadId: reviewerIdentity.threadId,
+    fileSha256Before: fileHashesBefore,
+    fileSha256After: fileHashesAfter,
     reviewerAttestation: {
       path: relative(frozen.artifactRoot, rawRef.path),
       sha256: rawRef.sha256,
