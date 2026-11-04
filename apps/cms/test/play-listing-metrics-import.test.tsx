@@ -14,6 +14,7 @@ vi.mock("../src/lantern-command-endpoint.js", () => ({
   submitLanternCommand: vi.fn(),
 }));
 vi.stubGlobal("TextDecoder", TextDecoder);
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 const applicationId = ApplicationIdSchema.parse(
   "22222222-2222-4222-8222-222222222222",
 );
@@ -118,6 +119,56 @@ describe("Play listing CSV import", () => {
       host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
     ).toBe(false);
   });
+  it("preserves the prepared preview on file chooser cancellation and resets the input for same-name files", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ result: preview }),
+    );
+    mount();
+    await choose();
+    const fileInput =
+      host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(fileInput.value).toBe("");
+    click(button("Preview CSV"));
+    await settle();
+    Object.defineProperty(fileInput, "files", {
+      configurable: true,
+      value: [],
+    });
+    flushSync(() =>
+      fileInput.dispatchEvent(new Event("change", { bubbles: true })),
+    );
+    await settle();
+    expect(host.querySelector('input[type="checkbox"]')).not.toBeNull();
+  });
+  it("preserves a UTF-8 BOM for exact immutable artifact bytes", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ result: preview }),
+    );
+    mount();
+    await choose("\uFEFFDate\n");
+    click(button("Preview CSV"));
+    await settle();
+    const sent = vi.mocked(submitLanternCommand).mock.calls[0]?.[0];
+    expect(sent?.type).toBe("play_listing_csv.preview");
+    if (sent?.type !== "play_listing_csv.preview")
+      throw new Error("Wrong preview command");
+    expect(sent.input.csv).toBe("\uFEFFDate\n");
+  });
+
+  it("shows refreshed receipt props without losing the prepared operation", () => {
+    mount();
+    flushSync(() =>
+      root!.render(
+        <PlayListingMetricsImport
+          applicationId={applicationId}
+          applicationName="Mycologist"
+          latestReceipt={receipt as never}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain(receipt.artifactId);
+  });
+
   it("shows a durable receipt only after a validated response", async () => {
     vi.mocked(submitLanternCommand).mockImplementation(async (command) =>
       Response.json({

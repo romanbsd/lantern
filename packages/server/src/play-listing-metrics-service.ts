@@ -21,6 +21,7 @@ import {
 } from "@lantern/contracts";
 import { parsePlayListingMetricsCsv } from "@lantern/adapters";
 import {
+  CollectionCursorConflictError,
   PostgresMeasurementStore,
   PostgresAuditStore,
   metricSeriesDefinitionSha256,
@@ -204,26 +205,32 @@ export class PlayListingMetricsService {
       receipt,
       actorId,
     });
+    const auditEvent: AuditEventInput = {
+      eventType: "measurement.play_listing_csv.imported",
+      service: "lantern-server",
+      message: "Imported operator-attested Google Play listing metrics",
+      applicationId,
+      companyId: app.companyId,
+      actor: { kind: "human", id: actorId },
+      requestId: input.requestId,
+      metadata: {
+        artifactId,
+        csvSha256: preview.csvSha256,
+        profile: playListingCsvRevision,
+        observationCount: preview.observationCount,
+        metrics: preview.metrics,
+        scopeAttestation: receipt.scopeAttestation,
+      },
+    };
     try {
       await this.deps.measurements.ingest(ingestion, (transaction) =>
-        this.deps.audit(transaction, {
-          eventType: "measurement.play_listing_csv.imported",
-          service: "lantern-server",
-          message: "Imported operator-attested Google Play listing metrics",
-          applicationId,
-          companyId: app.companyId,
-          actor: { kind: "human", id: actorId },
-          requestId: input.requestId,
-          metadata: {
-            artifactId,
-            csvSha256: preview.csvSha256,
-            profile: playListingCsvRevision,
-            observationCount: preview.observationCount,
-            metrics: preview.metrics,
-            scopeAttestation: receipt.scopeAttestation,
-          },
-        }),
+        this.deps.audit(transaction, auditEvent),
       );
+      await createAuditRecorder({
+        logger: this.deps.logger,
+        audit: undefined,
+        service: "lantern-server",
+      })(auditEvent);
       return receipt;
     } catch (error) {
       this.deps.logger.warn(
@@ -240,6 +247,10 @@ export class PlayListingMetricsService {
       // A concurrent identical request may have committed while our transaction rolled back.
       const committed = await replay();
       if (committed) return committed;
+      if (error instanceof CollectionCursorConflictError)
+        throw new PlayListingMetricsConflictError(
+          "Another import updated these measurements. Retry the same import request.",
+        );
       throw error;
     }
   }
@@ -402,15 +413,7 @@ export function createPlayListingMetricsService(
           }
         : null;
     },
-    audit: async (transaction, event) => {
-      // Audit failure must roll back the import; the general best-effort recorder
-      // is used only for its operational mirror after the durable write succeeds.
-      await new PostgresAuditStore(transaction).record(event);
-      await createAuditRecorder({
-        logger,
-        audit: undefined,
-        service: "lantern-server",
-      })(event);
-    },
+    audit: (transaction, event) =>
+      new PostgresAuditStore(transaction).record(event),
   });
 }

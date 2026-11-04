@@ -23,20 +23,31 @@ export const playListingMetrics = {
   },
 } as const;
 
-export const PlayListingMetricSchema = z.enum([
-  "store_listing_install_intent_visitors",
-  "store_listing_unique_user_install_clicks",
-  "store_listing_install_click_through_rate",
-]);
-export type PlayListingMetric = z.infer<typeof PlayListingMetricSchema>;
+export type PlayListingMetric = keyof typeof playListingMetrics;
+export const PlayListingMetricSchema = z.enum(
+  Object.keys(playListingMetrics) as [
+    PlayListingMetric,
+    ...PlayListingMetric[],
+  ],
+);
 
 export const PlayListingCsvPreviewInputSchema = z
-  .object({ csv: z.string().min(1).max(playListingCsvByteLimit) })
+  .object({
+    csv: z
+      .string()
+      .min(1)
+      .max(playListingCsvByteLimit)
+      .refine(
+        (value) =>
+          new TextEncoder().encode(value).length <= playListingCsvByteLimit,
+        "CSV exceeds the UTF-8 byte limit",
+      ),
+  })
   .strict();
 export const PlayListingCsvImportInputSchema =
   PlayListingCsvPreviewInputSchema.extend({
     requestId: z.uuid(),
-    expectedPackageName: z.string().min(1).max(255),
+    expectedPackageName: z.string().min(1).max(500),
     previewSha256: z.string().regex(/^[a-f0-9]{64}$/),
     scopeConfirmed: z.literal(true),
   }).strict();
@@ -44,7 +55,7 @@ export const PlayListingCsvPreviewSchema = z
   .object({
     applicationId: z.uuid(),
     applicationName: z.string(),
-    packageName: z.string().min(1),
+    packageName: z.string().min(1).max(500),
     csvSha256: z.string().regex(/^[a-f0-9]{64}$/),
     previewSha256: z.string().regex(/^[a-f0-9]{64}$/),
     profile: z.literal(playListingCsvRevision),

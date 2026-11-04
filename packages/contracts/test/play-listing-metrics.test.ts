@@ -46,3 +46,24 @@ describe("Play listing CSV command contracts", () => {
     ).toBe(false);
   });
 });
+
+it("keeps metric IDs in lockstep with their catalog and enforces UTF-8 bytes", async () => {
+  const {
+    playListingMetrics,
+    PlayListingMetricSchema,
+    PlayListingCsvPreviewInputSchema,
+  } = await import("../src/index.js");
+  expect(PlayListingMetricSchema.options).toEqual(
+    Object.keys(playListingMetrics),
+  );
+  expect(
+    PlayListingCsvPreviewInputSchema.safeParse({ csv: "界".repeat(60000) })
+      .success,
+  ).toBe(false);
+  expect(
+    PlayListingCsvImportInputSchema.safeParse({
+      ...input,
+      expectedPackageName: "a".repeat(300),
+    }).success,
+  ).toBe(true);
+});

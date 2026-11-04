@@ -112,3 +112,39 @@ describe("Play listing-intent CSV", () => {
     ]);
   });
 });
+
+it("accepts wider country breakdowns within the file/record limits", () => {
+  const extra = Array.from(
+    { length: 60 },
+    (_, i) =>
+      `"Unique user install clicks (Per interval, Daily): Country ${String(i)}"`,
+  );
+  const csv =
+    header.trimEnd().replace(/,Notes$/, "," + extra.join(",") + ",Notes") +
+    "\n2026-10-30,1," +
+    Array(60).fill("999").join(",") +
+    ",\n";
+  expect(
+    parsePlayListingMetricsCsv(csv, now).points.map((p) => p.value),
+  ).toEqual(["1"]);
+});
+
+it("locates invalid measurements without exposing their raw value or notes", () => {
+  expect(() =>
+    parsePlayListingMetricsCsv(header + "2026-10-30,+7,SECRET\n", now),
+  ).toThrow("2026-10-30, Unique user install clicks");
+});
+
+it("reports unsupported runtime separately from malformed data", async () => {
+  const { vi } = await import("vitest");
+  const { PlayListingCsvRuntimeError } =
+    await import("../src/play-listing-metrics-csv.js");
+  vi.stubGlobal("Temporal", undefined);
+  try {
+    expect(() =>
+      parsePlayListingMetricsCsv(header + "2026-10-30,1,\n", now),
+    ).toThrow(PlayListingCsvRuntimeError);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

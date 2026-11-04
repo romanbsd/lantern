@@ -8,6 +8,7 @@ import type {
   ApplicationMeasurement,
 } from "@lantern/db";
 import {
+  ApplicationIdSchema,
   appleAppStoreConnectProvider,
   chatwootProvider,
   customerVoiceFeedProvider,
@@ -55,7 +56,7 @@ export function OperatorMeasurement({
   return (
     <main className="space-y-8">
       <PlayListingMetricsImport
-        applicationId={measurement.id as ApplicationId}
+        applicationId={ApplicationIdSchema.parse(measurement.id)}
         applicationName={measurement.name}
         latestReceipt={measurement.playListingCsvImport ?? null}
       />
