@@ -210,7 +210,7 @@ export class PostgresStoreConversionReadoutStore {
               tx,
               applicationId,
               bindingTarget.externalAppId,
-              publication.proof.resultingRevisionSha256,
+              bindingTarget.targetContentSha256,
               bindingTarget.baseSnapshotId,
               publication.proof.publishedAt,
               fixedWindow.endExclusive,
@@ -265,7 +265,7 @@ export class PostgresStoreConversionReadoutStore {
               : confounded
                 ? conflictingMutation
                   ? "A second publication or unresolved package mutation overlaps this fixed window."
-                  : "A later listing snapshot differs from the frozen publication target."
+                  : "A later listing snapshot has different normalized content from the approved target; inspect the changed locale and fields before interpreting this readout."
                 : horizonClosed && !complete && !reportingDeadlineReached
                   ? `The fixed measurement window is complete; waiting for missing exports through ${fixedWindow.reportingDeadlineDay} UTC.`
                   : terminal && !complete
@@ -702,22 +702,28 @@ async function hasSnapshotConflict(
   tx: Sql,
   applicationId: string,
   packageName: string,
-  publishedRevisionSha256: string,
+  approvedContentSha256: string,
   baseSnapshotId: string,
   publishedAt: string,
   endExclusive: string,
 ): Promise<boolean> {
-  const rows = await tx<Array<{ id: string }>>`
-    SELECT id::text FROM store_listing_snapshots
+  const rows = await tx<Array<{ content: unknown }>>`
+    SELECT content FROM store_listing_snapshots
      WHERE application_id = ${applicationId}
        AND platform = 'google_play' AND external_app_id = ${packageName}
        AND id <> ${baseSnapshotId}
        AND collected_at >= ${publishedAt}::timestamptz
        AND collected_at < ${endExclusive}::timestamptz
-       AND revision_sha256 <> ${publishedRevisionSha256}
-     LIMIT 1
   `;
-  return rows.length > 0;
+  return rows.some((row) => {
+    const parsed = StoreListingContentSchema.safeParse(row.content);
+    if (
+      !parsed.success ||
+      canonicalSha256(row.content) !== canonicalSha256(parsed.data)
+    )
+      return true;
+    return storeListingContentSha256(parsed.data) !== approvedContentSha256;
+  });
 }
 
 async function loadDailySeries(
