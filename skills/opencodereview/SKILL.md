@@ -3,6 +3,23 @@ name: opencodereview
 description: Run OpenCodeReview (ocr) on committed code changes, verify complete review evidence, and recover unfinished reviews through unchanged-input resume or bounded file groups. Use for requests to run OCR/OpenCodeReview or maintain its review helpers; excludes optical character recognition.
 ---
 
+## Choose the execution lane first
+
+In a Sol/Luna development workflow, “use GPT-6-Luna for OCR” selects a **Codex-hosted OCR delegate reviewer** unless the user explicitly requests changing the native OCR provider. “Use Codex in delegate mode” is unambiguous. Model selection for the Codex reviewer is separate from native OCR's provider/model configuration.
+
+Use OCR's provider-free delegate preparation (or the repository's frozen-request adapter), then have an independent Codex instance review the exact committed range and return the required evidence. Delegate preparation does not invoke a model or complete a review. Keep native provider settings, credentials and global configuration unchanged; do not create provider profiles, model aliases or CLI shims to route a delegate request.
+
+Prefer an explicitly selected GPT-6-Luna sub-agent. If sub-agent capacity is unavailable, use the installed Codex CLI rather than falling back to a paid native review:
+
+```sh
+codex exec --model gpt-6-luna --sandbox read-only --json \
+  --output-last-message <review-result.json> - < <frozen-review-prompt.md>
+```
+
+Run it from the frozen checkout. Preserve the actual launch command, model selection, thread/session identity and returned review artifacts. Never substitute the supervising agent's review, an unselected model, or a self-reported model name for independent reviewer evidence. If neither Codex path is available, report that blocker without changing native settings.
+
+Follow the repository's delegate authorization, exact coverage, excluded-file inspection, source-backed native finding dispositions and aggregate verification requirements below. Retain all prior native failures as native evidence. User approval of the delegate lane or additional allowance does not turn incomplete review into acceptance or waive application checks.
+
 Use the bundled scripts from the target Git checkout. Do not copy their implementation into each project. If the project has an adapter enforcing additional requirements (for example Lantern's graph preflight), use that adapter; it delegates to this skill.
 
 Prerequisites: Git, Node.js 24+, configured `ocr` on PATH, and the skill's pinned dependencies. If absent, run `npm ci --ignore-scripts --prefix <skill-directory>`. Keep the configured provider/model; these helpers intentionally reject overrides. Do not rewrite credentials, MCP configuration, or provider settings to make a review run.
