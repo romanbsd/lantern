@@ -42,7 +42,7 @@ export function PlayListingMetricsImport({
   const receipt = [latestReceipt, savedReceipt]
     .filter(
       (item): item is PlayListingCsvReceipt =>
-        item != null && item.applicationId === applicationId,
+        item?.applicationId === applicationId,
     )
     .sort((left, right) => right.importedAt.localeCompare(left.importedAt))[0];
   const [confirmed, setConfirmed] = useState(false);
