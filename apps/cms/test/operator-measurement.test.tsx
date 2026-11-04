@@ -40,6 +40,12 @@ vi.mock("../src/lantern-dashboard-store.js", () => ({
 const applicationId = "11111111-1111-4111-8111-111111111111";
 
 const emptyMeasurement: ApplicationMeasurement = {
+  playListingObservationPlan: {
+    plan: null,
+    evidenceId: null,
+    sourceAgeDays: null,
+    notReadyReasons: ["no_csv_observations"],
+  },
   id: applicationId,
   name: "Spore",
   collections: [],

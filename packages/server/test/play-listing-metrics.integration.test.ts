@@ -4,8 +4,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLogger } from "@lantern/observability";
-import { PostgresDashboardStore } from "@lantern/db";
-import { ApplicationConfigurationSchema } from "@lantern/contracts";
+import {
+  PostgresDashboardStore,
+  PostgresPlayListingObservationPlanStore,
+} from "@lantern/db";
+import {
+  ApplicationConfigurationSchema,
+  playListingReportingTimezone,
+} from "@lantern/contracts";
 import { createPlayListingMetricsService } from "../src/play-listing-metrics-service.js";
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -16,6 +22,7 @@ if (!databaseUrl) {
   const schema = `lantern_play_csv_${randomBytes(6).toString("hex")}`;
   const applicationId = randomUUID();
   const otherId = randomUUID();
+  const intentApplicationId = randomUUID();
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const csv =
     'Date,"Unique user install clicks (Per interval, Daily): All countries / regions",Notes\n2026-10-30,1,\n2026-11-01,2,\n';
@@ -42,7 +49,7 @@ if (!databaseUrl) {
       productSummary: "Grow journal",
       stores: { googlePlayPackage: "org.gugl.mycologist" },
     });
-    for (const id of [applicationId, otherId]) {
+    for (const id of [applicationId, otherId, intentApplicationId]) {
       await sql`INSERT INTO applications(id,company_id,slug,name,status,default_monthly_budget_micros) VALUES (${id},${companyId},${id},'CSV fixture','active',1000000)`;
       await sql`INSERT INTO application_configurations(application_id,configuration) VALUES (${id},${sql.json(config)})`;
     }
@@ -68,6 +75,113 @@ if (!databaseUrl) {
     };
   };
   describe("Play listing metrics PostgreSQL", () => {
+    it("prepares one plan from three separately imported and package-attested CSV artifacts", async () => {
+      const service = createPlayListingMetricsService(sql, logger);
+      const day = new Intl.DateTimeFormat("en-CA", {
+        timeZone: playListingReportingTimezone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date(Date.now() - 86_400_000));
+      const reports = [
+        `Date,"Visitors (installs) (Per interval, Daily): All countries / regions",Notes\n${day},100,\n`,
+        `Date,"Unique user install clicks (Per interval, Daily): All countries / regions",Notes\n${day},20,\n`,
+        `Date,Install click-through rate (Daily): All countries / regions,Notes\n${day},20%,\n`,
+      ];
+      const receipts = [];
+      for (const content of reports) {
+        const preview = await service.preview(intentApplicationId, {
+          csv: content,
+        });
+        receipts.push(
+          await service.import(
+            intentApplicationId,
+            {
+              csv: content,
+              requestId: randomUUID(),
+              expectedPackageName: preview.packageName,
+              previewSha256: preview.previewSha256,
+              scopeConfirmed: true,
+            },
+            "staff:test",
+          ),
+        );
+      }
+      const audits = await sql<
+        Array<{ request_id: string; metadata: Record<string, unknown> }>
+      >`
+        SELECT request_id, metadata FROM audit_events
+         WHERE application_id=${intentApplicationId}
+           AND event_type='measurement.play_listing_csv.imported'
+         ORDER BY occurred_at
+      `;
+      expect(audits).toHaveLength(3);
+      for (const receipt of receipts)
+        expect(
+          audits.some(
+            (item) =>
+              item.request_id !== null &&
+              item.metadata.artifactId === receipt.artifactId &&
+              item.metadata.csvSha256 === receipt.csvSha256 &&
+              item.metadata.packageName === "org.gugl.mycologist" &&
+              item.metadata.scopeAttestation ===
+                "operator_declared_unfiltered_application",
+          ),
+        ).toBe(true);
+      const store = new PostgresPlayListingObservationPlanStore(sql);
+      const pending = await store.read(intentApplicationId);
+      expect(pending).toMatchObject({
+        plan: { reportingDay: day },
+        evidenceId: null,
+        notReadyReasons: ["draft_not_yet_prepared"],
+      });
+      const prepared = await store.prepare(intentApplicationId);
+      expect(prepared).toMatchObject({
+        evidenceId: expect.any(String),
+        plan: { reportingDay: day },
+        notReadyReasons: [],
+      });
+      expect(
+        new Set(prepared.plan?.metrics.map((metric) => metric.artifactId)).size,
+      ).toBe(3);
+      expect(
+        prepared.plan?.metrics.map((metric) => metric.artifactId).sort(),
+      ).toEqual(receipts.map((receipt) => receipt.artifactId).sort());
+      expect((await store.read(intentApplicationId)).evidenceId).toBe(
+        prepared.evidenceId,
+      );
+      const correctedCsv = reports[2]!.replace("20%", "25%");
+      const correctedPreview = await service.preview(intentApplicationId, {
+        csv: correctedCsv,
+      });
+      const correctedReceipt = await service.import(
+        intentApplicationId,
+        {
+          csv: correctedCsv,
+          requestId: randomUUID(),
+          expectedPackageName: correctedPreview.packageName,
+          previewSha256: correctedPreview.previewSha256,
+          scopeConfirmed: true,
+        },
+        "staff:test",
+      );
+      expect(await store.read(intentApplicationId)).toMatchObject({
+        evidenceId: null,
+        notReadyReasons: ["draft_not_yet_prepared"],
+      });
+      const corrected = await store.prepare(intentApplicationId);
+      expect(corrected.evidenceId).not.toBe(prepared.evidenceId);
+      expect(
+        corrected.plan?.metrics.find(
+          (metric) =>
+            metric.metric === "store_listing_install_click_through_rate",
+        ),
+      ).toMatchObject({
+        value: "0.25",
+        artifactId: correctedReceipt.artifactId,
+      });
+    });
+
     it("persists exact evidence, distinct observations, one transactional audit and a reloadable receipt", async () => {
       const { service, input } = await inputFor();
       const receipt = await service.import(applicationId, input, "staff:test");

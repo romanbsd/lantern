@@ -136,6 +136,32 @@ describe("growth mission operator controls", () => {
     expect(withOldFailure).toContain("Tracking the bound observation plan");
     expect(withOldFailure).not.toContain("Mission needs inspection");
   });
+  it.each(["user_input", "system_failure"] as const)(
+    "shows %s future measurement preparation separately from mission attention",
+    (kind) => {
+      const props = observingProps();
+      props.run.output = Object.assign({}, props.run.output, {
+        futureMeasurementAdvisories: [
+          {
+            key: "future_intent_observation",
+            kind,
+            question: "Refresh CSV for future draft measurement preparation.",
+            reason:
+              "This does not replace the acquisition experiment baseline.",
+          },
+        ],
+      });
+      const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+      expect(html).toContain("Future measurement preparation");
+      expect(html).toContain(
+        kind === "user_input"
+          ? "does not block current mission tracking"
+          : "does not change current mission status or tracking",
+      );
+      expect(html).toContain("Tracking the bound observation plan");
+      expect(html).not.toContain("Answer the requests below");
+    },
+  );
   it("shows current reporting wait during observation while collapsing old failure diagnostics", () => {
     const props = observingProps();
     props.run.output = {
