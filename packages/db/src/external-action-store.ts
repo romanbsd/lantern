@@ -240,7 +240,7 @@ export async function proposeExternalActionInTransaction(
       ${action.requestSha256}, ${action.status},
       ${action.status === "approved" ? action.requestSha256 : null}, ${action.createdAt},
       ${action.traceId}, ${action.causationId}, ${action.correlationId},
-      ${transaction.json(action.provenance as never)}, ${action.createdBy.kind},
+      ${transaction.json(action.provenance)}, ${action.createdBy.kind},
       ${action.createdBy.id}, ${action.providerReference}, ${nextAttemptAt}
     )
     ON CONFLICT (application_id, action_type, idempotency_key) DO NOTHING
@@ -580,7 +580,7 @@ export class PostgresExternalActionStore {
           JOIN applications app ON app.id = ea.application_id
           JOIN application_controls controls ON controls.application_id = ea.application_id
           CROSS JOIN LATERAL (
-            SELECT ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[]) AS shutdown_safe
+            SELECT ea.action_type = ANY(${[...shutdownSafeCapabilities]}::text[]) AS shutdown_safe
           ) safety
          WHERE ea.status = 'approved'
            AND ea.approved_request_sha256 = ea.request_sha256
@@ -609,7 +609,7 @@ export class PostgresExternalActionStore {
                   AND kill.killed
              )
            )
-           AND ea.action_type = ANY(${this.sql.array([...capabilities])}::text[])
+           AND ea.action_type = ANY(${[...capabilities]}::text[])
          ORDER BY ea.next_attempt_at, ea.created_at, ea.id
          FOR UPDATE OF ea SKIP LOCKED
          LIMIT 1
@@ -690,12 +690,12 @@ export class PostgresExternalActionStore {
       >`
         UPDATE external_actions
            SET status = CASE
-                 WHEN action_type = ANY(${transaction.array([...reconciliationSafeCapabilities])}::text[])
+                 WHEN action_type = ANY(${[...reconciliationSafeCapabilities]}::text[])
                    THEN 'approved'
                  ELSE 'reconciling'
                END,
                next_attempt_at = CASE
-                 WHEN action_type = ANY(${transaction.array([...reconciliationSafeCapabilities])}::text[])
+                 WHEN action_type = ANY(${[...reconciliationSafeCapabilities]}::text[])
                    THEN now()
                  ELSE next_attempt_at
                END,
@@ -862,7 +862,7 @@ export class PostgresExternalActionStore {
       const rows = await transaction<ExternalActionRow[]>`
         UPDATE external_actions
            SET status = ${status},
-               response = ${changes.response === undefined ? null : transaction.json(changes.response as never)},
+               response = ${changes.response === undefined ? null : transaction.json(changes.response)},
                provider_reference = ${changes.providerReference ?? null},
                last_error_code = ${changes.errorCode ?? null},
                next_attempt_at = ${changes.nextAttemptAt ?? new Date().toISOString()},

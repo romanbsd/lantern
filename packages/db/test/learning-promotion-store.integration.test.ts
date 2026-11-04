@@ -566,7 +566,7 @@ if (!databaseUrl) {
         ${current.memoryId}, ${companyId}, ${applicationId}, 'semantic',
         'application', ${applicationId}, 'internal', ${current.learning},
         ${current.confidence}, ${current.createdAt}, NULL,
-        ${sql.array([...current.evidenceIds])}::uuid[], '[]'::jsonb,
+        ${[...current.evidenceIds]}::uuid[], '[]'::jsonb,
         ${current.requestId}, ${current.experimentId}, ${current.id},
         'human', ${current.createdBy}, ${current.createdAt}
       )
@@ -796,7 +796,7 @@ if (!databaseUrl) {
         ${promoted.memoryId}, ${companyId}, ${applicationId}, 'semantic',
         'application', ${applicationId}, 'internal', ${promoted.learning},
         ${promoted.confidence}, ${observedAt},
-        ${sql.array([...promoted.evidenceIds])}::uuid[], '[]'::jsonb,
+        ${[...promoted.evidenceIds]}::uuid[], '[]'::jsonb,
         ${promoted.requestId}, ${promoted.experimentId}, ${promoted.id},
         'human', ${promoted.createdBy}, ${observedAt}
       )

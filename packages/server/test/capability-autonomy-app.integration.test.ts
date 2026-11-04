@@ -692,7 +692,7 @@ if (!databaseUrl) {
         constraint_pack_platform,constraint_pack_placement,account_ref,locale,copy,thread,media,destination,scheduled_at,
         checklist,source_evidence_ids,request_id,request_sha256,created_by,created_at)
         VALUES (${applicationId},${r.packageId},${r.campaignId},${r.deliverableId},1,${r.sha256},1,1,'mastodon_post',1,
-          'mastodon','status',${r.accountRef},${r.locale},${r.copy},'[]','[]',NULL,NULL,'[]',${sql.array(r.sourceEvidenceIds)}::uuid[],
+          'mastodon','status',${r.accountRef},${r.locale},${r.copy},'[]','[]',NULL,NULL,'[]',${r.sourceEvidenceIds}::uuid[],
           ${randomUUID()},${"b".repeat(64)},${r.createdBy},${r.createdAt})`;
       const store = new PostgresExternalActionStore(sql);
       await store.propose(fixture.action);

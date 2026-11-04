@@ -157,7 +157,7 @@ if (!databaseUrl) {
       }
     });
     afterEach(async () => {
-      await sql`UPDATE run_schedules SET enabled=false WHERE id=ANY(${sql.array(scheduleIds)}::uuid[])`;
+      await sql`UPDATE run_schedules SET enabled=false WHERE id=ANY(${scheduleIds}::uuid[])`;
       scheduleIds.length = 0;
     });
     async function fixture(
