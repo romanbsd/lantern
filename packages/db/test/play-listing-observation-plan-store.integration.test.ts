@@ -144,14 +144,21 @@ if (!databaseUrl) {
       metricsToInsert.push(options.competingMetric);
     for (const metric of metricsToInsert) {
       const artifactId = randomUUID();
+      const requestId = randomUUID();
       const content = `fixture:${metric}`;
       const contentSha256 = createHash("sha256").update(content).digest("hex");
+      const requestDigest = canonicalSha256({
+        applicationId: scopedApplicationId,
+        actorId: "operator:test",
+        requestId,
+        csvSha256: contentSha256,
+      });
       const artifact: RawArtifact = {
         ...envelope(artifactId, scopedApplicationId),
         type: "raw_artifact",
         provider: playListingCsvProvider,
         stream: playListingCsvStream,
-        sourceId: `fixture:csv:${metric}`,
+        sourceId: `${playListingCsvRevision}:${requestDigest}`,
         mediaType: "text/csv",
         encoding: "utf8",
         content,
@@ -220,9 +227,10 @@ if (!databaseUrl) {
           applicationId: scopedApplicationId,
           packageName: options.receiptPackageName ?? "org.example.app",
           artifactId,
+          requestId,
           scopeAttestation: "operator_declared_unfiltered_application",
         },
-        requestDigest: contentSha256,
+        requestDigest,
       };
       const cursor: CollectionCursor = {
         ...envelope(previous?.id ?? randomUUID(), scopedApplicationId),
@@ -248,7 +256,6 @@ if (!databaseUrl) {
         cursor,
       });
       if (options.attest !== false) {
-        const requestId = randomUUID();
         await sql`
           INSERT INTO audit_events(event_type,service,message,company_id,application_id,
             actor_kind,actor_id,request_id,metadata)
@@ -267,14 +274,21 @@ if (!databaseUrl) {
     if (options.competingMetric) {
       const metric = options.competingMetric;
       const artifactId = randomUUID();
+      const requestId = randomUUID();
       const content = `fixture:competing:${metric}`;
       const contentSha256 = createHash("sha256").update(content).digest("hex");
+      const requestDigest = canonicalSha256({
+        applicationId: scopedApplicationId,
+        actorId: "operator:test",
+        requestId,
+        csvSha256: contentSha256,
+      });
       const artifact: RawArtifact = {
         ...envelope(artifactId, scopedApplicationId),
         type: "raw_artifact",
         provider: playListingCsvProvider,
         stream: playListingCsvStream,
-        sourceId: `fixture:csv:competing:${metric}`,
+        sourceId: `${playListingCsvRevision}:${requestDigest}`,
         mediaType: "text/csv",
         encoding: "utf8",
         content,
@@ -342,9 +356,10 @@ if (!databaseUrl) {
           applicationId: scopedApplicationId,
           packageName: "org.example.app",
           artifactId,
+          requestId,
           scopeAttestation: "operator_declared_unfiltered_application",
         },
-        requestDigest: contentSha256,
+        requestDigest,
       };
       const cursor: CollectionCursor = {
         ...envelope(previous?.id ?? randomUUID(), scopedApplicationId),
@@ -369,7 +384,6 @@ if (!databaseUrl) {
         observations: [observation],
         cursor,
       });
-      const requestId = randomUUID();
       await sql`
         INSERT INTO audit_events(event_type,service,message,company_id,application_id,
           actor_kind,actor_id,request_id,metadata)
