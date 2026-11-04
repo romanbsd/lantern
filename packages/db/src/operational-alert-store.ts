@@ -12,7 +12,7 @@ export class PostgresOperationalAlertStore {
       ) VALUES (
         ${input.fingerprint}, ${input.kind}, ${input.severity}, ${input.message},
         ${input.companyId ?? null}, ${input.applicationId ?? null},
-        ${input.runId ?? null}, ${this.sql.json((input.details ?? {}))}
+        ${input.runId ?? null}, ${this.sql.json(input.details ?? {})}
       )
       ON CONFLICT (fingerprint) DO UPDATE SET
         kind = EXCLUDED.kind,
