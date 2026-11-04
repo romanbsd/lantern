@@ -427,6 +427,25 @@ export function OperatorGrowthMission({
             })}
           </ol>
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
+          {mission.futureMeasurementAdvisories?.length ? (
+            <section
+              className="mt-4 rounded-md border border-lantern-line p-3"
+              aria-label="Future measurement preparation"
+            >
+              <h3 className="font-semibold">Future measurement preparation</h3>
+              <p className="mt-1 text-sm font-medium">
+                {mission.futureMeasurementAdvisories[0]?.question}
+              </p>
+              <p className="mt-1 text-sm text-lantern-muted">
+                {mission.futureMeasurementAdvisories[0]?.reason}
+              </p>
+              <p className="mt-1 text-xs text-lantern-muted">
+                {mission.futureMeasurementAdvisories[0]?.kind === "user_input"
+                  ? "This optional future draft input does not block current mission tracking."
+                  : "This optional future preparation issue does not change current mission status or tracking."}
+              </p>
+            </section>
+          ) : null}
           {mission.listingProposalId && !readyForReview ? (
             <p className="mt-3 text-sm">
               <Link

@@ -25,6 +25,7 @@ export * from "./customer-voice-checkpoint.js";
 export * from "./dashboard-store.js";
 export * from "./database-roles.js";
 export * from "./evidence-store.js";
+export * from "./play-listing-observation-plan-store.js";
 export * from "./experiment-decision-store.js";
 export * from "./growthbook-experiment-store.js";
 export * from "./eve-fleet-store.js";

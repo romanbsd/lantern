@@ -216,6 +216,8 @@ export class PlayListingMetricsService {
       metadata: {
         artifactId,
         csvSha256: preview.csvSha256,
+        packageName: preview.packageName,
+        previewSha256: preview.previewSha256,
         profile: playListingCsvRevision,
         observationCount: preview.observationCount,
         metrics: preview.metrics,
