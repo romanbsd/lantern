@@ -456,6 +456,37 @@ suite("observed conversion readout production SQL", () => {
     return id;
   }
 
+  async function insertLaterListingSnapshot(
+    rawContent: unknown,
+    sourceRevision: string,
+    collectedAt = "2026-10-27T12:00:00Z",
+  ) {
+    const content = StoreListingContentSchema.parse(rawContent);
+    const [versionRow] = await sql<Array<{ version: number }>>`
+      SELECT COALESCE(MAX(version), 0) + 1 AS version
+      FROM store_listing_snapshots
+      WHERE application_id = ${applicationId}
+        AND platform = 'google_play' AND external_app_id = 'com.example.readout'
+    `;
+    if (!versionRow) throw new Error("Could not allocate snapshot version");
+    const id = randomUUID();
+    const revisionSha256 = storeListingRevisionSha256({
+      platform: "google_play",
+      externalAppId: "com.example.readout",
+      sourceRevision,
+      content,
+    });
+    await sql`INSERT INTO store_listing_snapshots(
+      application_id,id,platform,external_app_id,version,source_revision,
+      revision_sha256,content,collected_at,request_sha256,request_id,created_by
+    ) VALUES(
+      ${applicationId},${id},'google_play','com.example.readout',
+      ${versionRow.version},${sourceRevision},${revisionSha256},${sql.json(content)},
+      ${collectedAt},${"9".repeat(64)},${randomUUID()},'fixture'
+    )`;
+    return { id, revisionSha256 };
+  }
+
   it("leaves an unbound JSON-null plan untouched during an application tick", async () => {
     const [row] = await sql<Array<{ specification: unknown }>>`
       SELECT specification FROM experiments WHERE application_id=${applicationId} AND id=${experimentId}
@@ -1346,10 +1377,73 @@ suite("observed conversion readout production SQL", () => {
     currentTime = new Date("2026-11-05T00:00:00.000Z");
   });
 
-  it("treats a differing post-publication snapshot as a known confound", async () => {
+  it("does not confound unchanged content when a later snapshot has a new source revision", async () => {
     const copyId = await makeBoundExperimentCopy();
+    const [published] = await sql<Array<{ content: unknown; revision_sha256: string }>>`
+      SELECT content,revision_sha256 FROM store_listing_snapshots
+      WHERE application_id=${applicationId} AND id=${snapshotId}
+    `;
+    if (!published) throw new Error("Missing publication snapshot fixture");
+    const later = await insertLaterListingSnapshot(
+      published.content,
+      "later-listing-source-revision",
+    );
+    expect(later.revisionSha256).not.toBe(published.revision_sha256);
+
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout).toMatchObject({
+      status: "collecting",
+      outcome: null,
+    });
+    expect(result.storeConversionReadout?.blocker).not.toContain("snapshot");
+  });
+
+  it("retains a real post-publication locale field change as a known confound", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const [published] = await sql<Array<{ content: unknown }>>`
+      SELECT content FROM store_listing_snapshots
+      WHERE application_id=${applicationId} AND id=${snapshotId}
+    `;
+    if (!published) throw new Error("Missing publication snapshot fixture");
+    const content = StoreListingContentSchema.parse(published.content);
+    const driftedContent = StoreListingContentSchema.parse({
+      ...content,
+      localizations: content.localizations.map((localization) =>
+        localization.locale === "en-US"
+          ? { ...localization, shortDescription: "Changed after publication" }
+          : localization,
+      ),
+    });
+    await insertLaterListingSnapshot(
+      driftedContent,
+      "later-listing-source-revision",
+    );
+
+    const result = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(result.storeConversionReadout).toMatchObject({
+      status: "completed",
+      outcome: "inconclusive",
+      blocker: expect.stringContaining("snapshot"),
+    });
+  });
+
+  it("treats a malformed post-publication snapshot as a known confound", async () => {
+    const copyId = await makeBoundExperimentCopy();
+    const [versionRow] = await sql<Array<{ version: number }>>`
+      SELECT COALESCE(MAX(version), 0) + 1 AS version
+      FROM store_listing_snapshots
+      WHERE application_id = ${applicationId}
+        AND platform = 'google_play' AND external_app_id = 'com.example.readout'
+    `;
+    if (!versionRow) throw new Error("Could not allocate snapshot version");
     await sql`INSERT INTO store_listing_snapshots(application_id,id,platform,external_app_id,version,source_revision,revision_sha256,content,collected_at,request_sha256,request_id,created_by)
-      VALUES(${applicationId},${randomUUID()},'google_play','com.example.readout',3,'later-revision',${"f".repeat(64)},'{}'::jsonb,'2026-10-28T12:00:00Z',${"e".repeat(64)},${randomUUID()},'fixture')`;
+      VALUES(${applicationId},${randomUUID()},'google_play','com.example.readout',${versionRow.version},'later-revision',${"f".repeat(64)},'{}'::jsonb,'2026-10-28T12:00:00Z',${"e".repeat(64)},${randomUUID()},'fixture')`;
     const result = await new PostgresStoreConversionReadoutStore(
       sql,
       () => currentTime,
