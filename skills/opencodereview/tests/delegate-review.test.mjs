@@ -17,6 +17,8 @@ import {
 import { join } from "node:path";
 import {
   prepareDelegateReview,
+  prepareCodexAttestation,
+  assembleCodexAttestation,
   verifyDelegateReview,
   writeDelegateAggregate,
 } from "../scripts/delegate-review.mjs";
@@ -57,6 +59,35 @@ function verifyFixtureProof(f, result, aggregate) {
     authorizationPath: result.authorizationPath,
     range: { base: f.base, head: f.head },
     inputSha256: f.inputSha256,
+    ocrBinary: f.ocrBinary,
+  });
+}
+
+function codexAttestation(result, overrides = {}) {
+  const group = groupReport(result);
+  delete group.fileSha256Before;
+  delete group.fileSha256After;
+  return {
+    ...group,
+    threadId: "codex-thread-315",
+    ...overrides,
+  };
+}
+
+function assembleFixtureAttestation(f, result, value, options = {}) {
+  const bytes = Buffer.from(JSON.stringify(value, null, 0));
+  return assembleCodexAttestation({
+    requestPath: result.requestPath,
+    requestSha256: result.requestSha256,
+    attestationBytes: bytes,
+    reviewerIdentity: {
+      model: "gpt-6-luna",
+      threadId: "codex-thread-315",
+      agentId: "explicit-luna-worker-1",
+      ...options.reviewerIdentity,
+    },
+    authorizationPath: result.authorizationPath,
+    nativeEvidence: nativeReports(f),
     ocrBinary: f.ocrBinary,
   });
 }
@@ -110,6 +141,167 @@ function legacyRecoveryProof(f) {
 }
 
 describe("provider-free explicit OCR delegate proof", () => {
+  it("prepares request-specific Codex schema and assembles raw output through the existing verifier", () => {
+    const f = fixture();
+    const { result } = prepareDelegateFixture(f);
+    const prepared = prepareCodexAttestation({ requestPath: result.requestPath, ocrBinary: f.ocrBinary });
+    const request = JSON.parse(readFileSync(result.requestPath, "utf8"));
+    assert.equal(prepared.schema.properties.requestSha256.const, result.requestSha256);
+    assert.deepEqual(prepared.schema.properties.selectedPaths.items.enum, ["src/app.mjs"]);
+    assert.deepEqual(prepared.schema.properties.excludedPathsReviewed.items.enum, ["README.md"]);
+    assert.deepEqual(prepared.nativeEvidencePaths, [
+      `native-wrapper-${result.requestSha256}.json`,
+      `native-raw-${result.requestSha256}.json`,
+    ]);
+    const raw = Buffer.from(JSON.stringify(codexAttestation(result)));
+    const assembled = assembleCodexAttestation({
+      requestPath: result.requestPath,
+      requestSha256: prepared.requestSha256,
+      attestationBytes: raw,
+      reviewerIdentity: {
+        model: "gpt-6-luna",
+        threadId: "codex-thread-315",
+        agentId: "explicit-luna-worker-1",
+      },
+      authorizationPath: result.authorizationPath,
+      nativeEvidence: nativeReports(f),
+      ocrBinary: f.ocrBinary,
+    });
+    assert.equal(assembled.proof.status, "clean");
+    assert.equal(assembled.proof.nativeAcceptance, false);
+    assert.deepEqual(
+      readFileSync(assembled.attestationPath),
+      raw,
+      "the original Codex bytes are retained without serialization",
+    );
+    assert.equal(
+      assembled.attestationSha256,
+      createHash("sha256").update(raw).digest("hex"),
+    );
+    const group = JSON.parse(readFileSync(assembled.groupPath, "utf8"));
+    assert.equal(group.reviewerAttestation.sha256, assembled.attestationSha256);
+    assert.deepEqual(group.fileSha256Before, group.fileSha256After);
+    assert.deepEqual(group.fileSha256Before.map((item) => item.path), [
+      ...request.selected.map((item) => item.path),
+      ...request.excluded.map((item) => item.path),
+    ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    const aggregateReport = JSON.parse(readFileSync(assembled.aggregate.reportPath, "utf8"));
+    assert.deepEqual(
+      aggregateReport.nativeEvidence.map((item) => item.path.split("/").at(-1)),
+      prepared.nativeEvidencePaths,
+    );
+  });
+
+  it("rejects a schema from an earlier request even when the source range is unchanged", () => {
+    const f = fixture();
+    const { result: oldResult } = prepareDelegateFixture(f);
+    const oldSchema = prepareCodexAttestation({ requestPath: oldResult.requestPath, ocrBinary: f.ocrBinary });
+    writeFileSync(f.contextPath, "A materially updated frozen review brief.\n");
+    const newResult = prepareDelegateReview({
+      root: f.root,
+      from: f.base,
+      to: f.head,
+      authorizationPath: f.authorizationPath,
+      contextPath: f.contextPath,
+      ocrBinary: f.ocrBinary,
+    });
+    assert.notEqual(newResult.requestSha256, oldSchema.requestSha256);
+    assert.throws(
+      () => assembleCodexAttestation({
+        requestPath: newResult.requestPath,
+        requestSha256: oldSchema.requestSha256,
+        attestationBytes: Buffer.from(JSON.stringify(codexAttestation(oldResult))),
+        reviewerIdentity: {
+          model: "gpt-6-luna",
+          threadId: "codex-thread-315",
+          agentId: "explicit-luna-worker-1",
+        },
+        authorizationPath: newResult.authorizationPath,
+      }),
+      /does not match the frozen request/,
+    );
+  });
+
+  it("rejects changed source after Codex attestation preparation", () => {
+    const f = fixture();
+    const { result } = prepareDelegateFixture(f);
+    prepareCodexAttestation({ requestPath: result.requestPath, ocrBinary: f.ocrBinary });
+    writeFileSync(join(f.root, "src/app.mjs"), "export const value = 'changed';\n");
+    assert.throws(
+      () => assembleFixtureAttestation(f, result, codexAttestation(result)),
+      /clean committed checkout/,
+    );
+  });
+
+  it("rejects absent or mismatched host-selected model and thread identity", () => {
+    const f = fixture();
+    const { result } = prepareDelegateFixture(f);
+    const value = codexAttestation(result);
+    assert.throws(
+      () => assembleFixtureAttestation(f, result, value, { reviewerIdentity: { model: "gpt-6-sol" } }),
+      /Host-selected Codex reviewer/,
+    );
+    assert.throws(
+      () => assembleFixtureAttestation(f, result, { ...value, threadId: "other-thread" }),
+      /mismatches the host-selected reviewer/,
+    );
+    assert.throws(
+      () => assembleFixtureAttestation(f, result, { ...value, reviewerModel: "gpt-6-sol" }),
+      /mismatches the host-selected reviewer/,
+    );
+    assert.throws(
+      () => assembleCodexAttestation({
+        requestPath: result.requestPath,
+        requestSha256: "0".repeat(64),
+        attestationBytes: Buffer.from(JSON.stringify(value)),
+        reviewerIdentity: {
+          model: "gpt-6-luna",
+          threadId: "codex-thread-315",
+          agentId: "explicit-luna-worker-1",
+        },
+        authorizationPath: result.authorizationPath,
+        nativeEvidence: nativeReports(f),
+        ocrBinary: f.ocrBinary,
+      }),
+      /does not match the frozen request/,
+    );
+    assert.throws(
+      () => assembleCodexAttestation({
+        requestPath: result.requestPath,
+        requestSha256: result.requestSha256,
+        attestationBytes: Buffer.from("not JSON"),
+        reviewerIdentity: {
+          model: "gpt-6-luna",
+          threadId: "codex-thread-315",
+          agentId: "explicit-luna-worker-1",
+        },
+        authorizationPath: result.authorizationPath,
+        nativeEvidence: nativeReports(f),
+        ocrBinary: f.ocrBinary,
+      }),
+      /not valid JSON/,
+    );
+  });
+
+  it("refuses incomplete coverage, duplicate paths, findings, and absent native dispositions", () => {
+    const cases = [
+      [({ base }) => ({ ...base, selectedPaths: [] }), /exact frozen coverage/],
+      [({ base }) => ({ ...base, selectedPaths: ["src/app.mjs", "src/app.mjs"] }), /exact frozen coverage/],
+      [({ base }) => ({ ...base, findings: [{ title: "finding" }] }), /complete judgments/],
+      [({ base }) => ({ ...base, inputSha256After: "0".repeat(64) }), /complete judgments/],
+      [({ base }) => ({ ...base, nativeCommentDispositions: [] }), /native comment|disposition/i],
+      [({ base }) => ({ ...base, nativeCommentDispositions: [...base.nativeCommentDispositions, base.nativeCommentDispositions[0]] }), /duplicated/],
+    ];
+    for (const [makeValue, expected] of cases) {
+      const f = fixture();
+      const { result } = prepareDelegateFixture(f);
+      assert.throws(
+        () => assembleFixtureAttestation(f, result, makeValue({ base: codexAttestation(result) })),
+        expected,
+      );
+    }
+  });
+
   it("binds an initialized gitlink and refuses dirty or mismatched submodule source", () => {
     const f = fixture(".ocr-review", ["src/app.mjs", "vendor/library"]);
     authorizePrimary(f);
@@ -650,7 +842,7 @@ describe("provider-free explicit OCR delegate proof", () => {
     const second = aggregateWithNativeEvidence(f, result, native);
     const secondReport = JSON.parse(readFileSync(second.reportPath, "utf8"));
     assert.notEqual(first.reportPath, second.reportPath);
-    assert.notDeepEqual(
+    assert.deepEqual(
       firstReport.nativeEvidence.map((item) => item.path),
       secondReport.nativeEvidence.map((item) => item.path),
     );
