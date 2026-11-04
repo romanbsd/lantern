@@ -113,7 +113,8 @@ export function OperatorGrowthMission({
           request.kind === "system_failure",
       )) ||
     (scopedRun != null &&
-      ["failed", "dead_letter", "cancelled"].includes(scopedRun.status));
+      ["failed", "dead_letter", "cancelled"].includes(scopedRun.status)) ||
+    (!observing && attention.kind === "system_failure");
   const checkInProgress =
     scopedRun != null && scopedRun.status !== "completed" && !needsInspection;
   const waitingForObservation =
@@ -161,10 +162,10 @@ export function OperatorGrowthMission({
           ? "Wait for the scheduled reporting check. Missing days are not zero activity."
           : null,
   };
-  const now = paused
-    ? "Mission is not running automatically"
-    : needsInspection
-      ? "Mission needs inspection"
+  const now = needsInspection
+    ? "Mission needs inspection"
+    : paused
+      ? "Mission is not running automatically"
       : observing && currentAttention.kind === "awaiting_data"
         ? "Waiting for reporting data — no new input required"
         : observing && currentAttention.kind === "system_failure"
@@ -188,6 +189,55 @@ export function OperatorGrowthMission({
                         : mission
                           ? "Waiting for the next worker check"
                           : "Waiting for a saved mission status";
+  const nextStep = needsInspection
+    ? "Lantern maintenance must inspect the saved check or failed stage. No automatic retry is started."
+    : currentRequests.some((request) => request.kind === "safety_pause")
+      ? "An authorized operator must review the active safety pause before work can continue."
+      : readyForReview
+        ? "Wait for your review of the saved proposal. Lantern will not publish or launch the experiment automatically."
+        : needsInput
+          ? "Provide the requested input below. The next worker check will re-evaluate it; you do not need to restart the mission."
+          : currentAttention.kind === "awaiting_data" ||
+              attention.kind === "awaiting_data"
+            ? scopedSchedule?.enabled
+              ? "Wait for reporting data. Missing days remain pending and are not zero activity."
+              : "Reporting data is pending, but no check will run until an application-scoped schedule is enabled. Missing days are not zero activity."
+            : checkInProgress
+              ? `Wait for the current worker check (${scopedRun.status.replaceAll("_", " ")}) to finish before deciding the following stage.`
+              : scopedSchedule?.enabled !== true
+                ? scopedSchedule
+                  ? "No automatic check will run while this application schedule is disabled."
+                  : "No automatic check can be predicted because no application-scoped schedule is available."
+                : waitingForObservation
+                  ? "Wait for the next scheduled check to refresh public evidence and reassess the bound observation plan."
+                  : unfinishedStage
+                    ? `Wait for the ${stageDefinitions.find((definition) => definition.capability === unfinishedStage.capability)?.label.toLowerCase() ?? "current mission stage"} to finish; its result determines the next action.`
+                    : mission
+                      ? `At the next scheduled worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to current controls and budget.`
+                      : "Inspect the saved mission check before assuming another action will run.";
+  const scheduledAtIsValid =
+    attention.nextRunAt !== null &&
+    Number.isFinite(Date.parse(attention.nextRunAt));
+  const scheduledCheck =
+    scopedSchedule === null ? (
+      "Next scheduled check: unknown; no application-scoped schedule is available."
+    ) : !scopedSchedule.enabled ? (
+      "Next scheduled check: disabled."
+    ) : scheduledAtIsValid && attention.nextRunAt ? (
+      <>
+        Next scheduled check:{" "}
+        <time dateTime={attention.nextRunAt}>
+          {new Date(attention.nextRunAt).toLocaleString("en-GB", {
+            timeZone: "UTC",
+            dateStyle: "medium",
+            timeStyle: "short",
+          })}
+        </time>{" "}
+        UTC.
+      </>
+    ) : (
+      "Next scheduled check: unknown; the enabled schedule has no reported time."
+    );
 
   useEffect(() => {
     try {
@@ -279,10 +329,15 @@ export function OperatorGrowthMission({
             : "Schedule paused"
           : "Not started"}
       </p>
-      <h3 className="mt-4 font-semibold">Now</h3>
+      <h3 className="mt-4 font-semibold">Current state</h3>
       <p role="status" className="mt-1">
         {now}
       </p>
+      <section className="mt-3 space-y-1" aria-label="Autonomous next step">
+        <h3 className="font-semibold">Next step</h3>
+        <p className="text-sm">{nextStep}</p>
+        <p className="text-sm text-lantern-muted">{scheduledCheck}</p>
+      </section>
       {!mission ? (
         <MissionAttention applicationId={applicationId} attention={attention} />
       ) : null}
@@ -363,50 +418,6 @@ export function OperatorGrowthMission({
               );
             })}
           </ol>
-          <h3 className="mt-4 font-semibold">Next automatic action</h3>
-          <p className="mt-1 text-sm">
-            {paused
-              ? "None while paused. Resume the mission to allow worker checks."
-              : needsInspection
-                ? "Inspect the saved check or failed stage. No automatic retry of failed mission work."
-                : observing
-                  ? currentAttention.kind === "awaiting_data"
-                    ? "Wait for the scheduled reporting check. Missing days remain pending; this does not restart research or require stage approval again."
-                    : currentAttention.kind === "system_failure"
-                      ? currentAttention.nextAction
-                      : "Lantern rechecks the bound observation plan and collects available reporting data at the next scheduled check. Missing days remain pending; this does not restart research or require approval of this stage again."
-                  : readyForReview
-                    ? "Waiting for your review. No automatic publication or experiment launch; follow the review steps above."
-                    : needsInput && !unfinishedStage
-                      ? "Answer the requests below. The next worker check will re-evaluate setup and continue automatically; you do not need to restart the mission."
-                      : attention.kind === "awaiting_data"
-                        ? "Wait for available reporting observations. Lantern rechecks without treating missing data as zero or asking for another setup answer."
-                        : waitingForObservation
-                          ? `Refresh public Play Store evidence on ${mission.nextObservationAt} (UTC). The worker will then reassess research and drafting from the refreshed evidence.`
-                          : unfinishedStage
-                            ? "Wait for the current stage to finish; the next worker check will decide the following stage."
-                            : `At the next worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to controls and budget.`}
-          </p>
-          {observing ? (
-            <p className="mt-2 text-sm">
-              Action owner: Lantern.{" "}
-              {paused || !attention.nextRunAt ? (
-                "Automatic checks are paused."
-              ) : (
-                <>
-                  Next automatic check:{" "}
-                  <time dateTime={attention.nextRunAt}>
-                    {new Date(attention.nextRunAt).toLocaleString("en-GB", {
-                      timeZone: "UTC",
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
-                  </time>{" "}
-                  (UTC).
-                </>
-              )}
-            </p>
-          ) : null}
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
           {mission.listingProposalId && !readyForReview ? (
             <p className="mt-3 text-sm">
