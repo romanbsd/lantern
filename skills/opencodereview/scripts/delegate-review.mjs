@@ -519,6 +519,10 @@ function codexAttestationSchema(frozen) {
   const request = frozen.request;
   const selected = request.selected.map((item) => item.path).sort(comparePaths);
   const excluded = request.excluded.map((item) => item.path).sort(comparePaths);
+  const pathItems = (paths) => ({
+    type: "string",
+    ...(paths.length > 0 ? { enum: paths } : {}),
+  });
   const schema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",
@@ -552,15 +556,13 @@ function codexAttestationSchema(frozen) {
         type: "array",
         minItems: 0,
         maxItems: selected.length,
-        uniqueItems: true,
-        items: { type: "string", enum: selected },
+        items: pathItems(selected),
       },
       excludedPathsReviewed: {
         type: "array",
         minItems: 0,
         maxItems: excluded.length,
-        uniqueItems: true,
-        items: { type: "string", enum: excluded },
+        items: pathItems(excluded),
       },
       sourceUnchanged: { type: "boolean" },
       nativeCommentDispositions: {

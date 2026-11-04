@@ -170,6 +170,17 @@ describe("provider-free explicit OCR delegate proof", () => {
     );
     assert.equal(Object.hasOwn(prepared.schema.properties, "threadId"), false);
     assert.equal(Object.hasOwn(prepared.schema.properties, "agentId"), false);
+    assert.equal(
+      Object.hasOwn(prepared.schema.properties.selectedPaths, "uniqueItems"),
+      false,
+    );
+    assert.equal(
+      Object.hasOwn(
+        prepared.schema.properties.excludedPathsReviewed,
+        "uniqueItems",
+      ),
+      false,
+    );
     assert.deepEqual(prepared.schema.properties.selectedPaths.items.enum, [
       "src/app.mjs",
     ]);
@@ -436,6 +447,36 @@ describe("provider-free explicit OCR delegate proof", () => {
       () => assembleFixtureAttestation(f, result, partial),
       /status|malformed|incomplete/i,
     );
+  });
+
+  it("uses a typed empty excluded-path item schema when no files are excluded", () => {
+    const f = fixture();
+    f.git("checkout", f.base, "--", "README.md");
+    f.git("add", "README.md");
+    f.git("commit", "--amend", "-qm", "change");
+    f.head = f.git("rev-parse", "HEAD");
+    f.inputSha256 = fingerprint(f.root);
+    const authorization = JSON.parse(readFileSync(f.authorizationPath, "utf8"));
+    authorization.range.head = f.head;
+    authorization.inputSha256 = f.inputSha256;
+    writeFileSync(f.authorizationPath, JSON.stringify(authorization), {
+      mode: 0o600,
+    });
+    const ocrScript = readFileSync(f.ocrBinary, "utf8").replace(
+      /if\(args\[1\]==="preview"\).*;\n/,
+      'if(args[1]==="preview")process.stdout.write(JSON.stringify({schema_version:"1",mode:"range",repository:root,from,to,merge_base:from,total_files:selected.length,reviewable_count:selected.length,excluded_count:0,total_insertions:selected.length,total_deletions:selected.length,reviewable_files:selected.map(path=>({path,status:"modified",insertions:1,deletions:1})),excluded_files:[]},null,2)+"\\n");\n',
+    );
+    writeFileSync(f.ocrBinary, ocrScript, { mode: 0o700 });
+    const { result } = prepareDelegateFixture(f);
+    const prepared = prepareCodexAttestation({
+      requestPath: result.requestPath,
+      ocrBinary: f.ocrBinary,
+    });
+    const excluded = prepared.schema.properties.excludedPathsReviewed;
+    assert.equal(excluded.maxItems, 0);
+    assert.equal(excluded.items.type, "string");
+    assert.equal(Object.hasOwn(excluded.items, "enum"), false);
+    assert.equal(Object.hasOwn(excluded, "uniqueItems"), false);
   });
 
   it("binds an initialized gitlink and refuses dirty or mismatched submodule source", () => {
