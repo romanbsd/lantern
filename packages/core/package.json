@@ -19,13 +19,13 @@
   },
   "dependencies": {
     "@lantern/contracts": "workspace:*",
-    "cron-parser": "^5.10.2",
+    "cron-parser": "^5.10.3",
     "json-canonicalize": "^3.0.1",
     "microdiff": "^1.6.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.6",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.0"
   }
 }

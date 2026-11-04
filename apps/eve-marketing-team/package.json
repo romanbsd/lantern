@@ -9,11 +9,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.102",
+    "@ai-sdk/openai": "^4.0.108",
     "@lantern/agent-runtime": "workspace:*",
     "@lantern/eve-world": "workspace:*",
     "@workflow/world-postgres": "5.0.5",
-    "eve": "^0.84.0"
+    "eve": "^0.84.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3"
