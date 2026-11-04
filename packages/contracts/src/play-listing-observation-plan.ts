@@ -1,0 +1,143 @@
+import { z } from "zod";
+import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  ObservationIdSchema,
+} from "./identifiers.js";
+import {
+  playListingCsvRevision,
+  playListingReportingTimezone,
+  PlayListingMetricSchema,
+} from "./play-listing-metrics.js";
+
+export const playListingObservationPlanRevision =
+  "play-listing-observation-plan.v1";
+
+export const PlayListingObservationMetricSchema = z
+  .object({
+    metric: PlayListingMetricSchema,
+    observationId: ObservationIdSchema,
+    artifactId: z.uuid(),
+    value: z.string().min(1).max(64),
+    unit: z.enum(["count", "ratio"]),
+  })
+  .strict();
+
+export const PlayListingObservationPlanSchema = z
+  .object({
+    revision: z.literal(playListingObservationPlanRevision),
+    status: z.literal("draft"),
+    applicationId: ApplicationIdSchema,
+    companyId: z.uuid(),
+    packageName: z.string().min(1).max(500),
+    primaryMetric: z.literal("store_listing_install_click_through_rate"),
+    reportingDay: z.iso.date(),
+    windowStart: z.iso.datetime(),
+    windowEnd: z.iso.datetime(),
+    sourceImportedAt: z.iso.datetime(),
+    timezone: z.literal(playListingReportingTimezone),
+    sourceProfile: z.literal(playListingCsvRevision),
+    scopeAttestation: z.literal("operator_declared_unfiltered_application"),
+    metrics: z.array(PlayListingObservationMetricSchema).length(3),
+    limitations: z.array(z.string().min(1).max(500)).min(3).max(8),
+    futureExperiment: z
+      .object({
+        approvalRequired: z.literal(true),
+        target: z.null(),
+        minimumSample: z.null(),
+        durationDays: z.null(),
+      })
+      .strict(),
+  })
+  .strict()
+  .superRefine((plan, ctx) => {
+    const byMetric = new Map(plan.metrics.map((item) => [item.metric, item]));
+    if (byMetric.size !== 3)
+      ctx.addIssue({
+        code: "custom",
+        path: ["metrics"],
+        message: "Each intent metric must appear exactly once",
+      });
+    if (new Set(plan.metrics.map((item) => item.observationId)).size !== 3)
+      ctx.addIssue({
+        code: "custom",
+        path: ["metrics"],
+        message: "Each intent metric must link to a distinct observation",
+      });
+    const expectedUnits = {
+      store_listing_install_intent_visitors: "count",
+      store_listing_unique_user_install_clicks: "count",
+      store_listing_install_click_through_rate: "ratio",
+    } as const;
+    for (const [metric, item] of byMetric) {
+      if (item.unit !== expectedUnits[metric])
+        ctx.addIssue({
+          code: "custom",
+          path: ["metrics"],
+          message: `${metric} has an invalid unit`,
+        });
+      if (item.unit === "count" && !/^(0|[1-9][0-9]{0,17})$/.test(item.value))
+        ctx.addIssue({
+          code: "custom",
+          path: ["metrics"],
+          message: `${metric} must preserve an unsigned integer count`,
+        });
+      if (
+        item.unit === "ratio" &&
+        (!Number.isFinite(Number(item.value)) ||
+          Number(item.value) < 0 ||
+          Number(item.value) > 1)
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["metrics"],
+          message: `${metric} must be a ratio from 0 through 1`,
+        });
+    }
+    const visitors = byMetric.get("store_listing_install_intent_visitors");
+    const clicks = byMetric.get("store_listing_unique_user_install_clicks");
+    if (
+      visitors &&
+      clicks &&
+      /^(0|[1-9][0-9]{0,17})$/.test(visitors.value) &&
+      /^(0|[1-9][0-9]{0,17})$/.test(clicks.value) &&
+      (BigInt(visitors.value) === 0n ||
+        BigInt(clicks.value) > BigInt(visitors.value))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["metrics"],
+        message: "Visitors must be positive and clicks cannot exceed visitors",
+      });
+  });
+
+export const PlayListingObservationNotReadyReasonSchema = z.enum([
+  "application_not_active",
+  "draft_not_yet_prepared",
+  "package_not_configured",
+  "no_csv_observations",
+  "source_attestation_required",
+  "source_package_reconfirmation_required",
+  "missing_metric",
+  "ambiguous_series",
+  "mismatched_window_or_population",
+  "invalid_value",
+  "source_day_not_closed",
+  "source_stale",
+]);
+
+export const PlayListingObservationPlanReadSchema = z
+  .object({
+    plan: PlayListingObservationPlanSchema.nullable(),
+    evidenceId: EvidenceIdSchema.nullable(),
+    sourceAgeDays: z.number().int().min(0).nullable(),
+    notReadyReasons: PlayListingObservationNotReadyReasonSchema.array(),
+  })
+  .strict();
+
+export type PlayListingObservationPlan = z.infer<
+  typeof PlayListingObservationPlanSchema
+>;
+export type PlayListingObservationPlanRead = z.infer<
+  typeof PlayListingObservationPlanReadSchema
+>;

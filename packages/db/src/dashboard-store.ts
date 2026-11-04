@@ -4,6 +4,8 @@ import {
   playListingCsvStream,
   type PlayListingCsvReceipt,
 } from "@lantern/contracts";
+import type { PlayListingObservationPlanRead } from "@lantern/contracts";
+import { PostgresPlayListingObservationPlanStore } from "./play-listing-observation-plan-store.js";
 import {
   ApplicationIdSchema,
   ApplicationConfigurationSchema,
@@ -429,6 +431,7 @@ export type AppMarketScanStatus = {
 };
 
 export type ApplicationMeasurement = {
+  playListingObservationPlan: PlayListingObservationPlanRead;
   playListingCsvImport?: PlayListingCsvReceipt | null;
   id: string;
   name: string;
@@ -1655,8 +1658,9 @@ export class PostgresDashboardStore {
     const identity = identityRows[0];
     if (!identity) return null;
 
-    const [collectionRows, connectionRows] = await Promise.all([
-      this.sql<MeasurementCollectionRow[]>`
+    const [collectionRows, connectionRows, playListingObservationPlan] =
+      await Promise.all([
+        this.sql<MeasurementCollectionRow[]>`
         SELECT cursor.provider, cursor.stream,
           CASE
             WHEN cursor.status = 'failed' THEN 'failed'
@@ -1671,7 +1675,7 @@ export class PostgresDashboardStore {
          ORDER BY cursor.provider, cursor.stream
          LIMIT 100
       `,
-      this.sql<MeasurementConnectionRow[]>`
+        this.sql<MeasurementConnectionRow[]>`
         SELECT connection.id::text, connection.scope, connection.provider,
                connection.display_name, connection.account_identity,
                connection.secret_ref, connection.enabled,
@@ -1683,7 +1687,10 @@ export class PostgresDashboardStore {
          ORDER BY connection.scope, connection.provider
          LIMIT 100
       `,
-    ]);
+        new PostgresPlayListingObservationPlanStore(this.sql).read(
+          applicationId,
+        ),
+      ]);
 
     const imported = collectionRows.find(
       (row) =>
@@ -1697,6 +1704,7 @@ export class PostgresDashboardStore {
         receipt.success && receipt.data.applicationId === applicationId
           ? receipt.data
           : null,
+      playListingObservationPlan,
       id: identity.id,
       name: identity.name,
       collections: collectionRows.map(mapMeasurementCollection),

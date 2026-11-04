@@ -88,6 +88,16 @@ export const GrowthMissionRequestSchema = z
 // it before persistence/rendering. Unknown keys/kinds remain validation errors.
 export type GrowthMissionRequest = z.input<typeof GrowthMissionRequestSchema>;
 
+export const GrowthMissionAdvisorySchema = z
+  .object({
+    key: z.literal("future_intent_observation"),
+    kind: z.enum(["user_input", "system_failure"]),
+    question: z.string().min(1).max(500),
+    reason: z.string().min(1).max(1_000),
+  })
+  .strict();
+export type GrowthMissionAdvisory = z.infer<typeof GrowthMissionAdvisorySchema>;
+
 export const GrowthMissionStatusSchema = z
   .object({
     missionId: z.uuid(),
@@ -109,6 +119,10 @@ export const GrowthMissionStatusSchema = z
     nextObservationAt: z.iso.datetime(),
     blockers: z.array(z.string().max(500)).max(10),
     requests: z.array(GrowthMissionRequestSchema).max(10).default([]),
+    futureMeasurementAdvisories: z
+      .array(GrowthMissionAdvisorySchema)
+      .max(2)
+      .optional(),
     listingProposalId: z.uuid().nullable().default(null),
     experimentId: z.uuid().nullable().default(null),
   })

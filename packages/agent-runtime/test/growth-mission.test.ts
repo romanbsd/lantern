@@ -126,6 +126,11 @@ function harness() {
     coordinator: { create },
     loadApplication: vi.fn(async () => app),
     measurements: vi.fn(async () => ({ count: 0, signature: "none" })),
+    prepareListingObservationPlan: vi.fn(async () => ({
+      plan: null,
+      evidenceId: null,
+      notReadyReasons: ["no_csv_observations"] as string[],
+    })),
     readiness: vi.fn(async () => ({
       requests: [] as GrowthMissionRequest[],
       collections: [] as MissionCollectionIntent[],
@@ -169,6 +174,89 @@ function harness() {
 }
 
 describe("persistent growth mission", () => {
+  it("prepares a ready draft protocol within the existing mission cadence", async () => {
+    const h = harness();
+    const evidenceId = randomUUID();
+    h.dependencies.prepareListingObservationPlan.mockResolvedValue({
+      plan: { status: "draft" },
+      evidenceId,
+      notReadyReasons: [],
+    });
+    expect(await h.tick()).toMatchObject({ state: "collecting" });
+    expect(h.dependencies.prepareListingObservationPlan).toHaveBeenCalledWith(
+      appId,
+    );
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(h.create.mock.calls[0]?.[0].capability).toBe(
+      publicPlayEvidenceCapability,
+    );
+  });
+
+  it("shows an optional future CSV input advisory without changing tracking or requests", async () => {
+    const h = harness();
+    h.dependencies.prepareListingObservationPlan.mockResolvedValue({
+      plan: null,
+      evidenceId: null,
+      notReadyReasons: ["source_stale"],
+    });
+    expect(await h.tick()).toMatchObject({
+      state: "collecting",
+      requests: [],
+      futureMeasurementAdvisories: [
+        expect.objectContaining({
+          key: "future_intent_observation",
+          kind: "user_input",
+          reason: expect.stringContaining(
+            "does not satisfy the existing acquisition experiment baseline",
+          ),
+        }),
+      ],
+    });
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves existing acquisition requests when future preparation needs input", async () => {
+    const h = harness();
+    const requiredRequest: GrowthMissionRequest = {
+      key: "measurement_baseline",
+      action: "measurement",
+      kind: "awaiting_data",
+      question: "Complete the frozen acquisition baseline.",
+      reason: "Existing experiment prerequisite.",
+    };
+    h.dependencies.readiness.mockResolvedValue({
+      requests: [requiredRequest],
+      collections: [],
+    });
+    h.dependencies.prepareListingObservationPlan.mockResolvedValue({
+      plan: null,
+      evidenceId: null,
+      notReadyReasons: ["source_attestation_required"],
+    });
+    expect(await h.tick()).toMatchObject({
+      state: "collecting",
+      requests: [requiredRequest],
+      futureMeasurementAdvisories: [
+        expect.objectContaining({ kind: "user_input" }),
+      ],
+    });
+  });
+
+  it("reports optional preparation errors without converting them into mission blockers", async () => {
+    const h = harness();
+    h.dependencies.prepareListingObservationPlan.mockRejectedValue(
+      new Error("database unavailable"),
+    );
+    expect(await h.tick()).toMatchObject({
+      state: "collecting",
+      requests: [],
+      futureMeasurementAdvisories: [
+        expect.objectContaining({ kind: "system_failure" }),
+      ],
+    });
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
   it.each([true, false])(
     "requires human approval=%s before advancing a prepared stage",
     async (requireStageApproval) => {

@@ -10,11 +10,13 @@ import {
   publicPlayEvidenceCapability,
   type GrowthMissionStatus,
   type GrowthMissionRequest,
+  type GrowthMissionAdvisory,
   type StoreConversionReportingCoverage,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
   PostgresPlatformEmergencyStopStore,
+  PostgresPlayListingObservationPlanStore,
   PostgresRunStore,
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
@@ -22,6 +24,7 @@ import {
   type DatabaseClient,
 } from "@lantern/db";
 import type { AuditRecorder, LanternLogger } from "@lantern/observability";
+import { normalizeError } from "@lantern/observability";
 import { GrowthStageService } from "./growth-stage.js";
 import { z } from "zod";
 import {
@@ -97,6 +100,11 @@ export function createGrowthMissionHandler(deps: {
   coordinator: Pick<AgentRunCoordinator, "create">;
   loadApplication: (id: string) => Promise<ApplicationExecutionState | null>;
   measurements: (id: string) => Promise<Measurements>;
+  prepareListingObservationPlan?: (applicationId: string) => Promise<{
+    plan: unknown;
+    evidenceId: string | null;
+    notReadyReasons: string[];
+  }>;
   readiness?: (
     app: ApplicationExecutionState,
     options?: { refreshConversionExports: boolean },
@@ -146,6 +154,7 @@ export function createGrowthMissionHandler(deps: {
       start + (cycle + 1) * interval,
     ).toISOString();
     let requests: GrowthMissionRequest[] = [];
+    let futureMeasurementAdvisories: GrowthMissionAdvisory[] = [];
     let listingProposalId: string | null = null;
     let experimentId: string | null = null;
     const result = (
@@ -201,6 +210,9 @@ export function createGrowthMissionHandler(deps: {
         requests: resolved,
         listingProposalId,
         experimentId,
+        ...(futureMeasurementAdvisories.length > 0
+          ? { futureMeasurementAdvisories }
+          : {}),
       };
     };
     const app = await deps.loadApplication(run.applicationId);
@@ -252,6 +264,82 @@ export function createGrowthMissionHandler(deps: {
       refreshConversionExports: trackingActive,
     });
     requests = readiness?.requests ?? [];
+    if (deps.prepareListingObservationPlan) {
+      try {
+        const observation = await deps.prepareListingObservationPlan(app.id);
+        if (observation.plan && observation.evidenceId) {
+          deps.logger.info(
+            {
+              eventType:
+                "growth_mission.play_listing_observation_plan_prepared",
+              applicationId: app.id,
+              companyId: app.companyId,
+              runId: run.id,
+              missionId: input.missionId,
+              evidenceId: observation.evidenceId,
+              actor: { kind: "service", id: "growth-mission" },
+              outcome: "draft_prepared",
+            },
+            "Prepared the separate draft intent observation protocol",
+          );
+        } else if (
+          observation.notReadyReasons.some(
+            (reason) =>
+              reason !== "no_csv_observations" &&
+              reason !== "package_not_configured",
+          )
+        ) {
+          deps.logger.warn(
+            {
+              eventType:
+                "growth_mission.play_listing_observation_plan_not_ready",
+              applicationId: app.id,
+              companyId: app.companyId,
+              runId: run.id,
+              missionId: input.missionId,
+              reasons: observation.notReadyReasons,
+              actor: { kind: "service", id: "growth-mission" },
+              outcome: "no_plan_written",
+            },
+            "Intent observation plan needs a refreshed or complete CSV baseline",
+          );
+          const clarification = ` Separate future draft intent observation readiness needs all three intent metrics for one closed Pacific reporting day; it does not satisfy the existing acquisition experiment baseline. Reasons: ${observation.notReadyReasons.join(", ")}.`;
+          futureMeasurementAdvisories = [
+            {
+              key: "future_intent_observation",
+              kind: "user_input",
+              question:
+                "Refresh the Google Play intent CSV for future draft measurement preparation.",
+              reason: clarification.trim(),
+            },
+          ];
+        }
+      } catch (error) {
+        deps.logger.error(
+          {
+            eventType: "growth_mission.play_listing_observation_plan_failed",
+            applicationId: app.id,
+            companyId: app.companyId,
+            runId: run.id,
+            missionId: input.missionId,
+            actor: { kind: "service", id: "growth-mission" },
+            outcome: "existing_mission_continues",
+            err: normalizeError(error),
+          },
+          "Intent observation plan preparation failed; existing mission continues",
+        );
+        futureMeasurementAdvisories = [
+          {
+            key: "future_intent_observation",
+            kind: "system_failure",
+            question:
+              "Future intent observation preparation needs system attention.",
+            reason:
+              "The existing acquisition mission continues. Inspect the logged preparation failure before retrying.",
+          },
+        ];
+      }
+    }
     const failed = history.find(
       (child) => !active.has(child.status) && child.status !== "completed",
     );
@@ -663,6 +751,7 @@ export function createGrowthMissionHandler(deps: {
       (request) =>
         GrowthMissionRequestSchema.parse(request).kind === "system_failure",
     );
+    const hasIndependentRequests = requests.length > 0;
     if (
       app.configuration.growthMission?.requireStageApproval === false &&
       !preparationFailed &&
@@ -691,7 +780,7 @@ export function createGrowthMissionHandler(deps: {
         ? "blocked"
         : experimentId
           ? "approval_ready"
-          : requests.length > 0
+          : hasIndependentRequests
             ? "awaiting_input"
             : "draft_ready",
       preparationFailed
@@ -700,7 +789,7 @@ export function createGrowthMissionHandler(deps: {
           ? "Verified-wording listing proposal and draft experiment are saved. Review the exact diff and predeclared exploratory measurement criteria; publication and launch still require separate approval."
           : listingProposalId
             ? "Verified-wording listing proposal is saved. Complete the measurement request before an approval-ready experiment can be prepared. No publication was performed."
-            : requests.length > 0
+            : hasIndependentRequests
               ? "Research and ASO draft are saved. Follow the classified next steps below; prerequisites are rechecked automatically without restarting the mission."
               : "Research and concrete ASO draft are saved. Review the draft prerequisites; publication requires a separate verified listing proposal and approval. Public observations will refresh on the next cycle; private measurement gaps remain explicit.",
       [collection.id, research.id, draft.id],
@@ -797,6 +886,10 @@ export function registerGrowthMission(
             Date.parse(snapshot.collectedAt) >= Date.now() - dayMs,
         });
       },
+      prepareListingObservationPlan: async (applicationId) =>
+        new PostgresPlayListingObservationPlanStore(db.sql).prepare(
+          applicationId,
+        ),
       trackStoreConversions: async (applicationId, actor) => {
         const experiments = await new PostgresStoreConversionReadoutStore(
           db.sql,

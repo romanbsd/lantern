@@ -144,6 +144,12 @@ function measurementForAlpha(
   connections: ApplicationMeasurement["integrationConnections"],
 ): ApplicationMeasurement {
   return {
+    playListingObservationPlan: {
+      plan: null,
+      evidenceId: null,
+      sourceAgeDays: null,
+      notReadyReasons: ["no_csv_observations"],
+    },
     id: "11111111-1111-4111-8111-111111111111",
     name: "Alpha",
     collections: [],
@@ -758,7 +764,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect GA4 for Spore GA4"]',
+      'form[aria-label="Collect GA4 for google-analytics-data"]',
     )!;
     changeSelect(
       form.querySelector<HTMLSelectElement>(
@@ -868,7 +874,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect Search Console for Spore Search Console"]',
+      'form[aria-label="Collect Search Console for google-search-console"]',
     )!;
     changeSelect(
       form.querySelector<HTMLSelectElement>(
@@ -942,7 +948,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect store reports for Spore App Store"]',
+      'form[aria-label="Collect store reports for apple-app-store-connect"]',
     )!;
     changeSelect(
       form.querySelector<HTMLSelectElement>(`#store-report-${connectionId}`)!,
@@ -1003,7 +1009,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect store reports for Spore Google Play"]',
+      'form[aria-label="Collect store reports for google-play-console"]',
     )!;
     await submitForm(form);
     await waitForCommandCall();
@@ -1021,7 +1027,7 @@ describe("DashboardCommands", () => {
     });
 
     const customerVoiceForm = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect customer voice for Spore Google Play"]',
+      'form[aria-label="Collect customer voice for google-play-console"]',
     )!;
     changeInput(
       customerVoiceForm.querySelector<HTMLInputElement>(
@@ -1066,7 +1072,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect customer voice for Spore feedback feed"]',
+      'form[aria-label="Collect customer voice for customer-voice-feed"]',
     )!;
     changeSelect(
       form.querySelector<HTMLSelectElement>(
@@ -1128,7 +1134,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect customer voice for Spore support themes"]',
+      'form[aria-label="Collect customer voice for chatwoot"]',
     )!;
     changeSelect(
       form.querySelector<HTMLSelectElement>(
@@ -1192,7 +1198,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect store reports for Spore Google Play exports"]',
+      'form[aria-label="Collect store reports for google-play-cloud-storage"]',
     )!;
     changeSelect(
       form.querySelector<HTMLSelectElement>(`#store-report-${connectionId}`)!,
@@ -1231,7 +1237,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect GA4 for Spore GA4"]',
+      'form[aria-label="Collect GA4 for google-analytics-data"]',
     )!;
     changeInput(
       form.querySelector<HTMLInputElement>(
@@ -1272,7 +1278,7 @@ describe("DashboardCommands", () => {
     );
     await submitForm(
       container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect GA4 for Spore GA4"]',
+        'form[aria-label="Collect GA4 for google-analytics-data"]',
       )!,
     );
     await waitForCommandCall();
@@ -1299,7 +1305,7 @@ describe("DashboardCommands", () => {
     const first = await renderMeasurement(measurementForAlpha([connection]));
     await submitForm(
       first.container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect GA4 for Spore GA4"]',
+        'form[aria-label="Collect GA4 for google-analytics-data"]',
       )!,
     );
     await waitForNextTick();
@@ -1314,7 +1320,7 @@ describe("DashboardCommands", () => {
     const second = await renderMeasurement(measurementForAlpha([connection]));
     await submitForm(
       second.container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect GA4 for Spore GA4"]',
+        'form[aria-label="Collect GA4 for google-analytics-data"]',
       )!,
     );
     await waitForCommandCall();
@@ -1328,7 +1334,7 @@ describe("DashboardCommands", () => {
     const third = await renderMeasurement(measurementForAlpha([connection]));
     await submitForm(
       third.container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect GA4 for Spore GA4"]',
+        'form[aria-label="Collect GA4 for google-analytics-data"]',
       )!,
     );
     await waitForCommandCall();
@@ -1342,7 +1348,7 @@ describe("DashboardCommands", () => {
     const fourth = await renderMeasurement(measurementForAlpha([connection]));
     await submitForm(
       fourth.container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect GA4 for Spore GA4"]',
+        'form[aria-label="Collect GA4 for google-analytics-data"]',
       )!,
     );
     await waitForCommandCall();
@@ -1354,7 +1360,7 @@ describe("DashboardCommands", () => {
     const fifth = await renderMeasurement(measurementForAlpha([connection]));
     await submitForm(
       fifth.container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect GA4 for Spore GA4"]',
+        'form[aria-label="Collect GA4 for google-analytics-data"]',
       )!,
     );
     await waitForNextTick();
@@ -1464,7 +1470,7 @@ describe("DashboardCommands", () => {
       ]),
     );
     const searchForm = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect Search Console for Spore Search Console"]',
+      'form[aria-label="Collect Search Console for google-search-console"]',
     )!;
     changeInput(
       searchForm.querySelector<HTMLInputElement>(
@@ -1474,7 +1480,7 @@ describe("DashboardCommands", () => {
     );
     await submitForm(searchForm);
     const storeForm = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect store reports for Spore App Store"]',
+      'form[aria-label="Collect store reports for apple-app-store-connect"]',
     )!;
     changeInput(
       storeForm.querySelector<HTMLInputElement>(`#store-coverage-${storeId}`)!,
@@ -1516,7 +1522,7 @@ describe("DashboardCommands", () => {
     );
     await submitForm(
       container.querySelector<HTMLFormElement>(
-        'form[aria-label="Collect Search Console for Spore Search Console"]',
+        'form[aria-label="Collect Search Console for google-search-console"]',
       )!,
     );
     await waitForCommandCall();

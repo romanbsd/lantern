@@ -952,6 +952,12 @@ describe("PostgresDashboardStore", () => {
 
     expect(measurement).toEqual({
       playListingCsvImport: null,
+      playListingObservationPlan: {
+        plan: null,
+        evidenceId: null,
+        sourceAgeDays: null,
+        notReadyReasons: ["no_csv_observations"],
+      },
       id: "11111111-1111-4111-8111-111111111111",
       name: "Spore",
       collections: [
@@ -1667,6 +1673,32 @@ function measurementSql(): { sql: Sql; queries: string[] } {
   const sql = ((strings: TemplateStringsArray) => {
     const query = strings.join("");
     queries.push(query);
+    if (
+      query.includes("SELECT id, company_id, content, content_sha256") &&
+      query.includes("FROM evidence_records")
+    ) {
+      return Promise.resolve([]);
+    }
+    if (
+      query.includes("JOIN application_configurations config") &&
+      query.includes("FROM applications app")
+    ) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          status: "active",
+          configuration: {
+            productSummary: "A wellness application.",
+            stores: { googlePlayPackage: "com.example.spore" },
+          },
+        },
+      ]);
+    }
+    if (query.includes("SELECT cursor FROM collection_cursors"))
+      return Promise.resolve([]);
+    if (query.includes("FROM metric_observations observation"))
+      return Promise.resolve([]);
     if (
       query.includes("SELECT app.id::text, app.name") &&
       query.includes("company_id") &&

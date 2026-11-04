@@ -1,5 +1,6 @@
 "use client";
 import { PlayListingMetricsImport } from "./PlayListingMetricsImport";
+import { PlayListingObservationPlan } from "./PlayListingObservationPlan";
 import { useState } from "react";
 import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -59,6 +60,9 @@ export function OperatorMeasurement({
         applicationId={ApplicationIdSchema.parse(measurement.id)}
         applicationName={measurement.name}
         latestReceipt={measurement.playListingCsvImport ?? null}
+      />
+      <PlayListingObservationPlan
+        observation={measurement.playListingObservationPlan}
       />
       <CollectionsSection collections={measurement.collections} />
       <WindowSection chartWindow={chartWindow} />
