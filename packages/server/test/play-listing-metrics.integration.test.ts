@@ -165,6 +165,27 @@ if (!databaseUrl) {
         },
         "staff:test",
       );
+      const correctedClicksCsv = reports[1]!.replace(
+        `${day},20,`,
+        `${day},25,`,
+      );
+      const correctedClicksPreview = await service.preview(
+        intentApplicationId,
+        {
+          csv: correctedClicksCsv,
+        },
+      );
+      await service.import(
+        intentApplicationId,
+        {
+          csv: correctedClicksCsv,
+          requestId: randomUUID(),
+          expectedPackageName: correctedClicksPreview.packageName,
+          previewSha256: correctedClicksPreview.previewSha256,
+          scopeConfirmed: true,
+        },
+        "staff:test",
+      );
       expect(await store.read(intentApplicationId)).toMatchObject({
         evidenceId: null,
         notReadyReasons: ["draft_not_yet_prepared"],
