@@ -17,7 +17,9 @@ const row = {
   content_sha256: canonicalSha256(content),
 };
 function handle(rows: unknown[]) {
-  const query = vi.fn(async (..._values: unknown[]) => rows);
+  const query = vi.fn(async (...values: unknown[]) => {
+    return values.length > 0 ? rows : [];
+  });
   const sql = query as unknown as TransactionSql;
   return { sql, query };
 }
