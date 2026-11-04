@@ -411,7 +411,7 @@ async function assertEvidence(
   const rows = await sql<Array<{ id: string }>>`
     SELECT id::text FROM evidence_records
      WHERE application_id = ${applicationId}
-       AND id = ANY(${sql.array([...new Set(evidenceIds)])}::uuid[])
+       AND id = ANY(${[...new Set(evidenceIds)]}::uuid[])
   `;
   if (rows.length !== new Set(evidenceIds).size) {
     throw new CreativeVariantConflictError(

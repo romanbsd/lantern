@@ -707,22 +707,22 @@ async function requireIds(
     table === "evidence_records"
       ? await tx<
           Array<{ id: string }>
-        >`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+        >`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND id = ANY(${requested}::uuid[])`
       : table === "memory_records"
         ? await tx<
             Array<{ id: string }>
-          >`SELECT id FROM memory_records WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+          >`SELECT id FROM memory_records WHERE application_id = ${applicationId} AND id = ANY(${requested}::uuid[])`
         : table === "observations"
           ? await tx<
               Array<{ id: string }>
-            >`SELECT id FROM observations WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+            >`SELECT id FROM observations WHERE application_id = ${applicationId} AND id = ANY(${requested}::uuid[])`
           : table === "opportunities"
             ? await tx<
                 Array<{ id: string }>
-              >`SELECT id FROM opportunities WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+              >`SELECT id FROM opportunities WHERE application_id = ${applicationId} AND id = ANY(${requested}::uuid[])`
             : await tx<
                 Array<{ id: string }>
-              >`SELECT id FROM hypotheses WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`;
+              >`SELECT id FROM hypotheses WHERE application_id = ${applicationId} AND id = ANY(${requested}::uuid[])`;
   const found = new Set(rows.map((row) => row.id));
   const missing = requested.filter((id) => !found.has(id));
   if (missing.length > 0) {

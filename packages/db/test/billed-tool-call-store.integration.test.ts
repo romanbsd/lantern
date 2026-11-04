@@ -262,7 +262,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       anotherAuthorized.call.id,
     ];
     const before =
-      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ANY(${sql.array(ids)}::uuid[]) ORDER BY id`;
+      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ANY(${ids}::uuid[]) ORDER BY id`;
     const result = await queue.list(applicationId, { limit: 100 });
     const items = result.items.filter((item) => ids.includes(item.call.id));
     expect(items.map((item) => item.call.id)).toEqual(ids);
@@ -298,10 +298,10 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       /session_id|sessionId|secretRef|private_provider_body|fixture_failure|unknown_transport|outcomeSha256/,
     );
     expect(
-      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ANY(${sql.array(ids)}::uuid[]) ORDER BY id`,
+      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ANY(${ids}::uuid[]) ORDER BY id`,
     ).toEqual(before);
     expect(
-      await sql`SELECT id FROM budget_reservations WHERE application_id = ${applicationId} AND id = ANY(${sql.array([authorized.reservation, preparing.reservation, executing.reservation, ambiguous.reservation, settling.reservation, anotherAuthorized.reservation])}::uuid[]) AND status = 'reserved'`,
+      await sql`SELECT id FROM budget_reservations WHERE application_id = ${applicationId} AND id = ANY(${[authorized.reservation, preparing.reservation, executing.reservation, ambiguous.reservation, settling.reservation, anotherAuthorized.reservation]}::uuid[]) AND status = 'reserved'`,
     ).toHaveLength(6);
     const [index] =
       await sql`SELECT indexdef FROM pg_indexes WHERE schemaname = ${schema} AND indexname = 'billed_tool_calls_recovery_queue_idx'`;

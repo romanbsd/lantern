@@ -50,7 +50,7 @@ describe.skipIf(!databaseUrl)(
     }, 120_000);
 
     beforeEach(async () => {
-      await sql`DELETE FROM audit_events WHERE application_id = ANY(${sql.array([applicationId, otherApplicationId])}::uuid[])`;
+      await sql`DELETE FROM audit_events WHERE application_id = ANY(${[applicationId, otherApplicationId]}::uuid[])`;
       await sql`DELETE FROM operational_alerts`;
       await sql`DELETE FROM agent_runs`;
     });

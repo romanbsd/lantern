@@ -179,7 +179,7 @@ if (!databaseUrl) {
     ) VALUES (
       ${memoryId}, ${companyId}, ${applicationId}, 'semantic', 'application',
       ${applicationId}, 'internal', 'Derived customer insight', 0.8,
-      '2026-09-04T08:00:00Z', ${sql.array([evidenceId])}::uuid[],
+      '2026-09-04T08:00:00Z', ${[evidenceId]}::uuid[],
       '74747474-7474-4474-8474-747474747474', 'agent', 'test'
     )`;
     await sql`INSERT INTO memory_evidence (memory_id, evidence_id)
@@ -191,7 +191,7 @@ if (!databaseUrl) {
     ) VALUES (
       ${companyMemoryId}, ${companyId}, NULL, 'semantic', 'company', NULL,
       'internal', 'Derived company pattern', 0.7, '2026-09-04T08:00:00Z',
-      ${sql.array([evidenceId])}::uuid[],
+      ${[evidenceId]}::uuid[],
       '77777777-7777-4777-8777-777777777777', 'agent', 'test'
     )`;
     await sql`INSERT INTO memory_evidence (memory_id, evidence_id)

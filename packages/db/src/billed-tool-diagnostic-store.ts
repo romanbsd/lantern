@@ -78,7 +78,7 @@ export class PostgresBilledToolDiagnosticStore {
               }[]
             >`SELECT id::text, application_id::text, agent_run_id::text, tool_id,
         estimated_cost_micros::text, actual_cost_micros::text, status, settled_at
-        FROM budget_reservations WHERE application_id = ${applicationId} AND id = ANY(${tx.array(references)}::uuid[]) ORDER BY id`
+        FROM budget_reservations WHERE application_id = ${applicationId} AND id = ANY(${references}::uuid[]) ORDER BY id`
           : [];
         const admissions = await tx<
           { id: string; admitted: boolean; evaluated_at: Date }[]

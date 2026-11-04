@@ -211,7 +211,7 @@ export class PostgresMemoryRecallQualityStore implements MemoryRecallQualityStor
           ${input.intent}, ${backend}, ${candidateIds.length},
           ${returnedMemoryIds.length}, ${staleCandidateCount},
           ${supersededCandidateCount}, ${policyFilteredCandidateCount},
-          ${transaction.array([...returnedMemoryIds])}::uuid[],
+          ${[...returnedMemoryIds]}::uuid[],
           ${observedAt.toISOString()}
         )
         RETURNING *
@@ -345,7 +345,7 @@ export class PostgresMemoryRecallQualityStore implements MemoryRecallQualityStor
             ${assessment.applicationId}, ${assessment.id},
             ${assessment.recallEventId}, ${assessment.requestId},
             ${assessment.requestSha256},
-            ${transaction.array([...assessment.irrelevantMemoryIds])}::uuid[],
+            ${[...assessment.irrelevantMemoryIds]}::uuid[],
             ${transaction.json(assessment.contradictions)},
             ${assessment.evaluatorId}, ${assessment.createdAt},
             ${transaction.json(assessment)}

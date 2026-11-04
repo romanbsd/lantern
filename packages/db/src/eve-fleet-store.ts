@@ -187,7 +187,7 @@ export class PostgresEveFleetStore implements EveFleetStore {
       const tx = rawTx as unknown as Sql;
       await tx`SELECT pg_advisory_xact_lock(${EVE_FLEET_RECONCILE_LOCK_KEY})`;
       return callback(tx);
-    }) as Promise<T>;
+    });
   }
 }
 

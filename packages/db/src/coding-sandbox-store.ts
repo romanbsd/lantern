@@ -904,7 +904,7 @@ export class PostgresCodingSandboxStore {
       SELECT ${applicationId}, ${jobId}, COALESCE(MAX(sequence), 0) + 1,
              ${event.eventType}, ${event.fromState ?? null},
              ${event.toState ?? null}, ${event.actorId},
-             ${transaction.json(event.details as never)}
+             ${transaction.json(event.details)}
         FROM coding_sandbox_job_events
        WHERE application_id = ${applicationId} AND job_id = ${jobId}
     `;
