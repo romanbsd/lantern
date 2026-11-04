@@ -115,6 +115,7 @@ export function OperatorGrowthMission({
     (scopedRun != null &&
       ["failed", "dead_letter", "cancelled"].includes(scopedRun.status)) ||
     (!observing && attention.kind === "system_failure");
+  const savedMissionPaused = mission?.state === "paused";
   const checkInProgress =
     scopedRun != null && scopedRun.status !== "completed" && !needsInspection;
   const waitingForObservation =
@@ -189,7 +190,7 @@ export function OperatorGrowthMission({
                         : mission
                           ? "Waiting for the next worker check"
                           : "Waiting for a saved mission status";
-  const nextStep = needsInspection
+  let nextStep = needsInspection
     ? "Lantern maintenance must inspect the saved check or failed stage. No automatic retry is started."
     : currentRequests.some((request) => request.kind === "safety_pause")
       ? "An authorized operator must review the active safety pause before work can continue."
@@ -215,6 +216,13 @@ export function OperatorGrowthMission({
                     : mission
                       ? `At the next scheduled worker check, evaluate ${nextStage?.label.toLowerCase() ?? "the next evidence cycle"}, subject to current controls and budget.`
                       : "Inspect the saved mission check before assuming another action will run.";
+  if (savedMissionPaused && !needsInspection) {
+    nextStep = scopedSchedule?.enabled
+      ? "Saved mission status is paused. The enabled schedule may check status, but a status check alone does not resume the mission or advance stages."
+      : scopedSchedule
+        ? "Saved mission status is paused and its schedule is disabled; no scheduled check is expected, and stages will not advance automatically."
+        : "Saved mission status is paused. No application-scoped schedule is available, so the next status check is unknown and stages will not advance automatically.";
+  }
   const scheduledAtIsValid =
     attention.nextRunAt !== null &&
     Number.isFinite(Date.parse(attention.nextRunAt));
