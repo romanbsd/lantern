@@ -942,6 +942,7 @@ describe("serialized development validation", () => {
     });
     expect(second.phases).toHaveLength(1);
   });
+  // Git and fake-OCR subprocess startup adds latency, especially under coverage.
   it("recovers only final strict review verification without dispatching phases again", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
@@ -1012,7 +1013,7 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  });
+  }, 15_000);
   it("rechecks reused logs after current review verification", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
