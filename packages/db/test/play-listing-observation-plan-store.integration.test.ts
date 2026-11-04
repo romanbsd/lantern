@@ -520,9 +520,9 @@ if (!databaseUrl) {
         notReadyReasons: ["source_stale"],
       });
       expect(await staleStore.prepare(applicationId)).toEqual({
-        plan: null,
+        plan: corrected.plan,
         evidenceId: null,
-        sourceAgeDays: null,
+        sourceAgeDays: 8,
         notReadyReasons: ["source_stale"],
       });
       const afterStalePrepareCount = await sql<Array<{ count: number }>>`
