@@ -42,13 +42,26 @@ export function getMissionAttention(
   const kind = missionAttentionKind(classifiedRequests);
   const scopedSchedule =
     schedule?.applicationId === applicationId ? schedule : null;
+  const scheduleStatus =
+    scopedSchedule === null
+      ? ("unknown" as const)
+      : scopedSchedule.enabled
+        ? ("enabled" as const)
+        : ("disabled" as const);
+  const nextRunAt =
+    scopedSchedule?.enabled &&
+    Number.isFinite(Date.parse(scopedSchedule.nextRunAt))
+      ? scopedSchedule.nextRunAt
+      : null;
   return {
     requests: classifiedRequests,
     kind,
     nextAction: kind ? messages[kind].next : null,
+    missionPaused: mission?.state === "paused",
     runId:
       failed || invalid ? scopedRun.id : (mission?.runIds[0] ?? scopedRun?.id),
-    nextRunAt: scopedSchedule?.enabled ? scopedSchedule.nextRunAt : null,
+    scheduleStatus,
+    nextRunAt,
   };
 }
 
@@ -98,13 +111,38 @@ export function missionAttentionKind(requests: ClassifiedRequest[]) {
 export function MissionAttention({
   applicationId,
   attention,
+  showSchedule = true,
 }: {
   applicationId: string;
   attention: ReturnType<typeof getMissionAttention>;
+  showSchedule?: boolean;
 }) {
   if (!attention.requests.length) return null;
   return (
     <section className="space-y-5" aria-label="Mission next steps">
+      {showSchedule ? (
+        <p className="text-sm text-lantern-muted">
+          {attention.scheduleStatus === "unknown" ? (
+            "Next scheduled status check: unknown; no application-scoped schedule is available."
+          ) : attention.scheduleStatus === "disabled" ? (
+            "Next scheduled status check: disabled."
+          ) : attention.nextRunAt ? (
+            <>
+              Next scheduled status check:{" "}
+              <time dateTime={attention.nextRunAt}>
+                {new Date(attention.nextRunAt).toLocaleString("en-GB", {
+                  timeZone: "UTC",
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+              </time>{" "}
+              UTC.
+            </>
+          ) : (
+            "Next scheduled status check: unknown; the enabled schedule has no valid reported time."
+          )}
+        </p>
+      ) : null}
       {Object.entries(messages).map(([kind, message]) => {
         const requests = attention.requests.filter(
           (request) => request.kind === kind,
@@ -114,7 +152,12 @@ export function MissionAttention({
           <section key={kind} className="space-y-2" aria-label={message.title}>
             <h3 className="text-lg font-semibold">{message.title}</h3>
             <p className="text-sm">
-              Action owner: {message.owner}. {message.next}
+              Action owner: {message.owner}.{" "}
+              {attention.missionPaused
+                ? attention.scheduleStatus === "enabled"
+                  ? "The saved mission is paused. This scheduled status check will not resume it, retry work, advance stages, or grant approval."
+                  : "The saved mission is paused; it will not retry work, advance stages, or grant approval automatically."
+                : message.next}
             </p>
             {requests.map((request) => {
               const savedRunId = request.runId ?? attention.runId;
