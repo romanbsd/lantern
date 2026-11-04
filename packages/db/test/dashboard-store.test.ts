@@ -951,6 +951,7 @@ describe("PostgresDashboardStore", () => {
     ).applicationMeasurement("11111111-1111-4111-8111-111111111111");
 
     expect(measurement).toEqual({
+      playListingCsvImport: null,
       id: "11111111-1111-4111-8111-111111111111",
       name: "Spore",
       collections: [
