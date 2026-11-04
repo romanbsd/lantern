@@ -79,8 +79,8 @@ export default defineConfig({
               // Observed plan/readout policy is exercised by guarded real-PG suites.
               "packages/db/src/store-conversion-plan-store.ts",
               "packages/db/src/store-conversion-readout-store.ts",
-// Draft protocol eligibility is exercised by its guarded real-PG journey.
-"packages/db/src/play-listing-observation-plan-store.ts",
+              // Draft protocol eligibility is exercised by its guarded real-PG journey.
+              "packages/db/src/play-listing-observation-plan-store.ts",
               "packages/db/src/product-feedback-store.ts",
               "packages/db/src/social-export-store.ts",
               "packages/db/src/release-train-store.ts",
