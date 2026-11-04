@@ -108,7 +108,7 @@ if (!databaseUrl) {
         );
       }
       const audits = await sql<
-        Array<{ request_id: string; metadata: Record<string, unknown> }>
+        Array<{ request_id: string | null; metadata: Record<string, unknown> }>
       >`
         SELECT request_id, metadata FROM audit_events
          WHERE application_id=${intentApplicationId}
