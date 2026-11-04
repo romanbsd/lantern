@@ -39,6 +39,7 @@ if (!databaseUrl) {
   const otherApplicationId = "52525252-5252-4252-8252-525252525252";
   const invalidCountApplicationId = "53535353-5353-4353-8353-535353535353";
   const invalidRateApplicationId = "54545454-5454-4454-8454-545454545454";
+  const contradictoryRateApplicationId = "55555555-5555-4555-8555-555555555555";
   const staleApplicationId = "56565656-5656-4656-8656-565656565656";
   const futureApplicationId = "57575757-5757-4757-8757-575757575757";
   const mismatchApplicationId = "59595959-5959-4959-8959-595959595959";
@@ -75,6 +76,7 @@ if (!databaseUrl) {
       otherApplicationId,
       invalidCountApplicationId,
       invalidRateApplicationId,
+      contradictoryRateApplicationId,
       staleApplicationId,
       futureApplicationId,
       mismatchApplicationId,
@@ -485,7 +487,10 @@ if (!databaseUrl) {
       );
       await insertCsvBaseline(applicationId, {
         normalizedAt: "2026-11-04T01:00:00Z",
-        values: { store_listing_install_click_through_rate: "0.25" },
+        values: {
+          store_listing_unique_user_install_clicks: "25",
+          store_listing_install_click_through_rate: "0.25",
+        },
       });
       const pendingCorrection = await store.read(applicationId);
       expect(pendingCorrection).toMatchObject({
@@ -598,6 +603,27 @@ if (!databaseUrl) {
       expect(
         (await store.prepare(invalidRateApplicationId)).notReadyReasons,
       ).toContain("invalid_value");
+      await insertCsvBaseline(contradictoryRateApplicationId, {
+        values: { store_listing_install_click_through_rate: "0.8" },
+      });
+      expect(await store.prepare(contradictoryRateApplicationId)).toMatchObject(
+        {
+          plan: null,
+          evidenceId: null,
+          notReadyReasons: ["invalid_value"],
+        },
+      );
+      expect(await store.read(contradictoryRateApplicationId)).toMatchObject({
+        plan: null,
+        evidenceId: null,
+        notReadyReasons: ["invalid_value"],
+      });
+      const rejectedPlanEvidence = await sql<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM evidence_records
+         WHERE application_id=${contradictoryRateApplicationId}
+           AND source='growth-mission.play-listing-observation-plan.v1'
+      `;
+      expect(rejectedPlanEvidence[0]?.count).toBe(0);
       await insertCsvBaseline(staleApplicationId, {
         windowStart: "2026-10-25T07:00:00Z",
         windowEnd: "2026-10-26T07:00:00Z",
