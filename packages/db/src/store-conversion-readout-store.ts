@@ -28,12 +28,13 @@ export class StoreConversionReadoutError extends Error {
   override readonly name = "StoreConversionReadoutError";
 }
 
-type PublicationProof = NonNullable<StoreConversionReadout["publication"]> & {
-  requestSha256: string;
-  packageName: string;
-  resultingRevisionSha256: string;
-  bindingPrecededApproval: boolean;
-};
+export type PublicationProof =
+  NonNullable<StoreConversionReadout["publication"]> & {
+    requestSha256: string;
+    packageName: string;
+    resultingRevisionSha256: string;
+    bindingPrecededApproval: boolean;
+  };
 
 type DailyRow = {
   id: string;
@@ -378,21 +379,25 @@ export class PostgresStoreConversionReadoutStore {
   }
 }
 
-type FrozenTarget = {
+export type FrozenTarget = {
   proposalId: string;
   targetContentSha256: string;
   baseSnapshotId: string;
   externalAppId: string;
   reportingGraceDays?: 7 | undefined;
 };
+export type PublicationAnchor = Pick<
+  StoreConversionReadout,
+  "status" | "publication"
+> | null;
 
-async function findPublicationProof(
+export async function findPublicationProof(
   tx: Sql,
   applicationId: string,
   target: FrozenTarget,
   boundAt: string,
   now: Date,
-  previous: StoreConversionReadout | null,
+  previous: PublicationAnchor,
 ): Promise<
   | { kind: "proof"; proof: PublicationProof }
   | { kind: "none"; ambiguous: boolean }
@@ -667,7 +672,7 @@ async function findPublicationProof(
   };
 }
 
-async function conflictingMutationState(
+export async function conflictingMutationState(
   tx: Sql,
   applicationId: string,
   packageName: string,
@@ -698,7 +703,7 @@ async function conflictingMutationState(
   return null;
 }
 
-async function hasSnapshotConflict(
+export async function hasSnapshotConflict(
   tx: Sql,
   applicationId: string,
   packageName: string,

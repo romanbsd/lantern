@@ -431,6 +431,8 @@ export class PostgresPlayListingProspectiveStore {
                 "updatedAt",
                 "storeConversionPlan",
                 "storeConversionReadout",
+                "listingIntentPlan",
+                "listingIntentReadout",
               ].includes(key),
           ),
         );

@@ -488,6 +488,10 @@ export class PostgresLifecycleStore implements LifecycleStore {
       throw new LifecycleConflictError(
         "Observed conversion readouts are service-owned and cannot be supplied at experiment creation",
       );
+    if (value.listingIntentPlan || value.listingIntentReadout)
+      throw new LifecycleConflictError(
+        "Listing intent plans and readouts are service-owned and cannot be supplied at experiment creation",
+      );
     if (value.status !== "draft" || value.decision !== "pending") {
       throw new LifecycleConflictError(
         "New experiments must start as draft with a pending decision",
@@ -521,16 +525,22 @@ export class PostgresLifecycleStore implements LifecycleStore {
                   ![
                     "storeConversionPlan",
                     "storeConversionReadout",
+                    "listingIntentPlan",
+                    "listingIntentReadout",
                     "updatedAt",
                   ].includes(key),
               ),
             );
           if (
             canonicalSha256(
-              stored.storeConversionPlan ? creationIntent(stored) : stored,
+              stored.storeConversionPlan || stored.listingIntentPlan
+                ? creationIntent(stored)
+                : stored,
             ) !==
             canonicalSha256(
-              stored.storeConversionPlan ? creationIntent(value) : value,
+              stored.storeConversionPlan || stored.listingIntentPlan
+                ? creationIntent(value)
+                : value,
             )
           )
             throw new LifecycleConflictError(
