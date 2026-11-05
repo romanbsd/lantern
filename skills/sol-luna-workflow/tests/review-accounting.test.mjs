@@ -40,10 +40,11 @@ const sha = (char) => char.repeat(40);
 function repoFixture() {
   const root = mkdtempSync(join(tmpdir(), "lantern-review-accounting-"));
   const profile = {
-    version: 1,
+    version: 2,
     projectId: "lantern",
     repositoryRoot: root,
     boardDir: join(root, "kanban"),
+    paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
     plannerModel: "gpt-6.1-sol",
     workerModel: "gpt-6-luna",
     workerEffort: "high",
@@ -59,7 +60,7 @@ function repoFixture() {
     },
     ocr: { preview: ["ocr", "review", "--preview"], review: ["ocr", "review"] },
   };
-  mkdirSync(join(root, ".lantern-dev"), { recursive: true });
+  mkdirSync(join(root, ".sol-luna"), { recursive: true });
   writeFileSync(join(root, "tracked.txt"), "scope\n");
   const git = (args) => {
     const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -72,7 +73,7 @@ function repoFixture() {
   git(["add", "tracked.txt"]);
   git(["commit", "-qm", "fixture"]);
   profile.repositoryRoot = realpathSync(root);
-  const canonicalRun = join(profile.repositoryRoot, ".lantern-dev", "task-114");
+  const canonicalRun = join(profile.repositoryRoot, ".sol-luna", "task-114");
   return { root: profile.repositoryRoot, runDir: canonicalRun, profile };
 }
 
@@ -81,7 +82,7 @@ function cleanup(repo) {
 }
 
 function writeReview(repo, name, options = {}) {
-  const dir = join(repo.root, ".lantern-dev", name);
+  const dir = join(repo.root, ".sol-luna", name);
   mkdirSync(dir, { recursive: true });
   const sessionId = options.sessionId ?? "native-session-1";
   const base = options.base ?? sha("a");
@@ -959,7 +960,7 @@ test("preview, foreign range, unsafe tokens, and external or symlink artifacts r
         ),
       "scope_mismatch",
     );
-    const linked = join(repo.root, ".lantern-dev", "linked-report.json");
+    const linked = join(repo.root, ".sol-luna", "linked-report.json");
     symlinkSync(external, linked);
     reject(
       () =>

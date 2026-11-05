@@ -22,12 +22,18 @@ ceremony proportional: an easy change needs a short estimate, not speculative
 instrumentation.
 
 Use the project's canonical acceptance entrypoint and recipes from its workflow
-profile. Lantern's `docs/development-fast-path.md` selects exact task scope,
-focused checks and one primary review lane, with full batch validation at ten
-tasks/24 hours or immediately for risk/release. Its canonical build, PostgreSQL
-and quality phases still define complete batch acceptance. Focused receipts
-always have `acceptance:false`. Follow a project's explicit batching/primary-lane
-policy instead of repeating child and parent full gates.
+profile. Follow its explicit batching and primary review policy; reuse verified
+unchanged-input checks instead of repeating child and parent acceptance. Focused
+or handoff receipts have `acceptance:false`; integration and cleanup remain
+separate project exits. Profile v2 explicitly owns artifact and board lock paths.
+New profiles use the neutral paths in the example; preserve an existing board's
+shared lock filename when configuring it.
+
+For native builds, resumable checks, exact delegate proof verification and
+machine-generated handoff receipts, read [verification](references/verification.md).
+Use a production router/shell for modal and navigation acceptance. Across clients,
+freeze shared fixtures for defaults, nullability, threshold edges and cache
+versions before implementation; one client's passing tests do not verify parity.
 
 The user authorizes Sol to delegate implementation to **GPT-6-Luna** through this
 workflow. Spawn with fresh context (`fork_turns="none"`), `agent_type="default"`,

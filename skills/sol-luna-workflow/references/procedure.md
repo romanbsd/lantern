@@ -101,10 +101,14 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
 3. Capture full base/head SHAs once before preview, replacing the profile
    placeholders with those same values for both commands. Use a clean isolated
    coordinator; never recalculate a mutable HEAD between preview and execution.
-   Use the project's selected primary lane once. Lantern's fast-path profile
+   Use the project's selected primary lane once. The project's fast-path profile
    prepares an authorized primary Luna request after scope/preflight; Sol invokes
    one independent actual Luna reviewer. This needs no failed native attempt.
    Inspect official selected/excluded files; preparation is not review completion.
+   Collect the complete bounded review pass before sealing a fix batch. Preliminary
+   findings may be implemented in an isolated branch while review continues;
+   freeze the next request after the reviewer confirms its full pass is complete.
+   Preserve earlier findings and failed attempts, then verify the entire final range.
    For a task explicitly choosing native OCR, run its preview and inspect selected
    files. A preview is not acceptance. Legacy native projects use
    `node scripts/review-slice.mjs --from <base> --to <head> --preview`, then
@@ -120,7 +124,7 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    user must have explicitly authorized this lane within scope. Retain native
    reports and findings unchanged. Treat native comments as hypotheses: require
    `nativeCommentDispositions` with exactly one source-backed receipt per raw
-   native comment across the groups, as specified in Lantern validation docs.
+   native comment across the groups, as specified in the project validation docs.
    Fix actionable findings from either lane. A clean delegate proof can satisfy
    the authorized delegate review gate while native findings remain unchanged;
    this does not relabel native evidence or waive bugs. Sol records the applicable
@@ -128,7 +132,7 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    range-bound authorization file; this does not ask the user to reapprove a
    range already covered by that instruction. Use the
    [OpenCodeReview delegate lane](../../opencodereview/SKILL.md#user-authorized-luna-delegate-lane)
-   and Lantern's `docs/development-validation.md` for exact commands and proof
+   and the project's validation documentation for exact commands and proof
    requirements. The host must select GPT-6-Luna explicitly and record the actual
    reviewer identity and results; neither a local router nor an embedded report
    grants authority. Require fresh full-range proof: every selected path is
@@ -155,9 +159,8 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    reviews cover new combined source when needed. Keep one cumulative review
    allowance through full review, resumes, groups and fixes. Stop and replan on
    exhaustion or unchanged no-progress; a new invocation does not reset spending.
-7. Follow the project's focused-task/batch cadence. Lantern admits reviewed task
-   receipts and runs full acceptance at ten tasks/24 hours, immediately for risk,
-   and before release. Do not label a focused receipt full acceptance. Run the
+7. Follow the project's focused-task/batch cadence and risk/release triggers.
+   Admit reviewed task receipts only under its declared batching policy. Do not label a focused receipt full acceptance. Run the
    project's complete acceptance commands when due from its profile/instructions,
    serializing shared resources and PostgreSQL suites as required. No Jev result
    changes their meaning. Evidence must identify the exact integrated SHA.

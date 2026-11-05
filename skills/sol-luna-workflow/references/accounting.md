@@ -1,12 +1,13 @@
 # Accounting and the planner feedback loop
 
+Examples use `.sol-luna`; substitute `profile.paths.artifactsDir` when configured differently. All helpers resolve the configured path.
 Use `node <skill>/scripts/accounting.mjs ...` from the configured repository root.
 No dependencies, daemon, database or raw conversation-log parser is needed.
 Accounting is local evidence; kanban remains the only mutable task authority.
 
 ## Start before planning
 
-Keep a private ignored directory per task/run (Lantern: `.lantern-dev/workflow/`).
+Keep a private ignored directory per task/run (example: `.sol-luna/workflow/`).
 Prepare an estimate JSON:
 
 ```json
