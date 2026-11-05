@@ -833,7 +833,12 @@ export class PostgresListingIntentStore {
         const attempted = await tx<
           Array<{ status: string }>
         >`SELECT status FROM external_actions WHERE application_id=${applicationId} AND action_type='store_listing.publish.google_play' AND request #>> '{proposal,id}'=${plan.publicationTarget.proposalId}`;
-        const blocked = proofResult.ambiguous || attempted.length > 0;
+        const blocked =
+          proofResult.ambiguous ||
+          attempted.some(
+            (attempt) =>
+              !["pending_approval", "approved"].includes(attempt.status),
+          );
         const readout = ListingIntentReadoutSchema.parse({
           revision: 1,
           status: blocked ? "blocked" : "waiting_publication",
@@ -847,7 +852,7 @@ export class PostgresListingIntentStore {
           visitorDays: "0",
           medianDailyRatio: null,
           blocker: blocked
-            ? "Publication outcome requires reconciliation; no observation window may start."
+            ? "Publication receipt needs review or reconciliation; no observation window may start."
             : null,
           outcome: null,
           completedAt: null,

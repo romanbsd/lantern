@@ -38,6 +38,14 @@ export function ListingIntentPlanReview({
       });
     }
   }, [key]);
+  const bindingNextStep =
+    readout?.status === "blocked"
+      ? "Next: inspect the publication receipt and resolve any uncertain outcome before another listing action."
+      : readout?.status === "completed"
+        ? "Next: review the bounded outcome, limitations and learning before the next decision."
+        : readout?.publication
+          ? "Verified publication recorded. Next: collect the remaining closed-day reports for this fixed window."
+          : "Plan bound. Next: review the linked listing's separate approval and publication status.";
   const percent = (value: number | null) =>
     value === null
       ? "Unknown"
@@ -101,7 +109,7 @@ export function ListingIntentPlanReview({
         setStatus({
           kind: "success",
           message: plan
-            ? "Exact intent plan bound. Separate publication approval is still required."
+            ? "Exact intent plan binding saved. Publication approval uses the separate listing workflow."
             : "Intent plan prepared. Review its saved criteria and exact target before binding.",
         });
         router.refresh();
@@ -164,9 +172,7 @@ export function ListingIntentPlanReview({
       </p>
       {plan?.binding ? (
         <p role="status" className="text-sm">
-          Plan bound. Next: review the linked listing proposal and request
-          separate exact publication approval. Nothing is published by this
-          binding.
+          {bindingNextStep}
         </p>
       ) : (
         <button

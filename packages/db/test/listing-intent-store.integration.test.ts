@@ -271,6 +271,7 @@ if (!databaseUrl) {
   async function publishIntentProposal(
     proposalId: string,
     publishedAt: string,
+    beforeVerified?: (status: "pending_approval" | "approved") => Promise<void>,
   ) {
     const proposal = await new PostgresStoreListingStore(sql).requireProposal(
       prospectiveApplicationId,
@@ -325,9 +326,14 @@ if (!databaseUrl) {
       sourceRevision: snapshotRevision,
       content: proposal.targetContent,
     });
-    await sql`INSERT INTO external_actions(application_id,id,action_type,idempotency_key,request_sha256,approved_request_sha256,request,status,response,created_at,completed_at,company_id,trace_id,causation_id,correlation_id,provenance,created_by_kind,created_by_id) VALUES (${prospectiveApplicationId},${actionId},'store_listing.publish.google_play','intent-publication',${requestSha},${requestSha},${sql.json(request)},'succeeded',${sql.json({ publication, evidenceId, snapshotId, resultingRevisionSha256: resultingRevision })},${publishedAt}::timestamptz,${publishedAt}::timestamptz,${companyId},${actionId},${proposalId},${proposalId},'[]','service','fixture')`;
-    await sql`INSERT INTO external_action_approvals(application_id,id,external_action_id,request_sha256,status,resolved_at,resolved_by) VALUES (${prospectiveApplicationId},${approvalId},${actionId},${requestSha},'approved',${publishedAt}::timestamptz,'operator:test')`;
+    await sql`INSERT INTO external_actions(application_id,id,action_type,idempotency_key,request_sha256,request,status,created_at,company_id,trace_id,causation_id,correlation_id,provenance,created_by_kind,created_by_id) VALUES (${prospectiveApplicationId},${actionId},'store_listing.publish.google_play','intent-publication',${requestSha},${sql.json(request)},'pending_approval',${publishedAt}::timestamptz,${companyId},${actionId},${proposalId},${proposalId},'[]','service','fixture')`;
+    await sql`INSERT INTO external_action_approvals(application_id,id,external_action_id,request_sha256,status) VALUES (${prospectiveApplicationId},${approvalId},${actionId},${requestSha},'pending')`;
     await sql`UPDATE external_actions SET approval_id=${approvalId} WHERE application_id=${prospectiveApplicationId} AND id=${actionId}`;
+    await beforeVerified?.("pending_approval");
+    await sql`UPDATE external_action_approvals SET status='approved',resolved_at=${publishedAt}::timestamptz,resolved_by='operator:test' WHERE application_id=${prospectiveApplicationId} AND id=${approvalId}`;
+    await sql`UPDATE external_actions SET status='approved',approved_request_sha256=${requestSha} WHERE application_id=${prospectiveApplicationId} AND id=${actionId}`;
+    await beforeVerified?.("approved");
+    await sql`UPDATE external_actions SET status='succeeded',response=${sql.json({ publication, evidenceId, snapshotId, resultingRevisionSha256: resultingRevision })},completed_at=${publishedAt}::timestamptz WHERE application_id=${prospectiveApplicationId} AND id=${actionId}`;
     const publicationProvenance = [
       {
         kind: "tool",
@@ -661,6 +667,20 @@ WHERE application_id=${prospectiveApplicationId} AND experiment_id=${experimentI
       await publishIntentProposal(
         plan.publicationTarget.proposalId,
         "2026-10-30T13:00:00.000Z",
+        async (stage) => {
+          const waiting = await store.advance(
+            prospectiveApplicationId,
+            experimentId,
+            { type: "system", id: "growth-mission", requestId: randomUUID() },
+          );
+          expect(waiting.listingIntentReadout, stage).toMatchObject({
+            status: "waiting_publication",
+            publication: null,
+            window: null,
+            outcome: null,
+            blocker: null,
+          });
+        },
       );
       currentTime = new Date("2026-10-30T18:00:00.000Z");
       const collecting = await store.advance(
