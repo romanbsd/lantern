@@ -41,6 +41,7 @@ import { StatusPill } from "../operator-ui/status-pill";
 import { LearningPromotionsSection } from "./LearningPromotionsSection";
 import { OpportunityDerivationDetails } from "./OpportunityDerivationDetails";
 import { StoreConversionReporting } from "./StoreConversionReporting";
+import { ListingIntentPlanReview } from "./ListingIntentPlanReview";
 
 type FormStatus = CommandStatus;
 
@@ -103,7 +104,9 @@ function ExperimentDecisionControls({
   const unboundExperiments = workspace.experiments.filter(
     (experiment) =>
       experiment.binding === null &&
-      !experiment.specification?.storeConversionPlan,
+      !experiment.specification?.storeConversionPlan &&
+      experiment.specification?.primaryMetric !==
+        "store_listing_install_click_through_rate",
   );
   const boundExperiments = workspace.experiments.filter(
     (experiment) =>
@@ -650,7 +653,13 @@ function DraftExperimentsSection({
                 alone; refresh or inspect the saved experiment first.
               </p>
             )}
-            {draft?.storeConversionPlan ? (
+            {draft?.primaryMetric ===
+            "store_listing_install_click_through_rate" ? (
+              <ListingIntentPlanReview
+                applicationId={learning.id}
+                experiment={draft}
+              />
+            ) : draft?.storeConversionPlan ? (
               <StoreConversionPlanReview
                 applicationId={learning.id}
                 experimentId={id}

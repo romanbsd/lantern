@@ -9,6 +9,8 @@ import {
 } from "@lantern/contracts";
 import {
   StoreConversionPlanError,
+  ListingIntentStoreError,
+  type PostgresListingIntentStore,
   type LifecycleStore,
   type PostgresStoreConversionPlanStore,
 } from "@lantern/db";
@@ -27,7 +29,110 @@ export class LifecycleRecordCommandService {
       PostgresStoreConversionPlanStore,
       "bind"
     >,
+    private readonly listingIntentPlans?: Pick<
+      PostgresListingIntentStore,
+      "prepare" | "bind"
+    >,
   ) {}
+  async prepareListingIntentPlan(
+    applicationId: string,
+    experimentId: string,
+    input: { requestId: string },
+    actorId: string,
+  ) {
+    return this.mutateListingIntentPlan(
+      applicationId,
+      experimentId,
+      input,
+      actorId,
+    );
+  }
+  async bindListingIntentPlan(
+    applicationId: string,
+    experimentId: string,
+    input: {
+      requestId: string;
+      planSha256: string;
+      listingProposalId: string;
+      targetContentSha256: string;
+    },
+    actorId: string,
+  ) {
+    return this.mutateListingIntentPlan(
+      applicationId,
+      experimentId,
+      input,
+      actorId,
+    );
+  }
+  private async mutateListingIntentPlan(
+    applicationId: string,
+    experimentId: string,
+    input: {
+      requestId: string;
+      planSha256?: string;
+      listingProposalId?: string;
+      targetContentSha256?: string;
+    },
+    actorId: string,
+  ) {
+    if (!this.listingIntentPlans)
+      throw new Error("Intent measurement plans are not configured");
+    const actor = {
+      type: "operator" as const,
+      id: actorId,
+      requestId: input.requestId,
+    };
+    try {
+      const experiment =
+        input.planSha256 && input.listingProposalId && input.targetContentSha256
+          ? await this.listingIntentPlans.bind(
+              applicationId,
+              experimentId,
+              input.planSha256,
+              actor,
+              {
+                listingProposalId: input.listingProposalId,
+                targetContentSha256: input.targetContentSha256,
+              },
+            )
+          : await this.listingIntentPlans.prepare(
+              applicationId,
+              experimentId,
+              actor,
+            );
+      await this.audit({
+        eventType: input.planSha256
+          ? "experiment.listing_intent_plan_bound"
+          : "experiment.listing_intent_plan_prepared",
+        message:
+          "Intent measurement plan saved; separate exact publication approval required",
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          experimentId,
+          requestId: input.requestId,
+          planSha256: experiment.listingIntentPlan?.planSha256,
+        },
+      });
+      return experiment;
+    } catch (error) {
+      if (error instanceof ListingIntentStoreError)
+        await this.audit({
+          eventType: "experiment.listing_intent_plan_refused",
+          message: "Intent measurement plan refused",
+          level: "warn",
+          applicationId,
+          actor: { kind: "human", id: actorId },
+          metadata: {
+            experimentId,
+            requestId: input.requestId,
+            reason: error.message,
+          },
+        });
+      throw error;
+    }
+  }
   async bindStoreConversionPlan(
     applicationId: string,
     experimentId: string,

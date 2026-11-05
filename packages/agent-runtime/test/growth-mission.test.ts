@@ -147,6 +147,7 @@ function harness() {
     })),
     hasActiveStoreConversionPlans: vi.fn(async () => false),
     trackStoreConversions: vi.fn(async () => []),
+    trackListingIntents: vi.fn(async () => 0),
     prepareExperiment: vi.fn(async () => ({
       requests: [] as GrowthMissionRequest[],
       listingProposalId: null as string | null,
@@ -635,6 +636,44 @@ describe("persistent growth mission", () => {
     );
   });
 
+  it("keeps acquisition tracking active when optional intent readout fails, with scoped logging", async () => {
+    const h = harness();
+    await h.tick();
+    h.finish("collect", {
+      evidenceId: randomUUID(),
+      signalSha256: "a".repeat(64),
+    });
+    h.dependencies.trackListingIntents.mockRejectedValue(
+      new Error("Intent source unavailable"),
+    );
+    h.dependencies.trackStoreConversions.mockResolvedValue([
+      {
+        experimentId: randomUUID(),
+        proposalId: randomUUID(),
+        status: "collecting",
+        outcome: null,
+        coveredDays: 1,
+        requiredDays: 28,
+        blocker: null,
+      },
+    ]);
+    const warn = vi.spyOn(logger, "warn");
+    try {
+      expect(await h.tick()).toMatchObject({ state: "observing" });
+      expect(h.dependencies.trackStoreConversions).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "growth_mission.intent_readout_failed",
+          applicationId: h.context.run.applicationId,
+          runId: h.context.run.id,
+          err: expect.any(Object),
+        }),
+        expect.any(String),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
   it.each([
     ["unknown", "awaiting_data"],
     ["source_unavailable", "awaiting_data"],

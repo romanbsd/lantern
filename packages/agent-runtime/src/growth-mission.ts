@@ -22,6 +22,7 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
   PostgresStoreConversionReadoutStore,
+  PostgresListingIntentStore,
   type DatabaseClient,
 } from "@lantern/db";
 import type { AuditRecorder, LanternLogger } from "@lantern/observability";
@@ -131,6 +132,10 @@ export function createGrowthMissionHandler(deps: {
     applicationId: string,
     stage: { listingProposalId: string; experimentId: string },
   ) => Promise<unknown>;
+  trackListingIntents?: (
+    applicationId: string,
+    actor: { type: "system"; id: string; requestId: string },
+  ) => Promise<number>;
   trackStoreConversions?: (
     applicationId: string,
     actor: {
@@ -537,6 +542,41 @@ export function createGrowthMissionHandler(deps: {
       );
     }
     const evidence = receipt.data;
+    if (deps.trackListingIntents) {
+      try {
+        const count = await deps.trackListingIntents(run.applicationId, {
+          type: "system",
+          id: "growth-mission",
+          requestId: deterministicUuid(
+            `growth-mission:${run.id}:listing-intent-readout`,
+          ),
+        });
+        if (count > 0)
+          deps.logger.info(
+            {
+              eventType: "growth_mission.intent_readouts_refreshed",
+              applicationId: run.applicationId,
+              companyId: run.companyId,
+              runId: run.id,
+              actor: { kind: "service", id: "growth-mission" },
+              count,
+            },
+            "Prospective intent readouts refreshed",
+          );
+      } catch (error) {
+        deps.logger.warn(
+          {
+            eventType: "growth_mission.intent_readout_failed",
+            applicationId: run.applicationId,
+            companyId: run.companyId,
+            runId: run.id,
+            actor: { kind: "service", id: "growth-mission" },
+            err: normalizeError(error),
+          },
+          "Prospective intent readout failed; continuing original acquisition tracking",
+        );
+      }
+    }
     const tracked = await deps.trackStoreConversions?.(run.applicationId, {
       type: "system",
       id: "growth-mission",
@@ -915,6 +955,13 @@ export function registerGrowthMission(
         new PostgresPlayListingObservationPlanStore(db.sql).prepare(
           applicationId,
         ),
+      trackListingIntents: async (applicationId, actor) =>
+        (
+          await new PostgresListingIntentStore(db.sql).advanceForApplication(
+            applicationId,
+            actor,
+          )
+        ).length,
       trackStoreConversions: async (applicationId, actor) => {
         const experiments = await new PostgresStoreConversionReadoutStore(
           db.sql,
