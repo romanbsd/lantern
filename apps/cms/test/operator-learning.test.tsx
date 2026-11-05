@@ -592,6 +592,26 @@ describe("OperatorLearning", () => {
       renderToStaticMarkup(<OperatorLearning learning={learning} />),
     ).toContain("Observing — collecting");
     learning.listingProposals = currentProposals;
+    for (const mismatchedProposal of [
+      StoreListingProposalSchema.parse({
+        ...proposal,
+        targetContentSha256: "e".repeat(64),
+      }),
+      StoreListingProposalSchema.parse({
+        ...proposal,
+        baseSnapshotId: "37373737-3737-4737-8737-373737373737",
+      }),
+      StoreListingProposalSchema.parse({
+        ...proposal,
+        externalAppId: "com.example.different-app",
+      }),
+    ]) {
+      learning.listingProposals = [mismatchedProposal];
+      expect(
+        renderToStaticMarkup(<OperatorLearning learning={learning} />),
+      ).toContain("Observation unverified — refresh before continuing");
+    }
+    learning.listingProposals = currentProposals;
     expect(html).toContain("Measuring observed conversion");
     expect(html).toContain("42 observed visitors / 100 required");
     expect(html).toContain("2026-11-25");
