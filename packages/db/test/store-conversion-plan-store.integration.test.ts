@@ -251,7 +251,13 @@ CREATE TABLE store_listing_proposal_opportunities(application_id uuid NOT NULL,p
       requestId: randomUUID(),
     };
     const results = await Promise.all([
-      h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
+      h.store.bind(
+        h.applicationId.toUpperCase(),
+        h.id.toUpperCase(),
+        plan.planSha256,
+        actor,
+        h.target,
+      ),
       h.store.bind(h.applicationId, h.id, plan.planSha256, actor, h.target),
     ]);
     expect(results[0]).toEqual(results[1]);

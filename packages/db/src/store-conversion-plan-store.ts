@@ -113,8 +113,9 @@ export class PostgresStoreConversionPlanStore {
       targetContentSha256: string;
     } | null = null,
   ): Promise<Experiment> {
-    const applicationId = ApplicationIdSchema.parse(rawApplicationId),
-      experimentId = ExperimentIdSchema.parse(rawExperimentId);
+    const applicationId =
+        ApplicationIdSchema.parse(rawApplicationId).toLowerCase(),
+      experimentId = ExperimentIdSchema.parse(rawExperimentId).toLowerCase();
     const operation = expectedSha256
       ? "store_conversion_plan.bind"
       : "store_conversion_plan.prepare";

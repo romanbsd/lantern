@@ -63,7 +63,7 @@ export async function listingPublicationAdmission(
   action: ExternalAction,
 ): Promise<boolean> {
   if (action.capability !== googlePlayListingPublicationCapability) return true;
-  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${action.applicationId}:listing-measurement`}, 0))`;
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${action.applicationId.toLowerCase()}:listing-measurement`}, 0))`;
   const [result] = await sql<Array<{ allowed: boolean }>>`
     SELECT ${listingPublicationAllowed(sql)} AS allowed
     FROM (SELECT ${action.applicationId}::uuid AS application_id,

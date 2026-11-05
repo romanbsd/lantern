@@ -263,7 +263,7 @@ export class PostgresStoreConversionReadoutStore {
                   : "target_not_met"
               : null;
             const blocker = unresolvedMutation
-              ? "A same-package publication action is still executing; reconcile its outcome before attributing this window."
+              ? "A same-package publication action is still executing or awaiting reconciliation; resolve its outcome before attributing this window."
               : confounded
                 ? conflictingMutation
                   ? "A second publication or unresolved package mutation overlaps this fixed window."
@@ -682,11 +682,11 @@ export async function conflictingMutationState(
   endExclusive: string,
 ): Promise<"confounded" | "unresolved" | null> {
   const [state] = await tx<
-    Array<{ has_confounded: boolean; has_executing: boolean }>
+    Array<{ has_confounded: boolean; has_unresolved: boolean }>
   >`
     SELECT
-      COALESCE(bool_or(status IN ('succeeded', 'reconciling')), false) AS has_confounded,
-      COALESCE(bool_or(status = 'executing'), false) AS has_executing
+      COALESCE(bool_or(status = 'succeeded'), false) AS has_confounded,
+      COALESCE(bool_or(status IN ('executing', 'reconciling')), false) AS has_unresolved
       FROM external_actions
      WHERE application_id = ${applicationId}
        AND action_type = 'store_listing.publish.google_play'
@@ -699,8 +699,8 @@ export async function conflictingMutationState(
          OR status IN ('executing', 'reconciling')
        )
   `;
+  if (state?.has_unresolved) return "unresolved";
   if (state?.has_confounded) return "confounded";
-  if (state?.has_executing) return "unresolved";
   return null;
 }
 
