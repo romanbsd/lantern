@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import {
   assertRepositoryScope,
   readProfile,
+  resolveProfilePaths,
   WorkflowError,
 } from "./workflow.mjs";
 
@@ -178,14 +179,17 @@ function validateClaim(task, taskId, session, now = Date.now()) {
   };
 }
 
-function assertManagedDirectories(root) {
+function assertManagedDirectories(profile, root) {
   const treeRoot = join(root, ".worktrees", "sol-luna");
   assertPathAncestorsStayInside(root, join(treeRoot, "placeholder"));
-  const metadataRoot = join(root, ".lantern-dev");
+  const metadataRoot = resolveProfilePaths({
+    ...profile,
+    repositoryRoot: root,
+  }).artifactsRoot;
   if (existsSync(metadataRoot) && !inside(root, realpathOrFail(metadataRoot)))
     fail("unsafe_path");
   ensureIgnored(root, ".worktrees/");
-  ensureIgnored(root, ".lantern-dev/");
+  ensureIgnored(root, `${profile.paths.artifactsDir}/`);
   return { treeRoot, metadataRoot };
 }
 
@@ -260,7 +264,7 @@ export function createWorktree(
 ) {
   safeNames(taskId, session, baseSHA);
   const { profile, root } = loadPrimary(profilePath, cwd);
-  const { treeRoot, metadataRoot } = assertManagedDirectories(root);
+  const { treeRoot, metadataRoot } = assertManagedDirectories(profile, root);
   mkdirSync(metadataRoot, { recursive: true });
   return withProvisionLock(metadataRoot, () => {
     const claim = validateClaim(
@@ -274,7 +278,11 @@ export function createWorktree(
     const branch = `workflow/${suffix}`;
     const worktreePath = join(treeRoot, suffix);
     const manifestPath = join(metadataRoot, "workers", `${suffix}.json`);
-    const childProfilePath = join(worktreePath, ".lantern-dev", PROFILE_NAME);
+    const childArtifactsRoot = resolveProfilePaths({
+      ...profile,
+      repositoryRoot: worktreePath,
+    }).artifactsRoot;
+    const childProfilePath = join(childArtifactsRoot, PROFILE_NAME);
     assertPathAncestorsStayInside(root, join(worktreePath, "placeholder"));
     assertPathAncestorsStayInside(
       root,
@@ -310,8 +318,8 @@ export function createWorktree(
       createdAt: new Date(now).toISOString(),
     };
     try {
-      ensureIgnored(worktreePath, ".lantern-dev/");
-      const childConfig = join(worktreePath, ".lantern-dev");
+      ensureIgnored(worktreePath, `${profile.paths.artifactsDir}/`);
+      const childConfig = childArtifactsRoot;
       mkdirSync(childConfig, { recursive: true, mode: 0o700 });
       writeExclusive(
         childProfilePath,
@@ -395,19 +403,23 @@ function validateManifest(profile, root, manifestPath, manifest) {
   const { taskId, session } = manifest;
   const suffix = `${taskId}-${session}`;
   const worktreePath = join(root, ".worktrees", "sol-luna", suffix);
-  const expectedManifestPath = join(
-    root,
-    ".lantern-dev",
-    "workers",
-    `${suffix}.json`,
-  );
+  const artifactsRoot = resolveProfilePaths({
+    ...profile,
+    repositoryRoot: root,
+  }).artifactsRoot;
+  const expectedManifestPath = join(artifactsRoot, "workers", `${suffix}.json`);
   if (
     manifest.projectId !== profile.projectId ||
     manifest.primaryRepositoryRoot !== root ||
     manifest.branch !== `workflow/${suffix}` ||
     manifest.path !== worktreePath ||
     manifestPath !== expectedManifestPath ||
-    manifest.profilePath !== join(worktreePath, ".lantern-dev", PROFILE_NAME) ||
+    manifest.profilePath !==
+      join(
+        resolveProfilePaths({ ...profile, repositoryRoot: worktreePath })
+          .artifactsRoot,
+        PROFILE_NAME,
+      ) ||
     manifest.claim.id !== taskId ||
     manifest.claim.status !== "in-progress" ||
     manifest.claim.claimedBy !== session
@@ -465,7 +477,11 @@ function inspectRecord(profile, root, manifestPath, manifest) {
     !inside(join(root, ".worktrees", "sol-luna"), resolvedWorktreePath)
   )
     fail("managed_worktree_outside_root");
-  const profilePath = join(resolvedWorktreePath, ".lantern-dev", PROFILE_NAME);
+  const profilePath = join(
+    resolveProfilePaths({ ...profile, repositoryRoot: resolvedWorktreePath })
+      .artifactsRoot,
+    PROFILE_NAME,
+  );
   assertPathAncestorsStayInside(worktreePath, profilePath);
   try {
     if (lstatSync(profilePath).isSymbolicLink())
@@ -478,6 +494,8 @@ function inspectRecord(profile, root, manifestPath, manifest) {
   if (
     childProfile.projectId !== profile.projectId ||
     childProfile.boardDir !== profile.boardDir ||
+    childProfile.paths.artifactsDir !== profile.paths.artifactsDir ||
+    childProfile.paths.boardLockFile !== profile.paths.boardLockFile ||
     childProfile.repositoryRoot !== worktreePath
   )
     fail("child_profile_scope_mismatch");
@@ -537,7 +555,10 @@ function inspectRecord(profile, root, manifestPath, manifest) {
 
 export function listWorktrees(profilePath, { cwd = process.cwd() } = {}) {
   const { profile, root } = loadPrimary(profilePath, cwd);
-  const workersDir = join(root, ".lantern-dev", "workers");
+  const workersDir = join(
+    resolveProfilePaths({ ...profile, repositoryRoot: root }).artifactsRoot,
+    "workers",
+  );
   if (!existsSync(workersDir)) return [];
   if (!inside(root, realpathOrFail(workersDir))) fail("unsafe_path");
   return readdirSync(workersDir)
@@ -579,7 +600,10 @@ export function inspectWorktree(
   if (!inside(treeRoot, suppliedPath)) fail("managed_worktree_outside_root");
   if (!MANIFEST_FILENAME_PATTERN.test(`${suffix}.json`))
     fail("managed_worktree_unregistered");
-  const workersDir = join(root, ".lantern-dev", "workers");
+  const workersDir = join(
+    resolveProfilePaths({ ...profile, repositoryRoot: root }).artifactsRoot,
+    "workers",
+  );
   if (!existsSync(workersDir) || !inside(root, realpathOrFail(workersDir)))
     fail("managed_worktree_unregistered");
   const manifestPath = join(workersDir, `${suffix}.json`);

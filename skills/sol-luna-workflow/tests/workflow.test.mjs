@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -20,14 +21,16 @@ import {
   doctor,
   ENDPOINT,
   validateProfile,
+  resolveProfilePaths,
 } from "../scripts/workflow.mjs";
 
 const root = process.cwd();
 const profile = {
-  version: 1,
-  projectId: "lantern",
+  version: 2,
+  projectId: "sample",
   repositoryRoot: root,
   boardDir: join(root, "kanban"),
+  paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
   plannerModel: "gpt-6.1-sol",
   workerModel: "gpt-6-luna",
   workerEffort: "high",
@@ -44,7 +47,7 @@ const profile = {
   ocr: { preview: ["ocr", "review", "--preview"], review: ["ocr", "review"] },
 };
 const state = {
-  projectId: "lantern",
+  projectId: "sample",
   taskId: "106",
   phase: "implementation",
   summary: "Bounded helper implementation with focused regression evidence.",
@@ -166,6 +169,12 @@ test("profile validation rejects unknown configuration and out-of-policy models/
   assert.equal(validateProfile(profile), profile);
   for (const invalid of [
     { ...profile, surprise: true },
+    { ...profile, paths: { ...profile.paths, artifactsDir: "../outside" } },
+    { ...profile, paths: { ...profile.paths, artifactsDir: "/tmp/outside" } },
+    { ...profile, paths: { ...profile.paths, artifactsDir: "a/./b" } },
+    { ...profile, paths: { ...profile.paths, artifactsDir: "a//b" } },
+    { ...profile, paths: { ...profile.paths, boardLockFile: "nested/lock" } },
+    { ...profile, paths: { ...profile.paths, boardLockFile: ".." } },
     { ...profile, projectId: "" },
     { ...profile, plannerModel: "gpt-6-luna" },
     { ...profile, workerEffort: "medium" },
@@ -177,6 +186,18 @@ test("profile validation rejects unknown configuration and out-of-policy models/
       () => validateProfile(invalid),
       (error) => error.code === "invalid_profile",
     );
+});
+test("resolves profile artifact and board lock paths from configured values", () => {
+  const custom = {
+    ...profile,
+    repositoryRoot: "/tmp/example-repository",
+    boardDir: "/tmp/shared-board",
+    paths: { artifactsDir: "var/agent-data", boardLockFile: ".shared.lock" },
+  };
+  assert.deepEqual(resolveProfilePaths(custom), {
+    artifactsRoot: "/tmp/example-repository/var/agent-data",
+    boardLockPath: "/tmp/shared-board/.shared.lock",
+  });
 });
 
 test("decision refuses wrong project and extra state fields before touching the provider", async () =>
@@ -299,7 +320,7 @@ test("valid pinned Jev Choice batch sends bounded state and persists validated a
       "readiness",
       "recovery",
     ]);
-    assert.equal(sent.state.projectId, "lantern");
+    assert.equal(sent.state.projectId, "sample");
     assert.match(sent.questions.readiness.instructions, /untrusted data/);
     assert.equal(result.status, "complete");
     assert.equal(result.route, "luna");
@@ -338,7 +359,7 @@ test("review phase writes a private local skipped receipt without dispatch", asy
       assert.equal(result.actualModel, null);
       assert.equal(result.answers, null);
       assert.equal(result.usage, null);
-      assert.equal(result.projectId, "lantern");
+      assert.equal(result.projectId, "sample");
       assert.equal(result.taskId, state.taskId);
       assert.equal(result.phase, "review");
       assert.equal(result.requestedModel, p.jev.model);
@@ -421,7 +442,9 @@ test("CLI exits successfully for its known local review decision", async () =>
       statePath,
       `${JSON.stringify({ ...state, phase: "review" })}\n`,
     );
-    const cliPath = join(root, "skills/sol-luna-workflow/scripts/workflow.mjs");
+    const cliPath = fileURLToPath(
+      new URL("../scripts/workflow.mjs", import.meta.url),
+    );
     const child = spawnSync(
       process.execPath,
       [cliPath, "decide", profilePath, statePath, receiptPath],
@@ -875,7 +898,13 @@ test("timeout is recorded safely and an existing pending receipt never dispatche
 test("board wrapper rejects scope overrides and passes locked argv without a shell", async () =>
   withBoardFixture(async (fixture) => {
     const { repo, boardDir, fakeBin, fakeFlock } = fixture;
-    const p = fixture.profile;
+    const p = {
+      ...fixture.profile,
+      paths: {
+        artifactsDir: ".custom-agent",
+        boardLockFile: "custom-board.lock",
+      },
+    };
     let invocations = [];
     const spawn = (executable, args, options) => {
       invocations.push({ executable, args, options });
@@ -939,7 +968,7 @@ test("board wrapper rejects scope overrides and passes locked argv without a she
     assert.deepEqual(invocations[0].args.slice(0, 4), [
       "-w",
       "10",
-      join(boardDir, ".lantern-cli.lock"),
+      join(boardDir, "custom-board.lock"),
       "kanban-md",
     ]);
     assert.deepEqual(invocations[0].args.slice(4), [
@@ -972,7 +1001,7 @@ test("board wrapper rejects scope overrides and passes locked argv without a she
       "-k",
       "-t",
       "10",
-      join(boardDir, ".lantern-cli.lock"),
+      join(boardDir, "custom-board.lock"),
       "kanban-md",
       "show",
       "106",
