@@ -1,7 +1,7 @@
 import type { ApplicationMeasurement } from "@lantern/db";
 import { Card } from "../operator-ui/card";
 
-const labels: Record<string, string> = {
+const reasonLabels: Record<string, string> = {
   application_not_active: "The application is not active.",
   draft_not_yet_prepared:
     "The mission has not saved a draft protocol from this baseline yet.",
@@ -23,6 +23,72 @@ const labels: Record<string, string> = {
     "The source reporting day has not closed in Pacific time.",
   source_stale: "The source reporting day is more than seven days old.",
 };
+
+const metricLabels: Record<string, string> = {
+  store_listing_install_intent_visitors: "Install listing visitors",
+  store_listing_unique_user_install_clicks: "Unique install clicks",
+  store_listing_install_click_through_rate: "Install click-through rate",
+};
+
+function formatCount(value: string): string {
+  if (!/^-?\d+$/.test(value)) return value;
+  try {
+    return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(
+      BigInt(value),
+    );
+  } catch {
+    return value;
+  }
+}
+
+function formatMetricValue(metric: {
+  metric: string;
+  value: string;
+  unit: string;
+}) {
+  if (metric.unit === "count") return formatCount(metric.value);
+  if (metric.unit === "ratio") {
+    const ratio = Number(metric.value);
+    if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) {
+      return new Intl.NumberFormat("en-US", {
+        style: "percent",
+        maximumFractionDigits: 2,
+      }).format(ratio);
+    }
+  }
+  return `${metric.value} ${metric.unit}`;
+}
+
+function readableReportingDay(day: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return day;
+  const date = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12),
+  );
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function readableTimestamp(value: string, timezone: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: timezone,
+    }).format(date);
+  } catch {
+    return value;
+  }
+}
+
+function sourceAgeLabel(days: number | null): string {
+  if (days === null) return "unknown";
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
 
 export function PlayListingObservationPlan({
   observation,
@@ -53,29 +119,37 @@ export function PlayListingObservationPlan({
             <ul className="list-disc space-y-1 pl-5 text-sm">
               {plan.metrics.map((metric) => (
                 <li key={metric.metric}>
-                  {metric.metric}: {metric.value} {metric.unit} · observation{" "}
-                  {metric.observationId} · artifact {metric.artifactId}
+                  <span className="font-medium">
+                    {metricLabels[metric.metric] ?? metric.metric}:
+                  </span>{" "}
+                  {formatMetricValue(metric)}
                 </li>
               ))}
             </ul>
             <p className="text-sm">
-              Source day {plan.reportingDay} ({plan.timezone}); source age{" "}
-              {observation.sourceAgeDays ?? "unknown"} day(s); package{" "}
+              Reporting day {readableReportingDay(plan.reportingDay)} (Pacific
+              Time, {plan.timezone}); source age{" "}
+              {sourceAgeLabel(observation.sourceAgeDays)}; package{" "}
               {plan.packageName}.
             </p>
             <p className="text-xs text-lantern-muted">
-              CSV imported at {plan.sourceImportedAt}.
+              CSV imported{" "}
+              {readableTimestamp(plan.sourceImportedAt, plan.timezone)}.
             </p>
             {observation.notReadyReasons.length > 0 ? (
               <ul className="list-disc space-y-1 pl-5 text-sm" role="status">
                 {observation.notReadyReasons.map((reason) => (
-                  <li key={reason}>{labels[reason] ?? reason}</li>
+                  <li key={reason}>{reasonLabels[reason] ?? reason}</li>
                 ))}
               </ul>
             ) : null}
             <p className="text-sm">
-              Window: {plan.windowStart} to {plan.windowEnd}. Scope is
-              operator-declared for the unfiltered application CSV.
+              Reporting window:{" "}
+              {readableTimestamp(plan.windowStart, plan.timezone)}
+              {" to "}
+              {readableTimestamp(plan.windowEnd, plan.timezone)} (
+              {plan.timezone}). Scope is operator-declared for the unfiltered
+              application CSV.
             </p>
             <ul className="list-disc space-y-1 pl-5 text-xs text-lantern-muted">
               {plan.limitations.map((limitation) => (
@@ -87,11 +161,64 @@ export function PlayListingObservationPlan({
               sample, and duration. Separate approval is required before any
               experiment can run.
             </p>
-            <p className="break-all text-xs text-lantern-muted">
-              {observation.evidenceId ? (
-                <span>Derived evidence: {observation.evidenceId}</span>
-              ) : null}
-            </p>
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">
+                Exact source and evidence
+              </summary>
+              <dl className="mt-2 space-y-2 break-all text-xs text-lantern-muted">
+                <div>
+                  <dt>Derived evidence ID</dt>
+                  <dd>{observation.evidenceId ?? "Not yet created"}</dd>
+                </div>
+                <div>
+                  <dt>Application ID</dt>
+                  <dd>{plan.applicationId}</dd>
+                </div>
+                <div>
+                  <dt>Company ID</dt>
+                  <dd>{plan.companyId}</dd>
+                </div>
+                <div>
+                  <dt>Source profile</dt>
+                  <dd>{plan.sourceProfile}</dd>
+                </div>
+                <div>
+                  <dt>Scope attestation</dt>
+                  <dd>{plan.scopeAttestation}</dd>
+                </div>
+                <div>
+                  <dt>Reporting day</dt>
+                  <dd>{plan.reportingDay}</dd>
+                </div>
+                <div>
+                  <dt>Timezone</dt>
+                  <dd>{plan.timezone}</dd>
+                </div>
+                <div>
+                  <dt>Source imported at</dt>
+                  <dd>{plan.sourceImportedAt}</dd>
+                </div>
+                <div>
+                  <dt>Window start</dt>
+                  <dd>{plan.windowStart}</dd>
+                </div>
+                <div>
+                  <dt>Window end</dt>
+                  <dd>{plan.windowEnd}</dd>
+                </div>
+                {plan.metrics.map((metric) => (
+                  <div key={metric.metric}>
+                    <dt>
+                      {metricLabels[metric.metric] ?? metric.metric} exact value
+                    </dt>
+                    <dd>
+                      {metric.value} {metric.unit}; observation ID{" "}
+                      {metric.observationId}; artifact ID {metric.artifactId}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
           </div>
         ) : (
           <div>
@@ -99,7 +226,7 @@ export function PlayListingObservationPlan({
             {observation.notReadyReasons.length > 0 ? (
               <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
                 {observation.notReadyReasons.map((reason) => (
-                  <li key={reason}>{labels[reason] ?? reason}</li>
+                  <li key={reason}>{reasonLabels[reason] ?? reason}</li>
                 ))}
               </ul>
             ) : null}
