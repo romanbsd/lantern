@@ -37,6 +37,15 @@ function isTypeScriptConfig(file) {
   return /^tsconfig(?:\..+)?\.json$/.test(file);
 }
 
+function isLintableCmsSource(file) {
+  return (
+    file.startsWith("apps/cms/src/") &&
+    /\.tsx?$/.test(file) &&
+    !file.startsWith("apps/cms/src/migrations/") &&
+    file !== "apps/cms/src/payload-types.ts"
+  );
+}
+
 function compareStrings(left, right) {
   if (left < right) return -1;
   if (left > right) return 1;
@@ -127,11 +136,11 @@ export function planChecks(root, files, packages, tests = []) {
   const format = existing.filter((file) =>
     /\.(?:[cm]?js|tsx?|json|ya?ml|md|css|scss)$/.test(file),
   );
-  const lint = existing.filter(
-    (file) =>
-      /\.(?:[cm]?js|tsx?)$/.test(file) &&
-      !file.startsWith("apps/cms/") &&
-      (!file.endsWith(".mjs") || isDevelopmentScript(file)),
+  const lint = existing.filter((file) =>
+    file.startsWith("apps/cms/")
+      ? isLintableCmsSource(file)
+      : /\.(?:[cm]?js|tsx?)$/.test(file) &&
+        (!file.endsWith(".mjs") || isDevelopmentScript(file)),
   );
   const affected = affectedPackages(packages, files);
   const filters = affected
