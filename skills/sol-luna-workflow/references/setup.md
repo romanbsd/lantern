@@ -29,8 +29,6 @@ run writers with different locks. Helpers reject unsafe paths and symlink escape
 
 The profile schema is version 2. Update existing profiles and generated worker
 profiles before using the new helpers. There is no implicit old-path fallback.
-For example, the Lantern project explicitly configures `.lantern-dev` and
-`.lantern-cli.lock`; those are project choices, not generic runtime assumptions.
 Keep an active run's paths unchanged until its closure.
 
 ## Check and use the profile

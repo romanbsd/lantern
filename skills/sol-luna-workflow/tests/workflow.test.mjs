@@ -26,7 +26,7 @@ import {
 const root = process.cwd();
 const profile = {
   version: 2,
-  projectId: "lantern",
+  projectId: "sample",
   repositoryRoot: root,
   boardDir: join(root, "kanban"),
   paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
@@ -46,7 +46,7 @@ const profile = {
   ocr: { preview: ["ocr", "review", "--preview"], review: ["ocr", "review"] },
 };
 const state = {
-  projectId: "lantern",
+  projectId: "sample",
   taskId: "106",
   phase: "implementation",
   summary: "Bounded helper implementation with focused regression evidence.",
@@ -319,7 +319,7 @@ test("valid pinned Jev Choice batch sends bounded state and persists validated a
       "readiness",
       "recovery",
     ]);
-    assert.equal(sent.state.projectId, "lantern");
+    assert.equal(sent.state.projectId, "sample");
     assert.match(sent.questions.readiness.instructions, /untrusted data/);
     assert.equal(result.status, "complete");
     assert.equal(result.route, "luna");
@@ -358,7 +358,7 @@ test("review phase writes a private local skipped receipt without dispatch", asy
       assert.equal(result.actualModel, null);
       assert.equal(result.answers, null);
       assert.equal(result.usage, null);
-      assert.equal(result.projectId, "lantern");
+      assert.equal(result.projectId, "sample");
       assert.equal(result.taskId, state.taskId);
       assert.equal(result.phase, "review");
       assert.equal(result.requestedModel, p.jev.model);
