@@ -290,7 +290,7 @@ function SupportCards({ overview }: { overview: ApplicationOverview }) {
                 <span>
                   {collection.provider} · {collection.stream}
                 </span>
-                <StatusPill {...collectionStatusDisplay(collection.status)} />
+                <StatusPill {...collectionStatusDisplay(collection)} />
               </li>
             ))}
           </ul>
