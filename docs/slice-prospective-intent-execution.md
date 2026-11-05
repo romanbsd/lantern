@@ -65,7 +65,17 @@ packages/db/src/external-action-store.ts,
 packages/db/test/google-play-publication-recovery.integration.test.ts,
 apps/cms/src/components/OperatorLearning.tsx,
 apps/cms/src/components/ListingIntentPlanReview.tsx,
-apps/cms/test/listing-intent-plan-review.test.tsx, this document.
+apps/cms/test/listing-intent-plan-review.test.tsx,
+apps/cms/src/components/PlayListingObservationPlan.tsx,
+apps/cms/test/play-listing-observation-plan.test.tsx,
+apps/cms/test/operator-learning.test.tsx,
+packages/agent-runtime/test/growth-mission.test.ts,
+packages/db/src/listing-publication-guard.ts,
+packages/db/src/store-conversion-plan-store.ts,
+packages/db/test/store-conversion-plan-store.integration.test.ts,
+packages/db/test/store-conversion-readout-store.integration.test.ts,
+packages/db/test/listing-publication-guard.integration.test.ts,
+packages/server/src/http-errors.ts, this document.
 
 Use existing postgres, Temporal and Zod dependencies; no new runtime/dependency or
 parallel control plane. One cohesive card; shared contracts/service precede UI.
@@ -89,4 +99,6 @@ after accepted integration. Preserve unrelated checkout edits.
 - Complete 28-day sample: independent median expected value and source links.
 - Terminal readout: replay stable, late data cannot redefine prior outcome.
 - Operator UI: exact variant/criteria visible; stable retry identity and double-submit
-  guard; binding distinct from existing exact publication approval.
+  guard; binding distinct from existing exact publication approval. Preparation
+  evidence is labeled historical; approved/running intent readouts remain visible
+  and verified publication is never labeled an unlaunched draft.

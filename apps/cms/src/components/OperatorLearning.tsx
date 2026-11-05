@@ -576,7 +576,10 @@ function DraftExperimentsSection({
 }) {
   const drafts = learning.decisionWorkspace.experiments.filter(
     (item) =>
-      item.status === "draft" &&
+      (item.status === "draft" ||
+        (item.specification?.primaryMetric ===
+          "store_listing_install_click_through_rate" &&
+          item.status !== "retired")) &&
       (!item.specification || item.specification.applicationId === learning.id),
   );
   if (drafts.length === 0) return null;
@@ -587,18 +590,32 @@ function DraftExperimentsSection({
       id="draft-experiments"
     >
       <h2 id="draft-experiments-heading" className="text-xl font-semibold">
-        Review draft experiments
+        {drafts.some((item) => item.status !== "draft")
+          ? "Review experiment plans"
+          : "Review draft experiments"}
       </h2>
       <p className="max-w-prose text-sm text-lantern-muted">
         Review the proposed change, success criteria and limits before deciding
         whether to proceed. Reviewing does not approve publication or launch an
         experiment.
       </p>
-      {drafts.map(({ id, title, specification: draft, binding }) => (
+      {drafts.map(({ id, title, specification: draft, binding, status }) => (
         <Card key={id}>
           <article className="space-y-3 break-words">
             <h3 className="font-semibold">{title}</h3>
-            <StatusPill label="Draft — not launched" />
+            <StatusPill
+              label={
+                draft?.primaryMetric ===
+                  "store_listing_install_click_through_rate" &&
+                draft.listingIntentReadout?.publication
+                  ? draft.listingIntentReadout.status === "completed"
+                    ? "Intent readout complete"
+                    : "Published — observing intent"
+                  : status === "draft"
+                    ? "Draft — not launched"
+                    : status
+              }
+            />
             {draft ? (
               <>
                 <p className="text-sm">Proposed wording: {draft.message}</p>

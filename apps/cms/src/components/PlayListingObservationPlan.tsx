@@ -306,12 +306,13 @@ function ProspectiveDecision({
         ) : null}
       </dl>
       <p role="status" className="text-sm font-medium">
-        Next: {decision.nextStep}
+        At preparation: {decision.nextStep}
       </p>
       <p className="text-sm">
-        No approval or launch has occurred. A compatible intent measurement
-        binding and separate exact approval are still required. The original
-        acquisition experiment is unchanged.
+        This record describes preparation only. A compatible intent measurement
+        binding and separate exact approval are required before publication.
+        Review the linked experiment for current binding and publication state.
+        The original acquisition experiment is unchanged.
       </p>
       {decision.experimentId ? (
         <p className="text-sm">
