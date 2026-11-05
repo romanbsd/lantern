@@ -18,10 +18,11 @@ import { join } from "node:path";
 import { initRun, recordEvent, summarizeRun } from "../scripts/accounting.mjs";
 
 const projectProfile = (root) => ({
-  version: 1,
-  projectId: "lantern",
+  version: 2,
+  projectId: "sample",
   repositoryRoot: root,
   boardDir: join(root, "kanban"),
+  paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
   plannerModel: "gpt-6.1-sol",
   workerModel: "gpt-6-luna",
   workerEffort: "high",
@@ -62,7 +63,7 @@ const counts = (values = {}) =>
   );
 
 function tempDir() {
-  return mkdtempSync(join(tmpdir(), "lantern-accounting-"));
+  return mkdtempSync(join(tmpdir(), "sample-accounting-"));
 }
 function git(root, args) {
   const result = spawnSync("git", args, {

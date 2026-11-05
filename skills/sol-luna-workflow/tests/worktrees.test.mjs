@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -31,7 +32,7 @@ function git(cwd, ...args) {
 }
 
 function fixture(t) {
-  const temp = mkdtempSync(join(tmpdir(), "lantern-worktrees-"));
+  const temp = mkdtempSync(join(tmpdir(), "sample-worktrees-"));
   const root = join(temp, "primary");
   const boardDir = join(temp, "canonical-board");
   const profilePath = join(temp, "primary-profile.json");
@@ -40,16 +41,17 @@ function fixture(t) {
   git(root, "init", "-q");
   git(root, "config", "user.name", "Test User");
   git(root, "config", "user.email", "test@example.invalid");
-  writeFileSync(join(root, ".gitignore"), ".worktrees/\n.lantern-dev/\n");
+  writeFileSync(join(root, ".gitignore"), ".worktrees/\n.sol-luna/\n");
   writeFileSync(join(root, "shared.txt"), "base\n");
   git(root, "add", ".gitignore", "shared.txt");
   git(root, "commit", "-qm", "base");
   const baseSHA = git(root, "rev-parse", "HEAD");
   const profile = {
-    version: 1,
-    projectId: "lantern-test",
+    version: 2,
+    projectId: "sample-test",
     repositoryRoot: root,
     boardDir,
+    paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
     plannerModel: "gpt-6.1-sol",
     workerModel: "gpt-6-luna",
     workerEffort: "high",
@@ -235,10 +237,7 @@ test("rejects unsafe identifiers, missing ignore rules, and an existing branch",
       }),
     (error) => error.code === "managed_paths_not_ignored",
   );
-  writeFileSync(
-    join(context.root, ".gitignore"),
-    ".worktrees/\n.lantern-dev/\n",
-  );
+  writeFileSync(join(context.root, ".gitignore"), ".worktrees/\n.sol-luna/\n");
   git(context.root, "add", ".gitignore");
   git(context.root, "commit", "-qm", "restore managed ignores");
   const restoredBase = git(context.root, "rev-parse", "HEAD");
@@ -296,9 +295,68 @@ test("refuses managed directory symlinks that escape the primary repository", (t
   );
 });
 
+test("refuses a configured artifact directory symlink outside the repository", (t) => {
+  const context = fixture(t);
+  const outside = join(context.root, "..", "outside-artifacts");
+  mkdirSync(outside);
+  symlinkSync(outside, join(context.root, ".sol-luna"));
+  assert.throws(
+    () =>
+      createWorktree(context.profilePath, "42", "worker", context.baseSHA, {
+        cwd: context.root,
+        readTask: injected(claimedTask(42, "worker")),
+      }),
+    (error) => error.code === "unsafe_path",
+  );
+});
+
+test("uses configured artifact paths for worker profiles and manifests", (t) => {
+  const context = fixture(t);
+  writeFileSync(
+    join(context.root, ".gitignore"),
+    ".worktrees/\n.agent-state/\n",
+  );
+  git(context.root, "add", ".gitignore");
+  git(context.root, "commit", "-qm", "configure custom artifact ignore");
+  context.baseSHA = git(context.root, "rev-parse", "HEAD");
+  const customProfile = JSON.parse(readFileSync(context.profilePath, "utf8"));
+  customProfile.paths = {
+    artifactsDir: ".agent-state",
+    boardLockFile: ".board.lock",
+  };
+  writeFileSync(context.profilePath, JSON.stringify(customProfile));
+  const worker = createWorktree(
+    context.profilePath,
+    "43",
+    "custom-worker",
+    context.baseSHA,
+    {
+      cwd: context.root,
+      readTask: injected(claimedTask(43, "custom-worker")),
+    },
+  );
+  assert.equal(
+    worker.profilePath,
+    join(worker.path, ".agent-state", "workflow-profile.json"),
+  );
+  const childProfile = JSON.parse(readFileSync(worker.profilePath, "utf8"));
+  assert.equal(childProfile.version, 2);
+  assert.deepEqual(childProfile.paths, customProfile.paths);
+  assert.equal(
+    existsSync(
+      join(context.root, ".agent-state", "workers", "43-custom-worker.json"),
+    ),
+    true,
+  );
+  assert.equal(
+    listWorktrees(context.profilePath, { cwd: context.root })[0].status,
+    "present",
+  );
+});
+
 test("leaves an existing provisioning lock for manual inspection", (t) => {
   const context = fixture(t);
-  const configDir = join(context.root, ".lantern-dev");
+  const configDir = join(context.root, ".sol-luna");
   mkdirSync(configDir);
   const lockPath = join(configDir, "worktree-provision.lock");
   writeFileSync(lockPath, "another provisioner\n");
@@ -326,10 +384,7 @@ test("retains a worktree when the explicit base lacks child profile ignore rules
   git(context.root, "commit", "-qm", "remove managed ignore rules");
   const baseWithoutIgnoreRules = git(context.root, "rev-parse", "HEAD");
 
-  writeFileSync(
-    join(context.root, ".gitignore"),
-    ".worktrees/\n.lantern-dev/\n",
-  );
+  writeFileSync(join(context.root, ".gitignore"), ".worktrees/\n.sol-luna/\n");
   git(context.root, "add", ".gitignore");
   git(context.root, "commit", "-qm", "restore managed ignore rules");
   const primaryHead = git(context.root, "rev-parse", "HEAD");
@@ -405,7 +460,7 @@ test("lists retained history independently and inspects healthy worktrees despit
   );
   git(context.root, "worktree", "remove", removed.path);
 
-  const workersDir = join(context.root, ".lantern-dev", "workers");
+  const workersDir = join(context.root, ".sol-luna", "workers");
   const sourceManifest = JSON.parse(
     readFileSync(join(workersDir, "72-healthy-worker.json"), "utf8"),
   );
@@ -418,7 +473,7 @@ test("lists retained history independently and inspects healthy worktrees despit
     profilePath: join(
       context.root,
       "outside-worktree",
-      ".lantern-dev",
+      ".sol-luna",
       "workflow-profile.json",
     ),
     claim: {
@@ -489,7 +544,7 @@ test("path and manifest collisions refuse without mutating Git state", (t) => {
     (error) => error.code === "worktree_path_exists",
   );
 
-  const workersDir = join(context.root, ".lantern-dev", "workers");
+  const workersDir = join(context.root, ".sol-luna", "workers");
   mkdirSync(workersDir, { recursive: true });
   const manifestCollision = join(workersDir, "82-manifest-worker.json");
   writeFileSync(manifestCollision, "preserve manifest collision\n");
@@ -564,7 +619,7 @@ test("malformed manifest field types fail with stable errors before path use", (
       ),
     },
   );
-  const workersDir = join(context.root, ".lantern-dev", "workers");
+  const workersDir = join(context.root, ".sol-luna", "workers");
   const validManifest = JSON.parse(
     readFileSync(join(workersDir, "84-schema-source.json"), "utf8"),
   );
@@ -582,7 +637,7 @@ test("malformed manifest field types fail with stable errors before path use", (
         ".worktrees",
         "sol-luna",
         "85-object-session",
-        ".lantern-dev",
+        ".sol-luna",
         "workflow-profile.json",
       ),
       claim: {
@@ -606,7 +661,7 @@ test("malformed manifest field types fail with stable errors before path use", (
         ".worktrees",
         "sol-luna",
         "86-numeric-path",
-        ".lantern-dev",
+        ".sol-luna",
         "workflow-profile.json",
       ),
       claim: {

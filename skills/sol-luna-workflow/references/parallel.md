@@ -1,5 +1,6 @@
 # Parallel Luna workers in Git worktrees
 
+Examples use `.sol-luna`; substitute `profile.paths.artifactsDir` when configured differently. All helpers resolve the configured path.
 Use native [Git worktrees](https://git-scm.com/docs/git-worktree), one branch and
 checkout per bounded implementation task. Sol remains the planner, architect and
 integrator. This is a supported execution path; choose concurrency based on
@@ -24,7 +25,8 @@ the shared board remains the only mutable task authority.
 
 ## Provision a worker
 
-The primary repository must ignore `.worktrees/` and `.lantern-dev/`. Add those
+The primary repository must ignore `.worktrees/` and its configured artifact directory
+(`.sol-luna/` in these examples). Add those
 deliberately to its normal local/project ignore policy before provisioning. Do
 not blindly rewrite a project's ignore files. The helper requires a fresh
 in-progress claim on the canonical board and an explicit full commit SHA:
@@ -37,10 +39,10 @@ node <skill>/scripts/worktrees.mjs inspect <primary-profile> <worker-path>
 
 Provisioning creates `workflow/<child-id>-<session>` at
 `<primary-root>/.worktrees/sol-luna/<child-id>-<session>`. It writes an owner-only
-worker profile at `<worker-path>/.lantern-dev/workflow-profile.json`: same project,
+worker profile at `<worker-path>/.sol-luna/workflow-profile.json`: same project,
 canonical board, model selections and check recipes, with the worker's own
 repositoryRoot. Provisioning evidence remains under the primary
-`.lantern-dev/workers/`. No secrets, branch reset, force flag, merge or cleanup is
+`.sol-luna/workers/`. No secrets, branch reset, force flag, merge or cleanup is
 introduced. Existing paths/branches, wrong/expired claims and scope mismatches
 refuse; after an ambiguous outcome inspect Git and the retained evidence rather
 than retrying or deleting work. A leftover provisioning lock requires inspection.

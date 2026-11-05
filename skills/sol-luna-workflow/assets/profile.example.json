@@ -1,8 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
   "projectId": "example-project",
   "repositoryRoot": "/absolute/path/to/project",
   "boardDir": "/absolute/path/to/canonical/kanban",
+  "paths": {
+    "artifactsDir": ".sol-luna",
+    "boardLockFile": ".sol-luna-cli.lock"
+  },
   "plannerModel": "gpt-6.1-sol",
   "workerModel": "gpt-6-luna",
   "workerEffort": "high",
