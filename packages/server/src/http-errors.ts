@@ -39,6 +39,7 @@ import {
   ReservationStateError,
   LifecycleConflictError,
   StoreConversionPlanError,
+  ListingIntentStoreError,
   LifecycleNotFoundError,
   LifecycleReferenceError,
   IntegrationConnectionConflictError,
@@ -467,6 +468,7 @@ export function classifyHttpError(
     error instanceof AssetApprovalStateError ||
     error instanceof LifecycleConflictError ||
     error instanceof StoreConversionPlanError ||
+    error instanceof ListingIntentStoreError ||
     error instanceof LifecycleReferenceError ||
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||

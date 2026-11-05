@@ -7,6 +7,7 @@ import {
 import {
   LifecycleReferenceError,
   StoreConversionPlanError,
+  ListingIntentStoreError,
   type LifecycleStore,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
@@ -36,6 +37,7 @@ const opportunityInput = {
 
 function harness(
   plans?: ConstructorParameters<typeof LifecycleRecordCommandService>[2],
+  intentPlans?: ConstructorParameters<typeof LifecycleRecordCommandService>[3],
 ) {
   const audits: Array<{ eventType: string; applicationId?: string }> = [];
   const owned = new Map<string, Set<string>>([
@@ -75,7 +77,12 @@ function harness(
       ...(event.applicationId ? { applicationId: event.applicationId } : {}),
     });
   };
-  const service = new LifecycleRecordCommandService(store, audit, plans);
+  const service = new LifecycleRecordCommandService(
+    store,
+    audit,
+    plans,
+    intentPlans,
+  );
   const commands = new OperatorCommandService({
     lifecycleRecords: service,
     audit,
@@ -84,6 +91,69 @@ function harness(
 }
 
 describe("lifecycle record commands", () => {
+  it("relays scoped intent preparation and exact binding, and audits refusal as a conflict", async () => {
+    const experimentId = "33333333-3333-4333-8333-333333333333",
+      requestId = "44444444-4444-4444-8444-444444444444";
+    const prepare = vi.fn().mockResolvedValue({
+      id: experimentId,
+      status: "draft",
+      listingIntentPlan: { planSha256: "a".repeat(64) },
+    });
+    const bind = vi.fn().mockResolvedValue({
+      id: experimentId,
+      status: "draft",
+      listingIntentPlan: { planSha256: "a".repeat(64) },
+    });
+    const h = harness(undefined, { prepare, bind });
+    await h.commands.execute(
+      PayloadOperatorCommandSchema.parse({
+        type: "experiment.listing_intent_plan.prepare",
+        applicationId: mycologist,
+        experimentId,
+        input: { requestId },
+      }),
+      actorId,
+    );
+    expect(prepare).toHaveBeenCalledWith(mycologist, experimentId, {
+      type: "operator",
+      id: actorId,
+      requestId,
+    });
+    const input = {
+      requestId,
+      planSha256: "a".repeat(64),
+      listingProposalId: "55555555-5555-4555-8555-555555555555",
+      targetContentSha256: "b".repeat(64),
+    };
+    const command = PayloadOperatorCommandSchema.parse({
+      type: "experiment.listing_intent_plan.bind",
+      applicationId: mycologist,
+      experimentId,
+      input,
+    });
+    await h.commands.execute(command, actorId);
+    expect(bind).toHaveBeenCalledWith(
+      mycologist,
+      experimentId,
+      input.planSha256,
+      { type: "operator", id: actorId, requestId },
+      {
+        listingProposalId: input.listingProposalId,
+        targetContentSha256: input.targetContentSha256,
+      },
+    );
+    const refusal = new ListingIntentStoreError(
+      "Acquisition observation window is still active",
+    );
+    bind.mockRejectedValueOnce(refusal);
+    await expect(h.commands.execute(command, actorId)).rejects.toBe(refusal);
+    expect(classifyHttpError(refusal)?.status).toBe(409);
+    expect(h.audits.map((event) => event.eventType)).toEqual([
+      "experiment.listing_intent_plan_prepared",
+      "experiment.listing_intent_plan_bound",
+      "experiment.listing_intent_plan_refused",
+    ]);
+  });
   it("relays the exact reviewed-plan binding and audits a domain refusal as 409", async () => {
     const experimentId = "33333333-3333-4333-8333-333333333333",
       requestId = "44444444-4444-4444-8444-444444444444";

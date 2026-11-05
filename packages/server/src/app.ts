@@ -6,7 +6,10 @@ import express, {
 } from "express";
 import { createApplicationEconomicsRouter } from "./routes/application-economics.js";
 import { PostgresApplicationEconomicsStore } from "@lantern/db";
-import { PostgresStoreConversionPlanStore } from "@lantern/db";
+import {
+  PostgresStoreConversionPlanStore,
+  PostgresListingIntentStore,
+} from "@lantern/db";
 import type { ApplicationEconomicsReader } from "@lantern/contracts";
 import { MastodonRecoveryReadService } from "./mastodon-recovery-read-service.js";
 import { MastodonRecoveryAttributionService } from "./mastodon-recovery-attribution-service.js";
@@ -1083,6 +1086,7 @@ export function createApp(options: {
       lifecycleStore,
       recordAudit,
       new PostgresStoreConversionPlanStore(options.database.sql),
+      new PostgresListingIntentStore(options.database.sql),
     ),
   });
   if (options.payloadCommandSecrets?.length) {

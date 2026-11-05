@@ -28,13 +28,14 @@ export class StoreConversionReadoutError extends Error {
   override readonly name = "StoreConversionReadoutError";
 }
 
-export type PublicationProof =
-  NonNullable<StoreConversionReadout["publication"]> & {
-    requestSha256: string;
-    packageName: string;
-    resultingRevisionSha256: string;
-    bindingPrecededApproval: boolean;
-  };
+export type PublicationProof = NonNullable<
+  StoreConversionReadout["publication"]
+> & {
+  requestSha256: string;
+  packageName: string;
+  resultingRevisionSha256: string;
+  bindingPrecededApproval: boolean;
+};
 
 type DailyRow = {
   id: string;

@@ -608,6 +608,26 @@ function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "experiment.listing_intent_plan.prepare": (command, actorId) =>
+      requireService(
+        services.lifecycleRecords,
+        "Lifecycle recording is not configured",
+      ).prepareListingIntentPlan(
+        command.applicationId,
+        command.experimentId,
+        command.input,
+        actorId,
+      ),
+    "experiment.listing_intent_plan.bind": (command, actorId) =>
+      requireService(
+        services.lifecycleRecords,
+        "Lifecycle recording is not configured",
+      ).bindListingIntentPlan(
+        command.applicationId,
+        command.experimentId,
+        command.input,
+        actorId,
+      ),
     "experiment.store_conversion_plan.bind": (command, actorId) =>
       requireService(
         services.lifecycleRecords,
