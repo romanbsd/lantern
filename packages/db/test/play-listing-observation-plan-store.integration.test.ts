@@ -9,6 +9,7 @@ import type {
 } from "@lantern/company-model";
 import {
   ApplicationConfigurationSchema,
+  ExperimentSchema,
   playListingCsvProvider,
   playListingCsvRevision,
   playListingCsvStream,
@@ -545,6 +546,16 @@ if (!databaseUrl) {
       expect(
         await sql`SELECT specification FROM experiments WHERE application_id=${applicationId}`,
       ).toEqual(frozenBefore);
+      await sql`UPDATE experiments SET specification = jsonb_set(specification, '{target}', '0.9') WHERE application_id=${prospectiveApplicationId} AND id=${decision.experimentId!}`;
+      await expect(tomorrow.read(prospectiveApplicationId)).rejects.toThrow(
+        "changed its frozen criteria",
+      );
+      await sql`UPDATE experiments SET specification=${sql.json(ExperimentSchema.parse(experiment!.specification))} WHERE application_id=${prospectiveApplicationId} AND id=${decision.experimentId!}`;
+      await sql`UPDATE evidence_records SET content_sha256=${"0".repeat(64)} WHERE application_id=${prospectiveApplicationId} AND id=${first.prospective!.evidenceId}`;
+      await expect(tomorrow.read(prospectiveApplicationId)).rejects.toThrow(
+        "immutable input mismatch",
+      );
+      await sql`UPDATE evidence_records SET content_sha256=${canonicalSha256(decision)} WHERE application_id=${prospectiveApplicationId} AND id=${first.prospective!.evidenceId}`;
       // A fresh import cannot reset an already active experiment's frozen baseline.
       await insertCsvBaseline(prospectiveApplicationId, {
         normalizedAt: "2026-11-05T11:00:00Z",

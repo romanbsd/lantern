@@ -23,7 +23,12 @@ export function collectionStatusDisplay(
 
   const lastSuccessAt = Date.parse(collection.lastSuccessAt);
   const freshUntil = Date.parse(collection.freshUntil);
-  if (Number.isNaN(lastSuccessAt) || Number.isNaN(freshUntil)) {
+  if (
+    Number.isNaN(lastSuccessAt) ||
+    Number.isNaN(freshUntil) ||
+    lastSuccessAt > now.getTime() ||
+    freshUntil < lastSuccessAt
+  ) {
     return { label: "Unknown freshness", tone: "neutral" } as const;
   }
 

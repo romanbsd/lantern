@@ -60,6 +60,21 @@ describe("collectionStatusDisplay", () => {
     ).toEqual({ label: "Unknown freshness", tone: "neutral" });
   });
 
+  it("does not present contradictory future receipts as fresh", () => {
+    for (const times of [
+      {
+        lastSuccessAt: "2026-11-06T11:00:00Z",
+        freshUntil: "2026-11-07T12:00:00Z",
+      },
+      {
+        lastSuccessAt: "2026-11-05T11:00:00Z",
+        freshUntil: "2026-11-05T10:00:00Z",
+      },
+    ])
+      expect(
+        collectionStatusDisplay({ status: "healthy", ...times }, now),
+      ).toEqual({ label: "Unknown freshness", tone: "neutral" });
+  });
   it("preserves failed, never, and stale status precedence", () => {
     expect(
       collectionStatusDisplay(
