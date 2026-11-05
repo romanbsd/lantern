@@ -102,3 +102,12 @@ after accepted integration. Preserve unrelated checkout edits.
   guard; binding distinct from existing exact publication approval. Preparation
   evidence is labeled historical; approved/running intent readouts remain visible
   and verified publication is never labeled an unlaunched draft.
+
+## Accepted integration prerequisite
+
+The canonical branch also contains accepted task334 at
+`ce0a4e4cfef6b7ea62acad58ed54b3a6c9edfbe8`. Its workflow package/profile is
+consumed unchanged. The final integration manifest includes those exact paths
+only so full-range review and canonical validation from the shared batch
+baseline cover the current combined source; this grants no authority to edit
+that task's implementation. Task330's product ownership remains the paths above.
