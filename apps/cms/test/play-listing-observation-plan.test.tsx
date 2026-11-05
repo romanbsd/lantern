@@ -275,10 +275,17 @@ describe("PlayListingObservationPlan", () => {
     );
     expect(container.textContent).toContain("not a power calculation");
     expect(container.textContent).toContain(
-      "No approval or launch has occurred",
+      "This record describes preparation only",
     );
     expect(container.textContent).toContain(
       "compatible intent measurement binding",
+    );
+    expect(container.textContent).toContain("At preparation:");
+    expect(container.textContent).toContain(
+      "current binding and publication state",
+    );
+    expect(container.textContent).not.toContain(
+      "No approval or launch has occurred",
     );
     expect(container.textContent).toContain(
       "original acquisition experiment is unchanged",

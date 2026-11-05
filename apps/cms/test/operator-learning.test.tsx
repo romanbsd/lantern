@@ -16,6 +16,8 @@ import {
   ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRecordSchema,
   ExperimentSchema,
+  ListingIntentPlanSchema,
+  ListingIntentReadoutSchema,
   StoreConversionMeasurementPlanSchema,
   StoreListingProposalSchema,
   StoreConversionReadoutSchema,
@@ -737,6 +739,111 @@ describe("OperatorLearning", () => {
     );
     await act(async () => second.root.unmount());
     sessionStorage.clear();
+  });
+  it("keeps a running intent readout visible with its actual publication phase", () => {
+    const learning = observedPlanLearning();
+    const original = learning.decisionWorkspace.experiments[0]!.specification!;
+    const ids = Array.from({ length: 21 }, () => crypto.randomUUID());
+    const plan = ListingIntentPlanSchema.parse({
+      revision: 1,
+      method: "median_daily_ratio",
+      applicationId,
+      companyId: ids[0],
+      experimentId: original.id,
+      experimentSha256: "a".repeat(64),
+      decisionEvidenceId: ids[1],
+      preparationEvidenceId: ids[2],
+      sourceProtocolId: ids[3],
+      evidenceHashes: {
+        decisionSha256: "a".repeat(64),
+        preparationSha256: "b".repeat(64),
+        sourceProtocolSha256: "c".repeat(64),
+      },
+      packageName: "org.example.app",
+      sourceRevision: "play-listing-intent-csv-v1",
+      sourceAttestationPolicy: "operator_declared_unfiltered_application",
+      timezone: "America/Los_Angeles",
+      baseline: {
+        reportingDay: "2026-10-25",
+        visitorDays: "140",
+        medianDailyRatio: 0.2,
+        observationIds: ids,
+        artifactIds: ids,
+      },
+      target: 0.22,
+      minimumVisitorDays: 100,
+      durationDays: 28,
+      reportingGraceDays: 7,
+      windowStartsAfter: "separately_approved_verified_publication",
+      publicationTarget: {
+        proposalId: ids[4],
+        targetContentSha256: "b".repeat(64),
+        baseSnapshotId: ids[5],
+        externalAppId: "org.example.app",
+      },
+      planSha256: "d".repeat(64),
+      preparedAt: "2026-10-26T00:00:00Z",
+      binding: {
+        requestId: ids[6],
+        boundAt: "2026-10-27T00:00:00Z",
+        boundBy: "operator",
+      },
+    });
+    const intent = ExperimentSchema.parse({
+      ...original,
+      primaryMetric: "store_listing_install_click_through_rate",
+      status: "running",
+      storeConversionPlan: undefined,
+      storeConversionReadout: undefined,
+      listingIntentPlan: plan,
+      listingIntentReadout: ListingIntentReadoutSchema.parse({
+        revision: 1,
+        status: "collecting",
+        planSha256: plan.planSha256,
+        bindRequestId: plan.binding!.requestId,
+        publication: {
+          proposalId: plan.publicationTarget.proposalId,
+          externalActionId: ids[7],
+          approvalId: ids[8],
+          evidenceId: ids[9],
+          snapshotId: ids[10],
+          publishedAt: "2026-10-31T13:00:00Z",
+        },
+        window: {
+          startDay: "2026-11-01",
+          endDay: "2026-11-28",
+          reportingDeadlineDay: "2026-12-06",
+          durationDays: 28,
+        },
+        days: [],
+        coveredDays: 0,
+        missingDays: Array.from({ length: 28 }, (_, i) =>
+          new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10),
+        ),
+        visitorDays: "0",
+        medianDailyRatio: null,
+        blocker: null,
+        outcome: null,
+        completedAt: null,
+        learning: null,
+        evidenceIds: [ids[9]],
+      }),
+    });
+    learning.decisionWorkspace.experiments = [
+      {
+        id: intent.id,
+        title: intent.title,
+        status: intent.status,
+        binding: null,
+        specification: intent,
+      },
+    ];
+    const html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Published — observing intent");
+    expect(html).toContain("Readout: collecting");
+    expect(html).toContain("28 complete days in America/Los_Angeles");
+    expect(html).not.toContain("Draft — not launched");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
   });
   it("renders the saved draft criteria and next measurement step, not only counts", () => {
     const draft = ExperimentSchema.parse({
