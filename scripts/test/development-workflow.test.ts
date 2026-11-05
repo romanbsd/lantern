@@ -206,6 +206,53 @@ function typedLintFixture() {
   };
   return { root, pkg, lint };
 }
+function cmsLintFixture() {
+  const root = temporary();
+  mkdirSync(join(root, "apps/cms/src"), { recursive: true });
+  mkdirSync(join(root, "apps/cms/test"), { recursive: true });
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"));
+  symlinkSync(
+    join(process.cwd(), "scripts/development-lib.mjs"),
+    join(root, "scripts/development-lib.mjs"),
+  );
+  writeFileSync(
+    join(root, "eslint.config.js"),
+    readFileSync(join(process.cwd(), "eslint.config.js")),
+  );
+  writeFileSync(
+    join(root, "tsconfig.lint.json"),
+    JSON.stringify({ include: [] }),
+  );
+  const pkg = {
+    name: "@fixture/cms",
+    path: "apps/cms",
+    dependencies: [],
+    scripts: {},
+  };
+  writeFileSync(join(root, "apps/cms/package.json"), JSON.stringify(pkg));
+  writeFileSync(
+    join(root, "apps/cms/tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        target: "ES2022",
+      },
+      include: ["src/**/*.ts", "src/**/*.tsx"],
+    }),
+  );
+  const source = "apps/cms/src/typed-source.ts";
+  writeFileSync(
+    join(root, source),
+    "export function hasValue(value: string) { return value !== null; }\n",
+  );
+  const ignoredTest = "apps/cms/test/ignored.test.ts";
+  writeFileSync(join(root, ignoredTest), "export {};\n");
+  return { root, pkg, source, ignoredTest };
+}
 const item = {
   item_id: "store",
   path: "packages/db/src/store.ts",
@@ -676,6 +723,32 @@ describe("fail-closed OCR evidence", () => {
   );
 });
 describe("measured development checks and context", () => {
+  it("runs typed CMS source through its owning ESLint config and skips ignored tests", () => {
+    const f = cmsLintFixture();
+    const phases = planChecks(f.root, [f.source, f.ignoredTest], [f.pkg], []);
+    const lint = phases.find((phase) => phase.name === "lint");
+    expect(lint).toBeDefined();
+    expect(lint?.command).toBe("./node_modules/.bin/eslint");
+    expect(lint?.args).toContain(f.source);
+    expect(lint?.args).not.toContain(f.ignoredTest);
+    expect(lint?.args).toContain("--cache");
+    expect(lint?.args).toContain(typedLintCacheLocation(f.root, [f.pkg]));
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), "node_modules/eslint/bin/eslint.js"),
+        ...(lint?.args ?? []),
+      ],
+      { cwd: f.root, encoding: "utf8" },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(
+      "@typescript-eslint/no-unnecessary-condition",
+    );
+  });
+
   it("uses a real typed ESLint cache that changes identity with rebuilt declarations", () => {
     const f = typedLintFixture();
     mkdirSync(join(f.root, ".lantern-dev"), { recursive: true });
