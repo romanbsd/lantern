@@ -1,16 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
   statSync,
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   applePreflight,
   flutterTestCounts,
@@ -19,6 +24,9 @@ import {
 
 const template = JSON.parse(
   readFileSync(new URL("../assets/profile.example.json", import.meta.url)),
+);
+const verificationScript = fileURLToPath(
+  new URL("../scripts/verification.mjs", import.meta.url),
 );
 function fixture(
   t,
@@ -68,7 +76,29 @@ test("unchanged successful checks resume, source and ignored environment inputs 
   assert.equal(first.acceptance, false);
   assert.equal(first.checksReused, false);
   assert.equal(statSync(first.receiptPath).mode & 0o777, 0o600);
-  assert.equal(verifyHandoff(f.profilePath, f.spec).checksReused, true);
+  const originalChecks = JSON.parse(
+    readFileSync(first.checksReceiptPath, "utf8"),
+  );
+  const latestPath = join(
+    f.root,
+    ".sol-luna",
+    "verification",
+    "334",
+    "latest-checks.json",
+  );
+  const pointer = JSON.parse(readFileSync(latestPath, "utf8"));
+  assert.deepEqual(Object.keys(pointer).sort(), [
+    "checksReceiptPath",
+    "checksReceiptSha256",
+    "kind",
+    "schemaVersion",
+  ]);
+  assert.equal(pointer.checksReceiptPath, first.checksReceiptPath);
+  const reused = verifyHandoff(f.profilePath, f.spec);
+  assert.equal(reused.checksReused, true);
+  assert.notEqual(reused.receiptPath, first.receiptPath);
+  assert.equal(reused.checksReceiptPath, first.checksReceiptPath);
+  assert.deepEqual(reused.checks, originalChecks.checks);
   writeFileSync(join(f.root, "source.txt"), "changed");
   assert.equal(verifyHandoff(f.profilePath, f.spec).checksReused, false);
   writeFileSync(join(f.root, ".env"), "SECRET=private-test-value\n");
@@ -83,6 +113,187 @@ test("unchanged successful checks resume, source and ignored environment inputs 
   assert.equal(verifyHandoff(f.profilePath, f.spec).checksReused, false);
 });
 
+test("checks reuse across a commit when the staged source and inputs are identical", (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.root, "source.txt"), "checked while staged");
+  execFileSync("git", ["add", "source.txt"], { cwd: f.root });
+  const checked = verifyHandoff(f.profilePath, f.spec);
+  const checksReceipt = JSON.parse(
+    readFileSync(checked.checksReceiptPath, "utf8"),
+  );
+  assert.equal(checksReceipt.head, f.head);
+
+  execFileSync("git", ["commit", "-m", "commit checked source"], {
+    cwd: f.root,
+    stdio: "ignore",
+  });
+  const newHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: f.root,
+    encoding: "utf8",
+  }).trim();
+  let reviewHead;
+  const resumed = verifyHandoff(
+    f.profilePath,
+    {
+      ...f.spec,
+      review: {
+        base: f.head,
+        head: newHead,
+        reportPath: join(f.root, ".sol-luna", "review.json"),
+        authorizationPath: join(f.root, ".sol-luna", "authorization.json"),
+      },
+    },
+    {
+      verify: ({ range }) => {
+        reviewHead = range.head;
+        return { verified: true };
+      },
+    },
+  );
+  assert.equal(resumed.checksReused, true);
+  assert.equal(resumed.checksReceiptPath, checked.checksReceiptPath);
+  assert.equal(resumed.checks[0].logPath, checked.checks[0].logPath);
+  assert.equal(resumed.head, newHead);
+  assert.equal(reviewHead, newHead);
+});
+
+test("forged outside latest pointers never cause reads or cache reuse", (t) => {
+  const f = fixture(t);
+  verifyHandoff(f.profilePath, f.spec);
+  const latest = join(
+    f.root,
+    ".sol-luna",
+    "verification",
+    "334",
+    "latest-checks.json",
+  );
+  let calls = 0;
+  writeFileSync(
+    latest,
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: "sol-luna-latest-checks",
+      checksReceiptPath: "/etc/hosts",
+      checksReceiptSha256: "0".repeat(64),
+    }),
+  );
+  const result = verifyHandoff(f.profilePath, f.spec, {
+    run: (...args) => {
+      calls += 1;
+      return spawnSync(...args);
+    },
+  });
+  assert.equal(result.status, "review_required");
+  assert.equal(result.checksReused, false);
+  assert.equal(calls, 1);
+  assert.equal(
+    result.checksReceiptPath.startsWith(
+      join(realpathSync(f.root), ".sol-luna"),
+    ),
+    true,
+  );
+});
+
+test("corrupt check receipts and hashes force fresh check execution", (t) => {
+  const f = fixture(t);
+  const first = verifyHandoff(f.profilePath, f.spec);
+  writeFileSync(first.checksReceiptPath, "{}");
+  let calls = 0;
+  const second = verifyHandoff(f.profilePath, f.spec, {
+    run: (...args) => {
+      calls += 1;
+      return spawnSync(...args);
+    },
+  });
+  assert.equal(second.checksReused, false);
+  assert.equal(calls, 1);
+  writeFileSync(second.checks[0].logPath, "tampered");
+  let retryCalls = 0;
+  const third = verifyHandoff(f.profilePath, f.spec, {
+    run: (...args) => {
+      retryCalls += 1;
+      return spawnSync(...args);
+    },
+  });
+  assert.equal(third.checksReused, false);
+  assert.equal(retryCalls, 1);
+});
+
+test("symlinked cache logs and run directories are rejected before reading", (t) => {
+  const f = fixture(t);
+  const outside = mkdtempSync(join(tmpdir(), "sol-luna-cache-outside-"));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const first = verifyHandoff(f.profilePath, f.spec);
+  const logPath = first.checks[0].logPath;
+  unlinkSync(logPath);
+  writeFileSync(join(outside, "check.log"), "outside");
+  symlinkSync(join(outside, "check.log"), logPath);
+  let calls = 0;
+  const second = verifyHandoff(f.profilePath, f.spec, {
+    run: (...args) => {
+      calls += 1;
+      return spawnSync(...args);
+    },
+  });
+  assert.equal(second.checksReused, false, "symlinked log");
+  assert.equal(calls, 1, "symlinked log");
+  const runPath = dirname(second.checksReceiptPath);
+  rmSync(runPath, { recursive: true, force: true });
+  symlinkSync(outside, runPath);
+  calls = 0;
+  const third = verifyHandoff(f.profilePath, f.spec, {
+    run: (...args) => {
+      calls += 1;
+      return spawnSync(...args);
+    },
+  });
+  assert.equal(third.checksReused, false, "symlinked run directory");
+  assert.equal(calls, 1, "symlinked run directory");
+  assert.equal(existsSync(third.receiptPath), true);
+});
+
+test("malformed Flutter output gets a receipt, invalidates cache, and reruns", (t) => {
+  const f = fixture(t, [["flutter", "test"]]);
+  let calls = 0;
+  const run = () => {
+    calls += 1;
+    return { status: 0, stdout: "not-json\n", stderr: "" };
+  };
+  const first = verifyHandoff(
+    f.profilePath,
+    { ...f.spec, flutterCheckIndex: 0 },
+    { run },
+  );
+  assert.equal(first.status, "verification_failed");
+  assert.equal(first.failureStage, "flutter_evidence");
+  assert.equal(first.errorCode, "flutter_test_evidence_incomplete");
+  assert.equal(existsSync(first.receiptPath), true);
+  assert.equal(existsSync(first.checksReceiptPath), true);
+  const second = verifyHandoff(
+    f.profilePath,
+    { ...f.spec, flutterCheckIndex: 0 },
+    { run },
+  );
+  assert.equal(second.checksReused, false);
+  assert.equal(calls, 2);
+});
+
+test("CLI exits nonzero after writing a typed invalid Flutter index receipt", (t) => {
+  const f = fixture(t);
+  const specPath = join(f.root, "invalid-flutter-spec.json");
+  writeFileSync(specPath, JSON.stringify({ ...f.spec, flutterCheckIndex: 99 }));
+  const result = spawnSync(
+    process.execPath,
+    [verificationScript, "verify", f.profilePath, specPath],
+    { cwd: f.root, encoding: "utf8" },
+  );
+  assert.equal(result.status, 1);
+  const handoff = JSON.parse(result.stdout);
+  assert.equal(handoff.status, "verification_failed");
+  assert.equal(handoff.errorCode, "invalid_flutter_check_index");
+  assert.equal(existsSync(handoff.receiptPath), true);
+});
+
 test("failed checks stop the sequence and never become reusable", (t) => {
   const f = fixture(t, [
     [process.execPath, "-e", "process.exit(2)"],
@@ -92,6 +303,8 @@ test("failed checks stop the sequence and never become reusable", (t) => {
   assert.equal(result.status, "checks_failed");
   assert.equal(result.checks.length, 1);
   assert.equal(result.checks[0].exitCode, 2);
+  assert.equal(existsSync(result.checksReceiptPath), true);
+  assert.equal(existsSync(result.receiptPath), true);
   assert.equal(verifyHandoff(f.profilePath, f.spec).checksReused, false);
 });
 
@@ -118,10 +331,13 @@ test("Flutter counts bind to the executed check log and its hash", (t) => {
   assert.equal(result.testEvidence.reportPath, result.checks[0].logPath);
   assert.equal(result.testEvidence.reportSha256, result.checks[0].logSha256);
   assert.equal(result.testEvidence.counts.executed, 1);
-  assert.throws(
-    () => verifyHandoff(f.profilePath, { ...f.spec, flutterCheckIndex: 1 }),
-    /invalid_flutter_check_index/,
-  );
+  const invalidIndex = verifyHandoff(f.profilePath, {
+    ...f.spec,
+    flutterCheckIndex: 1,
+  });
+  assert.equal(invalidIndex.status, "verification_failed");
+  assert.equal(invalidIndex.errorCode, "invalid_flutter_check_index");
+  assert.equal(existsSync(invalidIndex.receiptPath), true);
 });
 
 test("successful commands that change source do not grant a handoff", (t) => {
@@ -135,7 +351,7 @@ test("successful commands that change source do not grant a handoff", (t) => {
   assert.equal(verifyHandoff(f.profilePath, f.spec).status, "source_changed");
 });
 
-test("review verification receives the exact source and failures propagate", (t) => {
+test("strict review failures produce receipts and can retry from valid cached checks", (t) => {
   const f = fixture(t);
   const spec = {
     ...f.spec,
@@ -157,28 +373,36 @@ test("review verification receives the exact source and failures propagate", (t)
   assert.equal(result.acceptance, false);
   assert.equal(actual.inputSha256, result.inputSha256);
   assert.equal(actual.range.head, f.head);
-  assert.throws(
-    () =>
-      verifyHandoff(f.profilePath, spec, {
-        verify: () => {
-          throw Error("invalid review");
-        },
-      }),
-    /invalid review/,
+  const rejected = verifyHandoff(f.profilePath, spec, {
+    verify: () => {
+      throw Error("invalid review");
+    },
+  });
+  assert.equal(rejected.status, "review_failed");
+  assert.equal(rejected.failureStage, "review");
+  assert.equal(rejected.errorCode, "review_verification_failed");
+  assert.equal(rejected.reviewInput.reportPath, spec.review.reportPath);
+  assert.equal(existsSync(rejected.receiptPath), true);
+  const retried = verifyHandoff(f.profilePath, spec, {
+    verify: () => ({ verified: true }),
+  });
+  assert.equal(retried.status, "verified_for_handoff");
+  assert.equal(retried.checksReused, true);
+  assert.equal(retried.checksReceiptPath, result.checksReceiptPath);
+  const changedDuringReview = verifyHandoff(f.profilePath, spec, {
+    verify: () => {
+      writeFileSync(join(f.root, "source.txt"), "changed during verification");
+      return {};
+    },
+  });
+  assert.equal(changedDuringReview.status, "source_changed");
+  assert.equal(
+    changedDuringReview.errorCode,
+    "source_changed_during_review_verification",
   );
-  assert.throws(
-    () =>
-      verifyHandoff(f.profilePath, spec, {
-        verify: () => {
-          writeFileSync(
-            join(f.root, "source.txt"),
-            "changed during verification",
-          );
-          return {};
-        },
-      }),
-    /source_changed_during_review/,
-  );
+  assert.equal(existsSync(changedDuringReview.receiptPath), true);
+  const afterChange = verifyHandoff(f.profilePath, f.spec);
+  assert.equal(afterChange.checksReused, false);
 });
 
 test("artifact symlinks cannot create files outside the repository", (t) => {
@@ -214,6 +438,7 @@ test("Flutter counts exclude hidden loader events and reject incomplete, skipped
     skipped: 0,
   });
   assert.throws(() => flutterTestCounts(encode(events.slice(0, -1))));
+  assert.throws(() => flutterTestCounts(`${encode(events)}\nnot-json`));
   assert.throws(() => flutterTestCounts(encode([...events, ...events])));
   assert.throws(() =>
     flutterTestCounts(encode([{ ...events[1], skipped: true }, events[2]])),

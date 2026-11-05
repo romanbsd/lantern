@@ -59,7 +59,12 @@ The command runs `checks.acceptance` sequentially, stops at failure and records
 absolute log paths, exit codes, timings and hashes. Successful checks are reused
 only when their inputs and retained logs match. Source changes during checks
 invalidate the receipt. A commit with identical source can reuse checks. Each
-invocation preserves a handoff receipt; only the cache pointer changes.
+scoped invocation preserves a handoff receipt, including typed evidence/review
+failures. Invalid profile/scope or an unwritable artifact directory fails before
+a receipt can be created. The cache pointer references an immutable `checks.json`
+and exact `check-N.log` regular files in its original task-owned run directory;
+receipt, recipe, path and hash mismatches force checks to run again. Retain that
+original checks bundle when a later handoff reuses it.
 
 With checks complete it reports `review_required`. Prepare the official frozen
 delegate request and dispatch an independent reviewer using the user's authorized
@@ -78,8 +83,11 @@ model/lane. Add the completed proof to the same spec and rerun:
 ```
 
 The command uses the official OpenCodeReview delegate verifier against the exact
-current source and range. Errors fail closed. Success is `verified_for_handoff`,
-with `acceptance:false`. Keep input/test-report fields when adding `review`.
+current source and range. Errors fail closed with a typed failure receipt.
+Malformed Flutter evidence invalidates check reuse; a review-only failure can
+reuse otherwise valid checks after its proof is repaired. Success is
+`verified_for_handoff`, with `acceptance:false`. Keep input/test-report fields
+when adding `review`.
 
 `flutterCheckIndex` is the zero-based acceptance check running Flutter with
 `--reporter json`. Counts come from its captured, source-bound log; the receipt
