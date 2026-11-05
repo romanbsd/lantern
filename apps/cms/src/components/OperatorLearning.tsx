@@ -577,6 +577,19 @@ function DraftExperimentsSection({
       (!item.specification || item.specification.applicationId === learning.id),
   );
   if (drafts.length === 0) return null;
+  const observationStatuses = new Map(
+    drafts.map(({ id, specification }) => [
+      id,
+      specification?.storeConversionPlan
+        ? observedReadoutStatus(
+            learning.id,
+            id,
+            specification.storeConversionPlan,
+            specification.storeConversionReadout,
+          )
+        : null,
+    ]),
+  );
   return (
     <section
       className="space-y-4"
@@ -595,7 +608,15 @@ function DraftExperimentsSection({
         <Card key={id}>
           <article className="space-y-3 break-words">
             <h3 className="font-semibold">{title}</h3>
-            <StatusPill label="Draft — not launched" />
+            <StatusPill
+              label={
+                observationStatuses.get(id)?.label ?? "Draft — not launched"
+              }
+            />
+            <p className="text-sm">Lifecycle: {draft?.status ?? "draft"}</p>
+            {draft?.result === null && draft.decision === "pending" ? (
+              <p className="text-sm">Experiment outcome: pending</p>
+            ) : null}
             {draft ? (
               <>
                 <p className="text-sm">Proposed wording: {draft.message}</p>
@@ -657,6 +678,9 @@ function DraftExperimentsSection({
                 plan={draft.storeConversionPlan}
                 proposals={learning.listingProposals ?? []}
                 readout={draft.storeConversionReadout}
+                observationVerified={
+                  observationStatuses.get(id)?.verified ?? false
+                }
               />
             ) : !binding ? (
               <p className="text-sm">
@@ -686,12 +710,14 @@ function StoreConversionPlanReview({
   plan,
   proposals,
   readout,
+  observationVerified,
 }: {
   applicationId: string;
   experimentId: string;
   plan: StoreConversionMeasurementPlan;
   proposals: NonNullable<ApplicationLearning["listingProposals"]>;
   readout?: StoreConversionReadout | undefined;
+  observationVerified: boolean;
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
@@ -917,7 +943,11 @@ function StoreConversionPlanReview({
         </>
       )}
       {plan.binding ? (
-        <ObservedConversionProgress plan={plan} readout={readout} />
+        <ObservedConversionProgress
+          plan={plan}
+          readout={readout}
+          observationVerified={observationVerified}
+        />
       ) : null}
       {status.kind === "success" || status.kind === "error" ? (
         <p role="status" className="text-sm">
@@ -931,9 +961,11 @@ function StoreConversionPlanReview({
 function ObservedConversionProgress({
   plan,
   readout,
+  observationVerified,
 }: {
   plan: StoreConversionMeasurementPlan;
   readout?: StoreConversionReadout | undefined;
+  observationVerified: boolean;
 }) {
   if (!readout)
     return (
@@ -942,10 +974,13 @@ function ObservedConversionProgress({
         reviewed proposal has a separately approved, verified publication.
       </p>
     );
-  if (
-    readout.planSha256 !== plan.planSha256 ||
-    readout.bindRequestId !== plan.binding?.requestId
-  )
+  if (readout.status === "waiting_publication" || !readout.publication)
+    return (
+      <p className="text-sm">
+        Waiting for verified publication before observation can be confirmed.
+      </p>
+    );
+  if (!observationVerified)
     return (
       <p role="alert">
         Measurement progress does not match the reviewed binding. Refresh before
@@ -961,9 +996,7 @@ function ObservedConversionProgress({
           : "Observation inconclusive"
       : readout.status === "collecting"
         ? "Measuring observed conversion"
-        : readout.status === "blocked"
-          ? "Observation needs attention"
-          : "Waiting for verified publication";
+        : "Observation needs attention";
   return (
     <section
       className="space-y-2 border-t border-lantern-line-strong pt-3"
@@ -1025,17 +1058,13 @@ function ObservedConversionProgress({
       ) : null}
       <details className="text-sm break-words">
         <summary>Publication and measurement sources</summary>
-        {readout.publication ? (
-          <p>
-            Publication action {readout.publication.externalActionId}; approval{" "}
-            {readout.publication.approvalId}; verified at{" "}
-            {readout.publication.publishedAt}; evidence{" "}
-            {readout.publication.evidenceId}; snapshot{" "}
-            {readout.publication.snapshotId}.
-          </p>
-        ) : (
-          <p>No verified publication receipt is linked.</p>
-        )}
+        <p>
+          Publication action {readout.publication.externalActionId}; approval{" "}
+          {readout.publication.approvalId}; verified at{" "}
+          {readout.publication.publishedAt}; evidence{" "}
+          {readout.publication.evidenceId}; snapshot{" "}
+          {readout.publication.snapshotId}.
+        </p>
         {readout.days.map((day) => (
           <p key={day.day}>
             {day.day}: {day.acquisitions}/{day.visitors}; ratio observation{" "}
@@ -1052,6 +1081,49 @@ function ObservedConversionProgress({
   );
 }
 
+function observedReadoutStatus(
+  applicationId: string,
+  experimentId: string,
+  plan: StoreConversionMeasurementPlan,
+  readout?: StoreConversionReadout,
+): { label: string; verified: boolean } {
+  if (!plan.binding) return { label: "Draft — not launched", verified: false };
+  const target = plan.binding.publicationTarget;
+  const matchesBinding =
+    plan.applicationId === applicationId &&
+    plan.experimentId === experimentId &&
+    Boolean(plan.binding.requestId) &&
+    Boolean(target?.proposalId) &&
+    Boolean(target?.targetContentSha256) &&
+    Boolean(target?.baseSnapshotId) &&
+    Boolean(target?.externalAppId);
+  if (
+    !readout ||
+    readout.status === "waiting_publication" ||
+    !readout.publication
+  ) {
+    return {
+      label: "Observation unverified — awaiting verified publication",
+      verified: false,
+    };
+  }
+  const verified =
+    matchesBinding &&
+    readout.publication.proposalId === target?.proposalId &&
+    readout.planSha256 === plan.planSha256 &&
+    readout.bindRequestId === plan.binding.requestId;
+  if (!verified)
+    return {
+      label: "Observation unverified — refresh before continuing",
+      verified: false,
+    };
+  if (readout.status === "blocked")
+    return { label: "Observation blocked", verified: true };
+  if (readout.status === "completed") {
+    return { label: "Observation complete", verified: true };
+  }
+  return { label: "Observing — collecting", verified: true };
+}
 function closedMissingDayCount(readout: StoreConversionReadout): number {
   const asOf = readout.reportingCoverage?.asOf;
   if (!asOf) return 0;
