@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   PlayListingCsvPreviewSchema,
@@ -13,18 +13,62 @@ import {
 } from "@lantern/contracts";
 import {
   executeOperatorCommand,
+  isOutcomeUnknown,
+  type CommandOutcome,
   type CommandStatus,
 } from "../operator-ui/command-response";
 
 const buttonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
+const maxBatchFiles = 3;
+
+type ReportStatus =
+  | "selected"
+  | "previewing"
+  | "previewFailed"
+  | "previewed"
+  | "importing"
+  | "ambiguous"
+  | "failed"
+  | "imported";
+
+type ReportFile = {
+  key: string;
+  name: string;
+  csv: string | null;
+  requestId: string;
+  status: ReportStatus;
+  preview?: PlayListingCsvPreview;
+  receipt?: PlayListingCsvReceipt;
+  error?: string | undefined;
+};
+
 function resultFrom(body: unknown): unknown {
   return typeof body === "object" && body !== null && "result" in body
     ? body.result
     : null;
 }
 
-export function PlayListingMetricsImport({
+function statusMessage(status: CommandStatus, fallback: string): string {
+  return status.kind === "error" ? status.message : fallback;
+}
+
+function outcomeStatus(outcome: CommandOutcome): ReportStatus {
+  return isOutcomeUnknown(outcome) ? "ambiguous" : "failed";
+}
+
+const reportStatusLabels: Record<ReportStatus, string> = {
+  selected: "Waiting for preview",
+  previewing: "Previewing",
+  previewFailed: "Preview failed",
+  previewed: "Preview ready",
+  importing: "Importing",
+  ambiguous: "Outcome unknown — retry with the same request ID",
+  failed: "Import failed — retry this item",
+  imported: "Imported",
+};
+
+function PlayListingMetricsImportForApplication({
   applicationId,
   applicationName,
   latestReceipt,
@@ -34,127 +78,277 @@ export function PlayListingMetricsImport({
   latestReceipt?: PlayListingCsvReceipt | null;
 }) {
   const router = useRouter();
-  const [csv, setCsv] = useState<string | null>(null);
-  const [preview, setPreview] = useState<PlayListingCsvPreview | null>(null);
-  const [savedReceipt, setReceipt] = useState<PlayListingCsvReceipt | null>(
-    null,
-  );
-  const receipt = [latestReceipt, savedReceipt]
-    .filter(
-      (item): item is PlayListingCsvReceipt =>
-        item?.applicationId === applicationId,
-    )
-    .sort((left, right) => right.importedAt.localeCompare(left.importedAt))[0];
-  const [confirmed, setConfirmed] = useState(false);
+  const [files, setFiles] = useState<ReportFile[]>([]);
+  const [scopeConfirmed, setScopeConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<CommandStatus>({ kind: "idle" });
-  const requestId = useRef<string | null>(null);
-  // The ref closes the same-render double-submit window as well as React's disabled state.
+  const [batchError, setBatchError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  async function choose(file?: File) {
-    if (!file || inFlight.current) return;
+  const active = useRef(true);
+  const receipt =
+    latestReceipt?.applicationId === applicationId ? latestReceipt : null;
+  const updateFile = (key: string, changes: Partial<ReportFile>) =>
+    setFiles((current) =>
+      current.map((item) =>
+        item.key === key ? { ...item, ...changes } : item,
+      ),
+    );
+
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      // A keyed application child is discarded on scope change. Its current
+      // request may settle, but it must not dispatch the next file in the queue.
+      active.current = false;
+    };
+  }, []);
+
+  const hasImported = files.some((file) => file.status === "imported");
+  const needsRecovery = files.some(
+    (file) => file.status === "ambiguous" || file.status === "failed",
+  );
+  const allPreviewed =
+    files.length > 0 &&
+    files.every(
+      (file) =>
+        file.status === "previewed" ||
+        file.status === "imported" ||
+        file.status === "failed" ||
+        file.status === "ambiguous",
+    ) &&
+    files.every((file) => file.preview !== undefined);
+  const canImport =
+    allPreviewed && !batchError && !needsRecovery && scopeConfirmed;
+
+  async function choose(selected: FileList | File[]) {
+    if (
+      inFlight.current ||
+      needsRecovery ||
+      (hasImported && !files.every((file) => file.status === "imported"))
+    )
+      return;
+    const chosen = Array.from(selected);
+    if (chosen.length === 0) return;
+    if (chosen.length > maxBatchFiles) {
+      setBatchError(`Choose no more than ${maxBatchFiles} CSV files at once.`);
+      return;
+    }
+
     inFlight.current = true;
     setBusy(true);
-    setCsv(null);
-    setPreview(null);
-    setConfirmed(false);
-    requestId.current = null;
-    setStatus({ kind: "idle" });
+    setBatchError(null);
+    setScopeConfirmed(false);
+    const next: ReportFile[] = [];
     try {
-      if (file.size > playListingCsvByteLimit)
-        throw new Error(
-          "Choose a UTF-8 CSV within the byte limit shown above.",
+      for (const file of chosen) {
+        const entry: ReportFile = {
+          key: crypto.randomUUID(),
+          name: file.name,
+          csv: null,
+          requestId: crypto.randomUUID(),
+          status: "selected",
+        };
+        try {
+          if (file.size > playListingCsvByteLimit)
+            throw new Error(
+              "Choose a UTF-8 CSV within the byte limit shown above.",
+            );
+          entry.csv = new TextDecoder("utf-8", {
+            fatal: true,
+            ignoreBOM: true,
+          }).decode(await file.arrayBuffer());
+        } catch {
+          entry.status = "previewFailed";
+          entry.error =
+            "Cannot read this file. Choose a UTF-8 CSV within the byte limit shown above.";
+        }
+        if (!active.current) return;
+        next.push(entry);
+      }
+      if (!active.current) return;
+      setFiles(next);
+      if (next.some((file) => file.status === "previewFailed"))
+        setBatchError(
+          "Every selected file must be a readable UTF-8 CSV before preview.",
         );
-      const content = new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: true,
-      }).decode(await file.arrayBuffer());
-      setCsv(content);
-    } catch {
-      setStatus({
-        kind: "error",
-        message:
-          "Cannot read this file. Choose a UTF-8 CSV within the byte limit shown above.",
-      });
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      if (active.current) setBusy(false);
     }
   }
-  async function submit(importing: boolean) {
-    if (!csv || inFlight.current || (importing && (!preview || !confirmed)))
+
+  async function previewAll() {
+    if (
+      inFlight.current ||
+      files.length === 0 ||
+      needsRecovery ||
+      hasImported ||
+      files.some((file) => file.csv === null)
+    )
       return;
+
     inFlight.current = true;
     setBusy(true);
+    setScopeConfirmed(false);
+    setBatchError(null);
+    let previewFailed = false;
+    const previews: PlayListingCsvPreview[] = [];
+
     try {
-      if (importing && preview) {
-        requestId.current ??= crypto.randomUUID();
+      for (const file of files) {
+        if (!active.current) return;
+        updateFile(file.key, { status: "previewing", error: undefined });
+        let commandStatus: CommandStatus = { kind: "idle" };
+        const outcome = await executeOperatorCommand(
+          {
+            type: "play_listing_csv.preview",
+            applicationId,
+            input: { csv: file.csv! },
+          },
+          (next) => {
+            commandStatus = next;
+          },
+        );
+        if (!active.current) return;
+        if (!outcome.ok) {
+          previewFailed = true;
+          updateFile(file.key, {
+            status: "previewFailed",
+            error: statusMessage(commandStatus, "Preview failed."),
+          });
+          continue;
+        }
+
+        const parsed = PlayListingCsvPreviewSchema.safeParse(
+          resultFrom(outcome.body),
+        );
+        if (!parsed.success || parsed.data.applicationId !== applicationId) {
+          previewFailed = true;
+          updateFile(file.key, {
+            status: "previewFailed",
+            error:
+              "Preview response was incomplete or belonged to another application.",
+          });
+          continue;
+        }
+        previews.push(parsed.data);
+        updateFile(file.key, { status: "previewed", preview: parsed.data });
+      }
+
+      if (!active.current) return;
+      if (previewFailed) {
+        setBatchError(
+          "All selected files need valid previews before any import can begin.",
+        );
+        return;
+      }
+
+      const packages = new Set(previews.map((item) => item.packageName));
+      if (packages.size !== 1) {
+        setBatchError(
+          "The previews returned different package names. Choose reports for one application and preview them again.",
+        );
+        return;
+      }
+      const ownerByMetric = new Map<string, string>();
+      for (const [index, item] of previews.entries()) {
+        for (const metric of item.metrics) {
+          const previous = ownerByMetric.get(metric);
+          if (previous) {
+            setBatchError(
+              `${playListingMetrics[metric].label} appears in both ${previous} and ${files[index]!.name}. Reports with overlapping metrics cannot be imported together.`,
+            );
+            return;
+          }
+          ownerByMetric.set(metric, files[index]!.name);
+        }
+      }
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
+  async function importRemaining() {
+    if (
+      inFlight.current ||
+      !allPreviewed ||
+      !scopeConfirmed ||
+      (batchError !== null && !needsRecovery)
+    )
+      return;
+
+    inFlight.current = true;
+    setBusy(true);
+    setBatchError(null);
+    try {
+      for (const file of files) {
+        if (file.status === "imported") continue;
+        if (!active.current) return;
+        if (!file.preview || file.csv === null) return;
+        updateFile(file.key, { status: "importing", error: undefined });
+
+        let commandStatus: CommandStatus = { kind: "idle" };
         const outcome = await executeOperatorCommand(
           {
             type: "play_listing_csv.import",
             applicationId,
             input: {
-              csv,
-              requestId: requestId.current,
-              expectedPackageName: preview.packageName,
-              previewSha256: preview.previewSha256,
+              csv: file.csv,
+              requestId: file.requestId,
+              expectedPackageName: file.preview.packageName,
+              previewSha256: file.preview.previewSha256,
               scopeConfirmed: true,
             },
           },
-          setStatus,
+          (next) => {
+            commandStatus = next;
+          },
         );
-        if (outcome.ok) {
-          const parsed = PlayListingCsvReceiptSchema.safeParse(
-            resultFrom(outcome.body),
+        if (!active.current) return;
+
+        if (!outcome.ok) {
+          const status = outcomeStatus(outcome);
+          const message = statusMessage(
+            commandStatus,
+            status === "ambiguous"
+              ? "Import outcome is unknown. Retry with the same request ID to recover its receipt."
+              : "Import failed. Retry this item to continue the batch.",
           );
-          if (
-            !parsed.success ||
-            parsed.data.applicationId !== applicationId ||
-            parsed.data.requestId !== requestId.current ||
-            parsed.data.previewSha256 !== preview.previewSha256 ||
-            parsed.data.csvSha256 !== preview.csvSha256
-          )
-            throw new Error(
-              "Import response was incomplete. Retry the same import to recover its receipt.",
-            );
-          setReceipt(parsed.data);
-          setStatus({
-            kind: "success",
-            message:
-              "Import saved. Reload the measurements to show its charts.",
-          });
+          updateFile(file.key, { status, error: message });
+          setBatchError(`Stopped at ${file.name}: ${message}`);
+          return;
         }
-      } else {
-        requestId.current = null;
-        setPreview(null);
-        setConfirmed(false);
-        const outcome = await executeOperatorCommand(
-          { type: "play_listing_csv.preview", applicationId, input: { csv } },
-          setStatus,
+
+        const parsed = PlayListingCsvReceiptSchema.safeParse(
+          resultFrom(outcome.body),
         );
-        if (outcome.ok) {
-          const parsed = PlayListingCsvPreviewSchema.safeParse(
-            resultFrom(outcome.body),
-          );
-          if (!parsed.success || parsed.data.applicationId !== applicationId)
-            throw new Error("Preview response was incomplete. Preview again.");
-          setPreview(parsed.data);
-          setStatus({ kind: "idle" });
+        if (
+          !parsed.success ||
+          parsed.data.applicationId !== applicationId ||
+          parsed.data.requestId !== file.requestId ||
+          parsed.data.packageName !== file.preview.packageName ||
+          parsed.data.previewSha256 !== file.preview.previewSha256 ||
+          parsed.data.csvSha256 !== file.preview.csvSha256
+        ) {
+          const message =
+            "Import response was incomplete or mismatched. Retry with the same request ID to recover its receipt.";
+          updateFile(file.key, { status: "ambiguous", error: message });
+          setBatchError(`Stopped at ${file.name}: ${message}`);
+          return;
         }
+        updateFile(file.key, { status: "imported", receipt: parsed.data });
       }
-    } catch (error) {
-      setStatus({
-        kind: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Request failed. Retry the same import.",
-      });
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      if (active.current) setBusy(false);
     }
   }
+
+  const mayChooseFiles =
+    !busy &&
+    !needsRecovery &&
+    (!hasImported || files.every((file) => file.status === "imported"));
+
   return (
     <section className="space-y-4" aria-labelledby="play-csv-heading">
       <h2
@@ -164,91 +358,150 @@ export function PlayListingMetricsImport({
         Google Play listing intent
       </h2>
       <p className="max-w-prose text-sm">
-        In Play Console, select {applicationName}, open Statistics, select a
-        daily listing-intent metric, clear audience filters, and choose Export →
-        Export time series (CSV). This import makes no external calls.
+        In Play Console, select {applicationName}, open Statistics, select up to
+        three daily listing-intent metrics, clear audience filters, and choose
+        Export → Export time series (CSV). Each file remains a separate report.
+        This import makes no external calls.
       </p>
       <label className="block space-y-2 text-sm font-medium">
-        Daily time-series CSV (up to {playListingCsvByteLimit / 1024} KiB)
+        Daily time-series CSVs (1–{maxBatchFiles} files, up to{" "}
+        {playListingCsvByteLimit / 1024} KiB each)
         <input
           type="file"
+          multiple
           accept=".csv,text/csv"
-          disabled={busy}
+          disabled={!mayChooseFiles}
           onChange={(event) => {
-            const file = event.target.files?.[0];
+            const selected = Array.from(event.target.files ?? []);
             event.target.value = "";
-            void choose(file);
+            void choose(selected);
           }}
           className="block w-full text-sm"
         />
       </label>
-      <button
-        className={buttonClass}
-        type="button"
-        disabled={!csv || busy}
-        onClick={() => {
-          void submit(false);
-        }}
-      >
-        Preview CSV
-      </button>
-      {preview && (
-        <div className="space-y-3 rounded-xl border border-lantern-line-strong p-4 text-sm">
-          <p>
-            <strong>{preview.applicationName}</strong> · {preview.packageName}
-          </p>
-          <p>
-            {preview.firstDay} – {preview.lastDay} · {preview.observationCount}{" "}
-            observations · {preview.timezone} reporting days
-          </p>
-          <ul className="list-disc space-y-1 pl-5">
-            {preview.metrics.map((metric) => (
-              <li key={metric}>{playListingMetrics[metric].label}</li>
-            ))}
-          </ul>
-          {preview.warnings.map((warning) => (
-            <p key={warning} className="max-w-prose">
-              {warning}
-            </p>
+      {files.length > 0 && (
+        <ul className="space-y-3" aria-label="Selected listing reports">
+          {files.map((file, index) => (
+            <li
+              key={file.key}
+              className="space-y-2 rounded-xl border border-lantern-line-strong p-4 text-sm"
+              aria-label={`Report ${index + 1}: ${file.name}`}
+            >
+              <p className="font-semibold">{file.name}</p>
+              <p aria-label={`Status for ${file.name}`}>
+                Status: {reportStatusLabels[file.status]}
+              </p>
+              {file.error && <p role="alert">{file.error}</p>}
+              {file.preview && (
+                <>
+                  <p>
+                    {file.preview.applicationName} · {file.preview.packageName}
+                  </p>
+                  <p>
+                    {file.preview.firstDay} – {file.preview.lastDay} ·{" "}
+                    {file.preview.observationCount} observations ·{" "}
+                    {file.preview.timezone} reporting days
+                  </p>
+                  <ul className="list-disc space-y-1 pl-5">
+                    {file.preview.metrics.map((metric) => (
+                      <li key={metric}>{playListingMetrics[metric].label}</li>
+                    ))}
+                  </ul>
+                  {file.preview.warnings.map((warning) => (
+                    <p key={warning} className="max-w-prose">
+                      {warning}
+                    </p>
+                  ))}
+                </>
+              )}
+              {file.receipt && (
+                <>
+                  <p>
+                    Imported {file.receipt.firstDay} – {file.receipt.lastDay} ·{" "}
+                    {file.receipt.observationCount} observations. Application
+                    and unfiltered scope were declared by the operator.
+                  </p>
+                  <p className="break-all">
+                    Evidence artifact: {file.receipt.artifactId}
+                  </p>
+                  <button
+                    type="button"
+                    className="underline underline-offset-4"
+                    onClick={() => router.refresh()}
+                  >
+                    Reload measurements
+                  </button>
+                </>
+              )}
+            </li>
           ))}
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              disabled={busy}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />
-            <span>
-              I confirm this is the unfiltered application report for{" "}
-              {preview.applicationName} ({preview.packageName}). The file itself
-              cannot verify this.
-            </span>
-          </label>
+        </ul>
+      )}
+      {files.length > 0 && !allPreviewed && (
+        <button
+          className={buttonClass}
+          type="button"
+          disabled={
+            busy ||
+            needsRecovery ||
+            hasImported ||
+            files.some((file) => file.csv === null)
+          }
+          onClick={() => void previewAll()}
+        >
+          Preview all CSVs
+        </button>
+      )}
+      {allPreviewed && !batchError && !needsRecovery && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={scopeConfirmed}
+            disabled={busy}
+            onChange={(event) => setScopeConfirmed(event.target.checked)}
+          />
+          <span>
+            I confirm all files are unfiltered reports for {applicationName} ({" "}
+            {files[0]?.preview?.packageName}). The files themselves cannot
+            verify application identity or common population.
+          </span>
+        </label>
+      )}
+      {canImport && (
+        <button
+          className={buttonClass}
+          type="button"
+          disabled={busy}
+          onClick={() => void importRemaining()}
+        >
+          Import confirmed reports
+        </button>
+      )}
+      {needsRecovery && (
+        <>
+          <p role="status" className="text-sm">
+            This batch has an unresolved import. Keep its files and scope in
+            place; recovery reuses the same request ID and skips confirmed
+            successes.
+          </p>
           <button
             className={buttonClass}
             type="button"
-            disabled={busy || !confirmed}
-            onClick={() => {
-              void submit(true);
-            }}
+            disabled={busy || !scopeConfirmed}
+            onClick={() => void importRemaining()}
           >
-            Import confirmed CSV
+            Retry remaining imports
           </button>
-        </div>
+        </>
       )}
-      {status.kind === "error" && (
+      {batchError && (
         <p role="alert" className="text-sm text-lantern-rust">
-          {status.message}
-        </p>
-      )}
-      {status.kind === "success" && (
-        <p role="status" className="text-sm">
-          {status.message}
+          {batchError}
         </p>
       )}
       {busy && (
         <p role="status" className="text-sm">
-          Processing CSV…
+          Processing listing reports…
         </p>
       )}
       {receipt && (
@@ -259,10 +512,6 @@ export function PlayListingMetricsImport({
           <p>
             Last import: {receipt.firstDay} – {receipt.lastDay} ·{" "}
             {receipt.observationCount} observations
-          </p>
-          <p>
-            Saved {receipt.importedAt}. Application and unfiltered scope were
-            declared by the operator.
           </p>
           <p className="break-all">Evidence artifact: {receipt.artifactId}</p>
           <button
@@ -275,5 +524,18 @@ export function PlayListingMetricsImport({
         </div>
       )}
     </section>
+  );
+}
+
+export function PlayListingMetricsImport(props: {
+  applicationId: ApplicationId;
+  applicationName: string;
+  latestReceipt?: PlayListingCsvReceipt | null;
+}) {
+  return (
+    <PlayListingMetricsImportForApplication
+      key={props.applicationId}
+      {...props}
+    />
   );
 }
