@@ -244,6 +244,38 @@ export class PostgresPlayListingObservationPlanStore {
     });
   }
 
+  /** Revalidates canonical source rows for closed historical days without applying current-source freshness. */
+  async readHistoricalDaily(
+    applicationId: string,
+    observationIds?: readonly string[],
+  ) {
+    const source = await this.loadSource(applicationId);
+    if (!("rows" in source))
+      return { days: [], notReadyReasons: source.notReadyReasons };
+    const selectedIds = observationIds ? new Set(observationIds) : null;
+    const byDay = new Map<string, SourceRow[]>();
+    for (const row of source.rows.filter(
+      (item) => !selectedIds || selectedIds.has(item.observation_id),
+    )) {
+      const day = pacificDay(row.window_start);
+      byDay.set(day, [...(byDay.get(day) ?? []), row]);
+    }
+    const days = [...byDay.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([reportingDay, rows]) => {
+        const result = this.baselineForRows({ ...source, rows }, false);
+        return {
+          reportingDay,
+          plan: result.plan,
+          notReadyReasons: result.notReadyReasons,
+        };
+      });
+    return {
+      days,
+      notReadyReasons: [] as PlayListingObservationPlanRead["notReadyReasons"],
+    };
+  }
+
   private historyForRows(
     source: BaselineSource,
     latest: PlayListingObservationPlan,
