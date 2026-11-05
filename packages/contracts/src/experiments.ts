@@ -14,6 +14,7 @@ import {
   ApplicationIdSchema,
   StoreListingProposalIdSchema,
 } from "./identifiers.js";
+import { ListingIntentPlanSchema, ListingIntentReadoutSchema } from "./listing-intent.js";
 
 export const ObservationSchema = z
   .object({
@@ -305,6 +306,8 @@ export const ExperimentSchema = z
     primaryMetric: z.string().min(1).max(300),
     storeConversionPlan: StoreConversionMeasurementPlanSchema.optional(),
     storeConversionReadout: StoreConversionReadoutSchema.optional(),
+  listingIntentPlan: ListingIntentPlanSchema.optional(),
+  listingIntentReadout: ListingIntentReadoutSchema.optional(),
     guardrails: z.array(z.string().min(1).max(500)),
     baseline: z.number().nullable(),
     target: z.number(),

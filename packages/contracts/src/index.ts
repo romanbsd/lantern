@@ -85,3 +85,4 @@ export * from "./growth-mission.js";
 export * from "./growth-stage.js";
 export * from "./play-listing-metrics.js";
 export * from "./play-listing-observation-plan.js";
+export * from "./listing-intent.js";
