@@ -12,6 +12,7 @@ import {
   type GrowthMissionRequest,
   type GrowthMissionAdvisory,
   type StoreConversionReportingCoverage,
+  type PlayListingObservationPlanRead,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
@@ -104,6 +105,17 @@ export function createGrowthMissionHandler(deps: {
     plan: unknown;
     evidenceId: string | null;
     notReadyReasons: string[];
+    prospective?:
+      | {
+          decision: Pick<
+            NonNullable<
+              PlayListingObservationPlanRead["prospective"]
+            >["decision"],
+            "status" | "nextStep" | "rationale"
+          >;
+        }
+      | undefined;
+    activeIntentExperimentId?: string | undefined;
   }>;
   readiness?: (
     app: ApplicationExecutionState,
@@ -267,6 +279,19 @@ export function createGrowthMissionHandler(deps: {
     if (deps.prepareListingObservationPlan) {
       try {
         const observation = await deps.prepareListingObservationPlan(app.id);
+        if (
+          observation.prospective &&
+          observation.prospective.decision.status !== "draft_prepared"
+        ) {
+          futureMeasurementAdvisories = [
+            {
+              key: "future_intent_observation",
+              kind: "user_input",
+              question: observation.prospective.decision.nextStep,
+              reason: observation.prospective.decision.rationale,
+            },
+          ];
+        }
         if (observation.plan && observation.evidenceId) {
           deps.logger.info(
             {

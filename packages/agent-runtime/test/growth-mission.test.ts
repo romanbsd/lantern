@@ -126,11 +126,21 @@ function harness() {
     coordinator: { create },
     loadApplication: vi.fn(async () => app),
     measurements: vi.fn(async () => ({ count: 0, signature: "none" })),
-    prepareListingObservationPlan: vi.fn(async () => ({
-      plan: null,
-      evidenceId: null,
-      notReadyReasons: ["no_csv_observations"] as string[],
-    })),
+    prepareListingObservationPlan: vi.fn(
+      async (): Promise<
+        NonNullable<
+          Parameters<
+            typeof createGrowthMissionHandler
+          >[0]["prepareListingObservationPlan"]
+        > extends (...args: never[]) => infer R
+          ? Awaited<R>
+          : never
+      > => ({
+        plan: null,
+        evidenceId: null,
+        notReadyReasons: ["no_csv_observations"] as string[],
+      }),
+    ),
     readiness: vi.fn(async () => ({
       requests: [] as GrowthMissionRequest[],
       collections: [] as MissionCollectionIntent[],
@@ -174,6 +184,37 @@ function harness() {
 }
 
 describe("persistent growth mission", () => {
+  it("surfaces precise missing prospective inputs without stopping the acquisition mission or starting a new experiment", async () => {
+    const h = harness();
+    h.dependencies.prepareListingObservationPlan.mockResolvedValue({
+      plan: { status: "draft" },
+      evidenceId: randomUUID(),
+      notReadyReasons: [],
+      prospective: {
+        decision: {
+          status: "collect_baseline",
+          nextStep:
+            "Refresh three intent CSVs: 4 complete days, 80 visitor-days; need 7 and 100.",
+          rationale:
+            "Intent is not acquisition; conservative planning heuristics.",
+        },
+      },
+    });
+    expect(await h.tick()).toMatchObject({
+      state: "collecting",
+      requests: [],
+      futureMeasurementAdvisories: [
+        {
+          kind: "user_input",
+          question: expect.stringContaining("4 complete days"),
+          reason: expect.stringContaining("not acquisition"),
+        },
+      ],
+    });
+    expect(h.dependencies.prepareExperiment).not.toHaveBeenCalled();
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
   it("prepares a ready draft protocol within the existing mission cadence", async () => {
     const h = harness();
     const evidenceId = randomUUID();

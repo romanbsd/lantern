@@ -166,6 +166,50 @@ export const PlayListingObservationPlanReadSchema = z
     evidenceId: EvidenceIdSchema.nullable(),
     sourceAgeDays: z.number().int().min(0).nullable(),
     notReadyReasons: PlayListingObservationNotReadyReasonSchema.array(),
+    activeIntentExperimentId: z.uuid().optional(),
+    prospective: z
+      .object({
+        evidenceId: EvidenceIdSchema,
+        decision: z
+          .object({
+            revision: z.literal("play-listing-prospective.v1"),
+            applicationId: ApplicationIdSchema,
+            companyId: z.uuid(),
+            sourceProtocolId: EvidenceIdSchema,
+            preparedAt: z.iso.datetime(),
+            status: z.enum([
+              "collect_baseline",
+              "needs_verified_variant",
+              "needs_measurement_design",
+              "draft_prepared",
+            ]),
+            baselineDays: z.number().int().min(0).max(28),
+            visitorDays: z.string().regex(/^(0|[1-9][0-9]*)$/),
+            baseline: z.number().min(0).max(1).nullable(),
+            target: z.number().min(0).max(1).nullable(),
+            minimumBaselineDays: z.literal(7),
+            minimumVisitorDays: z.literal("100"),
+            durationDays: z.literal(28),
+            aggregation: z.literal("median_daily_ratio"),
+            hypothesis: z.string().min(1).max(2000),
+            rationale: z.string().min(1).max(2000),
+            nextStep: z.string().min(1).max(2000),
+            assumptions: z.array(z.string().min(1).max(500)).min(3).max(8),
+            failureConditions: z
+              .array(z.string().min(1).max(500))
+              .min(2)
+              .max(8),
+            sourceObservationIds: z.array(ObservationIdSchema).min(3).max(84),
+            targetShortDescription: z.string().min(1).max(80).nullable(),
+            listingProposalId: z.uuid().nullable(),
+            experimentId: z.uuid().nullable(),
+            approvalRequired: z.literal(true),
+            automaticLaunch: z.literal(false),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -175,3 +219,6 @@ export type PlayListingObservationPlan = z.infer<
 export type PlayListingObservationPlanRead = z.infer<
   typeof PlayListingObservationPlanReadSchema
 >;
+export type PlayListingProspectiveDecision = NonNullable<
+  PlayListingObservationPlanRead["prospective"]
+>["decision"];

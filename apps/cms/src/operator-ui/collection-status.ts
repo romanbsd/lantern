@@ -27,7 +27,5 @@ export function collectionStatusDisplay(
     return { label: "Unknown freshness", tone: "neutral" } as const;
   }
 
-  return freshUntil <= now.getTime()
-    ? display.stale
-    : display.healthy;
+  return freshUntil <= now.getTime() ? display.stale : display.healthy;
 }

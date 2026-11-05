@@ -23,6 +23,7 @@ import {
   metricSeriesDefinitionSha256,
   PostgresMeasurementStore,
   PostgresPlayListingObservationPlanStore,
+  PostgresStoreListingStore,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -46,6 +47,7 @@ if (!databaseUrl) {
   const ambiguousApplicationId = "62626262-6262-4262-8262-626262626262";
   const missingApplicationId = "60606060-6060-4060-8060-606060606060";
   const packageMismatchApplicationId = "61616161-6161-4161-8161-616161616161";
+  const prospectiveApplicationId = "64646464-6464-4464-8464-646464646464";
   const legacyApplicationId = "63636363-6363-4363-8363-636363636363";
   const metricNames = Object.keys(playListingMetrics) as PlayListingMetric[];
   let sql: ReturnType<typeof postgres>;
@@ -84,6 +86,7 @@ if (!databaseUrl) {
       missingApplicationId,
       packageMismatchApplicationId,
       legacyApplicationId,
+      prospectiveApplicationId,
     ]) {
       await sql`INSERT INTO applications(id,company_id,slug,name,status,default_monthly_budget_micros) VALUES (${id},${companyId},${id},'Intent fixture','active',1000000)`;
       await sql`INSERT INTO application_configurations(application_id,configuration) VALUES (${id},${sql.json(configuration)})`;
@@ -402,6 +405,160 @@ if (!databaseUrl) {
   }
 
   describe("PostgresPlayListingObservationPlanStore", () => {
+    it("prepares exactly one canonical prospective chain, preserves original criteria, and replays the first preparation time", async () => {
+      const sources = await insertCsvBaseline(prospectiveApplicationId);
+      await sql`UPDATE application_configurations SET configuration = configuration || ${sql.json({ verifiedProductClaims: ["Grow journal", "Cultivation planning"] })}::jsonb WHERE application_id = ${prospectiveApplicationId}`;
+      // One attested export per metric contains all seven days, as production imports do.
+      for (let daysBack = 1; daysBack < 7; daysBack++) {
+        const start = new Date(
+          Date.parse("2026-11-01T07:00:00Z") - daysBack * 86400000,
+        ).toISOString();
+        const end = new Date(Date.parse(start) + 86400000).toISOString();
+        for (const sourceId of sources.observationIds) {
+          await sql`INSERT INTO metric_observations(application_id,id,company_id,series_id,window_start,window_end,value,identity_coverage,attribution_confidence,raw_artifact_id,normalization_revision,normalized_at,fresh_until,provenance,trace_id,created_by_kind,created_by_id)
+            SELECT application_id,${randomUUID()},company_id,series_id,${start},${end},value,identity_coverage,attribution_confidence,raw_artifact_id,normalization_revision,normalized_at,fresh_until,provenance,trace_id,created_by_kind,created_by_id FROM metric_observations WHERE application_id=${prospectiveApplicationId} AND id=${sourceId}`;
+        }
+      }
+      const now = () => new Date("2026-11-04T12:00:00Z");
+      const store = new PostgresPlayListingObservationPlanStore(sql, now);
+      const baselineOnly = await store.prepare(prospectiveApplicationId);
+      expect(baselineOnly.prospective?.decision).toMatchObject({
+        status: "needs_verified_variant",
+        baselineDays: 7,
+        visitorDays: "700",
+      });
+      const frozenBefore =
+        await sql`SELECT specification FROM experiments WHERE application_id=${applicationId}`;
+      const listingInput = {
+        requestId: "prospective-listing-base",
+        platform: "google_play" as const,
+        externalAppId: "org.example.app",
+        sourceRevision: "one",
+        sourceUpdatedAt: null,
+        collectedAt: "2026-11-04T10:00:00Z",
+        evidenceIds: [baselineOnly.evidenceId!],
+        content: {
+          defaultLocale: "en-US",
+          localizations: [
+            {
+              locale: "en-US",
+              name: "Mycologist",
+              subtitle: null,
+              shortDescription: "Grow journal. Cultivation planning",
+              fullDescription: "Grow journal and cultivation planning.",
+              promotionalText: null,
+              keywords: [],
+              releaseNotes: null,
+            },
+          ],
+          screenshots: [],
+          rating: null,
+          reviews: [],
+        },
+      };
+      const listings = new PostgresStoreListingStore(sql);
+      await listings.recordSnapshot(
+        prospectiveApplicationId,
+        listingInput,
+        "fixture",
+      );
+      // Simulate interruption after canonical draft writes but before the final decision evidence.
+      await sql.unsafe(
+        `CREATE FUNCTION reject_prospective_decision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.content->>'status' = 'draft_prepared' THEN RAISE EXCEPTION 'simulated final receipt interruption'; END IF; RETURN NEW; END $$`,
+      );
+      await sql.unsafe(
+        `CREATE TRIGGER interrupt_prospective BEFORE INSERT ON evidence_records FOR EACH ROW EXECUTE FUNCTION reject_prospective_decision()`,
+      );
+      await expect(store.prepare(prospectiveApplicationId)).rejects.toThrow(
+        "simulated final receipt interruption",
+      );
+      await sql.unsafe(
+        `DROP TRIGGER interrupt_prospective ON evidence_records`,
+      );
+      await sql.unsafe(`DROP FUNCTION reject_prospective_decision()`);
+      const [first, concurrent] = await Promise.all([
+        store.prepare(prospectiveApplicationId),
+        store.prepare(prospectiveApplicationId),
+      ]);
+      expect(first).toEqual(concurrent);
+      expect(first.prospective?.decision).toMatchObject({
+        status: "draft_prepared",
+        baselineDays: 7,
+        visitorDays: "700",
+        baseline: 0.2,
+        target: 0.22000000000000003,
+        preparedAt: "2026-11-04T12:00:00.000Z",
+        automaticLaunch: false,
+        approvalRequired: true,
+        targetShortDescription: "Cultivation planning. Grow journal",
+      });
+      const decision = first.prospective!.decision;
+      const [experiment] =
+        await sql`SELECT specification FROM experiments WHERE application_id=${prospectiveApplicationId} AND id=${decision.experimentId!}`;
+      expect(experiment!.specification).toMatchObject({
+        status: "draft",
+        primaryMetric: "store_listing_install_click_through_rate",
+        minimumSample: 100,
+        timeboxDays: 28,
+        budgetLimitMicros: "0",
+        decision: "pending",
+      });
+      const [counts] =
+        await sql`SELECT (SELECT count(*)::int FROM experiments WHERE application_id=${prospectiveApplicationId}) AS experiments, (SELECT count(*)::int FROM store_listing_proposals WHERE application_id=${prospectiveApplicationId}) AS proposals, (SELECT count(*)::int FROM hypotheses WHERE application_id=${prospectiveApplicationId}) AS hypotheses`;
+      expect(counts).toEqual({ experiments: 1, proposals: 1, hypotheses: 1 });
+      const tomorrow = new PostgresPlayListingObservationPlanStore(
+        sql,
+        () => new Date("2026-11-05T12:00:00Z"),
+      );
+      expect(
+        (await tomorrow.prepare(prospectiveApplicationId)).prospective,
+      ).toEqual(first.prospective);
+      // A metadata-only snapshot refresh must not clone an experiment or rebase its intent.
+      await listings.recordSnapshot(
+        prospectiveApplicationId,
+        {
+          ...listingInput,
+          requestId: "prospective-metadata-refresh",
+          sourceRevision: "two",
+          collectedAt: "2026-11-05T10:00:00Z",
+        },
+        "fixture",
+      );
+      expect(
+        (await tomorrow.prepare(prospectiveApplicationId)).prospective,
+      ).toEqual(first.prospective);
+      expect(
+        await listings.requireProposal(
+          prospectiveApplicationId,
+          decision.listingProposalId!,
+        ),
+      ).toMatchObject({
+        id: decision.listingProposalId,
+        applicationId: prospectiveApplicationId,
+      });
+      await expect(
+        listings.requireProposal(
+          otherApplicationId,
+          decision.listingProposalId!,
+        ),
+      ).rejects.toThrow();
+      expect(
+        await sql`SELECT specification FROM experiments WHERE application_id=${applicationId}`,
+      ).toEqual(frozenBefore);
+      // A fresh import cannot reset an already active experiment's frozen baseline.
+      await insertCsvBaseline(prospectiveApplicationId, {
+        normalizedAt: "2026-11-05T11:00:00Z",
+      });
+      expect(await tomorrow.prepare(prospectiveApplicationId)).toMatchObject({
+        activeIntentExperimentId: decision.experimentId,
+      });
+      expect(
+        (
+          await sql`SELECT count(*)::int AS count FROM experiments WHERE application_id=${prospectiveApplicationId}`
+        )[0]?.count,
+      ).toBe(1);
+    });
+
     it("persists one immutable, stable draft linked to exact observations and artifacts; reads do not write", async () => {
       const { artifactIds, observationIds } =
         await insertCsvBaseline(applicationId);

@@ -47,3 +47,4 @@ export * from "./github-issue-actions.js";
 export * from "./github-issue-publication.js";
 export * from "./owned-review-coverage.js";
 export * from "./owned-review-snapshot.js";
+export * from "./play-listing-prospective.js";
