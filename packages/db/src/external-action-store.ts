@@ -13,6 +13,10 @@ import {
 import { z } from "zod";
 import { gitHubIssueCreateRequestSha256 } from "@lantern/core";
 import { canonicalSha256 } from "./canonical-json.js";
+import {
+  listingPublicationAdmission,
+  listingPublicationAllowed,
+} from "./listing-publication-guard.js";
 
 export type ExternalActionApproval = {
   id: string;
@@ -224,6 +228,12 @@ export async function proposeExternalActionInTransaction(
   )
     throw new ExternalActionApprovalStateError(
       "GitHub issue proposals require risk class 3 and a guarded pending approval",
+    );
+  if (
+    !(await listingPublicationAdmission(transaction as unknown as Sql, action))
+  )
+    throw new ExternalActionApprovalStateError(
+      "Listing publication is held by an unbound intent plan or another active measurement window",
     );
   if (guard) await guard(transaction);
 
@@ -573,9 +583,10 @@ export class PostgresExternalActionStore {
     if (capabilities.length === 0) return null;
     const leaseId = randomUUID();
     const leaseExpiresAt = new Date(Date.now() + leaseDurationMs).toISOString();
-    const rows = await this.sql<ExternalActionRow[]>`
-      WITH candidate AS (
-        SELECT ea.application_id, ea.id
+    const rows = await this.sql.begin(async (rawTx) => {
+      const tx = rawTx as unknown as Sql;
+      const selection = tx`
+        SELECT ea.application_id, ea.id, ea.action_type
           FROM external_actions ea
           JOIN applications app ON app.id = ea.application_id
           JOIN application_controls controls ON controls.application_id = ea.application_id
@@ -610,10 +621,30 @@ export class PostgresExternalActionStore {
              )
            )
            AND ea.action_type = ANY(${[...capabilities]}::text[])
-         ORDER BY ea.next_attempt_at, ea.created_at, ea.id
-         FOR UPDATE OF ea SKIP LOCKED
-         LIMIT 1
-       )
+           AND (ea.action_type <> ${googlePlayListingPublicationCapability}
+             OR ${listingPublicationAllowed(tx, true)})
+      `;
+      const [candidate] = await tx<
+        Array<{ application_id: string; id: string; action_type: string }>
+      >`
+        ${selection} ORDER BY ea.next_attempt_at, ea.created_at, ea.id FOR UPDATE OF ea SKIP LOCKED LIMIT 1
+      `;
+      if (!candidate) return [];
+      if (candidate.action_type === googlePlayListingPublicationCapability) {
+        // Acquire separately before the dispatch statement's fresh MVCC snapshot.
+        // Never wait while holding an action row: approvals take the same app lock.
+        const [lock] = await tx<Array<{ acquired: boolean }>>`
+          SELECT pg_try_advisory_xact_lock(hashtextextended(${`${candidate.application_id}:listing-measurement`}, 0)) AS acquired
+        `;
+        if (!lock?.acquired) return [];
+      }
+      return tx<ExternalActionRow[]>`
+        WITH candidate AS (
+          ${selection}
+          AND ea.application_id = ${candidate.application_id} AND ea.id = ${candidate.id}
+          ORDER BY ea.next_attempt_at, ea.created_at, ea.id
+          FOR UPDATE OF ea SKIP LOCKED LIMIT 1
+        )
       UPDATE external_actions ea
          SET status = 'executing', execution_lease_id = ${leaseId},
              execution_lease_expires_at = ${leaseExpiresAt},
@@ -627,7 +658,8 @@ export class PostgresExternalActionStore {
                 ea.trace_id, ea.causation_id, ea.correlation_id, ea.provenance,
                 ea.created_by_kind, ea.created_by_id, ea.provider_reference,
                 ea.response, ea.execution_lease_id, ea.execution_attempt_count
-    `;
+      `;
+    });
     const row = rows[0];
     if (!row?.execution_lease_id || row.execution_attempt_count === undefined)
       return null;
@@ -772,9 +804,22 @@ export class PostgresExternalActionStore {
     return this.sql
       .begin(async (rawTransaction) => {
         const transaction = rawTransaction;
-        const loaded = beforeResolve
-          ? await readExternalAction(transaction, applicationId, actionId)
-          : undefined;
+        const loaded = await readExternalAction(
+          transaction,
+          applicationId,
+          actionId,
+        );
+        if (
+          status === "approved" &&
+          loaded &&
+          !(await listingPublicationAdmission(
+            transaction as unknown as Sql,
+            loaded,
+          ))
+        )
+          throw new ExternalActionApprovalStateError(
+            "Listing publication is held by an unbound intent plan or another active measurement window",
+          );
         const preloaded = loaded
           ? freezeExternalActionSnapshot(loaded)
           : undefined;
@@ -801,7 +846,7 @@ export class PostgresExternalActionStore {
         if (!locked)
           throw new ExternalActionNotFoundError("External action not found");
         const action = mapAction(locked);
-        if (beforeResolve && preloadedSnapshotSha256) {
+        if (preloadedSnapshotSha256) {
           assertUnchangedResolutionAction(preloadedSnapshotSha256, action);
           // Recheck semantics on the locked row as defense in depth; the full
           // snapshot comparison separately enforces that the guarded row stayed unchanged.
