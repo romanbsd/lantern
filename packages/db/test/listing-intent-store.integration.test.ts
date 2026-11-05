@@ -11,6 +11,7 @@ import type {
 import {
   ApplicationConfigurationSchema,
   ExperimentSchema,
+  ExperimentMeasurementBindingSchema,
   GooglePlayPublicationActionRequestSchema,
   GooglePlayPublicationEvidenceContentSchema,
   GooglePlayPublicationResultSchema,
@@ -32,6 +33,7 @@ import {
   PostgresListingIntentStore,
   PostgresLifecycleStore,
   PostgresMeasurementStore,
+  PostgresExperimentDecisionStore,
   PostgresPlayListingObservationPlanStore,
   PostgresStoreListingStore,
 } from "../src/index.js";
@@ -427,7 +429,11 @@ if (!databaseUrl) {
       ])
         await insertDay(
           day,
-          {},
+          {
+            store_listing_install_intent_visitors: "100",
+            store_listing_unique_user_install_clicks: "0",
+            store_listing_install_click_through_rate: "0",
+          },
           prospectiveApplicationId,
           "2026-10-30T12:00:00Z",
         );
@@ -480,6 +486,8 @@ if (!databaseUrl) {
         status: "draft_prepared",
         baselineDays: 8,
         visitorDays: "800",
+        baseline: 0,
+        target: 0.01,
         targetShortDescription: "Cultivation planning. Grow journal",
       });
       const experimentId = prepared.prospective!.decision.experimentId!;
@@ -511,11 +519,44 @@ if (!databaseUrl) {
         minimumVisitorDays: 100,
         durationDays: 28,
         reportingGraceDays: 7,
-        baseline: { visitorDays: "800", medianDailyRatio: 0.2 },
+        baseline: { visitorDays: "800", medianDailyRatio: 0 },
         publicationTarget: {
           proposalId: prepared.prospective!.decision.listingProposalId,
         },
       });
+      const assignmentPlanId = randomUUID();
+      const connectionId = randomUUID();
+      const assignmentPlan = {
+        planKey: "intent-assignment",
+        revision: 1,
+        journeyKey: "intent-journey",
+        journeyRevision: 1,
+        connectionId,
+        eligiblePopulationSha256: "c".repeat(64),
+        experimentSha256: "a".repeat(64),
+        assignmentConfigurationSha256: "b".repeat(64),
+      };
+      await sql`INSERT INTO lifecycle_measurement_plans
+        (application_id,id,connection_id,plan_key,revision,journey_key,journey_revision,eligible_population_sha256,plan,plan_schema_version,request_id,plan_sha256,created_by,created_at)
+        VALUES (${prospectiveApplicationId},${assignmentPlanId},${connectionId},'intent-assignment',1,'intent-journey',1,${assignmentPlan.eligiblePopulationSha256},${sql.json(assignmentPlan)},'1.0.0',${randomUUID()},${"d".repeat(64)},'operator:test',${currentTime})`;
+      await expect(
+        new PostgresExperimentDecisionStore(sql).bind(
+          ExperimentMeasurementBindingSchema.parse({
+            id: randomUUID(),
+            applicationId: prospectiveApplicationId,
+            experimentId,
+            measurementPlanId: assignmentPlanId,
+            requestId: randomUUID(),
+            requestSha256: "a".repeat(64),
+            createdBy: "operator:test",
+            createdAt: currentTime.toISOString(),
+          }),
+        ),
+      ).rejects.toThrow("cannot be replaced by assignment-based bindings");
+      const assignmentBindings = await sql<Array<{ count: number }>>`
+SELECT count(*)::int AS count FROM experiment_measurement_bindings
+WHERE application_id=${prospectiveApplicationId} AND experiment_id=${experimentId}`;
+      expect(assignmentBindings[0]?.count).toBe(0);
       const bindTarget = {
         listingProposalId: plan.publicationTarget.proposalId,
         targetContentSha256: plan.publicationTarget.targetContentSha256,
@@ -549,6 +590,15 @@ if (!databaseUrl) {
           { ...bindTarget, targetContentSha256: "f".repeat(64) },
         ),
       ).rejects.toThrow("differs from the frozen plan");
+      const lifecycle = new PostgresLifecycleStore(sql);
+      await expect(
+        lifecycle.transitionExperiment(
+          prospectiveApplicationId,
+          experimentId,
+          { toStatus: "approved" },
+          { type: "operator", id: "operator:test", requestId: randomUUID() },
+        ),
+      ).rejects.toThrow("requires a bound plan before approval or running");
       const bindActor = {
         type: "operator" as const,
         id: "operator:test",
@@ -583,6 +633,20 @@ if (!databaseUrl) {
           { ...bindTarget, targetContentSha256: "f".repeat(64) },
         ),
       ).rejects.toThrow("different operation or payload");
+      await lifecycle.transitionExperiment(
+        prospectiveApplicationId,
+        experimentId,
+        { toStatus: "approved" },
+        { type: "operator", id: "operator:test", requestId: randomUUID() },
+      );
+      await expect(
+        lifecycle.transitionExperiment(
+          prospectiveApplicationId,
+          experimentId,
+          { toStatus: "running" },
+          { type: "operator", id: "operator:test", requestId: randomUUID() },
+        ),
+      ).rejects.toThrow("requires verified publication readout before running");
       const advanced = await store.advance(
         prospectiveApplicationId,
         experimentId,
@@ -615,6 +679,14 @@ if (!databaseUrl) {
         },
         outcome: null,
       });
+      await expect(
+        lifecycle.transitionExperiment(
+          prospectiveApplicationId,
+          experimentId,
+          { toStatus: "running" },
+          { type: "operator", id: "operator:test", requestId: randomUUID() },
+        ),
+      ).resolves.toMatchObject({ status: "running" });
       for (let offset = 0; offset < 27; offset++) {
         const day = Temporal.PlainDate.from("2026-10-31")
           .add({ days: offset })
@@ -643,16 +715,66 @@ if (!databaseUrl) {
         outcome: null,
         completedAt: null,
       });
-      await insertDay(
-        "2026-11-27",
-        {
-          store_listing_install_intent_visitors: "100",
-          store_listing_unique_user_install_clicks: "23",
-          store_listing_install_click_through_rate: "0.23",
-        },
+      currentTime = new Date("2026-12-06T12:00:00.000Z");
+      const missingDeadline = await store.advance(
         prospectiveApplicationId,
-        "2026-11-30T00:00:00Z",
+        experimentId,
+        { type: "system", id: "growth-mission", requestId: randomUUID() },
       );
+      expect(missingDeadline.listingIntentReadout).toMatchObject({
+        status: "completed",
+        coveredDays: 27,
+        missingDays: ["2026-11-27"],
+        visitorDays: "2700",
+        medianDailyRatio: 0.23,
+        outcome: "inconclusive",
+      });
+      await sql`UPDATE experiments SET specification=specification - 'listingIntentReadout' WHERE application_id=${prospectiveApplicationId} AND id=${experimentId}`;
+      for (let offset = 0; offset < 28; offset++) {
+        const day = Temporal.PlainDate.from("2026-10-31")
+          .add({ days: offset })
+          .toString();
+        await insertDay(
+          day,
+          {
+            store_listing_install_intent_visitors: "1",
+            store_listing_unique_user_install_clicks: "0",
+            store_listing_install_click_through_rate: "0",
+          },
+          prospectiveApplicationId,
+          "2026-12-06T00:00:00Z",
+        );
+      }
+      const lowSample = await store.advance(
+        prospectiveApplicationId,
+        experimentId,
+        { type: "system", id: "growth-mission", requestId: randomUUID() },
+      );
+      expect(lowSample.listingIntentReadout).toMatchObject({
+        status: "completed",
+        coveredDays: 28,
+        missingDays: [],
+        visitorDays: "28",
+        medianDailyRatio: 0,
+        outcome: "inconclusive",
+      });
+      await sql`UPDATE experiments SET specification=specification - 'listingIntentReadout' WHERE application_id=${prospectiveApplicationId} AND id=${experimentId}`;
+      for (let offset = 0; offset < 28; offset++) {
+        const day = Temporal.PlainDate.from("2026-10-31")
+          .add({ days: offset })
+          .toString();
+        await insertDay(
+          day,
+          {
+            store_listing_install_intent_visitors: "100",
+            store_listing_unique_user_install_clicks: "23",
+            store_listing_install_click_through_rate: "0.23",
+          },
+          prospectiveApplicationId,
+          "2026-12-07T00:00:00Z",
+        );
+      }
+      currentTime = new Date("2026-12-07T12:00:00.000Z");
       const completed = await store.advance(
         prospectiveApplicationId,
         experimentId,
@@ -685,6 +807,14 @@ if (!databaseUrl) {
           })
         ).listingIntentReadout,
       ).toEqual(frozen);
+      await sql`UPDATE experiments SET status='retired' WHERE application_id=${prospectiveApplicationId} AND id=${experimentId}`;
+      expect(
+        await store.advanceForApplication(prospectiveApplicationId, {
+          type: "system",
+          id: "growth-mission",
+          requestId: randomUUID(),
+        }),
+      ).toEqual([]);
     });
   });
 }
