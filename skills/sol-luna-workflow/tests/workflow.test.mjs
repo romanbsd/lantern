@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -441,7 +442,9 @@ test("CLI exits successfully for its known local review decision", async () =>
       statePath,
       `${JSON.stringify({ ...state, phase: "review" })}\n`,
     );
-    const cliPath = join(root, "skills/sol-luna-workflow/scripts/workflow.mjs");
+    const cliPath = fileURLToPath(
+      new URL("../scripts/workflow.mjs", import.meta.url),
+    );
     const child = spawnSync(
       process.execPath,
       [cliPath, "decide", profilePath, statePath, receiptPath],

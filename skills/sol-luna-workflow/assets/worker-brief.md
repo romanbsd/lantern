@@ -24,11 +24,14 @@ Adverse cases and expected state/side effects:
 Focused validation commands and required build order:
 Known unrelated changes to preserve:
 
-Implement only this bounded specification. Stop and return to Sol on ambiguous
-requirements, architecture changes, file/claim conflicts or required-tool failure.
-Do not weaken checks, authorization or policies. Do not broaden the task.
-No commit, board mutation, push, deployment or external write unless specifically
-delegated. Sol owns OCR interpretation, final acceptance and integration.
+Implement only the bounded specification. The implementing worker owns required
+checks, candidate commits, the independent Luna review, source-backed finding
+triage, fixes and checks, committed rereview until clean, and the evidence-backed
+handoff. The reviewer must be a different agent. Stop and return to Sol only for
+ambiguous requirements, architecture changes, file/claim conflicts, loss of
+authority, or unavailable required tools that cannot be repaired safely.
+Do not weaken checks or policies or broaden scope. Sol owns specification and
+shared-contract decisions, escalations, final integration and acceptance.
 
 Return changed paths, behavior implemented, commands with exact outcomes,
 remaining gaps and recommended next step. Do not claim unrun checks passed.
