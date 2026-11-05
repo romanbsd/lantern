@@ -81,6 +81,10 @@ export default defineConfig({
               "packages/db/src/store-conversion-readout-store.ts",
               // Draft protocol eligibility is exercised by its guarded real-PG journey.
               "packages/db/src/play-listing-observation-plan-store.ts",
+              // Intent preparation, binding, readout and publication holds use real-PG assertions.
+              "packages/db/src/play-listing-prospective-store.ts",
+              "packages/db/src/listing-intent-store.ts",
+              "packages/db/src/listing-publication-guard.ts",
               "packages/db/src/product-feedback-store.ts",
               "packages/db/src/social-export-store.ts",
               "packages/db/src/release-train-store.ts",
