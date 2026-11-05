@@ -2112,7 +2112,7 @@ export class PostgresDashboardStore {
         platform: row.platform,
         status: row.status,
         createdAt: row.created_at.toISOString(),
-          resolved: row.resolved,
+        resolved: row.resolved,
       })),
       productFeedback: feedbackRows.map((row) => ({
         id: row.id,

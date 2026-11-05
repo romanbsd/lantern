@@ -77,7 +77,11 @@ describe("deriveAttention", () => {
           proposal("current", "published", true, "2020-01-03T00:00:00.000Z"),
         ],
       }),
-    ).filter((item) => item.kind === "listing_proposal" || item.kind === "stale_listing_proposal");
+    ).filter(
+      (item) =>
+        item.kind === "listing_proposal" ||
+        item.kind === "stale_listing_proposal",
+    );
 
     expect(items).toEqual([
       expect.objectContaining({

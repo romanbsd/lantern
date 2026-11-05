@@ -361,7 +361,7 @@ export function deriveAttention(input: AttentionSources): AttentionItem[] {
   }
 
   for (const proposal of input.storeListingProposals) {
-      if (proposal.resolved) continue;
+    if (proposal.resolved) continue;
     const application = requireApplication(
       applications,
       proposal.applicationId,

@@ -1,5 +1,5 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -880,15 +880,14 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
   });
 
   it("keeps unresolved historical listing proposals and hides only the exact published experiment target", async () => {
+    const historyOtherApplicationId = randomUUID();
     const publishedProposalId = "a1111111-1111-4111-8111-111111111111";
     const unrelatedProposalId = "a2222222-2222-4222-8222-222222222222";
     const staleProposalId = "a3333333-3333-4333-8333-333333333333";
-    const unrelatedPublishedProposalId =
-      "a4444444-4444-4444-8444-444444444444";
+    const unrelatedPublishedProposalId = "a4444444-4444-4444-8444-444444444444";
     const baseSnapshotId = "b1111111-1111-4111-8111-111111111111";
     const latestSnapshotId = "b2222222-2222-4222-8222-222222222222";
-    const otherApplicationSnapshotId =
-      "b3333333-3333-4333-8333-333333333333";
+    const otherApplicationSnapshotId = "b3333333-3333-4333-8333-333333333333";
     const packageName = "org.example.spore";
     const baseRevision = "a".repeat(64);
     const latestRevision = "b".repeat(64);
@@ -897,11 +896,11 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
     await sql`INSERT INTO applications (
       id, company_id, slug, name, status, default_monthly_budget_micros, timezone
     ) VALUES (
-      ${otherApplicationId}, ${companyId}, 'dashboard-other-listing',
+      ${historyOtherApplicationId}, ${companyId}, 'dashboard-other-listing',
       'Other listing application', 'active', 0, 'UTC'
     )`;
     await sql`INSERT INTO application_configurations (application_id, configuration)
-      SELECT ${otherApplicationId}, configuration
+      SELECT ${historyOtherApplicationId}, configuration
         FROM application_configurations
        WHERE application_id = ${applicationId}`;
 
@@ -921,7 +920,7 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
         requestId: "listing-history-latest",
       },
       {
-        applicationId: otherApplicationId,
+        applicationId: historyOtherApplicationId,
         id: otherApplicationSnapshotId,
         version: 1,
         revision: otherRevision,
@@ -972,7 +971,7 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
         createdAt: "2026-10-29T00:00:00.000Z",
       },
       {
-        applicationId: otherApplicationId,
+        applicationId: historyOtherApplicationId,
         id: publishedProposalId,
         snapshotId: otherApplicationSnapshotId,
         revision: otherRevision,
@@ -1041,6 +1040,8 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
       )`;
       await sql`UPDATE external_actions SET approval_id = ${publication.approvalId}
         WHERE application_id = ${applicationId} AND id = ${publication.actionId}`;
+      await sql`INSERT INTO hypotheses(application_id,id,specification)
+        VALUES (${applicationId}, ${publication.hypothesisId}, ${sql.json({ id: publication.hypothesisId, statement: "Verified listing positioning fixture" })})`;
       await sql`INSERT INTO experiments (
         application_id, id, hypothesis_id, title, status, specification
       ) VALUES (
@@ -1064,15 +1065,19 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
       (item) => item.applicationId === applicationId,
     );
     const otherApplicationItems = listingAttention.filter(
-      (item) => item.applicationId === otherApplicationId,
+      (item) => item.applicationId === historyOtherApplicationId,
     );
-    const mainById = new Map(mainApplicationItems.map((item) => [item.id, item]));
+    const mainById = new Map(
+      mainApplicationItems.map((item) => [item.id, item]),
+    );
 
     expect(mainById.has(`listing-proposal:${publishedProposalId}`)).toBe(false);
-    expect(mainById.has(`listing-proposal:${unrelatedPublishedProposalId}`)).toBe(
-      false,
-    );
-    expect(mainById.get(`listing-proposal:${unrelatedProposalId}`)).toMatchObject({
+    expect(
+      mainById.has(`listing-proposal:${unrelatedPublishedProposalId}`),
+    ).toBe(false);
+    expect(
+      mainById.get(`listing-proposal:${unrelatedProposalId}`),
+    ).toMatchObject({
       kind: "listing_proposal",
       applicationId,
       occurredAt: "2026-10-27T00:01:00.000Z",
@@ -1085,11 +1090,13 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
     expect(otherApplicationItems).toEqual([
       expect.objectContaining({
         id: `listing-proposal:${publishedProposalId}`,
-        applicationId: otherApplicationId,
+        applicationId: historyOtherApplicationId,
         kind: "listing_proposal",
       }),
     ]);
-    await expect(store.applicationOverview(applicationId)).resolves.toMatchObject({
+    await expect(
+      store.applicationOverview(applicationId),
+    ).resolves.toMatchObject({
       support: { listingSummary: expect.stringContaining("4 open proposals") },
     });
   });
