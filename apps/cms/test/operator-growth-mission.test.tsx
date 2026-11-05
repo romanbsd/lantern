@@ -611,7 +611,7 @@ describe("growth mission operator controls", () => {
         <OperatorGrowthMission {...props} stages={excluded} />,
       );
       expect(unknown).not.toContain("Draft ready — waiting");
-      expect(unknown).toContain("not yet recorded");
+      expect(unknown).toContain("not linked in this cycle");
     }
     const failed = renderToStaticMarkup(
       <OperatorGrowthMission
@@ -622,6 +622,104 @@ describe("growth mission operator controls", () => {
     expect(failed).toContain("Mission needs inspection");
     expect(failed).toContain("No automatic retry");
     expect(failed).not.toContain("Refresh public Play Store evidence on");
+  });
+  it("keeps older proposal history distinct from current cycle links while observing", () => {
+    const listingProposalId = "66666666-6666-4666-8666-666666666666";
+    const experimentId = "77777777-7777-4777-8777-777777777777";
+    const currentEvidenceRunId = "88888888-8888-4888-8888-888888888888";
+    const props = observingProps();
+    props.run.output = {
+      ...props.run.output,
+      cycle: 1,
+      summary: "Tracking the bound observation plan in cycle one.",
+      listingProposalId,
+      experimentId,
+    };
+    props.stages = [
+      {
+        id: stageId,
+        applicationId: appId,
+        missionId,
+        cycle: 0,
+        capability: "marketing.research",
+        status: "completed",
+      },
+      {
+        id: stageId,
+        applicationId: appId,
+        missionId,
+        cycle: 0,
+        capability: "marketing.aso",
+        status: "completed",
+      },
+      {
+        id: currentEvidenceRunId,
+        applicationId: appId,
+        missionId,
+        cycle: 1,
+        capability: "evidence.collect.google_play_public",
+        status: "completed",
+      },
+    ];
+
+    const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+    const element = document.createElement("div");
+    element.innerHTML = html;
+    const progress = element.querySelector(
+      '[aria-label="Current evidence cycle progress"]',
+    );
+    expect(html).toContain("Tracking the bound observation plan");
+    expect(progress?.textContent).toContain(
+      "Market research — not linked in this cycle",
+    );
+    expect(progress?.textContent).toContain(
+      "ASO draft — not linked in this cycle",
+    );
+    expect(html).toContain(
+      "This list includes only runs linked to the current mission and evidence cycle.",
+    );
+    expect(html).toContain(
+      "A stage not linked here may have run earlier or outside this cycle; its absence does not mean it never ran.",
+    );
+    const currentEvidence = progress?.querySelector(
+      `a[href="/applications/${appId}/runs/${currentEvidenceRunId}"]`,
+    );
+    expect(currentEvidence?.textContent).toBe("Public Play Store evidence");
+    expect(currentEvidence?.closest("li")?.textContent).toContain("completed");
+    expect(html).toContain(`/applications/${appId}/listing`);
+    expect(html).toContain(`/applications/${appId}/learning`);
+    expect(html).toContain(`· ${listingProposalId}`);
+    expect(html).toContain(`· ${experimentId}`);
+  });
+  it("does not invent completed stages for a new mission with no linked history", () => {
+    const props = observingProps();
+    props.run.output = {
+      ...props.run.output,
+      summary: "A new mission has no linked stage history yet.",
+      runIds: [],
+    };
+    props.stages = [];
+
+    const html = renderToStaticMarkup(<OperatorGrowthMission {...props} />);
+    const element = document.createElement("div");
+    element.innerHTML = html;
+    const progress = element.querySelector(
+      '[aria-label="Current evidence cycle progress"]',
+    );
+    expect(html).toContain("Tracking the bound observation plan");
+    expect(progress?.querySelectorAll("a")).toHaveLength(0);
+    expect(
+      [...progress!.querySelectorAll("li")].map((item) => item.textContent),
+    ).toEqual([
+      "Analytics baseline — not linked in this cycle",
+      "Verified current Play listing — not linked in this cycle",
+      "Public Play Store evidence — not linked in this cycle",
+      "Market research — not linked in this cycle",
+      "ASO draft — not linked in this cycle",
+    ]);
+    expect(progress?.textContent).not.toContain("completed");
+    expect(html).not.toContain("Review saved listing proposal");
+    expect(html).not.toContain("Review draft experiment");
   });
   it("shows durable blockers, next observation and scoped stage links with escaped text", () => {
     const run = {
