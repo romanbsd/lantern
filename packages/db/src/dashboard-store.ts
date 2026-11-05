@@ -630,6 +630,7 @@ type AttentionListingProposalRow = {
   platform: AttentionListingProposal["platform"];
   status: AttentionListingProposal["status"];
   created_at: Date;
+  resolved: boolean;
 };
 
 type AttentionProductFeedbackRow = {
@@ -2010,7 +2011,33 @@ export class PostgresDashboardStore {
                proposal.platform,
                CASE WHEN proposal.base_revision_sha256 = latest.revision_sha256
                  THEN 'current' ELSE 'stale' END AS status,
-               proposal.created_at
+                 proposal.created_at,
+                 EXISTS (
+                   SELECT 1
+                     FROM external_actions action
+                     JOIN external_action_approvals approval
+                       ON approval.application_id = action.application_id
+                      AND approval.external_action_id = action.id
+                      AND approval.id = action.approval_id
+                     JOIN experiments experiment
+                       ON experiment.application_id = proposal.application_id
+                      AND experiment.specification #>>
+                        '{storeConversionPlan,binding,publicationTarget,proposalId}' = proposal.id::text
+                    WHERE action.application_id = proposal.application_id
+                      AND action.action_type = 'store_listing.publish.google_play'
+                      AND action.status = 'succeeded'
+                      AND action.completed_at IS NOT NULL
+                      AND action.approved_request_sha256 = action.request_sha256
+                      AND approval.status = 'approved'
+                      AND approval.request_sha256 = action.request_sha256
+                      AND action.causation_id = proposal.id
+                      AND action.correlation_id = proposal.id
+                      AND action.request #>> '{proposal,id}' = proposal.id::text
+                      AND action.request #>> '{proposal,applicationId}' = proposal.application_id::text
+                      AND action.request #>> '{proposal,platform}' = proposal.platform
+                      AND action.request #>> '{proposal,externalAppId}' = proposal.external_app_id
+                      AND action.request->>'packageName' = proposal.external_app_id
+                 ) AS resolved
           FROM store_listing_proposals proposal
           JOIN LATERAL (
             SELECT snapshot.revision_sha256
@@ -2085,6 +2112,7 @@ export class PostgresDashboardStore {
         platform: row.platform,
         status: row.status,
         createdAt: row.created_at.toISOString(),
+          resolved: row.resolved,
       })),
       productFeedback: feedbackRows.map((row) => ({
         id: row.id,
