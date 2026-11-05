@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -217,6 +218,46 @@ test("corrupt check receipts and hashes force fresh check execution", (t) => {
   });
   assert.equal(third.checksReused, false);
   assert.equal(retryCalls, 1);
+});
+
+test("pointer path replaced by a directory returns a failed CLI receipt after rerun", (t) => {
+  const f = fixture(t, [
+    [
+      process.execPath,
+      "-e",
+      "require('node:fs').appendFileSync('.sol-luna/run-count','x')",
+    ],
+  ]);
+  const first = verifyHandoff(f.profilePath, f.spec);
+  assert.equal(first.status, "review_required");
+  const latestPath = join(
+    f.root,
+    ".sol-luna",
+    "verification",
+    "334",
+    "latest-checks.json",
+  );
+  unlinkSync(latestPath);
+  mkdirSync(latestPath);
+  const specPath = join(f.root, ".sol-luna", "verify-spec.json");
+  writeFileSync(specPath, JSON.stringify(f.spec));
+  const result = spawnSync(
+    process.execPath,
+    [verificationScript, "verify", f.profilePath, specPath],
+    { cwd: f.root, encoding: "utf8" },
+  );
+  assert.equal(result.status, 1);
+  const handoff = JSON.parse(result.stdout);
+  assert.equal(handoff.status, "verification_failed");
+  assert.equal(handoff.failureStage, "cache_write");
+  assert.match(handoff.errorCode, /^(?:EISDIR|ENOTDIR|EEXIST)$/);
+  assert.equal(existsSync(handoff.receiptPath), true);
+  assert.notEqual(handoff.checksReceiptPath, first.checksReceiptPath);
+  assert.equal(
+    readFileSync(join(f.root, ".sol-luna", "run-count"), "utf8"),
+    "xx",
+  );
+  assert.equal(statSync(latestPath).isDirectory(), true);
 });
 
 test("symlinked cache logs and run directories are rejected before reading", (t) => {

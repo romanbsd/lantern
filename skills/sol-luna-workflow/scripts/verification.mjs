@@ -593,7 +593,14 @@ export function verifyHandoff(
         mode: 0o600,
       },
     );
-    writeChecksPointer(root, latest, checksReceiptPath);
+    try {
+      writeChecksPointer(root, latest, checksReceiptPath);
+    } catch (error) {
+      return failOperationally(
+        "cache_write",
+        errorCodeFor(error, "checks_pointer_write_failed"),
+      );
+    }
     if (!passed) {
       status = sourceEvidenceError
         ? "verification_failed"
