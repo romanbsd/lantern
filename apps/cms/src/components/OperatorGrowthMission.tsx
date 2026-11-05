@@ -425,11 +425,16 @@ export function OperatorGrowthMission({
                   {" — "}
                   {stage
                     ? stage.status.replaceAll("_", " ")
-                    : "not yet recorded"}
+                    : "not linked in this cycle"}
                 </li>
               );
             })}
           </ol>
+          <p className="mt-2 text-sm text-lantern-muted">
+            This list includes only runs linked to the current mission and
+            evidence cycle. A stage not linked here may have run earlier or
+            outside this cycle; its absence does not mean it never ran.
+          </p>
           <p className="mt-2 text-sm text-lantern-muted">{mission.summary}</p>
           {mission.futureMeasurementAdvisories?.length ? (
             <section
