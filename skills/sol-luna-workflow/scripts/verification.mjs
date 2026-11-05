@@ -112,6 +112,7 @@ function readReusableChecks(
   cacheKey,
   commands,
   taskId,
+  recipeName,
   { inputSha256, inputHashes, environmentSha256, flutterCheckIndex },
 ) {
   try {
@@ -152,6 +153,7 @@ function readReusableChecks(
       "inputHashes",
       "environmentSha256",
       "flutterCheckIndex",
+      "recipeName",
       "commands",
       "passed",
       "checks",
@@ -168,10 +170,12 @@ function readReusableChecks(
       JSON.stringify(receipt.inputHashes) !== JSON.stringify(inputHashes) ||
       receipt.environmentSha256 !== environmentSha256 ||
       receipt.flutterCheckIndex !== (flutterCheckIndex ?? null) ||
+      receipt.recipeName !== recipeName ||
       digest(
         JSON.stringify({
           inputSha256: receipt.inputSha256,
           commands: receipt.commands,
+          recipeName: receipt.recipeName,
           inputHashes: receipt.inputHashes,
           environmentSha256: receipt.environmentSha256,
           flutterCheckIndex: receipt.flutterCheckIndex,
@@ -385,7 +389,9 @@ export function verifyHandoff(
   const receiptPath = join(runDir, "handoff.json");
   let inputSha256 = null;
   let head = null;
-  const commands = profile.checks.acceptance;
+  const recipeName =
+    profile.checks.handoff === undefined ? "acceptance" : "handoff";
+  const commands = profile.checks[recipeName];
   const latest = join(path, "latest-checks.json");
   let inputHashes = [];
   let environmentSha256 = null;
@@ -418,6 +424,7 @@ export function verifyHandoff(
       inputSha256,
       inputHashes,
       environmentSha256,
+      checkRecipe: { name: recipeName, commands },
       status,
       ...(failureStage ? { failureStage } : {}),
       ...(errorCode ? { errorCode } : {}),
@@ -494,6 +501,7 @@ export function verifyHandoff(
       JSON.stringify({
         inputSha256,
         commands,
+        recipeName,
         inputHashes,
         environmentSha256,
         flutterCheckIndex: spec.flutterCheckIndex ?? null,
@@ -513,6 +521,7 @@ export function verifyHandoff(
     cacheKey,
     commands,
     spec.taskId,
+    recipeName,
     {
       inputSha256,
       inputHashes,
@@ -580,6 +589,7 @@ export function verifyHandoff(
       inputHashes,
       environmentSha256,
       flutterCheckIndex: spec.flutterCheckIndex ?? null,
+      recipeName,
       commands,
       passed,
       checks,

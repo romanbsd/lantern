@@ -26,6 +26,15 @@
         ".lantern-dev/task.json"
       ]
     ],
+    "handoff": [
+      [
+        "node",
+        "scripts/development-task.mjs",
+        "check",
+        "--manifest",
+        ".lantern-dev/task.json"
+      ]
+    ],
     "acceptance": [
       [
         "node",

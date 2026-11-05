@@ -113,6 +113,49 @@ test("unchanged successful checks resume, source and ignored environment inputs 
   writeFileSync(environmentChange.checks[0].logPath, "modified");
   assert.equal(verifyHandoff(f.profilePath, f.spec).checksReused, false);
 });
+test("explicit handoff recipe runs before review and records its provenance", (t) => {
+  const f = fixture(t);
+  const handoff = [[process.execPath, "-e", "process.stdout.write('handoff')"]];
+  const acceptance = [
+    ["acceptance-with-review-placeholders", "<review-report>"],
+  ];
+  writeFileSync(
+    f.profilePath,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(f.profilePath, "utf8")),
+      checks: { focused: handoff, handoff, acceptance },
+    }),
+  );
+  const result = verifyHandoff(f.profilePath, f.spec);
+  assert.equal(result.status, "review_required");
+  assert.deepEqual(result.checkRecipe, { name: "handoff", commands: handoff });
+  assert.deepEqual(
+    result.checks.map((check) => check.command),
+    handoff,
+  );
+  assert.equal(result.acceptance, false);
+  const checksReceipt = JSON.parse(
+    readFileSync(result.checksReceiptPath, "utf8"),
+  );
+  assert.equal(checksReceipt.recipeName, "handoff");
+  assert.deepEqual(checksReceipt.commands, handoff);
+});
+test("absent handoff recipe preserves acceptance fallback and recipe changes invalidate cache", (t) => {
+  const f = fixture(t);
+  const first = verifyHandoff(f.profilePath, f.spec);
+  assert.deepEqual(first.checkRecipe, {
+    name: "acceptance",
+    commands: first.checks.map((check) => check.command),
+  });
+  assert.equal(verifyHandoff(f.profilePath, f.spec).checksReused, true);
+  const profile = JSON.parse(readFileSync(f.profilePath, "utf8"));
+  profile.checks.handoff = profile.checks.acceptance;
+  writeFileSync(f.profilePath, JSON.stringify(profile));
+  const switched = verifyHandoff(f.profilePath, f.spec);
+  assert.equal(switched.checksReused, false);
+  assert.equal(switched.checkRecipe.name, "handoff");
+  assert.equal(switched.acceptance, false);
+});
 
 test("checks reuse across a commit when the staged source and inputs are identical", (t) => {
   const f = fixture(t);
