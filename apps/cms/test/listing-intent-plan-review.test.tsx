@@ -180,7 +180,7 @@ describe("Listing intent operator review", () => {
     expect(vi.mocked(submitLanternCommand).mock.calls[1]![0]).toEqual(command);
     expect(sessionStorage.length).toBe(0);
     expect(container.textContent).toContain(
-      "Separate publication approval is still required",
+      "Publication approval uses the separate listing workflow",
     );
   });
   it("refuses a cached request for another application without dispatch", async () => {
@@ -213,7 +213,14 @@ describe("Listing intent operator review", () => {
       status: "completed",
       planSha256: "c".repeat(64),
       bindRequestId: uuid,
-      publication: null,
+      publication: {
+        proposalId: uuid,
+        externalActionId: uuid,
+        approvalId: uuid,
+        evidenceId: uuid,
+        snapshotId: uuid,
+        publishedAt: "2026-10-22T13:00:00Z",
+      },
       window: {
         startDay: "2026-10-23",
         endDay: "2026-11-19",
@@ -234,6 +241,12 @@ describe("Listing intent operator review", () => {
     await render(experiment);
     expect(container.querySelector("button")).toBeNull();
     expect(container.textContent).toContain("inconclusive");
+    expect(container.textContent).toContain(
+      "review the bounded outcome, limitations and learning",
+    );
+    expect(container.textContent).not.toContain(
+      "request separate exact publication approval",
+    );
     expect(container.textContent).toContain("Missing days: 2026-10-23");
     expect(
       container.querySelector(
@@ -241,4 +254,60 @@ describe("Listing intent operator review", () => {
       ),
     ).not.toBeNull();
   });
+  it.each(["blocked", "collecting"] as const)(
+    "shows the current %s next step without asking for duplicate approval",
+    async (phase) => {
+      const experiment = fixture(true);
+      const publication = {
+        proposalId: uuid,
+        externalActionId: uuid,
+        approvalId: uuid,
+        evidenceId: uuid,
+        snapshotId: uuid,
+        publishedAt: "2026-10-22T13:00:00Z",
+      };
+      experiment.listingIntentReadout = ListingIntentReadoutSchema.parse({
+        revision: 1,
+        status: phase,
+        planSha256: "c".repeat(64),
+        bindRequestId: uuid,
+        publication: phase === "collecting" ? publication : null,
+        window:
+          phase === "collecting"
+            ? {
+                startDay: "2026-10-23",
+                endDay: "2026-11-19",
+                reportingDeadlineDay: "2026-11-27",
+                durationDays: 28,
+              }
+            : null,
+        days: [],
+        coveredDays: 0,
+        missingDays:
+          phase === "collecting"
+            ? Array.from({ length: 28 }, (_, i) =>
+                new Date(Date.UTC(2026, 9, 23 + i)).toISOString().slice(0, 10),
+              )
+            : [],
+        visitorDays: "0",
+        medianDailyRatio: null,
+        blocker: phase === "blocked" ? "Uncertain publication" : null,
+        outcome: null,
+        completedAt: null,
+        learning: null,
+        evidenceIds: [uuid],
+      });
+      await render(experiment);
+      expect(container.querySelector("button")).toBeNull();
+      expect(container.textContent).toContain(
+        phase === "blocked"
+          ? "resolve any uncertain outcome"
+          : "collect the remaining closed-day reports",
+      );
+      expect(container.textContent).not.toContain(
+        "request separate exact publication approval",
+      );
+      expect(submitLanternCommand).not.toHaveBeenCalled();
+    },
+  );
 });
