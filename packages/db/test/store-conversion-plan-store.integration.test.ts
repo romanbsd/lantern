@@ -37,6 +37,7 @@ suite("observed conversion plan production SQL", () => {
     // and scope constraints; live drill separately exercises migrated tables.
     await sql.unsafe(`
       CREATE TABLE applications(id uuid PRIMARY KEY,company_id uuid NOT NULL);
+CREATE TABLE external_actions(application_id uuid NOT NULL,id uuid NOT NULL,action_type text NOT NULL,request jsonb NOT NULL,status text NOT NULL,PRIMARY KEY(application_id,id));
 CREATE TABLE evidence_records(application_id uuid NOT NULL,id uuid NOT NULL,company_id uuid NOT NULL,content jsonb NOT NULL,content_sha256 text NOT NULL,observed_at timestamptz NOT NULL,sensitivity text NOT NULL,source jsonb NOT NULL,created_by_id text,PRIMARY KEY(application_id,id));
 CREATE TABLE store_listing_owned_review_observations(application_id uuid NOT NULL,snapshot_id uuid NOT NULL,evidence_id uuid NOT NULL,observation_sha256 text NOT NULL,full_content jsonb NOT NULL,evidence_content jsonb NOT NULL,PRIMARY KEY(application_id,snapshot_id,evidence_id));
 CREATE FUNCTION owned_review_rating_observation_is_current(uuid,uuid) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT false $$;
@@ -200,6 +201,30 @@ CREATE TABLE store_listing_proposal_opportunities(application_id uuid NOT NULL,p
     expect(stored?.specification).toEqual(prepared);
   });
 
+  it("refuses a valid acquisition binding while another package publication is executing", async () => {
+    const h = await seed();
+    const plan = (await h.prepare()).storeConversionPlan!;
+    await sql`INSERT INTO external_actions(application_id,id,action_type,request,status) VALUES(${h.applicationId},${randomUUID()},'store_listing.publish.google_play',${sql.json({ packageName: "org.example.app", proposal: { id: randomUUID() } })},'executing')`;
+    // The fixture package is read from the canonical selected proposal, not guessed.
+    await sql`UPDATE external_actions SET request=jsonb_set(request,'{packageName}',to_jsonb((SELECT external_app_id FROM store_listing_proposals WHERE application_id=${h.applicationId} AND id=${h.proposalId}))) WHERE application_id=${h.applicationId}`;
+    await expect(
+      h.store.bind(
+        h.applicationId,
+        h.id,
+        plan.planSha256,
+        { type: "operator", id: "staff:1", requestId: randomUUID() },
+        h.target,
+      ),
+    ).rejects.toThrow("active or uncertain");
+    const [saved] = await sql<
+      Array<{ specification: { storeConversionPlan: { binding: unknown } } }>
+    >`SELECT specification FROM experiments WHERE application_id=${h.applicationId} AND id=${h.id}`;
+    expect(saved?.specification.storeConversionPlan.binding).toBeNull();
+    const [events] = await sql<
+      Array<{ count: number }>
+    >`SELECT count(*)::int AS count FROM experiment_events WHERE application_id=${h.applicationId} AND detail->>'operation'='store_conversion_plan.bind'`;
+    expect(events?.count).toBe(0);
+  });
   it("prepares exact immutable provenance, binds concurrently once and preserves draft status", async () => {
     const h = await seed();
     const prepared = await h.prepare(),

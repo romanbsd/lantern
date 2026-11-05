@@ -13,6 +13,7 @@ import {
 } from "@lantern/core";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { canonicalSha256 } from "./canonical-json.js";
+import { listingBindingAllowed } from "./listing-publication-guard.js";
 import {
   appendLifecycleEvent,
   type LifecycleActor,
@@ -125,6 +126,7 @@ export class PostgresStoreConversionPlanStore {
     });
     return this.sql.begin(async (rawTx) => {
       const tx = rawTx as unknown as Sql;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:listing-measurement`}, 0))`;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:experiment-request:${actor.requestId}`},0))`;
       const [receipt] = await tx<
         Array<{ detail: { requestSha256?: string; experiment?: unknown } }>
@@ -231,6 +233,18 @@ export class PostgresStoreConversionPlanStore {
             )
               throw new StoreConversionPlanError(
                 "The selected Google Play proposal or target digest is stale or invalid",
+              );
+            if (
+              !(await listingBindingAllowed(
+                tx,
+                applicationId,
+                validated.externalAppId,
+                validated.id,
+                validated.targetContentSha256,
+              ))
+            )
+              throw new StoreConversionPlanError(
+                "Another listing publication or measurement window is active or uncertain in this package",
               );
             plan = {
               ...plan,
