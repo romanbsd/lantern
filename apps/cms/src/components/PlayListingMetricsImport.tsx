@@ -102,6 +102,10 @@ function PlayListingMetricsImportForApplication({
     };
   }, []);
 
+  function isActive() {
+    return active.current;
+  }
+
   const hasImported = files.some((file) => file.status === "imported");
   const needsRecovery = files.some(
     (file) => file.status === "ambiguous" || file.status === "failed",
@@ -129,7 +133,9 @@ function PlayListingMetricsImportForApplication({
     const chosen = Array.from(selected);
     if (chosen.length === 0) return;
     if (chosen.length > maxBatchFiles) {
-      setBatchError(`Choose no more than ${maxBatchFiles} CSV files at once.`);
+      setBatchError(
+        `Choose no more than ${maxBatchFiles.toString()} CSV files at once.`,
+      );
       return;
     }
 
@@ -161,10 +167,10 @@ function PlayListingMetricsImportForApplication({
           entry.error =
             "Cannot read this file. Choose a UTF-8 CSV within the byte limit shown above.";
         }
-        if (!active.current) return;
+        if (!isActive()) return;
         next.push(entry);
       }
-      if (!active.current) return;
+      if (!isActive()) return;
       setFiles(next);
       if (next.some((file) => file.status === "previewFailed"))
         setBatchError(
@@ -172,7 +178,7 @@ function PlayListingMetricsImportForApplication({
         );
     } finally {
       inFlight.current = false;
-      if (active.current) setBusy(false);
+      if (isActive()) setBusy(false);
     }
   }
 
@@ -195,20 +201,21 @@ function PlayListingMetricsImportForApplication({
 
     try {
       for (const file of files) {
-        if (!active.current) return;
+        if (file.csv === null) return;
+        if (!isActive()) return;
         updateFile(file.key, { status: "previewing", error: undefined });
         let commandStatus: CommandStatus = { kind: "idle" };
         const outcome = await executeOperatorCommand(
           {
             type: "play_listing_csv.preview",
             applicationId,
-            input: { csv: file.csv! },
+            input: { csv: file.csv },
           },
           (next) => {
             commandStatus = next;
           },
         );
-        if (!active.current) return;
+        if (!isActive()) return;
         if (!outcome.ok) {
           previewFailed = true;
           updateFile(file.key, {
@@ -234,7 +241,7 @@ function PlayListingMetricsImportForApplication({
         updateFile(file.key, { status: "previewed", preview: parsed.data });
       }
 
-      if (!active.current) return;
+      if (!isActive()) return;
       if (previewFailed) {
         setBatchError(
           "All selected files need valid previews before any import can begin.",
@@ -251,20 +258,21 @@ function PlayListingMetricsImportForApplication({
       }
       const ownerByMetric = new Map<string, string>();
       for (const [index, item] of previews.entries()) {
+        const name = files[index]?.name ?? "Selected report";
         for (const metric of item.metrics) {
           const previous = ownerByMetric.get(metric);
           if (previous) {
             setBatchError(
-              `${playListingMetrics[metric].label} appears in both ${previous} and ${files[index]!.name}. Reports with overlapping metrics cannot be imported together.`,
+              `${playListingMetrics[metric].label} appears in both ${previous} and ${name}. Reports with overlapping metrics cannot be imported together.`,
             );
             return;
           }
-          ownerByMetric.set(metric, files[index]!.name);
+          ownerByMetric.set(metric, name);
         }
       }
     } finally {
       inFlight.current = false;
-      if (active.current) setBusy(false);
+      if (isActive()) setBusy(false);
     }
   }
 
@@ -283,7 +291,7 @@ function PlayListingMetricsImportForApplication({
     try {
       for (const file of files) {
         if (file.status === "imported") continue;
-        if (!active.current) return;
+        if (!isActive()) return;
         if (!file.preview || file.csv === null) return;
         updateFile(file.key, { status: "importing", error: undefined });
 
@@ -304,7 +312,7 @@ function PlayListingMetricsImportForApplication({
             commandStatus = next;
           },
         );
-        if (!active.current) return;
+        if (!isActive()) return;
 
         if (!outcome.ok) {
           const status = outcomeStatus(outcome);
@@ -340,7 +348,7 @@ function PlayListingMetricsImportForApplication({
       }
     } finally {
       inFlight.current = false;
-      if (active.current) setBusy(false);
+      if (isActive()) setBusy(false);
     }
   }
 
@@ -385,7 +393,7 @@ function PlayListingMetricsImportForApplication({
             <li
               key={file.key}
               className="space-y-2 rounded-xl border border-lantern-line-strong p-4 text-sm"
-              aria-label={`Report ${index + 1}: ${file.name}`}
+              aria-label={`Report ${(index + 1).toString()}: ${file.name}`}
             >
               <p className="font-semibold">{file.name}</p>
               <p aria-label={`Status for ${file.name}`}>
