@@ -55,7 +55,12 @@ node "$workflow_skill/scripts/verification.mjs" verify \
   "$PWD/workflow.project.json" "$PWD/.sol-luna/handoff-spec.json"
 ```
 
-The command runs `checks.acceptance` sequentially, stops at failure and records
+When configured, `checks.handoff` is the bounded pre-review recipe; otherwise
+the helper uses `checks.acceptance` for backward compatibility. Both recipes
+are validated as nonempty bounded command lists, and unknown check keys are
+rejected. The selected recipe name and commands are bound into check-cache and
+handoff receipts. Legacy check receipts without this binding are not reusable.
+The command runs the selected recipe sequentially, stops at failure and records
 absolute log paths, exit codes, timings and hashes. Successful checks are reused
 only when their inputs and retained logs match. Source changes during checks
 invalidate the receipt. A commit with identical source can reuse checks. Each

@@ -159,10 +159,19 @@ export function validateProfile(profile) {
     profile.jev.maxInputBytes > 24000
   )
     fail("invalid_profile");
-  if (!exactKeys(profile.checks, ["focused", "acceptance"]))
+  if (
+    !object(profile.checks) ||
+    !Object.hasOwn(profile.checks, "focused") ||
+    !Object.hasOwn(profile.checks, "acceptance") ||
+    Object.keys(profile.checks).some(
+      (key) => !["focused", "acceptance", "handoff"].includes(key),
+    )
+  )
     fail("invalid_profile");
   commandList(profile.checks.focused);
   commandList(profile.checks.acceptance);
+  if (Object.hasOwn(profile.checks, "handoff"))
+    commandList(profile.checks.handoff);
   if (
     !exactKeys(profile.ocr, ["preview", "review"]) ||
     !command(profile.ocr.preview) ||

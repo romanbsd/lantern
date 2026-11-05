@@ -181,11 +181,32 @@ test("profile validation rejects unknown configuration and out-of-policy models/
     { ...profile, jev: { ...profile.jev, timeoutMs: 0 } },
     { ...profile, jev: { ...profile.jev, maxInputBytes: 24001 } },
     { ...profile, checks: { ...profile.checks, focused: [["node", ""]] } },
+    { ...profile, checks: { ...profile.checks, handoff: [] } },
+    { ...profile, checks: { ...profile.checks, handoff: [["node", ""]] } },
+    { ...profile, checks: { ...profile.checks, extra: [["node", "--test"]] } },
   ])
     assert.throws(
       () => validateProfile(invalid),
       (error) => error.code === "invalid_profile",
     );
+});
+test("profile validation keeps handoff optional and acceptance required", () => {
+  assert.equal(validateProfile(profile), profile);
+  assert.throws(
+    () =>
+      validateProfile({
+        ...profile,
+        checks: { focused: profile.checks.focused },
+      }),
+    (error) => error.code === "invalid_profile",
+  );
+  assert.equal(
+    validateProfile({
+      ...profile,
+      checks: { ...profile.checks, handoff: [["node", "--test"]] },
+    }).checks.handoff.length,
+    1,
+  );
 });
 test("resolves profile artifact and board lock paths from configured values", () => {
   const custom = {

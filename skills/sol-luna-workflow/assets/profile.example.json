@@ -18,6 +18,7 @@
   },
   "checks": {
     "focused": [["npm", "test"]],
+    "handoff": [["npm", "test"]],
     "acceptance": [
       ["npm", "test"],
       ["npm", "run", "build"]
