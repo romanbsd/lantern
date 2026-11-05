@@ -1,8 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
   "projectId": "lantern",
   "repositoryRoot": "/Users/roman/projects/lantern",
   "boardDir": "/Users/roman/projects/lantern/kanban",
+  "paths": {
+    "artifactsDir": ".lantern-dev",
+    "boardLockFile": ".lantern-cli.lock"
+  },
   "plannerModel": "gpt-6.1-sol",
   "workerModel": "gpt-6-luna",
   "workerEffort": "high",

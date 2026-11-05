@@ -27,6 +27,7 @@ const FIELDS = [
   "projectId",
   "repositoryRoot",
   "boardDir",
+  "paths",
   "plannerModel",
   "workerModel",
   "workerEffort",
@@ -121,7 +122,7 @@ function commandList(value, required = true) {
 export function validateProfile(profile) {
   if (
     !exactKeys(profile, FIELDS) ||
-    profile.version !== 1 ||
+    profile.version !== 2 ||
     !nonempty(profile.projectId) ||
     typeof profile.repositoryRoot !== "string" ||
     !isAbsolute(profile.repositoryRoot) ||
@@ -130,6 +131,12 @@ export function validateProfile(profile) {
     profile.plannerModel !== "gpt-6.1-sol" ||
     profile.workerModel !== "gpt-6-luna" ||
     profile.workerEffort !== "high"
+  )
+    fail("invalid_profile");
+  if (
+    !exactKeys(profile.paths, ["artifactsDir", "boardLockFile"]) ||
+    !safeRelativeDirectory(profile.paths.artifactsDir) ||
+    !safeBasename(profile.paths.boardLockFile)
   )
     fail("invalid_profile");
   if (
@@ -163,6 +170,39 @@ export function validateProfile(profile) {
   )
     fail("invalid_profile");
   return profile;
+}
+
+function safeRelativeDirectory(value) {
+  return (
+    nonempty(value) &&
+    !isAbsolute(value) &&
+    !/^[A-Za-z]:/.test(value) &&
+    !value.includes("\\") &&
+    value
+      .split("/")
+      .every((part) => part.length > 0 && part !== "." && part !== "..")
+  );
+}
+
+function safeBasename(value) {
+  return (
+    nonempty(value) &&
+    value !== "." &&
+    value !== ".." &&
+    !isAbsolute(value) &&
+    !/^[A-Za-z]:/.test(value) &&
+    !value.includes("/") &&
+    !value.includes("\\") &&
+    !value.includes("\0")
+  );
+}
+
+export function resolveProfilePaths(profile) {
+  validateProfile(profile);
+  return {
+    artifactsRoot: resolve(profile.repositoryRoot, profile.paths.artifactsDir),
+    boardLockPath: join(profile.boardDir, profile.paths.boardLockFile),
+  };
 }
 
 export function readProfile(path) {
@@ -334,8 +374,7 @@ function validateBoardArgs(argv) {
   if (argv.some((part) => part === "--dir" || part.startsWith("--dir=")))
     fail("board_scope_override");
 }
-function lockInvocation(platform, boardDir, argv, pathEnv, lockfExists) {
-  const lockPath = join(boardDir, ".lantern-cli.lock");
+function lockInvocation(platform, lockPath, argv, pathEnv, lockfExists) {
   const lockExecutable = resolveLockExecutable(platform, pathEnv, lockfExists);
   if (!lockExecutable) fail("lock_unavailable");
   if (platform === "darwin")
@@ -377,7 +416,7 @@ export function board(
         ];
   const lock = lockInvocation(
     platform,
-    profile.boardDir,
+    resolveProfilePaths(profile).boardLockPath,
     commandArgs,
     pathEnv,
     lockfExists,

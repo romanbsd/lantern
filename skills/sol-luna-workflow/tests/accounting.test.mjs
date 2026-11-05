@@ -18,10 +18,11 @@ import { join } from "node:path";
 import { initRun, recordEvent, summarizeRun } from "../scripts/accounting.mjs";
 
 const projectProfile = (root) => ({
-  version: 1,
+  version: 2,
   projectId: "lantern",
   repositoryRoot: root,
   boardDir: join(root, "kanban"),
+  paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
   plannerModel: "gpt-6.1-sol",
   workerModel: "gpt-6-luna",
   workerEffort: "high",
