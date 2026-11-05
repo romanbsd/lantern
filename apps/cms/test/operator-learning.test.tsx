@@ -584,6 +584,14 @@ describe("OperatorLearning", () => {
       learning: null,
     });
     let html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Observing — collecting");
+    expect(html).toContain("Lifecycle: draft");
+    const currentProposals = learning.listingProposals ?? [];
+    learning.listingProposals = [];
+    expect(
+      renderToStaticMarkup(<OperatorLearning learning={learning} />),
+    ).toContain("Observing — collecting");
+    learning.listingProposals = currentProposals;
     expect(html).toContain("Measuring observed conversion");
     expect(html).toContain("42 observed visitors / 100 required");
     expect(html).toContain("2026-11-25");
@@ -621,6 +629,83 @@ describe("OperatorLearning", () => {
     expect(html).toContain("Observation inconclusive");
     expect(html).toContain("Advisory learning: Insufficient traffic");
     expect(html).toContain("not a causal win");
+    expect(html).toContain("Observation complete");
+    expect(html).toContain("Experiment outcome: pending");
+    expect(html).toContain("Lifecycle: draft");
+    experiment.storeConversionReadout = {
+      ...experiment.storeConversionReadout,
+      status: "blocked",
+      outcome: null,
+      completedAt: null,
+      learning: null,
+    };
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain("Observation blocked");
+    experiment.storeConversionReadout = {
+      ...experiment.storeConversionReadout,
+      status: "collecting",
+      outcome: null,
+      completedAt: null,
+      learning: null,
+    };
+    experiment.storeConversionReadout.planSha256 = "e".repeat(64);
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — refresh before continuing",
+    );
+    expect(html).not.toContain("Measuring observed conversion");
+    experiment.storeConversionReadout.planSha256 = plan.planSha256;
+    experiment.storeConversionReadout.bindRequestId =
+      "37373737-3737-4737-8737-373737373737";
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — refresh before continuing",
+    );
+    experiment.storeConversionReadout.bindRequestId = plan.binding.requestId;
+    experiment.storeConversionReadout.publication!.proposalId =
+      "38383838-3838-4838-8838-383838383838" as typeof proposal.id;
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — refresh before continuing",
+    );
+    experiment.storeConversionReadout.publication!.proposalId = proposal.id;
+    plan.experimentId =
+      "39393939-3939-4939-8939-393939393939" as typeof plan.experimentId;
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — refresh before continuing",
+    );
+    plan.experimentId = experiment.id;
+    plan.applicationId =
+      "22222222-2222-4222-8222-222222222222" as typeof plan.applicationId;
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — refresh before continuing",
+    );
+    plan.applicationId = applicationId as typeof plan.applicationId;
+    plan.binding.publicationTarget = undefined;
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — refresh before continuing",
+    );
+    plan.binding.publicationTarget = {
+      proposalId: proposal.id,
+      targetContentSha256: proposal.targetContentSha256,
+      baseSnapshotId: proposal.baseSnapshotId,
+      externalAppId: proposal.externalAppId,
+      reportingGraceDays: 7,
+    };
+    experiment.storeConversionReadout = {
+      ...experiment.storeConversionReadout,
+      status: "waiting_publication",
+      publication: null,
+    };
+    html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
+    expect(html).toContain(
+      "Observation unverified — awaiting verified publication",
+    );
+    expect(html).not.toContain("Measuring observed conversion");
+    expect(html).not.toContain("Measuring observed conversion");
     expect(submitLanternCommand).not.toHaveBeenCalled();
   });
   it("shows the exact observed plan and a bound plan never offers another binding or launch", () => {
@@ -782,6 +867,8 @@ describe("OperatorLearning", () => {
     };
     const html = renderToStaticMarkup(<OperatorLearning learning={learning} />);
     expect(html).toContain("Review draft experiments");
+    expect(html).toContain("Draft — not launched");
+    expect(html).toContain("Lifecycle: draft");
     expect(html).toContain(draft.message);
     expect(html).toContain("0% → 1%");
     expect(html).toContain("100");
