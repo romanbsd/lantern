@@ -237,6 +237,10 @@ const cards: readonly ApplicationCard[] = [
 ];
 
 describe("OperatorOverview", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("keeps the current mission step and scheduled check visible outside closed advanced details", () => {
     const html = renderToStaticMarkup(
       <OperatorOverview
@@ -529,6 +533,46 @@ describe("OperatorOverview", () => {
     expect(html).toContain("What moved after the last concluded experiment?");
     expect(html).toContain("Are collectors keeping the window fresh?");
     expect(html).toContain("last success 2026-09-06T01:00:00.000Z");
+  });
+
+  it("derives rendered collection freshness from the deadline without changing its receipt", () => {
+    const receipt = {
+      provider: "ga4",
+      stream: "daily-users",
+      status: "healthy" as const,
+      watermarkAt: "2026-11-03T00:00:00.000Z",
+      lastAttemptAt: "2026-11-03T00:00:00.000Z",
+      lastSuccessAt: "2026-11-03T00:00:00.000Z",
+      freshUntil: "2026-11-05T12:00:00.000Z",
+      errorCode: null,
+      errorMessage: null,
+    };
+    const overview: ApplicationOverview = {
+      ...draftOverview,
+      support: {
+        ...draftOverview.support,
+        collections: [receipt],
+      },
+    };
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const labels: string[] = [];
+    for (const currentTime of [
+      "2026-11-05T11:59:59.999Z",
+      "2026-11-05T12:00:00.000Z",
+      "2026-11-05T12:00:00.001Z",
+    ]) {
+      vi.setSystemTime(new Date(currentTime));
+      const html = renderToStaticMarkup(
+        <OperatorOverview overview={overview} chartWindow={emptyChartWindow} />,
+      );
+      labels.push(html.includes(">Fresh</") ? "Fresh" : "Stale");
+    }
+
+    expect(labels).toEqual(["Fresh", "Stale", "Stale"]);
+    expect(receipt.status).toBe("healthy");
+    expect(receipt.lastSuccessAt).toBe("2026-11-03T00:00:00.000Z");
+    expect(receipt.freshUntil).toBe("2026-11-05T12:00:00.000Z");
   });
 });
 

@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ApplicationChartWindow,
   ApplicationMeasurement,
@@ -142,6 +142,10 @@ const populatedChartWindow: ApplicationChartWindow = {
 };
 
 describe("OperatorMeasurement", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     applicationMeasurement.mockReset();
     applicationChartWindow.mockReset();
@@ -166,7 +170,77 @@ describe("OperatorMeasurement", () => {
     expect(html).not.toContain("No collection cursors are available.");
   });
 
+  it("renders unknown freshness for missing or invalid deadlines and preserves failed status", () => {
+    const measurement: ApplicationMeasurement = {
+      ...emptyMeasurement,
+      collections: [
+        {
+          provider: "google-analytics-data",
+          stream: "missing-deadline",
+          status: "healthy",
+          watermarkAt: null,
+          lastAttemptAt: "2026-11-03T08:00:00.000Z",
+          lastSuccessAt: "2026-11-03T08:00:00.000Z",
+          freshUntil: null,
+          errorCode: null,
+          errorMessage: null,
+        },
+        {
+          provider: "google-analytics-data",
+          stream: "invalid-deadline",
+          status: "healthy",
+          watermarkAt: null,
+          lastAttemptAt: "2026-11-03T08:00:00.000Z",
+          lastSuccessAt: "2026-11-03T08:00:00.000Z",
+          freshUntil: "not-a-timestamp",
+          errorCode: null,
+          errorMessage: null,
+        },
+        {
+          provider: "google-analytics-data",
+          stream: "missing-success-time",
+          status: "healthy",
+          watermarkAt: null,
+          lastAttemptAt: "2026-11-03T08:00:00.000Z",
+          lastSuccessAt: null,
+          freshUntil: "2026-12-03T08:00:00.000Z",
+          errorCode: null,
+          errorMessage: null,
+        },
+        {
+          provider: "google-analytics-data",
+          stream: "failed-with-future-deadline",
+          status: "failed",
+          watermarkAt: null,
+          lastAttemptAt: "2026-11-03T08:00:00.000Z",
+          lastSuccessAt: "2026-11-03T07:00:00.000Z",
+          freshUntil: "2026-12-03T08:00:00.000Z",
+          errorCode: "provider_timeout",
+          errorMessage: "Provider timeout",
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <OperatorMeasurement
+        measurement={measurement}
+        chartWindow={emptyChartWindow}
+      />,
+    );
+
+    expect(html.match(/>Unknown freshness</g)).toHaveLength(3);
+    expect(html).toMatch(/bg-orange-100[^\"]*\">Failed</);
+    expect(html).toContain("last success 2026-11-03T07:00:00.000Z");
+    expect(html).toContain("fresh until 2026-12-03T08:00:00.000Z");
+    expect(
+      measurement.collections.find(
+        (collection) => collection.stream === "failed-with-future-deadline",
+      )?.status,
+    ).toBe("failed");
+  });
+
   it("uses provider identity and current health/collection receipts instead of a configured permission claim", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:00:00.000Z"));
     const html = renderToStaticMarkup(
       <OperatorMeasurement
         measurement={workingConnectionMeasurement}
