@@ -103,7 +103,7 @@ function CollectionsSection({
                         : ""}
                     </p>
                   </div>
-                  <StatusPill {...collectionStatusDisplay(collection.status)} />
+                  <StatusPill {...collectionStatusDisplay(collection)} />
                 </div>
                 {collection.errorMessage ? (
                   <p className="mt-3 text-sm text-lantern-ink/80">
@@ -265,7 +265,7 @@ function CollectorConnectionCard({
                   className="flex flex-wrap items-center gap-2 text-xs"
                 >
                   <span>{collection.stream}</span>
-                  <StatusPill {...collectionStatusDisplay(collection.status)} />
+                  <StatusPill {...collectionStatusDisplay(collection)} />
                   <span className="text-lantern-muted">
                     last success {formatIso(collection.lastSuccessAt)}
                     {collection.freshUntil
