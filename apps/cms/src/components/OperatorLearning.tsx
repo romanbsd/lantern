@@ -586,6 +586,7 @@ function DraftExperimentsSection({
             id,
             specification.storeConversionPlan,
             specification.storeConversionReadout,
+            learning.listingProposals ?? [],
           )
         : null,
     ]),
@@ -1085,13 +1086,25 @@ function observedReadoutStatus(
   applicationId: string,
   experimentId: string,
   plan: StoreConversionMeasurementPlan,
-  readout?: StoreConversionReadout,
+  readout: StoreConversionReadout | undefined,
+  proposals: NonNullable<ApplicationLearning["listingProposals"]>,
 ): { label: string; verified: boolean } {
   if (!plan.binding) return { label: "Draft — not launched", verified: false };
   const target = plan.binding.publicationTarget;
+  const boundProposal = target
+    ? proposals.find((proposal) => proposal.id === target.proposalId)
+    : undefined;
+  const targetMatchesProposal =
+    !boundProposal ||
+    (boundProposal.applicationId === applicationId &&
+      boundProposal.platform === "google_play" &&
+      boundProposal.targetContentSha256 === target?.targetContentSha256 &&
+      boundProposal.baseSnapshotId === target.baseSnapshotId &&
+      boundProposal.externalAppId === target.externalAppId);
   const matchesBinding =
     plan.applicationId === applicationId &&
     plan.experimentId === experimentId &&
+    targetMatchesProposal &&
     Boolean(plan.binding.requestId) &&
     Boolean(target?.proposalId) &&
     Boolean(target?.targetContentSha256) &&
