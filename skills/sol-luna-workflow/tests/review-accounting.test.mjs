@@ -38,10 +38,10 @@ const nextTime = "2026-10-18T10:05:00.000Z";
 const sha = (char) => char.repeat(40);
 
 function repoFixture() {
-  const root = mkdtempSync(join(tmpdir(), "lantern-review-accounting-"));
+  const root = mkdtempSync(join(tmpdir(), "sample-review-accounting-"));
   const profile = {
     version: 2,
-    projectId: "lantern",
+    projectId: "sample",
     repositoryRoot: root,
     boardDir: join(root, "kanban"),
     paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
@@ -864,7 +864,7 @@ test("clean imports require complete empty comments; contradictory wrapper claim
 
 test("preview, foreign range, unsafe tokens, and external or symlink artifacts refuse", () => {
   const repo = repoFixture();
-  const outside = mkdtempSync(join(tmpdir(), "lantern-outside-review-"));
+  const outside = mkdtempSync(join(tmpdir(), "sample-outside-review-"));
   try {
     start(repo);
     const preview = writeReview(repo, "preview", {

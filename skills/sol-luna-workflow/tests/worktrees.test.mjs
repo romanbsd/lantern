@@ -32,7 +32,7 @@ function git(cwd, ...args) {
 }
 
 function fixture(t) {
-  const temp = mkdtempSync(join(tmpdir(), "lantern-worktrees-"));
+  const temp = mkdtempSync(join(tmpdir(), "sample-worktrees-"));
   const root = join(temp, "primary");
   const boardDir = join(temp, "canonical-board");
   const profilePath = join(temp, "primary-profile.json");
@@ -48,7 +48,7 @@ function fixture(t) {
   const baseSHA = git(root, "rev-parse", "HEAD");
   const profile = {
     version: 2,
-    projectId: "lantern-test",
+    projectId: "sample-test",
     repositoryRoot: root,
     boardDir,
     paths: { artifactsDir: ".sol-luna", boardLockFile: ".sol-luna-cli.lock" },
