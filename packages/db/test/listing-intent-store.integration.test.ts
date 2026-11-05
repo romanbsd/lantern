@@ -48,7 +48,7 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "64646464-6464-4464-8464-646464646464";
-  const prospectiveApplicationId = "67676767-6767-4767-8767-676767676767";
+  const prospectiveApplicationId = "abcdef67-6767-4767-8767-676767676767";
   const metrics = Object.keys(playListingMetrics) as PlayListingMetric[];
   let sql: ReturnType<typeof postgres>;
 
@@ -605,8 +605,8 @@ WHERE application_id=${prospectiveApplicationId} AND experiment_id=${experimentI
         requestId: randomUUID(),
       };
       const bound = await store.bind(
-        prospectiveApplicationId,
-        experimentId,
+        prospectiveApplicationId.toUpperCase(),
+        experimentId.toUpperCase(),
         plan.planSha256,
         bindActor,
         bindTarget,
@@ -716,6 +716,20 @@ WHERE application_id=${prospectiveApplicationId} AND experiment_id=${experimentI
         completedAt: null,
       });
       currentTime = new Date("2026-12-06T12:00:00.000Z");
+      const unresolvedId = randomUUID();
+      await sql`INSERT INTO external_actions(application_id,id,company_id,action_type,idempotency_key,request_sha256,request,status,created_at,trace_id,created_by_kind,created_by_id)
+        VALUES(${prospectiveApplicationId},${unresolvedId},${companyId},'store_listing.publish.google_play',${unresolvedId},${"d".repeat(64)},${sql.json({ packageName: plan.packageName })},'reconciling','2026-10-30T14:00:00Z',${unresolvedId},'service','fixture')`;
+      const held = await store.advance(prospectiveApplicationId, experimentId, {
+        type: "system",
+        id: "growth-mission",
+        requestId: randomUUID(),
+      });
+      expect(held.listingIntentReadout).toMatchObject({
+        status: "blocked",
+        outcome: null,
+        completedAt: null,
+      });
+      await sql`UPDATE external_actions SET status='failed',completed_at=${currentTime.toISOString()} WHERE application_id=${prospectiveApplicationId} AND id=${unresolvedId}`;
       const missingDeadline = await store.advance(
         prospectiveApplicationId,
         experimentId,

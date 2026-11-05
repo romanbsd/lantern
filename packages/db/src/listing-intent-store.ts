@@ -2,6 +2,8 @@
 import type { Sql } from "postgres";
 import {
   ApplicationConfigurationSchema,
+  ApplicationIdSchema,
+  ExperimentIdSchema,
   ExperimentSchema,
   ListingIntentPlanSchema,
   ListingIntentReadoutSchema,
@@ -194,16 +196,19 @@ export class PostgresListingIntentStore {
     rawExperimentId: string,
     actor: LifecycleActor,
   ): Promise<Experiment> {
+    const applicationId =
+      ApplicationIdSchema.parse(rawApplicationId).toLowerCase();
+    const experimentId =
+      ExperimentIdSchema.parse(rawExperimentId).toLowerCase();
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
-      const applicationId = rawApplicationId;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:listing-measurement`}, 0))`;
       const [row] = await tx<
         Array<{ specification: unknown; company_id: string }>
       >`
         SELECT experiment.specification, app.company_id::text
         FROM experiments experiment JOIN applications app ON app.id=experiment.application_id
-        WHERE experiment.application_id=${applicationId} AND experiment.id=${rawExperimentId} FOR UPDATE OF experiment`;
+        WHERE experiment.application_id=${applicationId} AND experiment.id=${experimentId} FOR UPDATE OF experiment`;
       if (!row)
         throw new ListingIntentStoreError(
           "Prospective experiment not found in application",
@@ -211,20 +216,20 @@ export class PostgresListingIntentStore {
       const experiment = ExperimentSchema.parse(row.specification);
       if (
         experiment.applicationId !== applicationId ||
-        experiment.id !== rawExperimentId
+        experiment.id !== experimentId
       )
         throw new ListingIntentStoreError(
           "Experiment scope does not match row",
         );
       const requestSha256 = canonicalSha256({
         applicationId,
-        experimentId: rawExperimentId,
+        experimentId: experimentId,
         actor: { type: actor.type, id: actor.id },
       });
       const receipt = await priorReceipt(
         tx,
         applicationId,
-        rawExperimentId,
+        experimentId,
         actor,
         "listing_intent.prepare",
         requestSha256,
@@ -250,7 +255,7 @@ export class PostgresListingIntentStore {
       >`
         SELECT id::text, content, content_sha256, company_id::text FROM evidence_records
         WHERE application_id=${applicationId} AND company_id=${row.company_id} AND source=${decisionSource}
-        AND content->>'experimentId'=${rawExperimentId} AND content->>'status'='draft_prepared'`;
+        AND content->>'experimentId'=${experimentId} AND content->>'status'='draft_prepared'`;
       if (decisions.length !== 1)
         throw new ListingIntentStoreError(
           "Exact prospective decision evidence is missing or ambiguous",
@@ -582,9 +587,12 @@ export class PostgresListingIntentStore {
     actor: LifecycleActor,
     target: { listingProposalId: string; targetContentSha256: string },
   ): Promise<Experiment> {
+    const applicationId =
+      ApplicationIdSchema.parse(rawApplicationId).toLowerCase();
+    const experimentId =
+      ExperimentIdSchema.parse(rawExperimentId).toLowerCase();
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
-      const applicationId = rawApplicationId;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:listing-measurement`}, 0))`;
       if (actor.type !== "operator")
         throw new ListingIntentStoreError(
@@ -596,7 +604,7 @@ export class PostgresListingIntentStore {
           company_id: string;
           package_name: string | null;
         }>
-      >`SELECT experiment.specification, app.company_id::text, config.configuration #>> '{stores,googlePlayPackage}' AS package_name FROM experiments experiment JOIN applications app ON app.id=experiment.application_id JOIN application_configurations config ON config.application_id=app.id WHERE experiment.application_id=${applicationId} AND experiment.id=${rawExperimentId} FOR UPDATE OF experiment`;
+      >`SELECT experiment.specification, app.company_id::text, config.configuration #>> '{stores,googlePlayPackage}' AS package_name FROM experiments experiment JOIN applications app ON app.id=experiment.application_id JOIN application_configurations config ON config.application_id=app.id WHERE experiment.application_id=${applicationId} AND experiment.id=${experimentId} FOR UPDATE OF experiment`;
       if (!row)
         throw new ListingIntentStoreError(
           "Experiment not found in application",
@@ -604,7 +612,7 @@ export class PostgresListingIntentStore {
       const experiment = ExperimentSchema.parse(row.specification);
       const requestSha256 = canonicalSha256({
         applicationId,
-        experimentId: rawExperimentId,
+        experimentId: experimentId,
         expectedPlanSha256,
         target,
         actor: { type: actor.type, id: actor.id },
@@ -612,7 +620,7 @@ export class PostgresListingIntentStore {
       const receipt = await priorReceipt(
         tx,
         applicationId,
-        rawExperimentId,
+        experimentId,
         actor,
         "listing_intent.bind",
         requestSha256,
@@ -733,13 +741,16 @@ export class PostgresListingIntentStore {
     rawExperimentId: string,
     actor: LifecycleActor,
   ): Promise<Experiment> {
+    const applicationId =
+      ApplicationIdSchema.parse(rawApplicationId).toLowerCase();
+    const experimentId =
+      ExperimentIdSchema.parse(rawExperimentId).toLowerCase();
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
-      const applicationId = rawApplicationId;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:listing-measurement`}, 0))`;
       const [row] = await tx<
         Array<{ specification: unknown }>
-      >`SELECT specification FROM experiments WHERE application_id=${applicationId} AND id=${rawExperimentId} FOR UPDATE`;
+      >`SELECT specification FROM experiments WHERE application_id=${applicationId} AND id=${experimentId} FOR UPDATE`;
       if (!row)
         throw new ListingIntentStoreError(
           "Experiment not found in application",
@@ -747,13 +758,13 @@ export class PostgresListingIntentStore {
       const experiment = ExperimentSchema.parse(row.specification);
       const requestSha256 = canonicalSha256({
         applicationId,
-        experimentId: rawExperimentId,
+        experimentId: experimentId,
         actor: { type: actor.type, id: actor.id },
       });
       const receipt = await priorReceipt(
         tx,
         applicationId,
-        rawExperimentId,
+        experimentId,
         actor,
         "listing_intent.advance",
         requestSha256,
@@ -1021,21 +1032,23 @@ export class PostgresListingIntentStore {
     rawApplicationId: string,
     actor: LifecycleActor,
   ): Promise<Experiment[]> {
+    const applicationId =
+      ApplicationIdSchema.parse(rawApplicationId).toLowerCase();
     const rows = await this.sql<
       Array<{ id: string }>
-    >`SELECT id::text FROM experiments WHERE application_id=${rawApplicationId} AND specification #>> '{listingIntentPlan,binding}' IS NOT NULL AND status NOT IN ('won','lost','inconclusive','scaled','retired') ORDER BY id`;
+    >`SELECT id::text FROM experiments WHERE application_id=${applicationId} AND specification #>> '{listingIntentPlan,binding}' IS NOT NULL AND status NOT IN ('won','lost','inconclusive','scaled','retired') ORDER BY id`;
     const result: Experiment[] = [];
     for (const row of rows) {
       const perExperimentActor = {
         ...actor,
         requestId: deriveIdempotentEvidenceId(
-          rawApplicationId,
+          applicationId,
           "listing-intent.advance",
           `${actor.requestId}:${row.id}`,
         ),
       };
       result.push(
-        await this.advance(rawApplicationId, row.id, perExperimentActor),
+        await this.advance(applicationId, row.id, perExperimentActor),
       );
     }
     return result;

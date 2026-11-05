@@ -1085,7 +1085,7 @@ suite("observed conversion readout production SQL", () => {
       WHERE application_id=${applicationId} AND id=${otherActionId}`;
   });
 
-  it("confounds a reconciling package publication that began before the tracked publication", async () => {
+  it("holds a reconciling package publication until its outcome is explicitly resolved", async () => {
     const copyId = await makeBoundExperimentCopy();
     const otherActionId = await insertOtherPublication(
       "reconciling",
@@ -1096,18 +1096,24 @@ suite("observed conversion readout production SQL", () => {
       () => currentTime,
     ).advance(applicationId, copyId, actor);
     expect(result.storeConversionReadout).toMatchObject({
-      status: "completed",
-      outcome: "inconclusive",
+      status: "blocked",
+      outcome: null,
+      completedAt: null,
       blocker: expect.stringContaining("publication"),
     });
     expect(result.status).toBe("draft");
     expect(result.decision).toBe("pending");
     await sql`UPDATE external_actions SET status='failed',completed_at=now()
       WHERE application_id=${applicationId} AND id=${otherActionId}`;
+    const resolved = await new PostgresStoreConversionReadoutStore(
+      sql,
+      () => currentTime,
+    ).advance(applicationId, copyId, actor);
+    expect(resolved.storeConversionReadout?.status).not.toBe("blocked");
   });
 
   it.each(["succeeded", "reconciling"])(
-    "treats an overlapping %s publication action as a confound",
+    "keeps an overlapping %s publication in the correct certainty state",
     async (actionStatus) => {
       const copyId = await makeBoundExperimentCopy();
       const otherActionId = await insertOtherPublication(actionStatus);
@@ -1116,8 +1122,8 @@ suite("observed conversion readout production SQL", () => {
         () => currentTime,
       ).advance(applicationId, copyId, actor);
       expect(result.storeConversionReadout).toMatchObject({
-        status: "completed",
-        outcome: "inconclusive",
+        status: actionStatus === "reconciling" ? "blocked" : "completed",
+        outcome: actionStatus === "reconciling" ? null : "inconclusive",
         blocker: expect.stringContaining("publication"),
       });
       expect(result.status).toBe("draft");
