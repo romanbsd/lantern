@@ -87,7 +87,7 @@ function readableTimestamp(value: string, timezone: string): string {
 
 function sourceAgeLabel(days: number | null): string {
   if (days === null) return "unknown";
-  return `${days} ${days === 1 ? "day" : "days"}`;
+  return `${days.toString()} ${days === 1 ? "day" : "days"}`;
 }
 
 export function PlayListingObservationPlan({
