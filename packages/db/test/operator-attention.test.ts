@@ -68,6 +68,31 @@ describe("deriveAttention", () => {
     expect(deriveRunFailureHistory(input)[0]?.lastFailedAt).toBeNull();
   });
 
+  it("omits only resolved listing proposals from active attention regardless of age", () => {
+    const items = deriveAttention(
+      sources({
+        storeListingProposals: [
+          proposal("current", "old-current", false, "2020-01-01T00:00:00.000Z"),
+          proposal("stale", "old-stale", false, "2020-01-02T00:00:00.000Z"),
+          proposal("current", "published", true, "2020-01-03T00:00:00.000Z"),
+        ],
+      }),
+    ).filter((item) => item.kind === "listing_proposal" || item.kind === "stale_listing_proposal");
+
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "listing-proposal:old-stale",
+        kind: "stale_listing_proposal",
+        occurredAt: "2020-01-02T00:00:00.000Z",
+      }),
+      expect.objectContaining({
+        id: "listing-proposal:old-current",
+        kind: "listing_proposal",
+        occurredAt: "2020-01-01T00:00:00.000Z",
+      }),
+    ]);
+  });
+
   it("still surfaces failed and reconciling external actions", () => {
     const items = deriveAttention(
       sources({
@@ -589,13 +614,16 @@ function alert(
 function proposal(
   status: "current" | "stale",
   id: string,
+  resolved = false,
+  createdAt = "2026-09-07T09:00:00.000Z",
 ): AttentionSources["storeListingProposals"][number] {
   return {
     id,
     applicationId,
     platform: "google_play",
     status,
-    createdAt: "2026-09-07T09:00:00.000Z",
+    createdAt,
+    resolved,
   };
 }
 

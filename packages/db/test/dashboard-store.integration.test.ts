@@ -878,6 +878,221 @@ WHERE id = '47474747-4747-4747-8747-474747474747'
       ),
     ).resolves.toBe("forest-guide");
   });
+
+  it("keeps unresolved historical listing proposals and hides only the exact published experiment target", async () => {
+    const publishedProposalId = "a1111111-1111-4111-8111-111111111111";
+    const unrelatedProposalId = "a2222222-2222-4222-8222-222222222222";
+    const staleProposalId = "a3333333-3333-4333-8333-333333333333";
+    const unrelatedPublishedProposalId =
+      "a4444444-4444-4444-8444-444444444444";
+    const baseSnapshotId = "b1111111-1111-4111-8111-111111111111";
+    const latestSnapshotId = "b2222222-2222-4222-8222-222222222222";
+    const otherApplicationSnapshotId =
+      "b3333333-3333-4333-8333-333333333333";
+    const packageName = "org.example.spore";
+    const baseRevision = "a".repeat(64);
+    const latestRevision = "b".repeat(64);
+    const otherRevision = "c".repeat(64);
+
+    await sql`INSERT INTO applications (
+      id, company_id, slug, name, status, default_monthly_budget_micros, timezone
+    ) VALUES (
+      ${otherApplicationId}, ${companyId}, 'dashboard-other-listing',
+      'Other listing application', 'active', 0, 'UTC'
+    )`;
+    await sql`INSERT INTO application_configurations (application_id, configuration)
+      SELECT ${otherApplicationId}, configuration
+        FROM application_configurations
+       WHERE application_id = ${applicationId}`;
+
+    for (const snapshot of [
+      {
+        applicationId,
+        id: baseSnapshotId,
+        version: 1,
+        revision: baseRevision,
+        requestId: "listing-history-base",
+      },
+      {
+        applicationId,
+        id: latestSnapshotId,
+        version: 2,
+        revision: latestRevision,
+        requestId: "listing-history-latest",
+      },
+      {
+        applicationId: otherApplicationId,
+        id: otherApplicationSnapshotId,
+        version: 1,
+        revision: otherRevision,
+        requestId: "listing-history-other-app",
+      },
+    ]) {
+      await sql`INSERT INTO store_listing_snapshots (
+        application_id, id, platform, external_app_id, version, source_revision,
+        revision_sha256, content, collected_at, request_sha256, request_id, created_by
+      ) VALUES (
+        ${snapshot.applicationId}, ${snapshot.id}, 'google_play', ${packageName},
+        ${snapshot.version}, ${snapshot.requestId}, ${snapshot.revision}, '{}', now(),
+        ${"d".repeat(64)}, ${snapshot.requestId}, 'operator'
+      )`;
+    }
+
+    for (const proposal of [
+      {
+        applicationId,
+        id: publishedProposalId,
+        snapshotId: baseSnapshotId,
+        revision: baseRevision,
+        requestId: "listing-proposal-published",
+        createdAt: "2026-10-27T00:00:00.000Z",
+      },
+      {
+        applicationId,
+        id: unrelatedProposalId,
+        snapshotId: latestSnapshotId,
+        revision: latestRevision,
+        requestId: "listing-proposal-unrelated",
+        createdAt: "2026-10-27T00:01:00.000Z",
+      },
+      {
+        applicationId,
+        id: staleProposalId,
+        snapshotId: baseSnapshotId,
+        revision: baseRevision,
+        requestId: "listing-proposal-stale",
+        createdAt: "2026-10-28T00:00:00.000Z",
+      },
+      {
+        applicationId,
+        id: unrelatedPublishedProposalId,
+        snapshotId: latestSnapshotId,
+        revision: latestRevision,
+        requestId: "listing-proposal-unrelated-published",
+        createdAt: "2026-10-29T00:00:00.000Z",
+      },
+      {
+        applicationId: otherApplicationId,
+        id: publishedProposalId,
+        snapshotId: otherApplicationSnapshotId,
+        revision: otherRevision,
+        requestId: "listing-proposal-same-id-other-app",
+        createdAt: "2026-10-27T00:00:00.000Z",
+      },
+    ]) {
+      await sql`INSERT INTO store_listing_proposals (
+        application_id, id, platform, external_app_id, base_snapshot_id,
+        base_revision_sha256, target_content, target_content_sha256, diff,
+        request_sha256, request_id, created_by, created_at
+      ) VALUES (
+        ${proposal.applicationId}, ${proposal.id}, 'google_play', ${packageName},
+        ${proposal.snapshotId}, ${proposal.revision}, '{}', ${"e".repeat(64)}, '[]',
+        ${"f".repeat(64)}, ${proposal.requestId}, 'operator', ${proposal.createdAt}
+      )`;
+    }
+
+    for (const publication of [
+      {
+        proposalId: publishedProposalId,
+        actionId: "c1111111-1111-4111-8111-111111111111",
+        approvalId: "d1111111-1111-4111-8111-111111111111",
+        experimentId: "e1111111-1111-4111-8111-111111111111",
+        hypothesisId: "f1111111-1111-4111-8111-111111111111",
+        requestSha256: "1".repeat(64),
+        requestId: "listing-publish-published",
+      },
+      {
+        proposalId: unrelatedPublishedProposalId,
+        actionId: "c2222222-2222-4222-8222-222222222222",
+        approvalId: "d2222222-2222-4222-8222-222222222222",
+        experimentId: "e2222222-2222-4222-8222-222222222222",
+        hypothesisId: "f2222222-2222-4222-8222-222222222222",
+        requestSha256: "2".repeat(64),
+        requestId: "listing-publish-unrelated",
+      },
+    ]) {
+      await sql`INSERT INTO external_actions (
+        application_id, id, company_id, action_type, risk_class, request,
+        idempotency_key, request_sha256, approved_request_sha256, status,
+        trace_id, causation_id, correlation_id, completed_at
+      ) VALUES (
+        ${applicationId}, ${publication.actionId}, ${companyId},
+        'store_listing.publish.google_play', 2,
+        ${sql.json({
+          packageName,
+          proposal: {
+            id: publication.proposalId,
+            applicationId,
+            platform: "google_play",
+            externalAppId: packageName,
+          },
+        })},
+        ${publication.requestId}, ${publication.requestSha256},
+        ${publication.requestSha256}, 'succeeded', ${runId},
+        ${publication.proposalId}, ${publication.proposalId}, now()
+      )`;
+      await sql`INSERT INTO external_action_approvals (
+        application_id, id, external_action_id, request_sha256, status,
+        resolved_at, resolved_by
+      ) VALUES (
+        ${applicationId}, ${publication.approvalId}, ${publication.actionId},
+        ${publication.requestSha256},
+        'approved', now(), 'operator'
+      )`;
+      await sql`UPDATE external_actions SET approval_id = ${publication.approvalId}
+        WHERE application_id = ${applicationId} AND id = ${publication.actionId}`;
+      await sql`INSERT INTO experiments (
+        application_id, id, hypothesis_id, title, status, specification
+      ) VALUES (
+        ${applicationId}, ${publication.experimentId}, ${publication.hypothesisId},
+        ${`Published listing experiment ${publication.requestId}`}, 'running',
+        ${sql.json({
+          storeConversionPlan: {
+            binding: {
+              publicationTarget: { proposalId: publication.proposalId },
+            },
+          },
+        })}
+      )`;
+    }
+
+    const store = new PostgresDashboardStore(sql);
+    const listingAttention = (await store.portfolioHome()).attention.filter(
+      (item) => item.id.startsWith("listing-proposal:"),
+    );
+    const mainApplicationItems = listingAttention.filter(
+      (item) => item.applicationId === applicationId,
+    );
+    const otherApplicationItems = listingAttention.filter(
+      (item) => item.applicationId === otherApplicationId,
+    );
+    const mainById = new Map(mainApplicationItems.map((item) => [item.id, item]));
+
+    expect(mainById.has(`listing-proposal:${publishedProposalId}`)).toBe(false);
+    expect(mainById.has(`listing-proposal:${unrelatedPublishedProposalId}`)).toBe(
+      false,
+    );
+    expect(mainById.get(`listing-proposal:${unrelatedProposalId}`)).toMatchObject({
+      kind: "listing_proposal",
+      applicationId,
+      occurredAt: "2026-10-27T00:01:00.000Z",
+    });
+    expect(mainById.get(`listing-proposal:${staleProposalId}`)).toMatchObject({
+      kind: "stale_listing_proposal",
+      applicationId,
+      occurredAt: "2026-10-28T00:00:00.000Z",
+    });
+    expect(otherApplicationItems).toEqual([
+      expect.objectContaining({
+        id: `listing-proposal:${publishedProposalId}`,
+        applicationId: otherApplicationId,
+        kind: "listing_proposal",
+      }),
+    ]);
+    await expect(store.applicationOverview(applicationId)).resolves.toMatchObject({
+      support: { listingSummary: expect.stringContaining("4 open proposals") },
+    });
+  });
 }
 
 function integrationPromotion(

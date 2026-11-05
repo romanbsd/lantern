@@ -174,6 +174,7 @@ export type AttentionListingProposal = {
   platform: "apple_app_store" | "google_play";
   status: "current" | "stale";
   createdAt: string;
+  resolved: boolean;
 };
 
 export type AttentionProductFeedback = {
@@ -360,6 +361,7 @@ export function deriveAttention(input: AttentionSources): AttentionItem[] {
   }
 
   for (const proposal of input.storeListingProposals) {
+      if (proposal.resolved) continue;
     const application = requireApplication(
       applications,
       proposal.applicationId,
