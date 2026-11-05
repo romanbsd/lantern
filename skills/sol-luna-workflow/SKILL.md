@@ -47,14 +47,16 @@ per worker. Follow [parallel worktrees](references/parallel.md) for provisioning
 dependency sequencing, accounting and serial integration. Shared-contract or
 dependent work must land first. Permissions come from the parent environment.
 
-Sol researches existing tools before code, writes/refines the spec and adverse
-cases, claims ready board work, and sends each worker a bounded
-[handoff](assets/worker-brief.md). Sol retains its parent/card coordination claim;
-parallel workers claim and renew their own child cards. A single worker delegated
-inside one card may operate under Sol's recorded claim. Renew claims at least
-every 30 minutes. Workers report changed files, checks and gaps; Sol verifies
-review and integration exits before child or parent closure. Follow project
-instructions over these generic defaults.
+Sol researches tools, owns the specification, shared contracts, adverse cases,
+parent claim and escalations, then sends a bounded [handoff](assets/worker-brief.md).
+The implementing Luna owns scoped implementation, required checks, candidate
+commits and the complete review loop: request an independent Luna review, inspect
+proof and findings, verify and fix actionable issues, rerun affected checks,
+commit fixes, and obtain a clean review of the new range. The reviewer must be a
+different agent from the implementer. The worker hands Sol a clean committed
+range and evidence; Sol owns final integration and acceptance. Workers claim and
+renew child cards at least every 30 minutes. Follow project instructions over
+these defaults.
 
 Jev supplies **advice** about readiness, splitting, recovery and review escalation.
 Use only an explicitly prepared, sanitized, project-scoped summary. Run
@@ -66,31 +68,29 @@ anything. Inspect advice and freshness; record Sol's actual decision and evidenc
 reference on the card. Missing credentials/service, uncertainty or bad output must
 never become permission to skip checks. No confidence value proves correctness.
 
-**OpenCodeReview is mandatory for each committed implementation slice and every
-fix range.** Run the project's fixed-range wrapper, inspect exact coverage and
-findings, verify findings against source, fix and test, then review the committed
-fixes. Resume incomplete reviews on unchanged input before editing when practical.
-Use the project's chosen primary lane; explicit `reviewMode:primary` authority
-permits direct independent host-selected Luna review without a paid native first
-attempt. Native remains the default for projects without that policy. Never waive failures or substitute
-Jev/Sol approval for review evidence. For an incomplete native review, prefer
-unchanged-input resume to reuse completed native items; use bounded native groups
-when they are likely to progress. Sol may use the separately user-authorized Luna
-delegate lane when actual native reports/attempts show a bottleneck; do not repeat
-zero-progress calls just to exhaust recovery.
-Follow the [delegate lane in the
-OpenCodeReview skill](../opencodereview/SKILL.md#user-authorized-luna-delegate-lane).
-Sol records the existing instruction in a separate range-bound authorization
-file; do not ask again when that authority already covers the review. Keep
-native reports/findings intact, require exact full-range selected coverage and
-excluded-file inspection, and record the host-selected reviewer honestly.
-Treat native comments as hypotheses: require `nativeCommentDispositions` with
-exactly one source-backed receipt per raw comment across all groups. Fix
-actionable findings from either lane. A clean delegate proof can satisfy
-the authorized delegate review gate while native findings remain unchanged.
-Inspect excluded tests/docs locally. Final required checks and integration must
-also pass before marking done. The board tracks implementation, review,
-validation, blockers and handoffs; it does not grant live-action authority.
+**OpenCodeReview is mandatory for every committed implementation and fix range.**
+The implementing worker runs the project's fixed-range wrapper. A separate Luna
+agent reviews; the implementer checks full selected/excluded coverage and source-
+backed findings, fixes actionable issues, runs affected checks, commits the fixes,
+and obtains a fresh review of the new range. Resume incomplete reviews on unchanged
+input when practical.
+Use the project's selected primary lane; explicit `reviewMode:primary` authority
+permits an independent host-selected Luna review without a paid native first
+attempt. Native remains default where the project has no policy. Never waive
+failures or substitute Jev/Sol approval for review evidence. For incomplete native
+reviews, prefer unchanged-input resume or bounded groups likely to progress; do not
+repeat zero-progress calls.
+Follow the [delegate lane in the OpenCodeReview skill](../opencodereview/SKILL.md#user-authorized-luna-delegate-lane).
+Use the existing range-bound authorization; do not ask again when it already covers
+the review. Preserve native reports/findings. Require exact full-range selected
+coverage, excluded-file inspection, and honest host-selected reviewer identity.
+Treat native comments as hypotheses: record one source-backed disposition per raw
+comment. The implementing worker fixes actionable findings from either lane and
+keeps original and fix-range evidence. A clean delegate proof satisfies only the
+authorized delegate review gate; it does not relabel native evidence or waive bugs.
+Final required checks and integration must pass before marking done. The board
+tracks implementation, review, validation, blockers and handoffs; it grants no
+live-action authority.
 
 After accepted integration, Sol must complete [worktree and branch cleanup](references/parallel.md#cleanup-before-closure)
 before closure: retain evidence outside disposable checkouts, remove eligible

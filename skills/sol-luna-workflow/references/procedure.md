@@ -87,10 +87,11 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
 
 ## Review, acceptance and closure
 
-1. Sol inspects the worker diff, tests and declared gaps. Check production callers,
-   authorization, lifecycle and other relevant project invariants.
-2. Run focused checks and inspect docs/tests omitted by OCR. Build changed shared
-   artifacts when required. Commit only owned paths after validation; follow the
+1. The implementing Luna inspects its diff, tests and declared gaps, including
+   production callers, authorization, lifecycle and other relevant invariants.
+2. The implementing worker runs focused checks and inspects docs/tests omitted by
+   review. Build changed shared artifacts when required. Commit only owned paths
+   after validation; follow the
    user's commit policy. Without authorization to commit, hand off for that step
    and leave the slice open because committed-range OCR cannot be completed.
    If serialized acceptance stops at a cheap static failure, fix related findings
@@ -102,8 +103,8 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    placeholders with those same values for both commands. Use a clean isolated
    coordinator; never recalculate a mutable HEAD between preview and execution.
    Use the project's selected primary lane once. The project's fast-path profile
-   prepares an authorized primary Luna request after scope/preflight; Sol invokes
-   one independent actual Luna reviewer. This needs no failed native attempt.
+   prepares an authorized primary Luna request after scope/preflight; the worker
+   coordinates one independent Luna reviewer. This needs no failed native attempt.
    Inspect official selected/excluded files; preparation is not review completion.
    Collect the complete bounded review pass before sealing a fix batch. Preliminary
    findings may be implemented in an isolated branch while review continues;
@@ -118,17 +119,17 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    provider/model/credentials.
 4. Prefer native unchanged-input resume or bounded group recovery when it is
    likely to make progress. Native unchanged-input resume reuses completed native
-   items; a new native group pass reviews the full selected set. Sol may use a
-   separate Luna delegate review when actual native reports/attempts show a
-   bottleneck. Do not repeat zero-progress calls just to exhaust recovery. The
+   items; a new native group pass reviews the full selected set. The implementing
+   worker follows the authorized primary lane and owns its review/fix cycle. Do
+   not repeat zero-progress calls just to exhaust recovery. The
    user must have explicitly authorized this lane within scope. Retain native
    reports and findings unchanged. Treat native comments as hypotheses: require
    `nativeCommentDispositions` with exactly one source-backed receipt per raw
    native comment across the groups, as specified in the project validation docs.
    Fix actionable findings from either lane. A clean delegate proof can satisfy
    the authorized delegate review gate while native findings remain unchanged;
-   this does not relabel native evidence or waive bugs. Sol records the applicable
-   user instruction in a separate
+   this does not relabel native evidence or waive bugs. The workflow coordinator
+   records the applicable user instruction in a separate
    range-bound authorization file; this does not ask the user to reapprove a
    range already covered by that instruction. Use the
    [OpenCodeReview delegate lane](../../opencodereview/SKILL.md#user-authorized-luna-delegate-lane)
@@ -149,8 +150,9 @@ the same cause trigger diagnosis/replanning by Sol before another attempt.
    unchanged report with `--resume <reportPath>`; never combine preview and
    resume. Use the OCR skill's bounded native recovery when it can preserve work
    or make progress. Do not apply native resume to delegate evidence.
-6. Verify actionable findings from either lane, fix and test them, commit scoped
-   fixes, then review the new committed fix range. Record accepted coverage for the original and fix
+6. The implementing worker verifies actionable findings from either lane, fixes
+   and tests them, commits scoped fixes, then reviews the new committed fix range.
+   Record accepted coverage for the original and fix
    ranges. No new source changes may remain uncovered. Any later source change
    invalidates relevant test/build/fingerprint evidence; repeat affected gates.
    Treat related findings from one round as one tested fix batch on the existing
