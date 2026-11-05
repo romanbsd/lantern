@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import {
   ExperimentOutcomeSchema,
   ExperimentSchema,
+  ListingIntentReadoutSchema,
   ExperimentStatusSchema,
   HypothesisSchema,
   ObservationSchema,
@@ -622,6 +623,35 @@ export class PostgresLifecycleStore implements LifecycleStore {
       }
       const current = ExperimentSchema.parse(rows[0].specification);
       assertExperimentTransition(current.status, toStatus);
+      if (
+        current.primaryMetric === "store_listing_install_click_through_rate" &&
+        (toStatus === "approved" || toStatus === "running")
+      ) {
+        const plan = current.listingIntentPlan;
+        if (!plan?.binding) {
+          throw new LifecycleConflictError(
+            "Prospective listing intent requires a bound plan before approval or running",
+          );
+        }
+        if (toStatus === "running") {
+          const readout = current.listingIntentReadout
+            ? ListingIntentReadoutSchema.parse(current.listingIntentReadout)
+            : null;
+          const publication = readout?.publication;
+          if (
+            (readout?.status !== "collecting" &&
+              readout?.status !== "completed") ||
+            readout.planSha256 !== plan.planSha256 ||
+            readout.bindRequestId !== plan.binding.requestId ||
+            !readout.window ||
+            publication?.proposalId !== plan.publicationTarget.proposalId
+          ) {
+            throw new LifecycleConflictError(
+              "Prospective listing intent requires verified publication readout before running",
+            );
+          }
+        }
+      }
       if (outcome) {
         await requireIds(
           tx,

@@ -49,20 +49,32 @@ function plusDays(day: string, count: number): string {
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[middle]!
-    : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  const upper = sorted[middle];
+  if (upper === undefined) {
+    throw new ListingIntentStoreError("Cannot calculate median from no values");
+  }
+  if (sorted.length % 2) return upper;
+  const lower = sorted[middle - 1];
+  if (lower === undefined) {
+    throw new ListingIntentStoreError("Median lower value is missing");
+  }
+  return (lower + upper) / 2;
 }
 function dayPlan(plan: PlayListingObservationPlan) {
   const visitors = plan.metrics.find(
     (item) => item.metric === "store_listing_install_intent_visitors",
-  )!;
+  );
   const clicks = plan.metrics.find(
     (item) => item.metric === "store_listing_unique_user_install_clicks",
-  )!;
+  );
   const ratio = plan.metrics.find(
     (item) => item.metric === "store_listing_install_click_through_rate",
-  )!;
+  );
+  if (!visitors || !clicks || !ratio) {
+    throw new ListingIntentStoreError(
+      "Canonical observation metrics are incomplete",
+    );
+  }
   return {
     day: plan.reportingDay,
     visitors: visitors.value,
@@ -156,10 +168,9 @@ async function verifyPlanEvidence(
   if (
     rows.length !== 3 ||
     rows.some((row) => {
-      const claim = expected.get(row.id);
+      const claim = expected.get(row.id) ?? { source: "", hash: "" };
       return (
         row.company_id !== companyId ||
-        !claim ||
         row.source !== claim.source ||
         row.content_sha256 !== claim.hash ||
         canonicalSha256(row.content) !== claim.hash
@@ -223,8 +234,7 @@ export class PostgresListingIntentStore {
         experiment.primaryMetric !==
           "store_listing_install_click_through_rate" ||
         experiment.status !== "draft" ||
-        experiment.target == null ||
-        !experiment.baseline
+        experiment.baseline == null
       )
         throw new ListingIntentStoreError(
           "Experiment is not an eligible prospective intent draft",
@@ -245,7 +255,12 @@ export class PostgresListingIntentStore {
         throw new ListingIntentStoreError(
           "Exact prospective decision evidence is missing or ambiguous",
         );
-      const decisionRow = decisions[0]!;
+      const decisionRow = decisions[0];
+      if (!decisionRow) {
+        throw new ListingIntentStoreError(
+          "Exact prospective decision evidence missing or ambiguous",
+        );
+      }
       if (canonicalSha256(decisionRow.content) !== decisionRow.content_sha256)
         throw new ListingIntentStoreError(
           "Prospective decision evidence hash is invalid",
@@ -257,10 +272,15 @@ export class PostgresListingIntentStore {
         notReadyReasons: [],
         prospective: {
           evidenceId: decisionRow.id,
-          decision: decisionRow.content as { [key: string]: unknown },
+          decision: decisionRow.content as Record<string, unknown>,
         },
       });
-      const decision = read.prospective!.decision;
+      const decision = read.prospective?.decision;
+      if (!decision) {
+        throw new ListingIntentStoreError(
+          "Exact prospective decision evidence missing or ambiguous",
+        );
+      }
       if (
         decision.applicationId !== applicationId ||
         decision.companyId !== row.company_id ||
@@ -277,8 +297,12 @@ export class PostgresListingIntentStore {
       >`
         SELECT content, content_sha256, company_id::text FROM evidence_records WHERE application_id=${applicationId} AND id=${decision.sourceProtocolId}`;
       const protocolRow = protocolRows[0];
+      if (!protocolRow) {
+        throw new ListingIntentStoreError(
+          "Source protocol evidence failed scope or hash validation",
+        );
+      }
       if (
-        !protocolRow ||
         protocolRow.company_id !== row.company_id ||
         canonicalSha256(protocolRow.content) !== protocolRow.content_sha256
       )
@@ -322,7 +346,12 @@ export class PostgresListingIntentStore {
         throw new ListingIntentStoreError(
           "Exact prospective preparation evidence is missing or ambiguous",
         );
-      const preparation = preparationRows[0]!;
+      const preparation = preparationRows[0];
+      if (!preparation) {
+        throw new ListingIntentStoreError(
+          "Exact prospective preparation evidence missing or ambiguous",
+        );
+      }
       if (
         preparation.company_id !== row.company_id ||
         canonicalSha256(preparation.content) !== preparation.content_sha256
@@ -338,14 +367,19 @@ export class PostgresListingIntentStore {
         facts?: Record<string, unknown>;
         baseContentSha256?: unknown;
       };
+      const facts = seedContent.facts;
+      if (!facts) {
+        throw new ListingIntentStoreError(
+          "Prospective preparation evidence has no facts",
+        );
+      }
       if (
         seedContent.baseContentSha256 !== canonicalSha256(base.content) ||
-        seedContent.facts?.sourceProtocolId !== decision.sourceProtocolId ||
-        seedContent.facts?.targetShortDescription !==
-          decision.targetShortDescription ||
-        seedContent.facts?.baseline !== decision.baseline ||
-        seedContent.facts?.target !== decision.target ||
-        canonicalSha256(seedContent.facts?.sourceObservationIds) !==
+        facts.sourceProtocolId !== decision.sourceProtocolId ||
+        facts.targetShortDescription !== decision.targetShortDescription ||
+        facts.baseline !== decision.baseline ||
+        facts.target !== decision.target ||
+        canonicalSha256(facts.sourceObservationIds) !==
           canonicalSha256(decision.sourceObservationIds)
       )
         throw new ListingIntentStoreError(
@@ -397,6 +431,15 @@ export class PostgresListingIntentStore {
           "Prospective decision baseline coverage changed",
         );
       const baselineRatio = median(eligible.map((item) => dayPlan(item).ratio));
+      const baselineReportingDay = [...eligible]
+        .map((item) => item.reportingDay)
+        .sort()
+        .at(-1);
+      if (!baselineReportingDay) {
+        throw new ListingIntentStoreError(
+          "Canonical baseline has no reporting days",
+        );
+      }
       if (Math.abs(baselineRatio - decision.baseline) > 1e-10)
         throw new ListingIntentStoreError(
           "Prospective decision baseline no longer matches canonical daily history",
@@ -456,10 +499,7 @@ export class PostgresListingIntentStore {
           "operator_declared_unfiltered_application" as const,
         timezone: "America/Los_Angeles" as const,
         baseline: {
-          reportingDay: [...eligible]
-            .map((item) => item.reportingDay)
-            .sort()
-            .at(-1)!,
+          reportingDay: baselineReportingDay,
           visitorDays: eligible
             .reduce((sum, item) => sum + BigInt(dayPlan(item).visitors), 0n)
             .toString(),
@@ -516,7 +556,7 @@ export class PostgresListingIntentStore {
         listingIntentPlan: plan,
         updatedAt: this.now().toISOString(),
       });
-      await tx`UPDATE experiments SET specification=${tx.json(updated)}, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
+      await tx`UPDATE experiments SET specification=${tx.json(updated)}, version=version+1, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
       await recordIntentReceipt(
         tx,
         applicationId,
@@ -578,7 +618,7 @@ export class PostgresListingIntentStore {
         requestSha256,
       );
       const plan = experiment.listingIntentPlan;
-      if (!plan || plan.planSha256 !== expectedPlanSha256)
+      if (plan?.planSha256 !== expectedPlanSha256)
         throw new ListingIntentStoreError("Prepared plan fingerprint changed");
       const fingerprint = canonicalSha256(
         Object.fromEntries(
@@ -669,7 +709,7 @@ export class PostgresListingIntentStore {
         listingIntentPlan: { ...plan, binding },
         updatedAt: this.now().toISOString(),
       });
-      await tx`UPDATE experiments SET specification=${tx.json(updated)}, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
+      await tx`UPDATE experiments SET specification=${tx.json(updated)}, version=version+1, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
       await recordIntentReceipt(
         tx,
         applicationId,
@@ -756,9 +796,10 @@ export class PostgresListingIntentStore {
       const appRows = await tx<
         Array<{ company_id: string; package_name: string | null }>
       >`SELECT app.company_id::text, config.configuration #>> '{stores,googlePlayPackage}' AS package_name FROM applications app JOIN application_configurations config ON config.application_id=app.id WHERE app.id=${applicationId}`;
+      const appRow = appRows[0];
       if (
-        appRows[0]?.company_id !== plan.companyId ||
-        appRows[0]?.package_name !== plan.packageName
+        appRow?.company_id !== plan.companyId ||
+        appRow.package_name !== plan.packageName
       )
         throw new ListingIntentStoreError(
           "Application company or package scope changed",
@@ -807,7 +848,7 @@ export class PostgresListingIntentStore {
           listingIntentReadout: readout,
           updatedAt: this.now().toISOString(),
         });
-        await tx`UPDATE experiments SET specification=${tx.json(updated)}, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
+        await tx`UPDATE experiments SET specification=${tx.json(updated)}, version=version+1, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
         await recordIntentReceipt(
           tx,
           applicationId,
@@ -878,7 +919,8 @@ export class PostgresListingIntentStore {
       );
       const ratio = days
         .filter((item) => item.ratio !== null)
-        .map((item) => item.ratio!);
+        .map((item) => item.ratio)
+        .filter((value): value is number => value !== null);
       const closed = pacificDay(this.now()) > endDay;
       const graceExpired = pacificDay(this.now()) > deadline;
       const complete = missingDays.length === 0;
@@ -939,7 +981,7 @@ export class PostgresListingIntentStore {
         completedAt: status === "completed" ? this.now().toISOString() : null,
         learning:
           status === "completed"
-            ? `Median daily listing intent ratio ${ratio.length ? median(ratio) : "unavailable"}; ${visitors.toString()} visitor-days across ${days.length} complete days. Descriptive only; no causal or acquisition claim.`
+            ? `Median daily listing intent ratio ${ratio.length ? String(median(ratio)) : "unavailable"}; ${visitors.toString()} visitor-days across ${String(days.length)} complete days. Descriptive only; no causal or acquisition claim.`
             : null,
         evidenceIds: [
           ...new Set([
@@ -956,7 +998,7 @@ export class PostgresListingIntentStore {
         listingIntentReadout: readout,
         updatedAt: this.now().toISOString(),
       });
-      await tx`UPDATE experiments SET specification=${tx.json(updated)}, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
+      await tx`UPDATE experiments SET specification=${tx.json(updated)}, version=version+1, updated_at=${this.now()} WHERE application_id=${applicationId} AND id=${experiment.id}`;
       await recordIntentReceipt(
         tx,
         applicationId,
@@ -981,7 +1023,7 @@ export class PostgresListingIntentStore {
   ): Promise<Experiment[]> {
     const rows = await this.sql<
       Array<{ id: string }>
-    >`SELECT id::text FROM experiments WHERE application_id=${rawApplicationId} AND specification #>> '{listingIntentPlan,binding}' IS NOT NULL ORDER BY id`;
+    >`SELECT id::text FROM experiments WHERE application_id=${rawApplicationId} AND specification #>> '{listingIntentPlan,binding}' IS NOT NULL AND status NOT IN ('won','lost','inconclusive','scaled','retired') ORDER BY id`;
     const result: Experiment[] = [];
     for (const row of rows) {
       const perExperimentActor = {
