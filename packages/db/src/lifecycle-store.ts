@@ -255,10 +255,27 @@ export class PostgresLifecycleStore implements LifecycleStore {
     });
   }
 
-  async createHypothesis(raw: Hypothesis): Promise<Hypothesis> {
+  async createHypothesis(
+    raw: Hypothesis,
+    options: { idempotent?: boolean } = {},
+  ): Promise<Hypothesis> {
     const value = HypothesisSchema.parse(raw);
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      if (options.idempotent) {
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${value.applicationId}:hypothesis:${value.id}`}, 0))`;
+        const [existing] = await tx<
+          SpecificationRow[]
+        >`SELECT specification FROM hypotheses WHERE application_id = ${value.applicationId} AND id = ${value.id}`;
+        if (existing) {
+          const stored = HypothesisSchema.parse(existing.specification);
+          if (canonicalSha256(stored) !== canonicalSha256(value))
+            throw new LifecycleConflictError(
+              "Hypothesis replay has conflicting content",
+            );
+          return stored;
+        }
+      }
       await requireIds(
         tx,
         "opportunities",
@@ -478,6 +495,16 @@ export class PostgresLifecycleStore implements LifecycleStore {
     }
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      if (value.primaryMetric === "store_listing_install_click_through_rate") {
+        await lockLifecycleApplication(tx, value.applicationId);
+        const [active] = await tx<
+          Array<{ id: string }>
+        >`SELECT id::text FROM experiments WHERE application_id = ${value.applicationId} AND specification->>'primaryMetric' = ${value.primaryMetric} AND status IN ('draft','approved','running','insufficient_data') AND id <> ${value.id} LIMIT 1`;
+        if (active)
+          throw new LifecycleConflictError(
+            "An intent experiment is already active for this application",
+          );
+      }
       if (options?.idempotent) {
         await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${value.applicationId}:experiment:${value.id}`}, 0))`;
         const [existing] = await tx<

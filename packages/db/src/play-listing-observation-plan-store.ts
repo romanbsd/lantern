@@ -11,10 +11,12 @@ import {
   playListingObservationPlanRevision,
   playListingReportingTimezone,
   type PlayListingMetric,
+  type PlayListingObservationPlan,
   type PlayListingObservationPlanRead,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
+import { PostgresPlayListingProspectiveStore } from "./play-listing-prospective-store.js";
 import {
   deriveIdempotentEvidenceId,
   recordEvidenceInTransaction,
@@ -51,6 +53,17 @@ type SourceRow = {
   import_request_id: string | null;
   attested_package_name: string | null;
   scope_attestation: string | null;
+};
+
+type BaselineSource = {
+  app: {
+    id: string;
+    company_id: string;
+    status: string;
+    configuration: unknown;
+  };
+  packageName: string;
+  rows: SourceRow[];
 };
 
 function pacificDay(value: Date): string {
@@ -93,7 +106,9 @@ export class PostgresPlayListingObservationPlanStore {
   async prepare(
     applicationId: string,
   ): Promise<PlayListingObservationPlanRead> {
-    const baseline = await this.loadBaseline(applicationId);
+    const source = await this.loadSource(applicationId);
+    if (!("rows" in source)) return source;
+    const baseline = this.baselineForRows(source);
     if (!baseline.plan || baseline.notReadyReasons.length > 0) return baseline;
     const plan = baseline.plan;
     const evidenceId = deriveIdempotentEvidenceId(
@@ -134,6 +149,15 @@ export class PostgresPlayListingObservationPlanStore {
     const saved = await this.sql.begin(async (transaction) => {
       return recordEvidenceInTransaction(transaction, evidence);
     });
+    const configuration = ApplicationConfigurationSchema.parse(
+      source.app.configuration,
+    );
+    await new PostgresPlayListingProspectiveStore(this.sql, this.now).prepare(
+      saved.id,
+      plan,
+      this.historyForRows(source, plan),
+      configuration.verifiedProductClaims ?? [],
+    );
     return this.read(applicationId, saved.id);
   }
 
@@ -141,7 +165,9 @@ export class PostgresPlayListingObservationPlanStore {
     applicationId: string,
     expectedEvidenceId?: string,
   ): Promise<PlayListingObservationPlanRead> {
-    const baseline = await this.loadBaseline(applicationId);
+    const source = await this.loadSource(applicationId);
+    if (!("rows" in source)) return source;
+    const baseline = this.baselineForRows(source);
     if (!baseline.plan) return baseline;
     const expectedId = deriveIdempotentEvidenceId(
       applicationId,
@@ -203,12 +229,54 @@ export class PostgresPlayListingObservationPlanStore {
       evidenceId: row.id,
       sourceAgeDays: dynamicAge,
       notReadyReasons,
+      ...(notReadyReasons.length === 0
+        ? await new PostgresPlayListingProspectiveStore(
+            this.sql,
+            this.now,
+          ).read(
+            row.id,
+            parsed.data,
+            this.historyForRows(source, parsed.data),
+            ApplicationConfigurationSchema.parse(source.app.configuration)
+              .verifiedProductClaims ?? [],
+          )
+        : {}),
     });
   }
 
-  private async loadBaseline(
+  private historyForRows(
+    source: BaselineSource,
+    latest: PlayListingObservationPlan,
+  ) {
+    const artifacts = new Map(
+      latest.metrics.map((metric) => [metric.metric, metric.artifactId]),
+    );
+    const cutoff = Temporal.PlainDate.from(latest.reportingDay)
+      .subtract({ days: 27 })
+      .toString();
+    const days = new Map<string, SourceRow[]>();
+    for (const row of source.rows) {
+      const day = pacificDay(row.window_start);
+      if (
+        day < cutoff ||
+        day > latest.reportingDay ||
+        artifacts.get(row.metric as PlayListingMetric) !== row.artifact_id
+      )
+        continue;
+      const rows = days.get(day) ?? [];
+      rows.push(row);
+      days.set(day, rows);
+    }
+    return [...days.values()]
+      .map((rows) => this.baselineForRows({ ...source, rows }, false))
+      .flatMap((read) =>
+        read.plan && read.notReadyReasons.length === 0 ? [read.plan] : [],
+      );
+  }
+
+  private async loadSource(
     applicationId: string,
-  ): Promise<PlayListingObservationPlanRead> {
+  ): Promise<BaselineSource | PlayListingObservationPlanRead> {
     const appRows = await this.sql<
       Array<{
         id: string;
@@ -272,6 +340,14 @@ export class PostgresPlayListingObservationPlanStore {
          AND series.metric = ANY(${metricNames}::text[])
        ORDER BY observation.window_end DESC, observation.normalized_at DESC, observation.id DESC
     `;
+    return { app, packageName, rows };
+  }
+
+  private baselineForRows(
+    source: BaselineSource,
+    checkFreshness = true,
+  ): PlayListingObservationPlanRead {
+    const { app, packageName, rows } = source;
     if (rows.length === 0) return notReady("no_csv_observations");
 
     const newestWindowEnd = rows[0]?.window_end;
@@ -285,7 +361,10 @@ export class PostgresPlayListingObservationPlanStore {
       reasons.push("source_day_not_closed");
     if (firstRow.artifact_collected_at.getTime() < newestWindowEnd.getTime())
       reasons.push("source_day_not_closed");
-    if (this.now().getTime() - newestWindowEnd.getTime() > maxSourceAgeMs)
+    if (
+      checkFreshness &&
+      this.now().getTime() - newestWindowEnd.getTime() > maxSourceAgeMs
+    )
       reasons.push("source_stale");
 
     const selected: SourceRow[] = [];

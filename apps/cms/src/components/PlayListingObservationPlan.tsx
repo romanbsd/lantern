@@ -156,11 +156,27 @@ export function PlayListingObservationPlan({
                 <li key={limitation}>{limitation}</li>
               ))}
             </ul>
-            <p className="text-sm font-medium">
-              Future experiment parameters remain unconfigured: target, minimum
-              sample, and duration. Separate approval is required before any
-              experiment can run.
-            </p>
+            {observation.activeIntentExperimentId ? (
+              <p className="text-sm font-medium">
+                Existing intent experiment{" "}
+                {observation.activeIntentExperimentId} remains authoritative. No
+                replacement or reset was created.{" "}
+                <a
+                  className="underline"
+                  href={`/applications/${plan.applicationId}/learning`}
+                >
+                  Review experiment
+                </a>
+              </p>
+            ) : observation.prospective ? (
+              <ProspectiveDecision observation={observation} />
+            ) : (
+              <p className="text-sm font-medium">
+                Future experiment parameters remain unconfigured: target,
+                minimum sample, and duration. Separate approval is required
+                before any experiment can run.
+              </p>
+            )}
             <details>
               <summary className="cursor-pointer text-sm font-medium">
                 Exact source and evidence
@@ -238,5 +254,102 @@ export function PlayListingObservationPlan({
         )}
       </Card>
     </section>
+  );
+}
+
+function ProspectiveDecision({
+  observation,
+}: {
+  observation: ApplicationMeasurement["playListingObservationPlan"];
+}) {
+  const prepared = observation.prospective;
+  if (!prepared) return null;
+  const decision = prepared.decision;
+  const percent = (value: number | null) =>
+    value === null
+      ? "Unknown"
+      : new Intl.NumberFormat("en-US", {
+          style: "percent",
+          maximumFractionDigits: 2,
+        }).format(value);
+  return (
+    <div className="space-y-3 border-t pt-3">
+      <h3 className="font-semibold">
+        {decision.status === "draft_prepared"
+          ? "Separate prospective draft prepared for review"
+          : "Prospective experiment needs more preparation"}
+      </h3>
+      <p className="text-sm">{decision.hypothesis}</p>
+      <p className="text-sm">{decision.rationale}</p>
+      <dl className="text-sm space-y-1">
+        <div>
+          <dt className="font-medium">Retained baseline</dt>
+          <dd>
+            {decision.baselineDays} complete reporting days;{" "}
+            {formatCount(decision.visitorDays)} visitor-days. Median daily rate:{" "}
+            {percent(decision.baseline)}.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium">Proposed frozen criteria</dt>
+          <dd>
+            {percent(decision.target)} median daily rate over{" "}
+            {decision.durationDays} days, at least {decision.minimumVisitorDays}{" "}
+            visitor-days. Planning heuristics; not a power calculation.
+          </dd>
+        </div>
+        {decision.targetShortDescription ? (
+          <div>
+            <dt className="font-medium">Verified wording variant</dt>
+            <dd>{decision.targetShortDescription}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <p role="status" className="text-sm font-medium">
+        Next: {decision.nextStep}
+      </p>
+      <p className="text-sm">
+        No approval or launch has occurred. A compatible intent measurement
+        binding and separate exact approval are still required. The original
+        acquisition experiment is unchanged.
+      </p>
+      {decision.experimentId ? (
+        <p className="text-sm">
+          <a
+            className="underline"
+            href={`/applications/${decision.applicationId}/learning`}
+          >
+            Review experiment {decision.experimentId}
+          </a>
+        </p>
+      ) : null}
+      {decision.listingProposalId ? (
+        <p className="text-sm">
+          <a
+            className="underline"
+            href={`/applications/${decision.applicationId}/listing?proposalId=${decision.listingProposalId}`}
+          >
+            Review listing proposal {decision.listingProposalId}
+          </a>
+        </p>
+      ) : null}
+      <details>
+        <summary className="cursor-pointer text-sm font-medium">
+          Prospective assumptions, failure conditions and evidence
+        </summary>
+        <ul className="list-disc pl-5 text-sm">
+          {[...decision.assumptions, ...decision.failureConditions].map(
+            (item) => (
+              <li key={item}>{item}</li>
+            ),
+          )}
+        </ul>
+        <p className="break-all text-xs">
+          Decision evidence {prepared.evidenceId}; protocol{" "}
+          {decision.sourceProtocolId}; prepared {decision.preparedAt}.
+          Observations: {decision.sourceObservationIds.join(", ")}.
+        </p>
+      </details>
+    </div>
   );
 }

@@ -76,6 +76,10 @@ export interface StoreListingStore {
   listProposals(
     applicationId: string,
   ): Promise<readonly StoreListingProposal[]>;
+  requireProposal(
+    applicationId: string,
+    proposalId: string,
+  ): Promise<StoreListingProposal>;
   createProposal(
     applicationId: string,
     input: StoreListingProposalInput,
@@ -417,6 +421,13 @@ export class PostgresStoreListingStore implements StoreListingStore {
     applicationId: string,
   ): Promise<readonly StoreListingProposal[]> {
     return listProposals(this.sql, applicationId);
+  }
+
+  async requireProposal(
+    applicationId: string,
+    proposalId: string,
+  ): Promise<StoreListingProposal> {
+    return requireProposal(this.sql, applicationId, proposalId);
   }
 
   async createProposal(

@@ -210,4 +210,96 @@ describe("PlayListingObservationPlan", () => {
     expect(container.textContent).toContain("more than seven days old");
     expect(container.textContent).not.toContain("0 visitors");
   });
+  it("shows saved prospective criteria, provenance and binding limits without implying approval or launch", () => {
+    const base =
+      fixture() as unknown as ApplicationMeasurement["playListingObservationPlan"];
+    const observation: ApplicationMeasurement["playListingObservationPlan"] = {
+      ...base,
+      prospective: {
+        evidenceId: evidenceId as NonNullable<
+          ApplicationMeasurement["playListingObservationPlan"]["prospective"]
+        >["evidenceId"],
+        decision: {
+          revision: "play-listing-prospective.v1",
+          applicationId: base.plan!.applicationId,
+          companyId: base.plan!.companyId,
+          sourceProtocolId: evidenceId as NonNullable<
+            ApplicationMeasurement["playListingObservationPlan"]["prospective"]
+          >["evidenceId"],
+          preparedAt: "2026-11-05T12:00:00Z",
+          status: "draft_prepared",
+          baselineDays: 7,
+          visitorDays: "140",
+          baseline: 0.2,
+          target: 0.22,
+          minimumBaselineDays: 7,
+          minimumVisitorDays: "100",
+          durationDays: 28,
+          aggregation: "median_daily_ratio",
+          hypothesis:
+            "Verified benefit ordering may improve the median daily intent ratio.",
+          rationale:
+            "Conservative planning policy; no causal acquisition claim.",
+          nextStep:
+            "Review the saved variant and bind compatible intent measurement before separate approval.",
+          assumptions: [
+            "Operator attested",
+            "Not period unique",
+            "No significance estimate",
+          ],
+          failureConditions: [
+            "Missing days are inconclusive",
+            "Concurrent changes prevent attribution",
+          ],
+          sourceObservationIds: [
+            visitorsObservationId,
+            clicksObservationId,
+            rateObservationId,
+          ] as NonNullable<
+            ApplicationMeasurement["playListingObservationPlan"]["prospective"]
+          >["decision"]["sourceObservationIds"],
+          targetShortDescription: "Cultivation planning. Grow journal",
+          listingProposalId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          experimentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          approvalRequired: true,
+          automaticLaunch: false,
+        },
+      },
+    };
+    const container = render(observation);
+    expect(container.textContent).toContain("draft prepared for review");
+    expect(container.textContent).toContain("140 visitor-days");
+    expect(container.textContent).toContain("Median daily rate: 20%");
+    expect(container.textContent).toContain(
+      "22% median daily rate over 28 days",
+    );
+    expect(container.textContent).toContain("not a power calculation");
+    expect(container.textContent).toContain(
+      "No approval or launch has occurred",
+    );
+    expect(container.textContent).toContain(
+      "compatible intent measurement binding",
+    );
+    expect(container.textContent).toContain(
+      "original acquisition experiment is unchanged",
+    );
+    expect(container.textContent).not.toContain(
+      "parameters remain unconfigured",
+    );
+    expect(
+      container.querySelector('a[href*="proposalId=aaaaaaaa"]'),
+    ).not.toBeNull();
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).toContain(evidenceId);
+    expect(container.textContent).toContain(visitorsObservationId);
+    observation.prospective!.decision.status = "collect_baseline";
+    observation.prospective!.decision.experimentId = null;
+    observation.prospective!.decision.listingProposalId = null;
+    observation.prospective!.decision.nextStep =
+      "Refresh three CSVs; only 4 complete days available.";
+    const missing = render(observation);
+    expect(missing.textContent).toContain("only 4 complete days available");
+    expect(missing.textContent).toContain("needs more preparation");
+    expect(missing.querySelector("a")).toBeNull();
+  });
 });
