@@ -130,9 +130,9 @@ export class PostgresExperimentDecisionStore implements ExperimentDecisionStore 
       );
       if (!experiment)
         throw new ExperimentDecisionNotFoundError("Experiment was not found");
-      if (experiment.storeConversionPlan)
+      if (experiment.storeConversionPlan || experiment.listingIntentPlan)
         throw new ExperimentDecisionBindingConflictError(
-          "Observed store-conversion plans cannot be replaced by assignment-based bindings",
+          "Measurement plans cannot be replaced by assignment-based bindings",
         );
       const plans = await transaction<Array<{ exists: boolean }>>`
         SELECT EXISTS (
