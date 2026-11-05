@@ -111,3 +111,12 @@ consumed unchanged. The final integration manifest includes those exact paths
 only so full-range review and canonical validation from the shared batch
 baseline cover the current combined source; this grants no authority to edit
 that task's implementation. Task330's product ownership remains the paths above.
+
+## SQL coverage lane
+
+The intent preparation/execution stores and publication guard follow the existing
+real-PostgreSQL coverage lane: unit-only coverage excludes these SQL modules when
+integration tests are disabled, and includes them when explicitly enabled. The
+coverage thresholds remain unchanged. Canonical acceptance still requires the
+serialized real-PostgreSQL suite plus unit coverage and all other quality checks.
+The integration manifest also owns `vitest.config.ts` for that conditional list.
