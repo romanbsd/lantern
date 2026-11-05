@@ -212,8 +212,8 @@ export function PlayListingObservationPlan({
                       {metricLabels[metric.metric] ?? metric.metric} exact value
                     </dt>
                     <dd>
-                      {metric.value} {metric.unit}; observation ID{" "}
-                      {metric.observationId}; artifact ID {metric.artifactId}
+                      {metric.metric}: {metric.value} {metric.unit}; observation
+                      ID {metric.observationId}; artifact ID {metric.artifactId}
                     </dd>
                   </div>
                 ))}
