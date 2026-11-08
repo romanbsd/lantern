@@ -106,7 +106,7 @@ describe("bounded public forum reader", () => {
         applicationId: "app-1",
         sourceId: "permies-fungi",
         sourceRevision: "registry-v1",
-        provider: "public_forum",
+        provider: "public-forum",
         coverage: "discovered_snippet",
         sourceUrl: "https://permies.com/f/39/fungi",
         retrievedAt: now.toISOString(),

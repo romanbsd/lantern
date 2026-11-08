@@ -40,7 +40,7 @@ type ForumSourceProvenance = {
   applicationId: string;
   sourceId: string;
   sourceRevision: string;
-  provider: "public_forum";
+  provider: "public-forum";
   query: string;
   sourceUrl: string;
   retrievedAt: string;
@@ -542,7 +542,7 @@ function provenance(input: {
     applicationId: input.source.applicationId,
     sourceId: input.source.sourceId,
     sourceRevision: input.source.sourceRevision,
-    provider: "public_forum",
+    provider: "public-forum",
     query: input.source.query,
     sourceUrl: input.sourceUrl,
     retrievedAt: input.retrievedAt.toISOString(),
