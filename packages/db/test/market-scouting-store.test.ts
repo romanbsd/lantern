@@ -65,6 +65,27 @@ describe("PostgresMarketScoutingStore", () => {
     ]);
   });
 
+  it("reads current findings only through the current company-scoped public/internal evidence pointer", async () => {
+    let query = "";
+    const store = new PostgresMarketScoutingStore(
+      fakeSql((statement) => {
+        query = statement;
+        return [];
+      }),
+    );
+
+    await expect(store.listCurrentFindings(applicationId)).resolves.toEqual([]);
+
+    expect(query).toContain("JOIN social_listening_mentions mention");
+    expect(query).toContain("mention.company_id = cycle.company_id");
+    expect(query).toContain("mention.lifecycle = 'active'");
+    expect(query).toContain("evidence.company_id = cycle.company_id");
+    expect(query).toContain("evidence.sensitivity IN ('public', 'internal')");
+    expect(query).toContain("evidence.expires_at > statement_timestamp()");
+    expect(query).toContain("evidence.content->>'lifecycle' = 'active'");
+    expect(query).toContain("WHERE cycle.application_id = ?");
+  });
+
   it("uses the scoped policy-revision-cycle unique key for atomic admission", async () => {
     const statements: string[] = [];
     let inserted = true;
