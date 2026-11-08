@@ -290,7 +290,7 @@ describe("market scouting worker handler", () => {
       }>;
     };
 
-    expect(authority.resolve).toHaveBeenCalledOnce();
+    expect(authority.resolve).toHaveBeenCalledTimes(2);
     expect(executor.executeSource).toHaveBeenCalledWith(
       expect.objectContaining({
         remaining: {
@@ -320,5 +320,162 @@ describe("market scouting worker handler", () => {
         }),
       }),
     );
+  });
+
+  it.each(["pause", "revision", "platform stop", "cancellation"] as const)(
+    "rechecks dispatch authority after async source resolution when %s changes",
+    async (change) => {
+      let activePolicy = policy;
+      let stopped = false;
+      let cancelled = false;
+      let resolveAuthority!: (value: {
+        readiness: "ready";
+        authorityRevision: string;
+        reason: null;
+      }) => void;
+      const authorityGate = new Promise<{
+        readiness: "ready";
+        authorityRevision: string;
+        reason: null;
+      }>((resolve) => {
+        resolveAuthority = resolve;
+      });
+      const store = {
+        getPolicy: vi.fn(async () => activePolicy),
+        admitCycle: vi.fn(async () => true),
+        getCycleState: vi.fn(async () => null),
+        updateCycleProgress: vi.fn(async () => true),
+        settleCycle: vi.fn(async () => {}),
+        advanceNextDue: vi.fn(async () => true),
+      };
+      const executor = { executeSource: vi.fn() };
+      const authority = { resolve: vi.fn(async () => authorityGate) };
+      const handler = createMarketScoutingHandler({
+        store: store as never,
+        loadApplication: async () => app,
+        isStopped: async () => stopped,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+        executor,
+        sourceAuthority: authority,
+        now: () => new Date("2026-11-08T06:05:00.000Z"),
+      });
+
+      const run = handler({
+        ...executionContext(),
+        isCancellationRequested: async () => cancelled,
+      });
+      await vi.waitFor(() => expect(authority.resolve).toHaveBeenCalledOnce());
+      if (change === "pause") activePolicy = { ...policy, lifecycle: "paused" };
+      if (change === "revision") activePolicy = { ...policy, revision: 2 };
+      if (change === "platform stop") stopped = true;
+      if (change === "cancellation") cancelled = true;
+      resolveAuthority({
+        readiness: "ready",
+        authorityRevision: "permies-authority-7",
+        reason: null,
+      });
+
+      const result = (await run) as { status: string };
+
+      expect(result.status).toBe(
+        change === "cancellation" ? "completed" : "partial",
+      );
+      expect(executor.executeSource).not.toHaveBeenCalled();
+      expect(store.updateCycleProgress).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["pause", "revision", "platform stop", "cancellation"] as const)(
+    "rechecks dispatch authority after executing progress persistence when %s changes",
+    async (change) => {
+      let activePolicy = policy;
+      let stopped = false;
+      let cancelled = false;
+      let finishProgress!: (persisted: boolean) => void;
+      const progressGate = new Promise<boolean>((resolve) => {
+        finishProgress = resolve;
+      });
+      const store = {
+        getPolicy: vi.fn(async () => activePolicy),
+        admitCycle: vi.fn(async () => true),
+        getCycleState: vi.fn(async () => null),
+        updateCycleProgress: vi
+          .fn(async () => true)
+          .mockImplementationOnce(async () => progressGate),
+        settleCycle: vi.fn(async () => {}),
+        advanceNextDue: vi.fn(async () => true),
+      };
+      const executor = { executeSource: vi.fn() };
+      const authority = {
+        resolve: vi.fn(async () => ({
+          readiness: "ready" as const,
+          authorityRevision: "permies-authority-7",
+          reason: null,
+        })),
+      };
+      const handler = createMarketScoutingHandler({
+        store: store as never,
+        loadApplication: async () => app,
+        isStopped: async () => stopped,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+        executor,
+        sourceAuthority: authority,
+        now: () => new Date("2026-11-08T06:05:00.000Z"),
+      });
+
+      const run = handler({
+        ...executionContext(),
+        isCancellationRequested: async () => cancelled,
+      });
+      await vi.waitFor(() =>
+        expect(store.updateCycleProgress).toHaveBeenCalledOnce(),
+      );
+      if (change === "pause") activePolicy = { ...policy, lifecycle: "paused" };
+      if (change === "revision") activePolicy = { ...policy, revision: 2 };
+      if (change === "platform stop") stopped = true;
+      if (change === "cancellation") cancelled = true;
+      finishProgress(true);
+
+      const result = (await run) as { status: string };
+
+      expect(result.status).toBe(
+        change === "cancellation" ? "completed" : "partial",
+      );
+      expect(executor.executeSource).not.toHaveBeenCalled();
+      expect(store.updateCycleProgress).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("refuses source dispatch when the executing progress compare-and-set fails", async () => {
+    const store = {
+      getPolicy: vi.fn(async () => policy),
+      admitCycle: vi.fn(async () => true),
+      getCycleState: vi.fn(async () => null),
+      updateCycleProgress: vi.fn(async () => false),
+      settleCycle: vi.fn(async () => {}),
+      advanceNextDue: vi.fn(async () => true),
+    };
+    const executor = { executeSource: vi.fn() };
+    const handler = createMarketScoutingHandler({
+      store: store as never,
+      loadApplication: async () => app,
+      isStopped: async () => false,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      executor,
+      sourceAuthority: {
+        resolve: async () => ({
+          readiness: "ready",
+          authorityRevision: "permies-authority-7",
+          reason: null,
+        }),
+      },
+      now: () => new Date("2026-11-08T06:05:00.000Z"),
+    });
+
+    await expect(handler(executionContext())).rejects.toThrow(
+      "executing receipt was not conditionally persisted",
+    );
+    expect(store.updateCycleProgress).toHaveBeenCalledOnce();
+    expect(executor.executeSource).not.toHaveBeenCalled();
   });
 });

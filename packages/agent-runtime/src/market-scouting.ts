@@ -81,6 +81,12 @@ type MarketScoutingStore = Pick<
 >;
 
 const hourMs = 60 * 60 * 1_000;
+type DispatchBlockReason = {
+  readiness: "configured" | "access_needed" | "unsupported";
+  outcome: "blocked" | "not_attempted";
+  errorCode: string;
+  errorSummary: string;
+};
 const blankSourceReceipt = (input: {
   policy: MarketScoutingPolicyHead;
   source: MarketScoutingSourcePolicy;
@@ -264,6 +270,111 @@ export function createMarketScoutingHandler(deps: {
     let pageReads = 0;
     let candidates = 0;
     let uncertain = false;
+    const dispatchBlock = async (): Promise<DispatchBlockReason | null> => {
+      const currentPolicy = await deps.store.getPolicy(run.applicationId);
+      if (
+        currentPolicy?.lifecycle !== "active" ||
+        currentPolicy.revision !== policy.revision ||
+        currentPolicy.policyDigest !== policy.policyDigest ||
+        currentPolicy.applicationId !== run.applicationId ||
+        currentPolicy.companyId !== run.companyId
+      ) {
+        return {
+          readiness: "configured" as const,
+          outcome: "blocked" as const,
+          errorCode: "policy_changed",
+          errorSummary: "The active scouting policy changed before dispatch",
+        };
+      }
+      const liveApplication = await deps.loadApplication(run.applicationId);
+      if (
+        liveApplication?.companyId !== run.companyId ||
+        liveApplication.status !== "active" ||
+        !liveApplication.controls.externalActionsEnabled
+      ) {
+        return {
+          readiness: "access_needed" as const,
+          outcome: "blocked" as const,
+          errorCode: "external_reads_disabled",
+          errorSummary: "Application read controls stopped dispatch",
+        };
+      }
+      if (await deps.isStopped()) {
+        return {
+          readiness: "access_needed" as const,
+          outcome: "blocked" as const,
+          errorCode: "platform_stop_enabled",
+          errorSummary: "Platform emergency stop stopped dispatch",
+        };
+      }
+      if (await isCancellationRequested()) {
+        return {
+          readiness: "configured" as const,
+          outcome: "not_attempted" as const,
+          errorCode: "cancelled_before_dispatch",
+          errorSummary: "The run was cancelled before source dispatch",
+        };
+      }
+      return null;
+    };
+    const persistProgress = async (progress: MarketScoutingCycleReceipt) => {
+      const persisted = await deps.store.updateCycleProgress({
+        applicationId: run.applicationId,
+        cycleId,
+        progress,
+        status: "executing",
+        nextDueAt,
+        now: (deps.now ?? (() => new Date()))().toISOString(),
+      });
+      if (persisted) return;
+      const error = new Error(
+        "Market scouting executing receipt was not conditionally persisted",
+      );
+      deps.logger.error(
+        {
+          eventType: "market_scouting.dispatch_fenced",
+          applicationId: run.applicationId,
+          companyId: run.companyId,
+          runId: run.id,
+          cycleId,
+          sourceId: sources.at(-1)?.sourceId,
+          err: normalizeError(error),
+        },
+        "Market scouting source dispatch stopped because its executing receipt was not persisted",
+      );
+      throw error;
+    };
+    const recordBlockedBeforeDispatch = async (input: {
+      source: MarketScoutingSourcePolicy;
+      authorityRevision: string | null;
+      reason: DispatchBlockReason | null;
+    }) => {
+      if (!input.reason) return;
+      const blocked = MarketScoutingSourceReceiptSchema.parse({
+        ...blankSourceReceipt({
+          policy,
+          source: input.source,
+          readiness: input.reason.readiness,
+          outcome: input.reason.outcome,
+          now: (deps.now ?? (() => new Date()))().toISOString(),
+          errorCode: input.reason.errorCode,
+          errorSummary: input.reason.errorSummary,
+        }),
+        authorityRevision: input.authorityRevision,
+        nextDueAt,
+      });
+      if (sources.at(-1)?.outcome === "executing") {
+        sources[sources.length - 1] = blocked;
+        await persistProgress(
+          MarketScoutingCycleReceiptSchema.parse({
+            ...toProgressReceipt(policy, { ...context, sources }),
+            status: "executing",
+          }),
+        );
+      } else {
+        sources.push(blocked);
+      }
+    };
     for (const source of policy.config.sources) {
       if (await isCancellationRequested()) {
         sources.push(
@@ -319,7 +430,7 @@ export function createMarketScoutingHandler(deps: {
         );
         break;
       }
-      const authority = await (deps.sourceAuthority?.resolve({
+      let authority = await (deps.sourceAuthority?.resolve({
         applicationId: run.applicationId,
         source,
       }) ??
@@ -328,6 +439,15 @@ export function createMarketScoutingHandler(deps: {
           authorityRevision: null,
           reason: "Source authority registry is unavailable",
         }));
+      const afterAuthorityBlock = await dispatchBlock();
+      if (afterAuthorityBlock) {
+        await recordBlockedBeforeDispatch({
+          source,
+          authorityRevision: authority.authorityRevision,
+          reason: afterAuthorityBlock,
+        });
+        break;
+      }
       const readiness =
         source.provider === "public-forum"
           ? authority.readiness
@@ -411,14 +531,44 @@ export function createMarketScoutingHandler(deps: {
         ...toProgressReceipt(policy, { ...context, sources }),
         status: "executing",
       });
-      await deps.store.updateCycleProgress({
+      await persistProgress(executing);
+      authority = await (deps.sourceAuthority?.resolve({
         applicationId: run.applicationId,
-        cycleId,
-        progress: executing,
-        status: "executing",
-        nextDueAt,
-        now: (deps.now ?? (() => new Date()))().toISOString(),
-      });
+        source,
+      }) ??
+        Promise.resolve({
+          readiness: "access_needed" as const,
+          authorityRevision: null,
+          reason: "Source authority registry is unavailable",
+        }));
+      const refreshedReadiness =
+        source.provider === "public-forum"
+          ? authority.readiness
+          : "access_needed";
+      const afterPersistBlock = await dispatchBlock();
+      const authorityChanged =
+        refreshedReadiness !== "ready" ||
+        authority.authorityRevision !== executingSource.authorityRevision;
+      if (afterPersistBlock || authorityChanged) {
+        await recordBlockedBeforeDispatch({
+          source,
+          authorityRevision: authority.authorityRevision,
+          reason: afterPersistBlock ?? {
+            readiness:
+              refreshedReadiness === "unsupported"
+                ? ("unsupported" as const)
+                : ("access_needed" as const),
+            outcome: "blocked" as const,
+            errorCode:
+              refreshedReadiness === "unsupported"
+                ? "source_unsupported"
+                : "source_authority_changed",
+            errorSummary:
+              authority.reason ?? "Source authority changed before dispatch",
+          },
+        });
+        break;
+      }
       const controller = new AbortController();
       const timer = setInterval(() => {
         void isCancellationRequested()
