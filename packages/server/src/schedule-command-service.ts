@@ -12,6 +12,8 @@ import {
   AppMarketScanPlanInputSchema,
   GrowthMissionInputSchema,
   growthMissionCapability,
+  marketScoutingCapability,
+  MarketScoutingRunInputSchema,
   appMarketAccountIdentity,
   appMarketAdapterRevision,
   appMarketCollectionCapability,
@@ -47,6 +49,19 @@ import type { RunControl } from "./routes/runs.js";
 import { buildAppMarketScanSchedules } from "./app-market-scan-plan.js";
 
 function validateMissionSchedule(input: RunScheduleInput): void {
+  if (input.template.capability === marketScoutingCapability) {
+    MarketScoutingRunInputSchema.parse(input.template.input);
+    if (
+      input.name !== "Continuous market scouting" ||
+      input.template.role !== "growth-scout" ||
+      input.template.recipient !== "worker"
+    ) {
+      throw new RunScheduleStateError(
+        "Market scouting must use its canonical name, role and worker recipient",
+      );
+    }
+    return;
+  }
   if (input.template.capability !== growthMissionCapability) return;
   GrowthMissionInputSchema.parse(input.template.input);
   if (
@@ -87,6 +102,13 @@ export class ScheduleCommandService {
     if (!application) throw missingApplication(applicationId);
     return application;
   }
+  async applicationCompanyId(applicationId: string): Promise<string> {
+    await this.requireApplication(applicationId);
+    const companyId =
+      await this.scheduleStore().applicationCompanyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    return companyId;
+  }
 
   async installGrowthMission(
     applicationId: string,
@@ -117,7 +139,9 @@ export class ScheduleCommandService {
           misfirePolicy: "latest",
           misfireGraceSeconds: 3_600,
           maxCatchUpRuns: 1,
-          enabled: true,
+          // The durable scouting activation intent enables this schedule only
+          // after policy and request receipts have committed.
+          enabled: false,
           template: {
             role: "growth-mission",
             capability: growthMissionCapability,
@@ -133,6 +157,52 @@ export class ScheduleCommandService {
       if (!isUniqueViolation(error)) throw error;
       const raced = (await this.scheduleStore().list(applicationId)).find(
         (s) => s.template.capability === growthMissionCapability,
+      );
+      if (!raced) throw error;
+      return raced;
+    }
+  }
+
+  async installMarketScoutingSchedule(
+    applicationId: string,
+    actorId: string,
+  ): Promise<RunSchedule> {
+    await this.requireApplication(ApplicationIdSchema.parse(applicationId));
+    const existing = (await this.scheduleStore().list(applicationId)).find(
+      (schedule) => schedule.template.capability === marketScoutingCapability,
+    );
+    if (existing) return existing;
+    try {
+      return await this.createSchedule(
+        applicationId,
+        {
+          name: "Continuous market scouting",
+          // Poll hourly; the durable policy's cadence is enforced by the
+          // runtime's nextDueAt gate and may be configured from 1 to 24 hours.
+          cronExpression: "0 * * * *",
+          timezone: "UTC",
+          jitterSeconds: 0,
+          misfirePolicy: "latest",
+          misfireGraceSeconds: 21_600,
+          maxCatchUpRuns: 1,
+          // The durable scouting activation intent enables this schedule only
+          // after policy and request receipts have committed.
+          enabled: false,
+          template: {
+            role: "growth-scout",
+            capability: marketScoutingCapability,
+            recipient: "worker",
+            input: MarketScoutingRunInputSchema.parse({ schemaVersion: 1 }),
+            schemaRef: CompanySchemaId,
+            schemaHash: schemaHash(companySchemaDocument()),
+          },
+        },
+        actorId,
+      );
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      const raced = (await this.scheduleStore().list(applicationId)).find(
+        (schedule) => schedule.template.capability === marketScoutingCapability,
       );
       if (!raced) throw error;
       return raced;
@@ -368,6 +438,42 @@ export class ScheduleCommandService {
       },
     });
     return updated;
+  }
+  async setMarketScoutingScheduleEnabled(
+    applicationId: string,
+    scheduleId: string,
+    enabled: boolean,
+    actorId: string,
+  ): Promise<RunSchedule> {
+    const current = await this.scheduleStore().get(applicationId, scheduleId);
+    if (
+      current?.name !== "Continuous market scouting" ||
+      current.template.capability !== marketScoutingCapability
+    ) {
+      throw new RunScheduleStateError(
+        "Only the owned market scouting schedule can be changed",
+      );
+    }
+    if (current.enabled === enabled) return current;
+    return this.updateSchedule(
+      applicationId,
+      scheduleId,
+      { enabled },
+      current.version,
+      actorId,
+    );
+  }
+  async getOwnedMarketScoutingSchedule(
+    applicationId: string,
+    scheduleId: string,
+  ): Promise<RunSchedule | null> {
+    const current = await this.scheduleStore().get(applicationId, scheduleId);
+    if (
+      current?.name !== "Continuous market scouting" ||
+      current.template.capability !== marketScoutingCapability
+    )
+      return null;
+    return current;
   }
   async runScheduleNow(
     applicationId: string,

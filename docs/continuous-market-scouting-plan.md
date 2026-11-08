@@ -71,6 +71,26 @@ ticks, restarts and concurrent workers must admit at most one run for the same
 application/configuration/cycle. Completion with no new evidence advances the
 cycle; a failure records backoff rather than a five-minute paid retry loop.
 Unknown billed outcomes enter existing reconciliation, never automatic replay.
+The current service uses an hourly schedule wake-up and checks the durable
+`nextDueAt` before collection; hourly wake-ups are not scouting results. A
+missing source-authority registry, connection, or reader remains access-needed
+with no dispatch. Preview, activation, and status use the same injected registry
+resolver, and each source is revalidated before retrieval.
+Explicit activation queues one bounded first cycle immediately. Later source
+attempt and success timestamps change only when collection actually starts and
+returns; an in-flight source is persisted as executing with unknown cost before
+the reader call, and is never replayed automatically after restart.
+
+Activation uses a durable per-request intent because schedule installation and
+run admission cross existing service boundaries that cannot share one database
+transaction. The intent binds the preview to the expected policy head, records
+the disabled owned schedule, and commits policy revision plus immutable request
+receipt together. A server startup and periodic reconciler completes schedule
+enablement and the immediate run with the same request identity; it leaves work
+pending across failures and supersedes it when a newer or paused policy wins.
+Deterministic first-release source capture has no model-call cost. Paid
+interpretation stays blocked until a compatible bounded budget consumer exists;
+the existing research-session minimum exceeds the scouting per-cycle ceiling.
 
 Expose an authenticated preview/activate/pause path through one canonical service
 and OperatorCommandService. Preview fixes sources, queries, cadence and ceilings;
@@ -112,6 +132,12 @@ allocation or an increase to the existing pilot ceiling. If actual pricing canno
 fit, reduce cadence/work before activation. Reserve the whole admitted work's
 bounded cost through existing accounting and persist provider outcomes before
 settlement. No unbounded agent tool loop.
+For the initial public-forum source-capture path, retrieval is free and uses no
+model call. Existing marketing session/model minimum reservations are larger
+than the scouting cycle ceiling, so paid interpretation stays visibly
+access-needed until a compatible executor can reserve and settle within the
+scouting caps. The first findings path uses deterministic source-grounded
+candidates; do not raise shared reserves or claim generated analysis.
 
 Normalize only at adapters. Persist immutable, scoped evidence with source URL,
 query, provider, retrieval/source time, source revision/content digest, coverage,
