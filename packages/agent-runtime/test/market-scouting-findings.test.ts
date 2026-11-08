@@ -285,6 +285,7 @@ function setupProjector(
     loadApplication,
     cycle,
     currentApplication,
+    currentPolicy,
     savedObservations: lifecycleHarness.savedObservations,
     savedOpportunities: lifecycleHarness.savedOpportunities,
     savedHypotheses: lifecycleHarness.savedHypotheses,
@@ -438,30 +439,30 @@ describe("market scouting findings materializer", () => {
   });
 
   it("orders equally ranked findings by opportunity id regardless of input order", async () => {
-    const harness = setup(matchingCandidate);
     const secondEvidenceId = "88888888-8888-4888-8888-888888888888";
     const secondEvidence = makeEvidence({ id: secondEvidenceId });
-    vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue([
-      secondEvidence,
-      harness.evidence,
-    ]);
-
-    const result = await harness.materializer.materialize({
-      applicationId,
-      expectedCompanyId: companyId,
-      evidenceIds: [secondEvidenceId, evidenceId],
-      policy,
-    });
-
-    expect(result.findings).toHaveLength(2);
-    expect(result.findings.map((finding) => finding.opportunity.id)).toEqual(
-      [...result.findings.map((finding) => finding.opportunity.id)].sort(
-        (left, right) => left.localeCompare(right),
-      ),
-    );
-    expect(new Set(result.findings.map((finding) => finding.rank)).size).toBe(
-      1,
-    );
+    const results: string[][] = [];
+    for (const reverse of [false, true]) {
+      const harness = setup(matchingCandidate);
+      const records = reverse
+        ? [secondEvidence, harness.evidence]
+        : [harness.evidence, secondEvidence];
+      vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue(records);
+      const result = await harness.materializer.materialize({
+        applicationId,
+        expectedCompanyId: companyId,
+        evidenceIds: records.map((record) => record.id),
+        policy,
+      });
+      const ids = result.findings.map((finding) => finding.opportunity.id);
+      expect(ids).toHaveLength(2);
+      expect(ids).toEqual([...ids].sort());
+      expect(new Set(result.findings.map((finding) => finding.rank)).size).toBe(
+        1,
+      );
+      results.push(ids);
+    }
+    expect(results[0]).toEqual(results[1]);
   });
 
   it("continues to refuse restricted and confidential evidence", async () => {
@@ -790,44 +791,11 @@ describe("market scouting findings projector", () => {
   it("rechecks the current policy revision before writing a finding", async () => {
     const harness = setupProjector();
     vi.mocked(harness.store.getPolicy)
+      .mockResolvedValueOnce(harness.currentPolicy)
       .mockResolvedValueOnce({
-        applicationId,
-        companyId,
-        revision: 1,
-        policyDigest: "b".repeat(64),
-        lifecycle: "active",
-        config: MarketScoutingPolicyConfigSchema.parse({
-          schemaVersion: 1,
-          cadenceHours: 6,
-          sources: [],
-          limits: {
-            maxSearches: 0,
-            maxPageReads: 0,
-            maxCandidates: 0,
-            maxCycleCostMicros: "0",
-            maxDailyCostMicros: "0",
-          },
-        }),
-      } as never)
-      .mockResolvedValueOnce({
-        applicationId,
-        companyId,
+        ...harness.currentPolicy,
         revision: 2,
-        policyDigest: "b".repeat(64),
-        lifecycle: "active",
-        config: MarketScoutingPolicyConfigSchema.parse({
-          schemaVersion: 1,
-          cadenceHours: 6,
-          sources: [],
-          limits: {
-            maxSearches: 0,
-            maxPageReads: 0,
-            maxCandidates: 0,
-            maxCycleCostMicros: "0",
-            maxDailyCostMicros: "0",
-          },
-        }),
-      } as never);
+      });
 
     await expect(harness.projector.projectCycle(harness.cycle)).rejects.toThrow(
       "not currently authorized",
