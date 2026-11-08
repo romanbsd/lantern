@@ -125,6 +125,24 @@ export type MarketScoutingPolicyConfig = z.infer<
   typeof MarketScoutingPolicyConfigSchema
 >;
 
+export const MarketScoutingRunInputSchema = z
+  .object({ schemaVersion: z.literal(MARKET_SCOUTING_POLICY_VERSION) })
+  .strict();
+
+export const MarketScoutingPreviewInputSchema = z
+  .object({ config: MarketScoutingPolicyConfigSchema })
+  .strict();
+export const MarketScoutingActivationInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    previewDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    config: MarketScoutingPolicyConfigSchema,
+  })
+  .strict();
+export const MarketScoutingPauseInputSchema = z
+  .object({ expectedRevision: z.number().int().positive() })
+  .strict();
+
 export const MarketScoutingSourceReadinessSchema = z.enum([
   "configured",
   "unsupported",
@@ -181,10 +199,12 @@ export const MarketScoutingSourceReceiptSchema = z
     provider: z.string().min(1).max(80),
     connectionId: z.uuid().nullable(),
     sourceRevision: z.string().max(200).nullable(),
+    authorityRevision: z.string().max(200).nullable(),
     readiness: MarketScoutingSourceReadinessSchema,
     outcome: MarketScoutingSourceOutcomeSchema,
     coverage: MarketScoutingCoverageSchema,
     queryCount: z.number().int().nonnegative(),
+    pageReadCount: z.number().int().nonnegative(),
     candidateCount: z.number().int().nonnegative(),
     duplicateCount: z.number().int().nonnegative(),
     ...CostLineageShape,
@@ -198,7 +218,20 @@ export const MarketScoutingSourceReceiptSchema = z
     policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict()
-  .superRefine(validateCostLineage);
+  .superRefine((receipt, context) => {
+    validateCostLineage(receipt, context);
+    if (
+      ["unknown", "executing"].includes(receipt.outcome) &&
+      receipt.costStatus !== "unknown"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["costStatus"],
+        message:
+          "Executing or unknown source outcomes require unknown cost lineage",
+      });
+    }
+  });
 export type MarketScoutingSourceReceipt = z.infer<
   typeof MarketScoutingSourceReceiptSchema
 >;
@@ -236,7 +269,8 @@ export const MarketScoutingCycleReceiptSchema = z
     const sourceIds = new Set<string>();
     let sourceCostMicros = 0n;
     const hasUnknownSourceCost = receipt.sources.some(
-      (source) => source.costStatus === "unknown",
+      (source) =>
+        source.costStatus === "unknown" || source.outcome === "unknown",
     );
     receipt.sources.forEach((source, index) => {
       if (sourceIds.has(source.sourceId)) {

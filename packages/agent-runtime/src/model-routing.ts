@@ -1,5 +1,6 @@
 import {
   growthMissionCapability,
+  marketScoutingCapability,
   publicPlayEvidenceCapability,
   appMarketCollectionCapability,
   googlePlayReleaseLifecycleCollectionCapability,
@@ -55,6 +56,7 @@ export const memoryMaintenanceCapabilities = [
 
 export const knownCapabilities = [
   growthMissionCapability,
+  marketScoutingCapability,
   experimentEvaluationCapability,
   mastodonRecoveryReadCapability,
   ...marketingCapabilities,
