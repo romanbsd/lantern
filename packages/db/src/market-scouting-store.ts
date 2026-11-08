@@ -4,6 +4,7 @@ import {
   type MarketScoutingCycleReceipt,
   type MarketScoutingPolicyConfig,
 } from "@lantern/contracts";
+import { canonicalSha256 } from "./canonical-json.js";
 import type { Sql } from "postgres";
 
 export type MarketScoutingPolicyHead = {
@@ -36,6 +37,61 @@ export type MarketScoutingCycleState = {
   nextDueAt: string | null;
   progress: unknown;
 };
+
+export type MarketScoutingActivationIntent = {
+  applicationId: string;
+  companyId: string;
+  requestId: string;
+  config: MarketScoutingPolicyConfig;
+  policyDigest: string;
+  previewDigest: string;
+  actorId: string;
+  expectedRevision: number | null;
+  expectedLifecycle: "active" | "paused" | null;
+  status: "pending" | "completed" | "superseded";
+  scheduleId: string | null;
+  policyRevision: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type ActivationIntentRow = {
+  application_id: string;
+  company_id: string;
+  request_id: string;
+  config: unknown;
+  policy_digest: string;
+  preview_digest: string;
+  created_by: string;
+  expected_revision: number | null;
+  expected_lifecycle: "active" | "paused" | null;
+  status: MarketScoutingActivationIntent["status"];
+  schedule_id: string | null;
+  policy_revision: number | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function mapActivationIntent(
+  row: ActivationIntentRow,
+): MarketScoutingActivationIntent {
+  return {
+    applicationId: row.application_id,
+    companyId: row.company_id,
+    requestId: row.request_id,
+    config: MarketScoutingPolicyConfigSchema.parse(row.config),
+    policyDigest: row.policy_digest,
+    previewDigest: row.preview_digest,
+    actorId: row.created_by,
+    expectedRevision: row.expected_revision,
+    expectedLifecycle: row.expected_lifecycle,
+    status: row.status,
+    scheduleId: row.schedule_id,
+    policyRevision: row.policy_revision,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  };
+}
 
 type PolicyRow = {
   application_id: string;
@@ -71,6 +127,165 @@ function mapPolicy(row: PolicyRow): MarketScoutingPolicyHead {
 
 export class PostgresMarketScoutingStore {
   constructor(private readonly sql: Sql) {}
+
+  async prepareActivationIntent(input: {
+    applicationId: string;
+    companyId: string;
+    requestId: string;
+    config: MarketScoutingPolicyConfig;
+    policyDigest: string;
+    previewDigest: string;
+    actorId: string;
+    expectedRevision: number | null;
+    expectedLifecycle: "active" | "paused" | null;
+    now: string;
+  }): Promise<MarketScoutingActivationIntent> {
+    const config = MarketScoutingPolicyConfigSchema.parse(input.config);
+    return this.sql.begin(async (tx) => {
+      await tx`
+        SELECT pg_advisory_xact_lock(
+          hashtextextended('market_scouting:' || ${input.applicationId}, 0)
+        )
+      `;
+      const existing = await tx<ActivationIntentRow[]>`
+        SELECT * FROM market_scouting_activation_intents
+        WHERE application_id = ${input.applicationId}
+          AND request_id = ${input.requestId}
+      `;
+      if (existing[0]) {
+        if (
+          existing[0].preview_digest !== input.previewDigest ||
+          existing[0].policy_digest !== input.policyDigest ||
+          canonicalSha256(existing[0].config) !== canonicalSha256(config) ||
+          existing[0].expected_revision !== input.expectedRevision ||
+          existing[0].expected_lifecycle !== input.expectedLifecycle
+        ) {
+          throw new Error(
+            "Market scouting request id was reused with a different preview",
+          );
+        }
+        return mapActivationIntent(existing[0]);
+      }
+      const heads = await tx<
+        Array<{ revision: number; lifecycle: "active" | "paused" }>
+      >`
+        SELECT revision, lifecycle FROM market_scouting_policy_heads
+        WHERE application_id = ${input.applicationId} FOR UPDATE
+      `;
+      const head = heads[0];
+      if (
+        (head?.revision ?? null) !== input.expectedRevision ||
+        (head?.lifecycle ?? null) !== input.expectedLifecycle
+      ) {
+        throw new Error("Market scouting policy changed since preview");
+      }
+      const rows = await tx<ActivationIntentRow[]>`
+        INSERT INTO market_scouting_activation_intents
+          (application_id, company_id, request_id, config, policy_digest,
+           preview_digest, created_by, expected_revision, expected_lifecycle,
+           status, created_at, updated_at)
+        VALUES (
+          ${input.applicationId}, ${input.companyId}, ${input.requestId},
+          ${tx.json(config)}, ${input.policyDigest}, ${input.previewDigest},
+          ${input.actorId}, ${input.expectedRevision}, ${input.expectedLifecycle},
+          'pending', ${input.now}, ${input.now}
+        )
+        RETURNING *
+      `;
+      if (!rows[0])
+        throw new Error("Market scouting activation intent was not persisted");
+      return mapActivationIntent(rows[0]);
+    });
+  }
+
+  async getActivationIntent(
+    applicationId: string,
+    requestId: string,
+  ): Promise<MarketScoutingActivationIntent | null> {
+    const rows = await this.sql<ActivationIntentRow[]>`
+      SELECT * FROM market_scouting_activation_intents
+      WHERE application_id = ${applicationId} AND request_id = ${requestId}
+    `;
+    return rows[0] ? mapActivationIntent(rows[0]) : null;
+  }
+
+  async listPendingActivationIntents(
+    limit = 50,
+  ): Promise<readonly MarketScoutingActivationIntent[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = await this.sql<ActivationIntentRow[]>`
+      SELECT * FROM market_scouting_activation_intents
+      WHERE status = 'pending'
+      ORDER BY updated_at, application_id, request_id
+      LIMIT ${safeLimit}
+    `;
+    return rows.map(mapActivationIntent);
+  }
+
+  async linkActivationIntentSchedule(input: {
+    applicationId: string;
+    requestId: string;
+    scheduleId: string;
+    now: string;
+  }): Promise<boolean> {
+    const rows = await this.sql<Array<{ request_id: string }>>`
+      UPDATE market_scouting_activation_intents
+      SET schedule_id = ${input.scheduleId}, updated_at = ${input.now}
+      WHERE application_id = ${input.applicationId}
+        AND request_id = ${input.requestId} AND status = 'pending'
+        AND (schedule_id IS NULL OR schedule_id = ${input.scheduleId})
+      RETURNING request_id
+    `;
+    return rows.length === 1;
+  }
+
+  async completeActivationIntent(input: {
+    applicationId: string;
+    requestId: string;
+    policyRevision: number;
+    now: string;
+  }): Promise<boolean> {
+    const rows = await this.sql<Array<{ request_id: string }>>`
+      UPDATE market_scouting_activation_intents intent
+      SET status = 'completed', updated_at = ${input.now}
+      WHERE intent.application_id = ${input.applicationId}
+        AND intent.request_id = ${input.requestId}
+        AND intent.status = 'pending'
+        AND intent.policy_revision = ${input.policyRevision}
+        AND EXISTS (
+          SELECT 1 FROM market_scouting_policy_heads head
+          WHERE head.application_id = intent.application_id
+            AND head.revision = intent.policy_revision
+            AND head.activation_request_id = intent.request_id
+            AND head.lifecycle = 'active'
+        )
+      RETURNING intent.request_id
+    `;
+    return rows.length === 1;
+  }
+
+  async supersedeActivationIntent(input: {
+    applicationId: string;
+    requestId: string;
+    now: string;
+  }): Promise<boolean> {
+    const rows = await this.sql<Array<{ request_id: string }>>`
+      UPDATE market_scouting_activation_intents intent
+      SET status = 'superseded', updated_at = ${input.now}
+      WHERE intent.application_id = ${input.applicationId}
+        AND intent.request_id = ${input.requestId}
+        AND intent.status = 'pending'
+        AND NOT EXISTS (
+          SELECT 1 FROM market_scouting_policy_heads head
+          WHERE head.application_id = intent.application_id
+            AND head.revision = intent.policy_revision
+            AND head.activation_request_id = intent.request_id
+            AND head.lifecycle = 'active'
+        )
+      RETURNING intent.request_id
+    `;
+    return rows.length === 1;
+  }
 
   async getPolicy(
     applicationId: string,
@@ -148,6 +363,22 @@ export class PostgresMarketScoutingStore {
           );
         return mapPolicy(request[0]);
       }
+      const intents = await tx<ActivationIntentRow[]>`
+        SELECT * FROM market_scouting_activation_intents
+        WHERE application_id = ${input.applicationId}
+          AND request_id = ${input.requestId}
+        FOR UPDATE
+      `;
+      const intent = intents[0];
+      if (
+        intent?.status !== "pending" ||
+        intent.preview_digest !== input.previewDigest ||
+        intent.policy_digest !== input.policyDigest ||
+        intent.schedule_id !== input.scheduleId ||
+        canonicalSha256(intent.config) !== canonicalSha256(config)
+      ) {
+        throw new Error("Market scouting activation intent is not ready");
+      }
       const prior = await tx<PolicyRow[]>`
         SELECT revision.config, revision.policy_digest, revision.created_at,
           head.application_id, head.company_id, head.revision, head.lifecycle,
@@ -166,6 +397,14 @@ export class PostgresMarketScoutingStore {
             "Market scouting request id was reused with a different preview",
           );
         return mapPolicy(prior[0]);
+      }
+      if (
+        (prior[0]?.revision ?? null) !== intent.expected_revision ||
+        (prior[0]?.lifecycle ?? null) !== intent.expected_lifecycle
+      ) {
+        throw new Error(
+          "Market scouting policy changed since activation preview",
+        );
       }
       const revisions = await tx<Array<{ revision: number }>>`
         SELECT COALESCE(max(revision), 0) AS revision
@@ -220,6 +459,12 @@ export class PostgresMarketScoutingStore {
           ${revision}, ${input.policyDigest}, ${input.previewDigest},
           ${input.scheduleId}, ${input.nextDueAt}, ${input.now}
         )
+      `;
+      await tx`
+        UPDATE market_scouting_activation_intents
+        SET policy_revision = ${revision}, updated_at = ${input.now}
+        WHERE application_id = ${input.applicationId}
+          AND request_id = ${input.requestId} AND status = 'pending'
       `;
       return result;
     });

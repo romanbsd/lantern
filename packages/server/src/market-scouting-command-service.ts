@@ -9,6 +9,7 @@ import {
 import type {
   ApplicationStore,
   IntegrationConnectionStore,
+  MarketScoutingActivationIntent,
   PostgresMarketScoutingStore,
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/db";
@@ -20,6 +21,12 @@ type MarketScoutingStore = Pick<
   PostgresMarketScoutingStore,
   | "getPolicy"
   | "getActivationRequest"
+  | "getActivationIntent"
+  | "listPendingActivationIntents"
+  | "prepareActivationIntent"
+  | "linkActivationIntentSchedule"
+  | "completeActivationIntent"
+  | "supersedeActivationIntent"
   | "activatePolicy"
   | "pausePolicy"
   | "listCycleReceipts"
@@ -99,6 +106,7 @@ export class MarketScoutingCommandService {
     validateDiscoveryUrls(config);
     const application = await this.requireApplication(applicationId);
     const companyId = await this.schedules.applicationCompanyId(applicationId);
+    const currentPolicy = await this.store.getPolicy(applicationId);
     const stopped = await this.isStopped();
     const sources = await Promise.all(
       config.sources.map(async (source) => {
@@ -182,6 +190,8 @@ export class MarketScoutingCommandService {
       applicationId,
       companyId,
       policyDigest,
+      expectedRevision: currentPolicy?.revision ?? null,
+      expectedLifecycle: currentPolicy?.lifecycle ?? null,
       sources,
       active: application.status === "active",
       externalReadsEnabled: application.controls.externalActionsEnabled,
@@ -203,6 +213,8 @@ export class MarketScoutingCommandService {
       companyId,
       policyDigest,
       previewDigest,
+      expectedRevision: currentPolicy?.revision ?? null,
+      expectedLifecycle: currentPolicy?.lifecycle ?? null,
       config,
       sources,
       cadenceHours: config.cadenceHours,
@@ -215,16 +227,38 @@ export class MarketScoutingCommandService {
 
   async activate(applicationId: string, rawInput: unknown, actorId: string) {
     const input = MarketScoutingActivationInputSchema.parse(rawInput);
-    const priorRequest = await this.store.getActivationRequest(
+    const existingIntent = await this.store.getActivationIntent(
       applicationId,
       input.requestId,
     );
-    if (priorRequest) {
-      if (priorRequest.previewDigest !== input.previewDigest)
+    if (existingIntent) {
+      if (existingIntent.previewDigest !== input.previewDigest)
         throw new Error(
           "Market scouting request id was reused with a different preview",
         );
-      return priorRequest;
+      if (
+        existingIntent.status === "completed" ||
+        existingIntent.status === "superseded"
+      ) {
+        const receipt = await this.store.getActivationRequest(
+          applicationId,
+          input.requestId,
+        );
+        if (receipt) return receipt;
+        throw new Error(
+          "Market scouting activation intent has no settled receipt",
+        );
+      }
+      await this.reconcileActivationIntent(existingIntent);
+      const receipt = await this.store.getActivationRequest(
+        applicationId,
+        input.requestId,
+      );
+      if (!receipt)
+        throw new Error(
+          "Market scouting activation remains pending reconciliation",
+        );
+      return receipt;
     }
     const preview = await this.preview(applicationId, { config: input.config });
     if (preview.previewDigest !== input.previewDigest)
@@ -236,49 +270,176 @@ export class MarketScoutingCommandService {
         `Market scouting cannot activate: ${preview.blockers.join(", ")}`,
       );
     const companyId = await this.schedules.applicationCompanyId(applicationId);
-    let schedule = await this.schedules.installMarketScoutingSchedule(
-      applicationId,
-      actorId,
-    );
-    if (!schedule.enabled)
-      schedule = await this.schedules.setMarketScoutingScheduleEnabled(
-        applicationId,
-        schedule.id,
-        true,
-        actorId,
-      );
     const now = this.now();
-    const policy = await this.store.activatePolicy({
+    const intent = await this.store.prepareActivationIntent({
       applicationId,
       companyId,
       config: preview.config,
       policyDigest: preview.policyDigest,
       previewDigest: preview.previewDigest,
       requestId: input.requestId,
-      scheduleId: schedule.id,
-      nextDueAt: now.toISOString(),
       actorId,
       now: now.toISOString(),
+      expectedRevision: preview.expectedRevision,
+      expectedLifecycle: preview.expectedLifecycle,
     });
+    await this.reconcileActivationIntent(intent);
+    const receipt = await this.store.getActivationRequest(
+      applicationId,
+      input.requestId,
+    );
+    if (!receipt)
+      throw new Error(
+        "Market scouting activation remains pending reconciliation",
+      );
+    return receipt;
+  }
+
+  async reconcilePendingActivationIntents(): Promise<void> {
+    const pending = await this.store.listPendingActivationIntents(50);
+    for (const intent of pending) {
+      try {
+        await this.reconcileActivationIntent(intent);
+      } catch (error) {
+        this.logger.error(
+          {
+            eventType: "market_scouting.activation_reconcile_failed",
+            applicationId: intent.applicationId,
+            requestId: intent.requestId,
+            err: normalizeError(error),
+          },
+          "Market scouting activation reconciliation failed",
+        );
+      }
+    }
+  }
+
+  private async reconcileActivationIntent(
+    intent: MarketScoutingActivationIntent,
+  ) {
+    if (intent.status !== "pending") return;
+    let currentIntent = intent;
+    let scheduleId = intent.scheduleId;
+    const sameHead = async () => {
+      const head = await this.store.getPolicy(currentIntent.applicationId);
+      if (currentIntent.policyRevision === null) {
+        return (
+          (head?.revision ?? null) === currentIntent.expectedRevision &&
+          (head?.lifecycle ?? null) === currentIntent.expectedLifecycle
+        );
+      }
+      return (
+        head?.revision === currentIntent.policyRevision &&
+        head.lifecycle === "active" &&
+        head.activationRequestId === currentIntent.requestId
+      );
+    };
+    const supersedeIfStale = async () => {
+      if (await sameHead()) return false;
+      await this.store.supersedeActivationIntent({
+        applicationId: intent.applicationId,
+        requestId: intent.requestId,
+        now: this.now().toISOString(),
+      });
+      const head = await this.store.getPolicy(intent.applicationId);
+      if (
+        head?.lifecycle === "paused" &&
+        scheduleId !== null &&
+        head.scheduleId === scheduleId
+      ) {
+        await this.schedules.setMarketScoutingScheduleEnabled(
+          intent.applicationId,
+          scheduleId,
+          false,
+          intent.actorId,
+        );
+      }
+      return true;
+    };
+    if (await supersedeIfStale()) return;
+    const schedule = await this.schedules.installMarketScoutingSchedule(
+      intent.applicationId,
+      intent.actorId,
+    );
+    scheduleId = schedule.id;
+    if (await supersedeIfStale()) return;
+    const linked = await this.store.linkActivationIntentSchedule({
+      applicationId: intent.applicationId,
+      requestId: intent.requestId,
+      scheduleId: schedule.id,
+      now: this.now().toISOString(),
+    });
+    if (!linked) return;
+    if (intent.policyRevision === null) {
+      const now = this.now();
+      await this.store.activatePolicy({
+        applicationId: intent.applicationId,
+        companyId: intent.companyId,
+        config: intent.config,
+        policyDigest: intent.policyDigest,
+        previewDigest: intent.previewDigest,
+        requestId: intent.requestId,
+        scheduleId: schedule.id,
+        nextDueAt: now.toISOString(),
+        actorId: intent.actorId,
+        now: now.toISOString(),
+      });
+      const persistedIntent = await this.store.getActivationIntent(
+        currentIntent.applicationId,
+        currentIntent.requestId,
+      );
+      if (!persistedIntent) {
+        throw new Error(
+          "Market scouting activation intent disappeared after policy commit",
+        );
+      }
+      currentIntent = persistedIntent;
+    }
+    if (await supersedeIfStale()) return;
+    const activeSchedule =
+      await this.schedules.setMarketScoutingScheduleEnabled(
+        intent.applicationId,
+        schedule.id,
+        true,
+        intent.actorId,
+      );
+    if (await supersedeIfStale()) return;
     await this.audit({
       eventType: "market_scouting.activated",
       message: "Application market scouting was activated",
-      companyId,
-      applicationId,
-      actor: { kind: "human", id: actorId },
+      companyId: intent.companyId,
+      applicationId: intent.applicationId,
+      actor: { kind: "human", id: intent.actorId },
       metadata: {
-        policyRevision: policy.revision,
-        policyDigest: policy.policyDigest,
+        policyRevision: currentIntent.policyRevision,
+        policyDigest: intent.policyDigest,
         scheduleId: schedule.id,
       },
     });
+    if (await supersedeIfStale()) return;
     await this.schedules.runScheduleNow(
-      applicationId,
-      schedule.id,
-      { requestId: input.requestId },
-      actorId,
+      intent.applicationId,
+      activeSchedule.id,
+      { requestId: intent.requestId },
+      intent.actorId,
     );
-    return policy;
+    const policyRevision = currentIntent.policyRevision;
+    if (policyRevision === null) {
+      throw new Error("Market scouting activation policy revision is missing");
+    }
+    const completed = await this.store.completeActivationIntent({
+      applicationId: currentIntent.applicationId,
+      requestId: currentIntent.requestId,
+      policyRevision,
+      now: this.now().toISOString(),
+    });
+    if (!completed) {
+      await this.store.supersedeActivationIntent({
+        applicationId: currentIntent.applicationId,
+        requestId: currentIntent.requestId,
+        now: this.now().toISOString(),
+      });
+    }
   }
 
   async pause(applicationId: string, rawInput: unknown, actorId: string) {

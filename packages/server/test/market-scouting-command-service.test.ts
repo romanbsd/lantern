@@ -75,6 +75,7 @@ const connection = {
 function harness(withAuthority = true) {
   let head: Record<string, unknown> | null = null;
   let activationReceipt: Record<string, unknown> | null = null;
+  let activationIntent: Record<string, unknown> | null = null;
   const audit = vi.fn(async () => {});
   const activatePolicy = vi.fn(async (input) => {
     head = {
@@ -92,6 +93,7 @@ function harness(withAuthority = true) {
       updatedAt: input.now,
     };
     activationReceipt = head;
+    if (activationIntent) activationIntent.policyRevision = 1;
     return head;
   });
   const pausePolicy = vi.fn(async () => {
@@ -103,10 +105,14 @@ function harness(withAuthority = true) {
     applicationCompanyId: vi.fn(async () => companyId),
     installMarketScoutingSchedule: vi.fn(async () => ({
       id: scheduleId,
-      enabled: true,
+      enabled: false,
       nextRunAt: "2026-11-08T06:00:00.000Z",
     })),
-    setMarketScoutingScheduleEnabled: vi.fn(async () => ({})),
+    setMarketScoutingScheduleEnabled: vi.fn(async (_app, id, enabled) => ({
+      id,
+      enabled,
+      nextRunAt: "2026-11-08T06:00:00.000Z",
+    })),
     getOwnedMarketScoutingSchedule: vi.fn(async () => null),
     runScheduleNow: vi.fn(async () => ({})),
   };
@@ -122,6 +128,34 @@ function harness(withAuthority = true) {
         activationReceipt?.activationRequestId === requestId
           ? activationReceipt
           : null,
+      getActivationIntent: async (_applicationId: string, requestId: string) =>
+        activationIntent?.requestId === requestId ? activationIntent : null,
+      listPendingActivationIntents: async () =>
+        activationIntent?.status === "pending" ? [activationIntent] : [],
+      prepareActivationIntent: async (input: Record<string, unknown>) => {
+        activationIntent = {
+          ...input,
+          status: "pending",
+          scheduleId: null,
+          policyRevision: null,
+        };
+        return activationIntent;
+      },
+      linkActivationIntentSchedule: async (input: Record<string, unknown>) => {
+        if (!activationIntent) return false;
+        activationIntent.scheduleId = input.scheduleId;
+        return true;
+      },
+      completeActivationIntent: async () => {
+        if (!activationIntent) return false;
+        activationIntent.status = "completed";
+        return true;
+      },
+      supersedeActivationIntent: async () => {
+        if (!activationIntent) return false;
+        activationIntent.status = "superseded";
+        return true;
+      },
       activatePolicy,
       pausePolicy,
       listCycleReceipts: async () => [],
@@ -141,7 +175,26 @@ function harness(withAuthority = true) {
         }
       : undefined,
   );
-  return { service, audit, activatePolicy, pausePolicy, schedules };
+  return {
+    service,
+    audit,
+    activatePolicy,
+    pausePolicy,
+    schedules,
+    getHead: () => head,
+    getIntent: () => activationIntent,
+    pauseHead: () => {
+      if (head) head = { ...head, lifecycle: "paused" };
+    },
+    replaceWithNewHead: () => {
+      if (head)
+        head = {
+          ...head,
+          revision: 2,
+          activationRequestId: "60000000-0000-4000-8000-000000000099",
+        };
+    },
+  };
 }
 
 describe("MarketScoutingCommandService", () => {
@@ -280,7 +333,7 @@ describe("MarketScoutingCommandService", () => {
       lifecycle: "active",
       scheduleId,
     });
-    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledOnce();
+    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledTimes(2);
     expect(
       audit.mock.calls.map(
         ([event]) => (event as { eventType: string }).eventType,
@@ -311,6 +364,127 @@ describe("MarketScoutingCommandService", () => {
     ).resolves.toMatchObject({ lifecycle: "paused" });
 
     expect(pausePolicy).toHaveBeenCalledOnce();
-    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledTimes(2);
+    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a durable pending activation when run enqueue fails and reconciles it without resubmission", async () => {
+    const { service, schedules, getIntent, getHead } = harness();
+    const preview = await service.preview(applicationId, { config });
+    const requestId = "60000000-0000-4000-8000-000000000002";
+    schedules.runScheduleNow.mockRejectedValueOnce(
+      new Error("queue write failed"),
+    );
+
+    await expect(
+      service.activate(
+        applicationId,
+        { requestId, previewDigest: preview.previewDigest, config },
+        "operator-1",
+      ),
+    ).rejects.toThrow("queue write failed");
+    expect(getHead()).toMatchObject({
+      lifecycle: "active",
+      activationRequestId: requestId,
+    });
+    expect(getIntent()).toMatchObject({ status: "pending", policyRevision: 1 });
+
+    await service.reconcilePendingActivationIntents();
+    expect(getIntent()).toMatchObject({
+      status: "completed",
+      policyRevision: 1,
+    });
+    expect(schedules.runScheduleNow).toHaveBeenCalledTimes(2);
+    expect(schedules.runScheduleNow).toHaveBeenNthCalledWith(
+      2,
+      applicationId,
+      scheduleId,
+      { requestId },
+      "operator-1",
+    );
+  });
+
+  it("recovers the policy write boundary after a disabled schedule was installed", async () => {
+    const { service, schedules, activatePolicy, getIntent, getHead } =
+      harness();
+    const preview = await service.preview(applicationId, { config });
+    activatePolicy.mockRejectedValueOnce(
+      new Error("policy transaction failed"),
+    );
+
+    await expect(
+      service.activate(
+        applicationId,
+        {
+          requestId: "60000000-0000-4000-8000-000000000005",
+          previewDigest: preview.previewDigest,
+          config,
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow("policy transaction failed");
+    expect(schedules.installMarketScoutingSchedule).toHaveBeenCalledOnce();
+    expect(getHead()).toBeNull();
+    expect(getIntent()).toMatchObject({ status: "pending", scheduleId });
+
+    await service.reconcilePendingActivationIntents();
+
+    expect(activatePolicy).toHaveBeenCalledTimes(2);
+    expect(getIntent()).toMatchObject({
+      status: "completed",
+      policyRevision: 1,
+    });
+    expect(schedules.runScheduleNow).toHaveBeenCalledOnce();
+  });
+
+  it("supersedes a pending request when a pause wins the enable boundary", async () => {
+    const { service, schedules, getIntent, pauseHead } = harness();
+    const preview = await service.preview(applicationId, { config });
+    schedules.setMarketScoutingScheduleEnabled.mockImplementationOnce(
+      async (_app, id, enabled) => {
+        pauseHead();
+        return { id, enabled, nextRunAt: "2026-11-08T06:00:00.000Z" };
+      },
+    );
+
+    await service.activate(
+      applicationId,
+      {
+        requestId: "60000000-0000-4000-8000-000000000003",
+        previewDigest: preview.previewDigest,
+        config,
+      },
+      "operator-1",
+    );
+
+    expect(getIntent()).toMatchObject({ status: "superseded" });
+    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenLastCalledWith(
+      applicationId,
+      scheduleId,
+      false,
+      "operator-1",
+    );
+    expect(schedules.runScheduleNow).not.toHaveBeenCalled();
+  });
+
+  it("returns an old activation receipt without mutating a newer policy schedule", async () => {
+    const { service, schedules, replaceWithNewHead } = harness();
+    const preview = await service.preview(applicationId, { config });
+    const activationInput = {
+      requestId: "60000000-0000-4000-8000-000000000004",
+      previewDigest: preview.previewDigest,
+      config,
+    };
+    await service.activate(applicationId, activationInput, "operator-1");
+    const enableCalls =
+      schedules.setMarketScoutingScheduleEnabled.mock.calls.length;
+    const runCalls = schedules.runScheduleNow.mock.calls.length;
+    replaceWithNewHead();
+
+    await service.activate(applicationId, activationInput, "operator-1");
+
+    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledTimes(
+      enableCalls,
+    );
+    expect(schedules.runScheduleNow).toHaveBeenCalledTimes(runCalls);
   });
 });

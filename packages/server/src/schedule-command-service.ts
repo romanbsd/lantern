@@ -139,7 +139,9 @@ export class ScheduleCommandService {
           misfirePolicy: "latest",
           misfireGraceSeconds: 3_600,
           maxCatchUpRuns: 1,
-          enabled: true,
+          // The durable scouting activation intent enables this schedule only
+          // after policy and request receipts have committed.
+          enabled: false,
           template: {
             role: "growth-mission",
             capability: growthMissionCapability,
@@ -183,7 +185,9 @@ export class ScheduleCommandService {
           misfirePolicy: "latest",
           misfireGraceSeconds: 21_600,
           maxCatchUpRuns: 1,
-          enabled: true,
+          // The durable scouting activation intent enables this schedule only
+          // after policy and request receipts have committed.
+          enabled: false,
           template: {
             role: "growth-scout",
             capability: marketScoutingCapability,
@@ -450,6 +454,7 @@ export class ScheduleCommandService {
         "Only the owned market scouting schedule can be changed",
       );
     }
+    if (current.enabled === enabled) return current;
     return this.updateSchedule(
       applicationId,
       scheduleId,

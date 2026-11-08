@@ -81,6 +81,17 @@ attempt and success timestamps change only when collection actually starts and
 returns; an in-flight source is persisted as executing with unknown cost before
 the reader call, and is never replayed automatically after restart.
 
+Activation uses a durable per-request intent because schedule installation and
+run admission cross existing service boundaries that cannot share one database
+transaction. The intent binds the preview to the expected policy head, records
+the disabled owned schedule, and commits policy revision plus immutable request
+receipt together. A server startup and periodic reconciler completes schedule
+enablement and the immediate run with the same request identity; it leaves work
+pending across failures and supersedes it when a newer or paused policy wins.
+Deterministic first-release source capture has no model-call cost. Paid
+interpretation stays blocked until a compatible bounded budget consumer exists;
+the existing research-session minimum exceeds the scouting per-cycle ceiling.
+
 Expose an authenticated preview/activate/pause path through one canonical service
 and OperatorCommandService. Preview fixes sources, queries, cadence and ceilings;
 activation cannot invent credentials or expand model tool grants. Rollback pauses
