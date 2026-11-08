@@ -237,7 +237,7 @@ export class PostgresMarketScoutingStore {
   async listPendingActivationIntents(
     limit = 50,
   ): Promise<readonly MarketScoutingActivationIntent[]> {
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const safeLimit = Math.max(1, Math.min(1001, Math.floor(limit)));
     const rows = await this.sql<ActivationIntentRow[]>`
       SELECT * FROM market_scouting_activation_intents
       WHERE status = 'pending'
@@ -665,8 +665,9 @@ export class PostgresMarketScoutingStore {
     applicationId?: string,
     limit = 50,
     window?: { from: string; before: string },
+    projectableOnly = false,
   ): Promise<readonly MarketScoutingPendingFindingsProjection[]> {
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const safeLimit = Math.max(1, Math.min(1001, Math.floor(limit)));
     const rows = await this.sql<
       Array<{
         cycle_id: string;
@@ -686,6 +687,17 @@ export class PostgresMarketScoutingStore {
        WHERE (${applicationId ?? null}::uuid IS NULL
           OR cycle.application_id = ${applicationId ?? null}::uuid)
          AND cycle.findings_projected_at IS NULL
+         AND (NOT ${projectableOnly} OR EXISTS (
+           SELECT 1
+             FROM market_scouting_policy_heads head
+             JOIN applications app ON app.id = cycle.application_id
+             JOIN application_controls controls
+               ON controls.application_id = cycle.application_id
+            WHERE head.application_id = cycle.application_id
+              AND head.lifecycle = 'active'
+              AND app.status = 'active'
+              AND controls.external_actions_enabled = true
+         ))
          AND (${window?.from ?? null}::timestamptz IS NULL
            OR cycle.started_at >= ${window?.from ?? null}::timestamptz)
          AND (${window?.before ?? null}::timestamptz IS NULL
@@ -705,6 +717,29 @@ export class PostgresMarketScoutingStore {
               row.findings_projection,
             ),
     }));
+  }
+
+  async countActiveCycles(
+    applicationId: string,
+    window?: { from: string; before: string },
+  ): Promise<number> {
+    const rows = await this.sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count
+        FROM market_scouting_cycle_state cycle
+       WHERE cycle.application_id = ${applicationId}
+         AND cycle.status IN ('admitted', 'executing')
+         AND cycle.finished_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM market_scouting_cycle_receipts receipt
+            WHERE receipt.cycle_id = cycle.id
+              AND receipt.application_id = cycle.application_id
+         )
+         AND (${window?.from ?? null}::timestamptz IS NULL
+           OR cycle.started_at >= ${window?.from ?? null}::timestamptz)
+         AND (${window?.before ?? null}::timestamptz IS NULL
+           OR cycle.started_at < ${window?.before ?? null}::timestamptz)
+    `;
+    return rows[0]?.count ?? 0;
   }
 
   async markFindingsProjectionComplete(input: {
@@ -806,6 +841,7 @@ export class PostgresMarketScoutingStore {
          AND evidence.content->>'lifecycle' = 'active'
        WHERE cycle.application_id = ${applicationId}
          AND cycle.findings_projected_at IS NOT NULL
+        AND cycle.findings_projection->>'disposition' = 'projected'
          AND (${options.from ?? null}::timestamptz IS NULL
            OR cycle.started_at >= ${options.from ?? null}::timestamptz)
          AND (${options.before ?? null}::timestamptz IS NULL

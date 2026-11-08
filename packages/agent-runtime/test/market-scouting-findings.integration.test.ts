@@ -66,6 +66,19 @@ if (!databaseUrl) {
     },
   });
   const policyDigest = canonicalSha256(policy);
+  const otherPolicy = MarketScoutingPolicyConfigSchema.parse({
+    ...policy,
+    sources: policy.sources.map((source) => ({
+      ...source,
+      connectionId: otherConnectionId,
+    })),
+  });
+  const otherPolicyDigest = canonicalSha256(otherPolicy);
+  const changedPolicy = MarketScoutingPolicyConfigSchema.parse({
+    ...policy,
+    cadenceHours: 12,
+  });
+  const changedPolicyDigest = canonicalSha256(changedPolicy);
   const configuration = {
     verifiedProductClaims: ["grow journal helps with cultivation planning"],
     contentPolicy: { allowedTopics: ["cultivation"], forbiddenTopics: [] },
@@ -161,18 +174,28 @@ if (!databaseUrl) {
     } as const;
   }
 
-  async function admitAndSettle(
+  type CycleFixtureOptions = {
+    applicationId?: string;
+    policyRevision?: number;
+    policyDigest?: string;
+    connectionId?: string;
+  };
+
+  async function admitCycleState(
     cycleId: string,
     cycleKey: string,
-    ids: string[],
+    options: CycleFixtureOptions = {},
   ) {
+    const scopedApplicationId = options.applicationId ?? applicationId;
+    const policyRevision = options.policyRevision ?? 1;
+    const cyclePolicyDigest = options.policyDigest ?? policyDigest;
     const startedAt = cycleKey;
     await scoutingStore.admitCycle({
       id: cycleId,
-      applicationId,
+      applicationId: scopedApplicationId,
       companyId,
-      policyRevision: 1,
-      policyDigest,
+      policyRevision,
+      policyDigest: cyclePolicyDigest,
       cycleKey,
       runId: null,
       scheduleId: null,
@@ -182,16 +205,30 @@ if (!databaseUrl) {
       nextDueAt: "2026-11-08T16:00:00.000Z",
       progress: {},
     });
+  }
+
+  async function admitAndSettle(
+    cycleId: string,
+    cycleKey: string,
+    ids: string[],
+    options: CycleFixtureOptions = {},
+  ) {
+    const scopedApplicationId = options.applicationId ?? applicationId;
+    const policyRevision = options.policyRevision ?? 1;
+    const cyclePolicyDigest = options.policyDigest ?? policyDigest;
+    const sourceConnectionId = options.connectionId ?? connectionId;
+    await admitCycleState(cycleId, cycleKey, options);
+    const startedAt = cycleKey;
     const receipt = {
       id: cycleId,
-      applicationId,
-      policyRevision: 1,
+      applicationId: scopedApplicationId,
+      policyRevision,
       cycleKey,
       runId: null,
       scheduleId: null,
       status: "completed",
       startedAt,
-      finishedAt: "2026-11-08T10:01:00.000Z",
+      finishedAt: new Date(Date.parse(startedAt) + 60_000).toISOString(),
       nextDueAt: "2026-11-08T16:00:00.000Z",
       searchCount: 1,
       pageReadCount: 1,
@@ -199,13 +236,13 @@ if (!databaseUrl) {
       duplicateCount: 0,
       costStatus: "confirmed",
       costMicros: "0",
-      policyDigest,
+      policyDigest: cyclePolicyDigest,
       sources: [
         {
           sourceId,
           channel: "forums",
           provider: publicForumProvider,
-          connectionId,
+          connectionId: sourceConnectionId,
           sourceRevision: "fixture-r1",
           authorityRevision: "authority-r1",
           readiness: "ready",
@@ -224,7 +261,7 @@ if (!databaseUrl) {
           nextDueAt: "2026-11-08T16:00:00.000Z",
           errorCode: null,
           errorSummary: null,
-          policyDigest,
+          policyDigest: cyclePolicyDigest,
         },
       ],
     };
@@ -262,6 +299,10 @@ if (!databaseUrl) {
       await setup`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
         VALUES (${id}, ${companyId}, ${slug}, ${name}, 'active', 1000000)`;
     }
+    await setup`INSERT INTO application_controls
+      (application_id, external_actions_enabled, model_actions_enabled, publishing_enabled)
+      VALUES (${applicationId}, true, true, false),
+             (${otherApplicationId}, true, true, false)`;
     for (const [id, appId] of [
       [connectionId, applicationId],
       [otherConnectionId, otherApplicationId],
@@ -281,6 +322,14 @@ if (!databaseUrl) {
        activation_request_id, preview_digest)
       VALUES (${applicationId}, ${companyId}, 1, 'active', NULL,
         ${randomUUID()}, ${"c".repeat(64)})`;
+    await setup`INSERT INTO market_scouting_policy_revisions
+      (application_id, company_id, revision, config, policy_digest, created_by)
+      VALUES (${otherApplicationId}, ${companyId}, 1, ${setupClient.json(otherPolicy)}, ${otherPolicyDigest}, 'test')`;
+    await setup`INSERT INTO market_scouting_policy_heads
+      (application_id, company_id, revision, lifecycle, schedule_id,
+       activation_request_id, preview_digest)
+      VALUES (${otherApplicationId}, ${companyId}, 1, 'paused', NULL,
+        ${randomUUID()}, ${"d".repeat(64)})`;
     const sqlClient = postgres(databaseUrl, {
       max: 4,
       prepare: false,
@@ -341,9 +390,11 @@ if (!databaseUrl) {
       publicMention({ evidenceId, key: externalKeySha256, capturedAt }),
     );
     const firstCycleId = randomUUID();
-    await admitAndSettle(firstCycleId, "2026-11-08T10:00:00.000Z", [
-      evidenceId,
-    ]);
+    const firstCycleKey = "2026-11-08T10:00:00.000Z";
+    await admitCycleState(firstCycleId, firstCycleKey);
+    expect(await scoutingStore.countActiveCycles(applicationId)).toBe(1);
+    await admitAndSettle(firstCycleId, firstCycleKey, [evidenceId]);
+    expect(await scoutingStore.countActiveCycles(applicationId)).toBe(0);
 
     await projector.runPending();
     expect(hypothesisAttempts).toBe(1);
@@ -552,4 +603,185 @@ if (!databaseUrl) {
     );
     expect(guardedHypothesis).toBeDefined();
   });
+
+  it("resumes a paused capture under a newly active revision with the exact same policy digest", async () => {
+    if (!setup) throw new Error("PostgreSQL fixture was not initialized");
+    const resumeEvidenceId = randomUUID();
+    const resumeKey = "b".repeat(64);
+    const resumeCycleId = randomUUID();
+    const resumeCycleKey = "2026-11-08T11:00:00.000Z";
+    await socialListening.recordMention(
+      publicMention({
+        evidenceId: resumeEvidenceId,
+        key: resumeKey,
+        capturedAt: resumeCycleKey,
+      }),
+    );
+    await admitAndSettle(resumeCycleId, resumeCycleKey, [resumeEvidenceId]);
+
+    await setup`UPDATE market_scouting_policy_heads
+      SET lifecycle = 'paused', updated_at = now()
+      WHERE application_id = ${applicationId}`;
+    await projector.runPending();
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(1);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(
+        undefined,
+        100,
+        undefined,
+        true,
+      ),
+    ).toHaveLength(0);
+
+    await setup`INSERT INTO market_scouting_policy_revisions
+      (application_id, company_id, revision, config, policy_digest, created_by)
+      VALUES (${applicationId}, ${companyId}, 2, ${setup.json(policy)}, ${policyDigest}, 'test')`;
+    await setup`UPDATE market_scouting_policy_heads
+      SET revision = 2, lifecycle = 'active', updated_at = now()
+      WHERE application_id = ${applicationId}`;
+    await projector.runPending();
+
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(0);
+    const checkpoint = await sql<Array<{ findings_projection: unknown }>>`
+      SELECT findings_projection
+        FROM market_scouting_cycle_state
+       WHERE id = ${resumeCycleId} AND application_id = ${applicationId}
+    `;
+    expect(checkpoint[0]?.findings_projection).toMatchObject({
+      disposition: "projected",
+      authorizingPolicyRevision: 2,
+      supersededByPolicyRevision: null,
+      supersededReason: null,
+    });
+  });
+
+  it("resumes same-policy captures and retires incompatible backlog without paused-app starvation", async () => {
+    if (!sql) throw new Error("PostgreSQL fixture was not initialized");
+    const staleCycleIds: string[] = [];
+    const oldStart = Date.parse("2026-11-08T01:00:00.000Z");
+    for (let index = 0; index < 101; index += 1) {
+      const cycleId = randomUUID();
+      staleCycleIds.push(cycleId);
+      const cycleKey = new Date(oldStart + index * 1_000).toISOString();
+      await admitAndSettle(cycleId, cycleKey, [evidenceId], {
+        policyRevision: 2,
+        policyDigest,
+      });
+    }
+
+    const pausedStart = Date.parse("2026-11-08T00:00:00.000Z");
+    for (let index = 0; index < 110; index += 1) {
+      const cycleKey = new Date(pausedStart + index * 1_000).toISOString();
+      await admitAndSettle(randomUUID(), cycleKey, [], {
+        applicationId: otherApplicationId,
+        policyDigest: otherPolicyDigest,
+        connectionId: otherConnectionId,
+      });
+    }
+
+    await setup`INSERT INTO market_scouting_policy_revisions
+      (application_id, company_id, revision, config, policy_digest, created_by)
+      VALUES (${applicationId}, ${companyId}, 3, ${setup!.json(changedPolicy)}, ${changedPolicyDigest}, 'test')`;
+    await setup`UPDATE market_scouting_policy_heads
+      SET revision = 3, preview_digest = ${"f".repeat(64)}, updated_at = now()
+      WHERE application_id = ${applicationId}`;
+
+    const latestEvidenceId = randomUUID();
+    const latestKey = "f".repeat(64);
+    await socialListening.recordMention(
+      publicMention({
+        evidenceId: latestEvidenceId,
+        key: latestKey,
+        capturedAt: "2026-11-08T12:00:00.000Z",
+      }),
+    );
+    const latestCycleId = randomUUID();
+    await admitAndSettle(
+      latestCycleId,
+      "2026-11-08T12:00:00.000Z",
+      [latestEvidenceId],
+      { policyRevision: 3, policyDigest: changedPolicyDigest },
+    );
+
+    const eligibleQueue = await scoutingStore.listPendingFindingsProjections(
+      undefined,
+      100,
+      undefined,
+      true,
+    );
+    expect(eligibleQueue).toHaveLength(100);
+    expect(
+      eligibleQueue.every((cycle) => cycle.applicationId === applicationId),
+    ).toBe(true);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(
+        otherApplicationId,
+        200,
+      ),
+    ).toHaveLength(110);
+
+    await projector.runPending(100);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(2);
+    await projector.runPending(100);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(0);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(
+        undefined,
+        100,
+        undefined,
+        true,
+      ),
+    ).toHaveLength(0);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(
+        otherApplicationId,
+        200,
+      ),
+    ).toHaveLength(110);
+
+    const retiredRows = await sql<Array<{ findings_projection: unknown }>>`
+      SELECT findings_projection
+        FROM market_scouting_cycle_state
+       WHERE application_id = ${applicationId}
+         AND id = ANY(${staleCycleIds}::uuid[])
+    `;
+    expect(retiredRows).toHaveLength(101);
+    expect(
+      retiredRows.every(
+        (row) =>
+          (row.findings_projection as { disposition?: string }).disposition ===
+          "superseded",
+      ),
+    ).toBe(true);
+    const currentCheckpoint = await sql<
+      Array<{ findings_projection: unknown }>
+    >`
+      SELECT findings_projection
+        FROM market_scouting_cycle_state
+       WHERE id = ${latestCycleId} AND application_id = ${applicationId}
+    `;
+    expect(currentCheckpoint[0]?.findings_projection).toMatchObject({
+      disposition: "projected",
+      authorizingPolicyRevision: 3,
+      supersededByPolicyRevision: null,
+    });
+    const snapshot = await lifecycle.snapshot(applicationId);
+    const latestObservation = snapshot.observations.find((observation) =>
+      observation.evidenceIds.includes(latestEvidenceId),
+    );
+    expect(latestObservation).toBeDefined();
+    expect(
+      snapshot.opportunities.some((opportunity) =>
+        opportunity.observationIds.includes(latestObservation!.id),
+      ),
+    ).toBe(true);
+  }, 30_000);
 }

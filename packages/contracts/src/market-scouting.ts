@@ -334,6 +334,7 @@ export const MarketScoutingDailySummarySchema = z
       "running",
       "unknown",
     ]),
+    activeCycleCount: z.number().int().nonnegative(),
     cycleCount: z.number().int().nonnegative().nullable(),
     successfulSourceCount: z.number().int().nonnegative().nullable(),
     blockedSourceCount: z.number().int().nonnegative().nullable(),
@@ -420,6 +421,10 @@ export type MarketScoutingFindingProjection = z.infer<
 >;
 export const MarketScoutingFindingProjectionCheckpointSchema = z
   .object({
+    disposition: z.enum(["projected", "superseded"]),
+    authorizingPolicyRevision: z.number().int().positive().nullable(),
+    supersededByPolicyRevision: z.number().int().positive().nullable(),
+    supersededReason: z.literal("policy_changed").nullable(),
     findingCount: z.number().int().nonnegative(),
     rejectedCount: z.number().int().nonnegative(),
     findings: z.array(MarketScoutingFindingProjectionSchema).max(100),
@@ -465,6 +470,7 @@ export type MarketScoutingPreviewResponse = z.infer<
 export const MarketScoutingStatusSchema = z
   .object({
     applicationId: z.uuid(),
+    activeCycleCount: z.number().int().nonnegative(),
     policy: z
       .object({
         revision: z.number().int().positive(),

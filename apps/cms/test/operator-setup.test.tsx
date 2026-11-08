@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { ApplicationSetup } from "@lantern/db";
+import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 import { OperatorSetup } from "../src/components/OperatorSetup.js";
@@ -106,6 +107,7 @@ describe("OperatorSetup", () => {
         grantedScopes: ["public_forum.read"],
         secretRef: null,
         accountIdentity: "https://permies.com",
+        manifestRevision: publicForumSourceProfile.revision,
       },
     });
   });

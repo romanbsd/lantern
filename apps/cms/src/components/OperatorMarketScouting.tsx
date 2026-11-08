@@ -24,6 +24,7 @@ import {
   type MarketScoutingPolicyConfig,
   MarketScoutingStatusSchema,
 } from "@lantern/contracts";
+import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import { Card } from "../operator-ui/card";
 import {
   executeOperatorCommand,
@@ -217,6 +218,12 @@ export function OperatorMarketScouting({
                 <dd className="mt-1 font-medium">
                   {summary.cycleCount ?? "Unavailable"}
                 </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-lantern-muted">
+                  Checks in progress
+                </dt>
+                <dd className="mt-1 font-medium">{summary.activeCycleCount}</dd>
               </div>
               <div>
                 <dt className="text-xs text-lantern-muted">New evidence</dt>
@@ -429,6 +436,7 @@ function buildForumPolicy(
   if (
     origin.protocol !== "https:" ||
     (origin.port !== "" && origin.port !== "443") ||
+    origin.origin !== publicForumSourceProfile.origin ||
     origin.origin !== connection.accountIdentity ||
     origin.username !== "" ||
     origin.password !== "" ||
@@ -447,12 +455,12 @@ function buildForumPolicy(
     cadenceHours,
     sources: [
       {
-        sourceId: `public-forum:${connection.id}`,
+        sourceId: publicForumSourceProfile.sourceId,
         channel: "forums",
         provider: publicForumProvider,
         connectionId: connection.id,
-        allowedHosts: [origin.hostname],
-        discoveryUrls: [new URL("/", origin).toString()],
+        allowedHosts: [...publicForumSourceProfile.allowedHosts],
+        discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
         queries,
         maxSearches: 12,
         maxPageReads: 20,

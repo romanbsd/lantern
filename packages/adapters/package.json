@@ -11,6 +11,14 @@
     "./daytona": {
       "types": "./dist/daytona-coding-sandbox.d.ts",
       "import": "./dist/daytona-coding-sandbox.js"
+    },
+    "./public-forum-source-profile": {
+      "types": "./dist/public-forum-source-profile.d.ts",
+      "import": "./dist/public-forum-source-profile.js"
+    },
+    "./public-forum-source-authority": {
+      "types": "./dist/public-forum-source-authority.d.ts",
+      "import": "./dist/public-forum-source-authority.js"
     }
   },
   "scripts": {

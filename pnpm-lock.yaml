@@ -249,6 +249,9 @@ importers:
 
   apps/cms:
     dependencies:
+      '@lantern/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
       '@lantern/config':
         specifier: workspace:*
         version: link:../../packages/config
