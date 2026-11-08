@@ -231,7 +231,55 @@ export const MarketScoutingCycleReceiptSchema = z
     sources: z.array(MarketScoutingSourceReceiptSchema).max(20),
   })
   .strict()
-  .superRefine(validateCostLineage);
+  .superRefine((receipt, context) => {
+    validateCostLineage(receipt, context);
+    const sourceIds = new Set<string>();
+    let sourceCostMicros = 0n;
+    const hasUnknownSourceCost = receipt.sources.some(
+      (source) => source.costStatus === "unknown",
+    );
+    receipt.sources.forEach((source, index) => {
+      if (sourceIds.has(source.sourceId)) {
+        context.addIssue({
+          code: "custom",
+          path: ["sources", index, "sourceId"],
+          message: "A logical cycle can contain only one receipt per source",
+        });
+      }
+      sourceIds.add(source.sourceId);
+      if (source.policyDigest !== receipt.policyDigest) {
+        context.addIssue({
+          code: "custom",
+          path: ["sources", index, "policyDigest"],
+          message: "Source and cycle receipts must reference the same policy",
+        });
+      }
+      if (source.costStatus === "unknown") {
+        return;
+      } else if (source.costMicros !== null) {
+        sourceCostMicros += BigInt(source.costMicros);
+      }
+    });
+    if (hasUnknownSourceCost && receipt.costStatus !== "unknown") {
+      context.addIssue({
+        code: "custom",
+        path: ["costStatus"],
+        message:
+          "A cycle with an unknown source cost cannot claim a known total",
+      });
+    }
+    if (
+      receipt.costStatus !== "unknown" &&
+      receipt.costMicros !== null &&
+      BigInt(receipt.costMicros) < sourceCostMicros
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["costMicros"],
+        message: "Cycle cost must cover all known source costs",
+      });
+    }
+  });
 export type MarketScoutingCycleReceipt = z.infer<
   typeof MarketScoutingCycleReceiptSchema
 >;
