@@ -54,7 +54,7 @@ describe("market scouting contracts", () => {
     ).toBe(false);
   });
 
-  it("rejects duplicate channels and source limits exceeding the policy cap", () => {
+  it("rejects duplicate source ids and source limits exceeding the policy cap", () => {
     const duplicate = {
       ...validPolicy,
       sources: [
@@ -69,6 +69,36 @@ describe("market scouting contracts", () => {
       MarketScoutingPolicyConfigSchema.safeParse({
         ...validPolicy,
         sources: [{ ...validPolicy.sources[0], maxSearches: 13 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("allows separate same-channel sources and only HTTPS discovery URLs", () => {
+    const sameChannel = {
+      ...validPolicy,
+      sources: [
+        validPolicy.sources[0],
+        {
+          ...validPolicy.sources[0],
+          sourceId: "community:second-forum",
+          maxSearches: 0,
+          maxPageReads: 0,
+          maxCandidates: 0,
+        },
+      ],
+    };
+    expect(
+      MarketScoutingPolicyConfigSchema.safeParse(sameChannel).success,
+    ).toBe(true);
+    expect(
+      MarketScoutingPolicyConfigSchema.safeParse({
+        ...validPolicy,
+        sources: [
+          {
+            ...validPolicy.sources[0],
+            discoveryUrls: ["http://example.org/community"],
+          },
+        ],
       }).success,
     ).toBe(false);
   });
