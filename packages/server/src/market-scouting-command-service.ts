@@ -507,7 +507,13 @@ export class MarketScoutingCommandService {
   }
 
   async status(applicationId: string) {
-    await this.requireApplication(applicationId);
+    const application = await this.requireApplication(applicationId);
+    const currentVerifiedClaims = [
+      ...new Set(application.configuration.verifiedProductClaims ?? []),
+    ]
+      .map((claim) => claim.trim())
+      .filter(Boolean)
+      .sort();
     const companyId = await this.schedules.applicationCompanyId(applicationId);
     const utcDay = this.now().toISOString().slice(0, 10);
     const dayStart = `${utcDay}T00:00:00.000Z`;
@@ -534,12 +540,16 @@ export class MarketScoutingCommandService {
         limit: 1001,
         from: dayStart,
         before: dayEndDate.toISOString(),
+        currentVerifiedClaims,
       }),
       this.store.listPendingFindingsProjections(applicationId, 1001, {
         from: dayStart,
         before: dayEndDate.toISOString(),
       }),
-      this.store.listCurrentFindings(applicationId, { limit: 20 }),
+      this.store.listCurrentFindings(applicationId, {
+        limit: 20,
+        currentVerifiedClaims,
+      }),
       this.store.countActiveCycles(applicationId),
     ]);
     const forumConnections = connections
@@ -570,14 +580,21 @@ export class MarketScoutingCommandService {
       : null;
     const latest = receipts[0] ?? null;
     const dailyHistoryTruncated = dayReceiptWindow.length > 1000;
+    const currentClaimSet = new Set(currentVerifiedClaims);
+    const visibleDayFindings = dayCurrentFindings.filter((finding) =>
+      currentClaimSet.has(finding.claim),
+    );
+    const visibleFindings = findings.filter((finding) =>
+      currentClaimSet.has(finding.claim),
+    );
     const dailyProjectionPartial =
       dayPendingFindings.length > 0 || dayCurrentFindings.length > 1000;
     const uniqueDayFindingCount = new Set(
-      dayCurrentFindings.map((finding) => finding.opportunityId),
+      visibleDayFindings.map((finding) => finding.opportunityId),
     ).size;
     const currentFindings = [
       ...new Map(
-        findings.map((finding) => [finding.opportunityId, finding]),
+        visibleFindings.map((finding) => [finding.opportunityId, finding]),
       ).values(),
     ];
     const dayCycles = dayReceiptWindow.slice(0, 1000);

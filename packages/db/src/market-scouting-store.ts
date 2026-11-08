@@ -801,9 +801,15 @@ export class PostgresMarketScoutingStore {
 
   async listCurrentFindings(
     applicationId: string,
-    options: { limit?: number; from?: string; before?: string } = {},
+    options: {
+      limit?: number;
+      from?: string;
+      before?: string;
+      currentVerifiedClaims?: readonly string[];
+    } = {},
   ): Promise<readonly MarketScoutingCurrentFinding[]> {
     const limit = Math.min(Math.max(Math.floor(options.limit ?? 20), 1), 1001);
+    const currentVerifiedClaims = options.currentVerifiedClaims ?? [];
     const rows = await this.sql<
       Array<{
         finding: unknown;
@@ -842,6 +848,7 @@ export class PostgresMarketScoutingStore {
        WHERE cycle.application_id = ${applicationId}
          AND cycle.findings_projected_at IS NOT NULL
         AND cycle.findings_projection->>'disposition' = 'projected'
+        AND finding.value->>'claim' = ANY(${currentVerifiedClaims}::text[])
          AND (${options.from ?? null}::timestamptz IS NULL
            OR cycle.started_at >= ${options.from ?? null}::timestamptz)
          AND (${options.before ?? null}::timestamptz IS NULL

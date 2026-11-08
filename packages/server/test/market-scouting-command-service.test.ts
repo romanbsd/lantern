@@ -77,6 +77,7 @@ function harness(withAuthority = true) {
   let activationReceipt: Record<string, unknown> | null = null;
   let activationIntent: Record<string, unknown> | null = null;
   let activeCycleCount = 0;
+  let currentApplication = application;
   const audit = vi.fn(async () => {});
   const listCycleReceipts = vi.fn(async () => []);
   const listCurrentFindings = vi.fn(async () => []);
@@ -121,7 +122,7 @@ function harness(withAuthority = true) {
     runScheduleNow: vi.fn(async () => ({})),
   };
   const service = new MarketScoutingCommandService(
-    { list: async () => [application] } as never,
+    { list: async () => [currentApplication] } as never,
     {
       get: async () => connection,
       list: async () => [connection],
@@ -197,6 +198,17 @@ function harness(withAuthority = true) {
     setActiveCycleCount: (count: number) => {
       activeCycleCount = count;
     },
+    setVerifiedProductClaims: (claims: string[]) => {
+      currentApplication = OperatorApplicationSchema.parse({
+        ...application,
+        configuration: {
+          ...application.configuration,
+          verifiedProductClaims: claims,
+        },
+      });
+    },
+    getVerifiedProductClaims: () =>
+      currentApplication.configuration.verifiedProductClaims ?? [],
     setActivePolicy: () => {
       head = {
         applicationId,
@@ -294,7 +306,8 @@ describe("MarketScoutingCommandService", () => {
   });
 
   it("deduplicates repeated current findings in the UTC daily count and operator list", async () => {
-    const { service, listCurrentFindings } = harness();
+    const { service, listCurrentFindings, setVerifiedProductClaims } =
+      harness();
     const sameOpportunity = "70000000-0000-4000-8000-000000000001";
     const rows = [
       {
@@ -321,10 +334,90 @@ describe("MarketScoutingCommandService", () => {
       },
     ];
     listCurrentFindings.mockResolvedValue(rows);
+    setVerifiedProductClaims(["Verified grow journal support"]);
     const status = await service.status(applicationId);
     expect(status.dailySummary.findingCount).toBe(1);
     expect(status.findings).toHaveLength(1);
     expect(status.findings[0]?.sourceUrl).toBe(rows[0]?.sourceUrl);
+  });
+
+  it("filters status cards and daily counts against current verified claims without writes", async () => {
+    const result = harness();
+    const supportedClaim = "grow journal helps with cultivation planning";
+    const withdrawnClaim = "journal cultivation improves yield forecasting";
+    const rows = [
+      {
+        evidenceId: "71000000-0000-4000-8000-000000000011",
+        observationId: "72000000-0000-4000-8000-000000000011",
+        opportunityId: "70000000-0000-4000-8000-000000000011",
+        hypothesisId: "73000000-0000-4000-8000-000000000011",
+        rank: 0.9,
+        claim: supportedClaim,
+        sourceUrl: "https://permies.com/t/123/grow-journal",
+        sourceDate: "2026-11-07T08:00:00.000Z",
+        sourceDateUnknown: false,
+      },
+      {
+        evidenceId: "71000000-0000-4000-8000-000000000012",
+        observationId: "72000000-0000-4000-8000-000000000012",
+        opportunityId: "70000000-0000-4000-8000-000000000012",
+        hypothesisId: "73000000-0000-4000-8000-000000000012",
+        rank: 0.8,
+        claim: withdrawnClaim,
+        sourceUrl: "https://permies.com/t/124/grow-journal",
+        sourceDate: "2026-11-07T08:00:00.000Z",
+        sourceDateUnknown: false,
+      },
+    ];
+    result.listCurrentFindings.mockResolvedValue(rows);
+    result.setVerifiedProductClaims([`  ${supportedClaim}  `]);
+    const beforeWithdrawal = await result.service.status(applicationId);
+    expect(result.getVerifiedProductClaims()).toEqual([supportedClaim]);
+    expect(beforeWithdrawal.findings.map((finding) => finding.claim)).toEqual([
+      supportedClaim,
+    ]);
+    expect(beforeWithdrawal.dailySummary.findingCount).toBe(1);
+    expect(result.listCurrentFindings).toHaveBeenNthCalledWith(
+      1,
+      applicationId,
+      {
+        limit: 1001,
+        from: "2026-11-08T00:00:00.000Z",
+        before: "2026-11-09T00:00:00.000Z",
+        currentVerifiedClaims: [supportedClaim],
+      },
+    );
+    expect(result.listCurrentFindings).toHaveBeenNthCalledWith(
+      2,
+      applicationId,
+      { limit: 20, currentVerifiedClaims: [supportedClaim] },
+    );
+
+    result.setVerifiedProductClaims([]);
+    const afterWithdrawal = await result.service.status(applicationId);
+    expect(result.getVerifiedProductClaims()).toEqual([]);
+    expect(afterWithdrawal.findings).toEqual([]);
+    expect(afterWithdrawal.dailySummary.findingCount).toBe(0);
+    expect(result.listCurrentFindings).toHaveBeenNthCalledWith(
+      3,
+      applicationId,
+      {
+        limit: 1001,
+        from: "2026-11-08T00:00:00.000Z",
+        before: "2026-11-09T00:00:00.000Z",
+        currentVerifiedClaims: [],
+      },
+    );
+    expect(result.listCurrentFindings).toHaveBeenNthCalledWith(
+      4,
+      applicationId,
+      { limit: 20, currentVerifiedClaims: [] },
+    );
+    expect(result.activatePolicy).not.toHaveBeenCalled();
+    expect(result.pausePolicy).not.toHaveBeenCalled();
+    expect(
+      result.schedules.installMarketScoutingSchedule,
+    ).not.toHaveBeenCalled();
   });
 
   it("routes preview through the existing operator command dispatcher", async () => {

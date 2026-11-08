@@ -74,7 +74,11 @@ describe("PostgresMarketScoutingStore", () => {
       }),
     );
 
-    await expect(store.listCurrentFindings(applicationId)).resolves.toEqual([]);
+    await expect(
+      store.listCurrentFindings(applicationId, {
+        currentVerifiedClaims: ["Verified grow journal support"],
+      }),
+    ).resolves.toEqual([]);
 
     expect(query).toContain("JOIN social_listening_mentions mention");
     expect(query).toContain("mention.company_id = cycle.company_id");
@@ -83,7 +87,28 @@ describe("PostgresMarketScoutingStore", () => {
     expect(query).toContain("evidence.sensitivity IN ('public', 'internal')");
     expect(query).toContain("evidence.expires_at > statement_timestamp()");
     expect(query).toContain("evidence.content->>'lifecycle' = 'active'");
+    expect(query).toContain("finding.value->>'claim' = ANY(?::text[])");
+    expect(query.indexOf("finding.value->>'claim' = ANY(")).toBeLessThan(
+      query.lastIndexOf("LIMIT ?"),
+    );
     expect(query).toContain("WHERE cycle.application_id = ?");
+  });
+
+  it("fails closed to no current findings when claims context is absent", async () => {
+    let query = "";
+    let values: readonly unknown[] = [];
+    const store = new PostgresMarketScoutingStore(
+      fakeSql((statement, parameters) => {
+        query = statement;
+        values = parameters;
+        return [];
+      }),
+    );
+
+    await expect(store.listCurrentFindings(applicationId)).resolves.toEqual([]);
+
+    expect(query).toContain("finding.value->>'claim' = ANY(?::text[])");
+    expect(values).toContainEqual([]);
   });
 
   it("uses the scoped policy-revision-cycle unique key for atomic admission", async () => {
