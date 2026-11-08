@@ -9,6 +9,7 @@ import {
   appMarketCollectionCapability,
   appMarketProvider,
   appMarketReadScope,
+  marketScoutingCapability,
   type RunSchedule,
 } from "@lantern/contracts";
 import type {
@@ -53,8 +54,9 @@ function harness() {
     },
   );
   const schedules: RunScheduleStore = {
-    applicationCompanyId: async (id) =>
+    applicationCompanyId: vi.fn(async (id) =>
       id === applicationId ? companyId : null,
+    ),
     create: createSchedule,
     get: vi.fn(
       async (appId, scheduleId) =>
@@ -152,19 +154,22 @@ function harness() {
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
+  const scheduleCommands = new ScheduleCommandService(
+    applications,
+    async () => undefined,
+    schedules,
+    integrationConnections,
+    runControl,
+  );
   const commands = testOperatorCommands({
     applicationStore: applications,
-    schedules: new ScheduleCommandService(
-      applications,
-      async () => undefined,
-      schedules,
-      integrationConnections,
-      runControl,
-    ),
+    schedules: scheduleCommands,
   });
   return {
     app,
     commands,
+    scheduleCommands,
+    schedules,
     createRun,
     createSchedule,
     stored,
@@ -178,6 +183,129 @@ function harness() {
 }
 
 describe("schedule routes", () => {
+  it("returns one canonical schedule after an idempotent or concurrent install", async () => {
+    const {
+      scheduleCommands,
+      createSchedule,
+      simulateConcurrentCreate,
+      stored,
+    } = harness();
+    simulateConcurrentCreate();
+
+    const installed = await scheduleCommands.installMarketScoutingSchedule(
+      applicationId,
+      "operator-1",
+    );
+    const replay = await scheduleCommands.installMarketScoutingSchedule(
+      applicationId,
+      "operator-1",
+    );
+
+    expect(replay).toEqual(installed);
+    expect(installed).toMatchObject({
+      name: "Continuous market scouting",
+      enabled: false,
+      template: { capability: marketScoutingCapability },
+    });
+    expect(createSchedule).toHaveBeenCalledOnce();
+    expect(stored).toHaveLength(1);
+  });
+
+  it("refuses market scouting installation without an application and company owner", async () => {
+    const { scheduleCommands, createSchedule, schedules } = harness();
+
+    await expect(
+      scheduleCommands.applicationCompanyId(applicationId),
+    ).resolves.toBe(companyId);
+    await expect(
+      scheduleCommands.installMarketScoutingSchedule(
+        otherApplicationId,
+        "operator-1",
+      ),
+    ).rejects.toThrow("not found");
+    schedules.applicationCompanyId.mockResolvedValueOnce(null);
+    await expect(
+      scheduleCommands.applicationCompanyId(applicationId),
+    ).rejects.toThrow("not found");
+    schedules.applicationCompanyId.mockResolvedValueOnce(null);
+    await expect(
+      scheduleCommands.installMarketScoutingSchedule(
+        applicationId,
+        "operator-1",
+      ),
+    ).rejects.toThrow("not found");
+
+    expect(createSchedule).not.toHaveBeenCalled();
+  });
+
+  it("creates and enables only the owned market scouting schedule", async () => {
+    const { scheduleCommands, stored } = harness();
+    const installed = await scheduleCommands.installMarketScoutingSchedule(
+      applicationId,
+      "operator-1",
+    );
+
+    expect(installed).toMatchObject({
+      applicationId,
+      name: "Continuous market scouting",
+      enabled: false,
+      template: {
+        role: "growth-scout",
+        capability: marketScoutingCapability,
+        recipient: "worker",
+        input: { schemaVersion: 1 },
+      },
+    });
+    const enabled = await scheduleCommands.setMarketScoutingScheduleEnabled(
+      applicationId,
+      installed.id,
+      true,
+      "operator-1",
+    );
+    expect(enabled).toMatchObject({ id: installed.id, enabled: true });
+    expect(
+      await scheduleCommands.getOwnedMarketScoutingSchedule(
+        applicationId,
+        installed.id,
+      ),
+    ).toMatchObject({ id: installed.id, enabled: true });
+    expect(
+      await scheduleCommands.getOwnedMarketScoutingSchedule(
+        otherApplicationId,
+        installed.id,
+      ),
+    ).toBeNull();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.version).toBe(2);
+  });
+
+  it("rejects attempts to control a schedule that belongs to another capability", async () => {
+    const { commands, scheduleCommands } = harness();
+    const mission = await commands.execute(
+      {
+        type: "growth_mission.start",
+        applicationId,
+        input: { requestId: "75555555-5555-4555-8555-555555555555" },
+      },
+      "operator-1",
+    );
+
+    await expect(
+      scheduleCommands.setMarketScoutingScheduleEnabled(
+        applicationId,
+        mission.id,
+        false,
+        "operator-1",
+      ),
+    ).rejects.toThrow("Only the owned market scouting schedule can be changed");
+    await expect(
+      scheduleCommands.getOwnedMarketScoutingSchedule(
+        applicationId,
+        mission.id,
+      ),
+    ).resolves.toBeNull();
+  });
+
   it("installs one bounded mission idempotently and leaves all controls unchanged", async () => {
     const { commands, createSchedule } = harness();
     const command = {
