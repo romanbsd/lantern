@@ -464,9 +464,11 @@ if (!databaseUrl) {
     expect(
       await scoutingStore.listPendingFindingsProjections(applicationId),
     ).toHaveLength(0);
-    expect(await scoutingStore.listCurrentFindings(applicationId)).toHaveLength(
-      1,
-    );
+    expect(
+      await scoutingStore.listCurrentFindings(applicationId, {
+        currentVerifiedClaims: configuration.verifiedProductClaims,
+      }),
+    ).toHaveLength(1);
 
     const tombstoneId = randomUUID();
     await socialListening.recordMention(
@@ -491,9 +493,11 @@ if (!databaseUrl) {
       rejectedCount: 1,
       findings: [],
     });
-    expect(await scoutingStore.listCurrentFindings(applicationId)).toHaveLength(
-      0,
-    );
+    expect(
+      await scoutingStore.listCurrentFindings(applicationId, {
+        currentVerifiedClaims: configuration.verifiedProductClaims,
+      }),
+    ).toHaveLength(0);
     snapshot = await lifecycle.snapshot(applicationId);
     expect(snapshot.observations).toHaveLength(1);
     expect(snapshot.opportunities).toHaveLength(1);
@@ -650,7 +654,52 @@ if (!databaseUrl) {
       item.opportunityIds.includes(opportunity!.id),
     );
     expect(hypothesis).toBeDefined();
-    const findings = await scoutingStore.listCurrentFindings(applicationId);
+    const currentClaim = configuration.verifiedProductClaims[0]!;
+    const withdrawnClaim = "journal cultivation";
+    const withdrawnCycleId = randomUUID();
+    const withdrawnCycleKey = "2026-11-08T10:10:00.000Z";
+    projectionApplication = {
+      ...application,
+      configuration: {
+        ...application.configuration,
+        verifiedProductClaims: [withdrawnClaim],
+      },
+    };
+    await admitAndSettle(withdrawnCycleId, withdrawnCycleKey, [
+      collectedEvidenceId!,
+    ]);
+    await projector.runPending();
+    expect(
+      await scoutingStore.listCurrentFindings(applicationId, {
+        currentVerifiedClaims: [withdrawnClaim],
+      }),
+    ).toContainEqual(expect.objectContaining({ claim: withdrawnClaim }));
+    const newestWithBothClaims = await scoutingStore.listCurrentFindings(
+      applicationId,
+      {
+        limit: 1,
+        currentVerifiedClaims: [currentClaim, withdrawnClaim],
+      },
+    );
+    expect(newestWithBothClaims).toHaveLength(1);
+    expect(newestWithBothClaims[0]?.claim).toBe(withdrawnClaim);
+
+    projectionApplication = application;
+    const filteredBeforeLimit = await scoutingStore.listCurrentFindings(
+      applicationId,
+      { limit: 1, currentVerifiedClaims: [currentClaim] },
+    );
+    expect(filteredBeforeLimit).toHaveLength(1);
+    expect(filteredBeforeLimit[0]?.claim).toBe(currentClaim);
+    expect(
+      await scoutingStore.listCurrentFindings(applicationId, {
+        currentVerifiedClaims: [],
+      }),
+    ).toEqual([]);
+
+    const findings = await scoutingStore.listCurrentFindings(applicationId, {
+      currentVerifiedClaims: [currentClaim],
+    });
     expect(findings).toContainEqual(
       expect.objectContaining({
         evidenceId: collectedEvidenceId,
@@ -665,9 +714,11 @@ if (!databaseUrl) {
       WHERE application_id = ${applicationId} AND id = ${collectedEvidenceId}
     `;
     expect(
-      (await scoutingStore.listCurrentFindings(applicationId)).some(
-        (finding) => finding.evidenceId === collectedEvidenceId,
-      ),
+      (
+        await scoutingStore.listCurrentFindings(applicationId, {
+          currentVerifiedClaims: [currentClaim],
+        })
+      ).some((finding) => finding.evidenceId === collectedEvidenceId),
     ).toBe(false);
   });
 
