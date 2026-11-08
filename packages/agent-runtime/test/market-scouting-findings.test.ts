@@ -1,12 +1,22 @@
 import type { Evidence } from "@lantern/company-model";
-import type { Hypothesis, Observation, Opportunity } from "@lantern/contracts";
+import {
+  MarketScoutingPolicyConfigSchema,
+  PublicDiscussionEvidenceContentSchema,
+  publicDiscussionEvidenceSource,
+  publicForumProvider,
+  type Hypothesis,
+  type Observation,
+  type Opportunity,
+} from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   createMarketScoutingFindingsMaterializer,
+  MarketScoutingFindingsProjector,
   type MarketScoutingEvidenceHydrator,
   type MarketScoutingFindingLifecycle,
 } from "../src/market-scouting-findings.js";
+import type { ApplicationExecutionState } from "../src/application-execution-state.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -110,6 +120,176 @@ const matchingCandidate = {
   contextText: "I need help keeping humidity stable.",
   sourceDate: "2026-11-07T08:00:00.000Z",
 };
+
+function setupProjector(
+  overrides: {
+    currentPolicyDigest?: string;
+    currentPolicyRevision?: number;
+    active?: boolean;
+    currentEvidence?: boolean;
+    currentPointer?: boolean;
+    sensitivity?: Evidence["sensitivity"];
+    useSystemClock?: boolean;
+  } = {},
+) {
+  const content = PublicDiscussionEvidenceContentSchema.parse({
+    kind: "public_discussion",
+    schemaVersion: "1.0.0",
+    provider: publicForumProvider,
+    sourceId: "public-forum:permies",
+    externalKeySha256: "c".repeat(64),
+    sourceUrl: "https://permies.com/t/123/misting-journal",
+    query: "local match: mushroom grow journal",
+    title: "How do I keep a mushroom grow journal?",
+    excerpt: "I need help tracking misting and humidity in my grow journal.",
+    sourceRevision: "thread-r1",
+    sourceAuthoritySha256: "d".repeat(64),
+    sourceContentSha256: "e".repeat(64),
+    normalizedContentSha256: "f".repeat(64),
+    capturedAt,
+    sourceTime: "2026-11-07T08:00:00.000Z",
+    coverage: "original_thread",
+    lifecycle: "active",
+    untrusted: true,
+  });
+  const evidence = makeEvidence({
+    source: publicDiscussionEvidenceSource,
+    sensitivity: overrides.sensitivity ?? "public",
+    content,
+    contentSha256: canonicalSha256(content),
+  });
+  const config = MarketScoutingPolicyConfigSchema.parse({
+    schemaVersion: 1,
+    cadenceHours: 6,
+    sources: [
+      {
+        sourceId: "public-forum:permies",
+        channel: "forums",
+        provider: publicForumProvider,
+        connectionId: "44444444-4444-4444-8444-444444444444",
+        allowedHosts: ["permies.com"],
+        discoveryUrls: ["https://permies.com/forums"],
+        queries: ["mushroom grow journal"],
+        maxSearches: 1,
+        maxPageReads: 2,
+        maxCandidates: 3,
+      },
+    ],
+    limits: {
+      maxSearches: 1,
+      maxPageReads: 2,
+      maxCandidates: 3,
+      maxCycleCostMicros: "500000",
+      maxDailyCostMicros: "1000000",
+    },
+  });
+  const digest = "b".repeat(64);
+  const cycle = {
+    cycleId: "55555555-5555-4555-8555-555555555555",
+    applicationId,
+    companyId,
+    receipt: {
+      applicationId,
+      policyRevision: 1,
+      policyDigest: digest,
+      status: "partial",
+      sources: [
+        {
+          sourceId: "public-forum:permies",
+          provider: publicForumProvider,
+          evidenceIds: [evidence.id],
+        },
+      ],
+    },
+  } as never;
+  const currentApplication = {
+    id: applicationId,
+    companyId,
+    status: "active",
+    controls: { externalActionsEnabled: true },
+    configuration: {
+      verifiedProductClaims: policy.verifiedProductClaims,
+      contentPolicy: {
+        allowedTopics: policy.allowedTopics,
+        forbiddenTopics: policy.forbiddenTopics,
+      },
+    },
+  } as ApplicationExecutionState;
+  const currentPolicy = {
+    applicationId,
+    companyId,
+    revision: overrides.currentPolicyRevision ?? 1,
+    policyDigest: overrides.currentPolicyDigest ?? digest,
+    lifecycle: overrides.active === false ? "paused" : "active",
+    config,
+  };
+  const store = {
+    listPendingFindingsProjections: vi.fn(async () => [cycle]),
+    getPolicyRevision: vi.fn(async () => ({
+      applicationId,
+      companyId,
+      revision: 1,
+      policyDigest: digest,
+      config,
+      createdAt: capturedAt,
+    })),
+    getPolicy: vi.fn(async () => currentPolicy),
+    markFindingsProjectionComplete: vi.fn(async () => true),
+  };
+  const hydratedEvidence = {
+    getManyForModel: vi.fn(async () => [evidence]),
+  };
+  const lifecycleHarness = setup(matchingCandidate);
+  const lifecycle = lifecycleHarness.lifecycle;
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const socialListening = {
+    getMentionEvidenceState: vi.fn(async () =>
+      overrides.currentEvidence === false
+        ? {
+            lifecycle: "deleted",
+            evidenceId:
+              overrides.currentPointer === false
+                ? "99999999-9999-4999-8999-999999999999"
+                : evidence.id,
+            sourceUpdatedAt: capturedAt,
+          }
+        : {
+            lifecycle: "active",
+            evidenceId:
+              overrides.currentPointer === false
+                ? "99999999-9999-4999-8999-999999999999"
+                : evidence.id,
+            sourceUpdatedAt: capturedAt,
+          },
+    ),
+  };
+  const loadApplication = vi.fn(async () => currentApplication);
+  const projector = new MarketScoutingFindingsProjector({
+    store: store as never,
+    evidence: hydratedEvidence as never,
+    lifecycle,
+    socialListening: socialListening as never,
+    loadApplication,
+    isStopped: vi.fn(async () => false),
+    logger: logger as never,
+    ...(overrides.useSystemClock
+      ? {}
+      : { now: () => new Date("2026-11-08T10:05:00.000Z") }),
+  });
+  return {
+    projector,
+    store,
+    logger,
+    lifecycle,
+    socialListening,
+    loadApplication,
+    cycle,
+    currentApplication,
+    savedObservations: lifecycleHarness.savedObservations,
+    savedOpportunities: lifecycleHarness.savedOpportunities,
+    savedHypotheses: lifecycleHarness.savedHypotheses,
+  };
+}
 
 describe("market scouting findings materializer", () => {
   it("hydrates scoped evidence and persists deterministic observation, opportunity, hypothesis links", async () => {
@@ -216,6 +396,74 @@ describe("market scouting findings materializer", () => {
     expect(JSON.stringify(warningFields)).not.toContain(evidenceId);
   });
 
+  it("refuses evidence with an unparseable expiration before lifecycle writes", async () => {
+    const harness = setup(matchingCandidate);
+    vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue([
+      makeEvidence({ expiresAt: "not-a-timestamp" }),
+    ]);
+
+    const result = await harness.materializer.materialize({
+      applicationId,
+      expectedCompanyId: companyId,
+      evidenceIds: [evidenceId],
+      policy,
+    });
+
+    expect(result.rejectedEvidenceIds).toEqual([evidenceId]);
+    expect(harness.normalizeCandidate).not.toHaveBeenCalled();
+    expect(harness.savedObservations.size).toBe(0);
+    expect(harness.savedOpportunities.size).toBe(0);
+    expect(harness.savedHypotheses.size).toBe(0);
+  });
+
+  it("breaks verified-claim fit ties by claim text", async () => {
+    const harness = setup(matchingCandidate);
+    const result = await harness.materializer.materialize({
+      applicationId,
+      expectedCompanyId: companyId,
+      evidenceIds: [evidenceId],
+      policy: {
+        ...policy,
+        verifiedProductClaims: [
+          "automated misting controls humidity",
+          "automated misting humidity system",
+        ],
+      },
+    });
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.opportunity.topic).toBe(
+      "automated misting controls humidity",
+    );
+  });
+
+  it("orders equally ranked findings by opportunity id regardless of input order", async () => {
+    const harness = setup(matchingCandidate);
+    const secondEvidenceId = "88888888-8888-4888-8888-888888888888";
+    const secondEvidence = makeEvidence({ id: secondEvidenceId });
+    vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue([
+      secondEvidence,
+      harness.evidence,
+    ]);
+
+    const result = await harness.materializer.materialize({
+      applicationId,
+      expectedCompanyId: companyId,
+      evidenceIds: [secondEvidenceId, evidenceId],
+      policy,
+    });
+
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings.map((finding) => finding.opportunity.id)).toEqual(
+      [...result.findings.map((finding) => finding.opportunity.id)].sort(
+        (left, right) => left.localeCompare(right),
+      ),
+    );
+    expect(new Set(result.findings.map((finding) => finding.rank)).size).toBe(
+      1,
+    );
+  });
+
   it("continues to refuse restricted and confidential evidence", async () => {
     for (const sensitivity of ["restricted", "confidential"] as const) {
       const harness = setup(matchingCandidate);
@@ -250,5 +498,341 @@ describe("market scouting findings materializer", () => {
     ).rejects.toThrow("Company scope is required");
     expect(harness.hydrator.getManyForModel).not.toHaveBeenCalled();
     expect(harness.savedObservations.size).toBe(0);
+  });
+});
+
+describe("market scouting findings projector", () => {
+  it("hydrates current public evidence, writes linked findings, and stores the checkpoint", async () => {
+    const harness = setupProjector({ useSystemClock: true });
+
+    await harness.projector.projectCycle(harness.cycle);
+
+    const projection = vi.mocked(harness.store.markFindingsProjectionComplete)
+      .mock.calls[0]?.[0].projection;
+    expect(projection).toMatchObject({
+      disposition: "projected",
+      authorizingPolicyRevision: 1,
+      findingCount: 1,
+      rejectedCount: 0,
+      findings: [
+        {
+          evidenceId,
+          sourceUrl: "https://permies.com/t/123/misting-journal",
+          claim: "automated misting controls humidity",
+          sourceDateUnknown: false,
+        },
+      ],
+    });
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledOnce();
+    expect(harness.lifecycle.createObservation).toHaveBeenCalledOnce();
+    expect(harness.lifecycle.ensureOpportunityCandidate).toHaveBeenCalledOnce();
+    expect(harness.lifecycle.createHypothesis).toHaveBeenCalledOnce();
+    expect(harness.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "market_scouting.findings_projected",
+        findingCount: 1,
+        rejectedCount: 0,
+      }),
+      expect.any(String),
+    );
+  });
+
+  it("checkpoints stale current-source evidence as rejected without creating lifecycle records", async () => {
+    const harness = setupProjector({ currentEvidence: false });
+
+    await harness.projector.projectCycle(harness.cycle);
+
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projection: expect.objectContaining({
+          disposition: "projected",
+          findingCount: 0,
+          rejectedCount: 1,
+          findings: [],
+        }),
+      }),
+    );
+    expect(
+      harness.socialListening.getMentionEvidenceState,
+    ).toHaveBeenCalledWith(applicationId, publicForumProvider, "c".repeat(64));
+    expect(harness.lifecycle.createObservation).not.toHaveBeenCalled();
+    expect(harness.lifecycle.ensureOpportunityCandidate).not.toHaveBeenCalled();
+    expect(harness.lifecycle.createHypothesis).not.toHaveBeenCalled();
+  });
+
+  it("refuses a validly scoped mention when the current source pointer names another record", async () => {
+    const harness = setupProjector({ currentPointer: false });
+
+    await harness.projector.projectCycle(harness.cycle);
+
+    expect(
+      harness.socialListening.getMentionEvidenceState,
+    ).toHaveBeenCalledOnce();
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projection: expect.objectContaining({
+          findingCount: 0,
+          rejectedCount: 1,
+          findings: [],
+        }),
+      }),
+    );
+    expect(harness.lifecycle.createObservation).not.toHaveBeenCalled();
+  });
+
+  it.each(["restricted", "confidential"] as const)(
+    "refuses %s public-discussion evidence even when its current pointer is active",
+    async (sensitivity) => {
+      const harness = setupProjector({ sensitivity });
+
+      await harness.projector.projectCycle(harness.cycle);
+
+      expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projection: expect.objectContaining({
+            findingCount: 0,
+            rejectedCount: 1,
+            findings: [],
+          }),
+        }),
+      );
+      expect(harness.lifecycle.createObservation).not.toHaveBeenCalled();
+    },
+  );
+
+  it("permits internal evidence only when the current source pointer remains active", async () => {
+    const harness = setupProjector({ sensitivity: "internal" });
+
+    await harness.projector.projectCycle(harness.cycle);
+
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projection: expect.objectContaining({
+          findingCount: 1,
+          rejectedCount: 0,
+        }),
+      }),
+    );
+    expect(harness.lifecycle.createObservation).toHaveBeenCalledOnce();
+  });
+
+  it("records a superseded checkpoint when the policy digest has changed", async () => {
+    const harness = setupProjector({
+      currentPolicyDigest: "9".repeat(64),
+      currentPolicyRevision: 2,
+      useSystemClock: true,
+    });
+
+    await harness.projector.projectCycle(harness.cycle);
+
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projection: {
+          disposition: "superseded",
+          authorizingPolicyRevision: null,
+          supersededByPolicyRevision: 2,
+          supersededReason: "policy_changed",
+          findingCount: 0,
+          rejectedCount: 0,
+          findings: [],
+        },
+      }),
+    );
+    expect(harness.lifecycle.createObservation).not.toHaveBeenCalled();
+  });
+
+  it("keeps pending projection work when the checkpoint compare-and-set fails", async () => {
+    const harness = setupProjector();
+    vi.mocked(harness.store.markFindingsProjectionComplete).mockResolvedValue(
+      false,
+    );
+
+    await expect(harness.projector.projectCycle(harness.cycle)).rejects.toThrow(
+      "checkpoint was not persisted",
+    );
+    expect(harness.lifecycle.createObservation).toHaveBeenCalledOnce();
+    expect(harness.lifecycle.ensureOpportunityCandidate).toHaveBeenCalledOnce();
+    expect(harness.lifecycle.createHypothesis).toHaveBeenCalledOnce();
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledOnce();
+    expect(harness.savedObservations.size).toBe(1);
+    expect(harness.savedOpportunities.size).toBe(1);
+    expect(harness.savedHypotheses.size).toBe(1);
+  });
+
+  it("logs a failed pending replay and can recover it on a later poll", async () => {
+    const harness = setupProjector();
+    vi.mocked(harness.lifecycle.createHypothesis).mockRejectedValueOnce(
+      new Error("transient lifecycle outage"),
+    );
+
+    await harness.projector.runPending(7);
+    expect(harness.store.listPendingFindingsProjections).toHaveBeenCalledWith(
+      undefined,
+      7,
+      undefined,
+      true,
+    );
+    expect(harness.store.markFindingsProjectionComplete).not.toHaveBeenCalled();
+    expect(harness.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "market_scouting.findings_projection_failed",
+        applicationId,
+        companyId,
+        cycleId: "55555555-5555-4555-8555-555555555555",
+      }),
+      expect.any(String),
+    );
+
+    await harness.projector.runPending(7);
+    expect(harness.lifecycle.createObservation).toHaveBeenCalledTimes(2);
+    expect(harness.lifecycle.createHypothesis).toHaveBeenCalledTimes(2);
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledOnce();
+    expect(harness.savedObservations.size).toBe(1);
+    expect(harness.savedOpportunities.size).toBe(1);
+    expect(harness.savedHypotheses.size).toBe(1);
+  });
+
+  it("starts a single polling interval and stops future scans", async () => {
+    const harness = setupProjector();
+    vi.useFakeTimers();
+    vi.mocked(harness.store.listPendingFindingsProjections).mockResolvedValue(
+      [],
+    );
+
+    try {
+      harness.projector.start(1_000);
+      harness.projector.start(1_000);
+      expect(
+        harness.store.listPendingFindingsProjections,
+      ).toHaveBeenCalledOnce();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(
+        harness.store.listPendingFindingsProjections,
+      ).toHaveBeenCalledTimes(2);
+      harness.projector.stop();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(
+        harness.store.listPendingFindingsProjections,
+      ).toHaveBeenCalledTimes(2);
+    } finally {
+      harness.projector.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("logs a failed pending scan and resumes scanning on the next call", async () => {
+    const harness = setupProjector();
+    vi.mocked(
+      harness.store.listPendingFindingsProjections,
+    ).mockRejectedValueOnce(new Error("temporary database outage"));
+
+    await harness.projector.runPending();
+    expect(harness.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "market_scouting.findings_projection_scan_failed",
+      }),
+      expect.any(String),
+    );
+    expect(harness.store.markFindingsProjectionComplete).not.toHaveBeenCalled();
+
+    await harness.projector.runPending();
+    expect(harness.store.markFindingsProjectionComplete).toHaveBeenCalledOnce();
+  });
+
+  it.each(["verifiedProductClaims", "contentPolicy"] as const)(
+    "rechecks current %s before each durable lifecycle write",
+    async (field) => {
+      const harness = setupProjector();
+      const changedClaimsApplication = {
+        ...harness.currentApplication,
+        configuration: {
+          ...harness.currentApplication.configuration,
+          ...(field === "verifiedProductClaims"
+            ? { verifiedProductClaims: ["claims changed during projection"] }
+            : {
+                contentPolicy: {
+                  allowedTopics: ["changed topic"],
+                  forbiddenTopics: [],
+                },
+              }),
+        },
+      } as ApplicationExecutionState;
+      harness.loadApplication
+        .mockResolvedValueOnce(harness.currentApplication)
+        .mockResolvedValueOnce(harness.currentApplication)
+        .mockResolvedValueOnce(changedClaimsApplication);
+
+      await expect(
+        harness.projector.projectCycle(harness.cycle),
+      ).rejects.toThrow("not currently authorized");
+      expect(harness.lifecycle.createObservation).toHaveBeenCalledOnce();
+      expect(
+        harness.lifecycle.ensureOpportunityCandidate,
+      ).not.toHaveBeenCalled();
+      expect(harness.lifecycle.createHypothesis).not.toHaveBeenCalled();
+      expect(
+        harness.store.markFindingsProjectionComplete,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
+  it("defers findings projection while the current scouting policy is paused", async () => {
+    const harness = setupProjector({ active: false });
+
+    await expect(harness.projector.projectCycle(harness.cycle)).rejects.toThrow(
+      "deferred until its policy is active",
+    );
+    expect(harness.store.markFindingsProjectionComplete).not.toHaveBeenCalled();
+    expect(harness.lifecycle.createObservation).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the current policy revision before writing a finding", async () => {
+    const harness = setupProjector();
+    vi.mocked(harness.store.getPolicy)
+      .mockResolvedValueOnce({
+        applicationId,
+        companyId,
+        revision: 1,
+        policyDigest: "b".repeat(64),
+        lifecycle: "active",
+        config: MarketScoutingPolicyConfigSchema.parse({
+          schemaVersion: 1,
+          cadenceHours: 6,
+          sources: [],
+          limits: {
+            maxSearches: 0,
+            maxPageReads: 0,
+            maxCandidates: 0,
+            maxCycleCostMicros: "0",
+            maxDailyCostMicros: "0",
+          },
+        }),
+      } as never)
+      .mockResolvedValueOnce({
+        applicationId,
+        companyId,
+        revision: 2,
+        policyDigest: "b".repeat(64),
+        lifecycle: "active",
+        config: MarketScoutingPolicyConfigSchema.parse({
+          schemaVersion: 1,
+          cadenceHours: 6,
+          sources: [],
+          limits: {
+            maxSearches: 0,
+            maxPageReads: 0,
+            maxCandidates: 0,
+            maxCycleCostMicros: "0",
+            maxDailyCostMicros: "0",
+          },
+        }),
+      } as never);
+
+    await expect(harness.projector.projectCycle(harness.cycle)).rejects.toThrow(
+      "not currently authorized",
+    );
+    expect(harness.lifecycle.createObservation).not.toHaveBeenCalled();
+    expect(harness.store.markFindingsProjectionComplete).not.toHaveBeenCalled();
   });
 });

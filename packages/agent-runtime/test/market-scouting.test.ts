@@ -6,7 +6,10 @@ import {
   marketScoutingCapability,
 } from "@lantern/contracts";
 import type { ApplicationExecutionState } from "../src/application-execution-state.js";
-import { createMarketScoutingHandler } from "../src/market-scouting.js";
+import {
+  createMarketScoutingHandler,
+  registerMarketScouting,
+} from "../src/market-scouting.js";
 import type { AgentExecutionContext } from "../src/worker-runtime.js";
 
 const applicationId = "20000000-0000-4000-8000-000000000001";
@@ -110,7 +113,6 @@ describe("market scouting worker handler", () => {
       loadApplication: async () => app,
       isStopped: async () => false,
       logger: logger as never,
-      now: () => new Date("2026-11-08T06:05:00.000Z"),
     });
 
     const result = (await handler(executionContext())) as {
@@ -134,6 +136,72 @@ describe("market scouting worker handler", () => {
     expect(store.admitCycle).toHaveBeenCalledOnce();
     expect(store.settleCycle).toHaveBeenCalledOnce();
     expect(store.advanceNextDue).toHaveBeenCalledOnce();
+  });
+
+  it("settles a thrown reader call as unknown without replayable evidence", async () => {
+    const store = {
+      getPolicy: vi.fn(async () => policy),
+      admitCycle: vi.fn(async () => true),
+      getCycleState: vi.fn(async () => null),
+      updateCycleProgress: vi.fn(async () => true),
+      settleCycle: vi.fn(async () => {}),
+      advanceNextDue: vi.fn(async () => true),
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const executor = {
+      executeSource: vi.fn(async () => {
+        throw new Error("reader timed out after dispatch");
+      }),
+    };
+    const handler = createMarketScoutingHandler({
+      store: store as never,
+      loadApplication: async () => app,
+      isStopped: async () => false,
+      logger: logger as never,
+      executor,
+      sourceAuthority: {
+        resolve: async () => ({
+          readiness: "ready",
+          authorityRevision: "permies-authority-timeout",
+          reason: null,
+        }),
+      },
+    });
+
+    const result = (await handler(executionContext())) as {
+      status: string;
+      costStatus: string;
+      costMicros: string | null;
+      sources: Array<{
+        outcome: string;
+        costStatus: string;
+        evidenceIds: string[];
+        errorCode: string | null;
+      }>;
+    };
+
+    expect(result).toMatchObject({
+      status: "unknown",
+      costStatus: "unknown",
+      costMicros: null,
+      sources: [
+        {
+          outcome: "unknown",
+          costStatus: "unknown",
+          evidenceIds: [],
+          errorCode: "source_outcome_unknown",
+        },
+      ],
+    });
+    expect(executor.executeSource).toHaveBeenCalledOnce();
+    expect(store.settleCycle).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "unknown", costMicros: null }),
+    );
+    expect(store.advanceNextDue).toHaveBeenCalledOnce();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "market_scouting.source_failed" }),
+      expect.any(String),
+    );
   });
 
   it("never replays an existing executing logical cycle after a duplicate tick", async () => {
@@ -170,6 +238,154 @@ describe("market scouting worker handler", () => {
     expect(result.state).toBe("already_admitted");
     expect(executor.executeSource).not.toHaveBeenCalled();
     expect(store.settleCycle).not.toHaveBeenCalled();
+  });
+
+  it("does not replay a completed provider call when cycle settlement is uncertain", async () => {
+    const storedExecutingCycle = {
+      id: "70000000-0000-4000-8000-000000000001",
+      status: "executing",
+      nextDueAt: "2026-11-08T12:00:00.000Z",
+    };
+    const store = {
+      getPolicy: vi.fn(async () => policy),
+      admitCycle: vi
+        .fn()
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false),
+      getCycleState: vi.fn(async () => storedExecutingCycle),
+      updateCycleProgress: vi.fn(async () => true),
+      settleCycle: vi.fn().mockRejectedValueOnce(new Error("database timeout")),
+      advanceNextDue: vi.fn(async () => true),
+    };
+    const executor = {
+      executeSource: vi.fn(async () => ({
+        outcome: "succeeded" as const,
+        coverage: "full" as const,
+        searchCount: 1,
+        pageReadCount: 2,
+        candidateCount: 3,
+        duplicateCount: 0,
+        costStatus: "confirmed" as const,
+        costMicros: "0",
+        sourceRevision: "retrieval-8",
+        lastAttemptAt: "2026-11-08T06:05:00.000Z",
+        lastSuccessAt: "2026-11-08T06:05:00.000Z",
+        latestSourceAt: "2026-11-08T06:00:00.000Z",
+        evidenceIds: ["80000000-0000-4000-8000-000000000001"],
+        errorCode: null,
+        errorSummary: null,
+      })),
+    };
+    const handler = createMarketScoutingHandler({
+      store: store as never,
+      loadApplication: async () => app,
+      isStopped: async () => false,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      executor,
+      sourceAuthority: {
+        resolve: async () => ({
+          readiness: "ready",
+          authorityRevision: "permies-authority-8",
+          reason: null,
+        }),
+      },
+      now: () => new Date("2026-11-08T06:05:00.000Z"),
+    });
+
+    await expect(handler(executionContext())).rejects.toThrow(
+      "database timeout",
+    );
+    expect(store.settleCycle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "completed",
+        searchCount: 1,
+        pageReadCount: 2,
+        candidateCount: 3,
+        costStatus: "confirmed",
+        sources: [
+          expect.objectContaining({
+            outcome: "succeeded",
+            sourceRevision: "retrieval-8",
+            evidenceIds: ["80000000-0000-4000-8000-000000000001"],
+          }),
+        ],
+      }),
+    );
+    const duplicate = (await handler(executionContext())) as {
+      state: string;
+      status: string;
+    };
+    expect(duplicate).toMatchObject({
+      state: "already_admitted",
+      status: "executing",
+    });
+    expect(executor.executeSource).toHaveBeenCalledOnce();
+    expect(store.settleCycle).toHaveBeenCalledOnce();
+    expect(store.advanceNextDue).not.toHaveBeenCalled();
+  });
+
+  it("registers the market scouting capability with the worker runtime", async () => {
+    const runtime = { register: vi.fn() };
+    const sql = vi.fn(async (parts: TemplateStringsArray) => {
+      const query = parts.join(" ");
+      if (query.includes("FROM applications app")) {
+        return [
+          {
+            id: applicationId,
+            company_id: companyId,
+            status: "active",
+            controls: {
+              modelActionsEnabled: true,
+              externalActionsEnabled: false,
+              publishingEnabled: false,
+            },
+            configuration: { productSummary: "scoped test application" },
+          },
+        ];
+      }
+      if (query.includes("FROM market_scouting_policy_heads head")) {
+        return [
+          {
+            application_id: applicationId,
+            company_id: companyId,
+            revision: 1,
+            policy_digest: policyDigest,
+            config: policy.config,
+            lifecycle: "active",
+            schedule_id: policy.scheduleId,
+            next_due_at: new Date(dueAt),
+            activation_request_id: policy.activationRequestId,
+            preview_digest: policy.previewDigest,
+            created_at: new Date(dueAt),
+            updated_at: new Date(dueAt),
+          },
+        ];
+      }
+      return [];
+    });
+    const database = { sql };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+    registerMarketScouting(
+      runtime as never,
+      database as never,
+      logger as never,
+    );
+
+    expect(runtime.register).toHaveBeenCalledOnce();
+    const [capability, handler] = runtime.register.mock.calls[0] ?? [];
+    expect(capability).toBe(marketScoutingCapability);
+    expect(handler).toEqual(expect.any(Function));
+
+    const result = await (
+      handler as (context: AgentExecutionContext) => Promise<unknown>
+    )(executionContext());
+    expect(result).toEqual({
+      state: "blocked",
+      reason: "application_external_reads_disabled",
+    });
+    expect(sql).toHaveBeenCalledTimes(2);
+    expect(logger.info).not.toHaveBeenCalled();
   });
   it("rechecks application and platform stop controls immediately before source dispatch", async () => {
     const store = {
@@ -215,6 +431,197 @@ describe("market scouting worker handler", () => {
       status: "partial",
       sources: [{ outcome: "blocked", lastAttemptAt: null }],
     });
+  });
+
+  it("aborts an in-flight forum read after cancellation and records an unknown outcome", async () => {
+    vi.useFakeTimers();
+    let started!: () => void;
+    const sourceStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let cancellationChecks = 0;
+    const store = {
+      getPolicy: vi.fn(async () => policy),
+      admitCycle: vi.fn(async () => true),
+      getCycleState: vi.fn(async () => null),
+      updateCycleProgress: vi.fn(async () => true),
+      settleCycle: vi.fn(async () => {}),
+      advanceNextDue: vi.fn(async () => true),
+    };
+    const executor = {
+      executeSource: vi.fn(
+        async ({ signal }: { signal: AbortSignal }) =>
+          new Promise<never>((_resolve, reject) => {
+            started();
+            signal.addEventListener(
+              "abort",
+              () => reject(new Error("reader aborted")),
+              { once: true },
+            );
+          }),
+      ),
+    };
+    const handler = createMarketScoutingHandler({
+      store: store as never,
+      loadApplication: async () => app,
+      isStopped: async () => false,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      executor,
+      sourceAuthority: {
+        resolve: async () => ({
+          readiness: "ready",
+          authorityRevision: "permies-authority-9",
+          reason: null,
+        }),
+      },
+      now: () => new Date("2026-11-08T06:05:00.000Z"),
+    });
+
+    try {
+      const operation = handler({
+        ...executionContext(),
+        isCancellationRequested: async () => {
+          cancellationChecks += 1;
+          return cancellationChecks >= 4;
+        },
+      });
+      await sourceStarted;
+      await vi.advanceTimersByTimeAsync(250);
+      const result = (await operation) as {
+        status: string;
+        costStatus: string;
+        costMicros: string | null;
+        sources: Array<{ outcome: string; costStatus: string }>;
+      };
+
+      expect(result).toMatchObject({
+        status: "unknown",
+        costStatus: "unknown",
+        costMicros: null,
+        sources: [{ outcome: "unknown", costStatus: "unknown" }],
+      });
+      expect(executor.executeSource).toHaveBeenCalledOnce();
+      expect(store.settleCycle).toHaveBeenCalledOnce();
+      expect(store.advanceNextDue).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("logs a failed cancellation poll and retains the completed retrieval", async () => {
+    vi.useFakeTimers();
+    let started!: () => void;
+    let complete!: (result: {
+      outcome: "succeeded";
+      coverage: "full";
+      searchCount: number;
+      pageReadCount: number;
+      candidateCount: number;
+      duplicateCount: number;
+      costStatus: "confirmed";
+      costMicros: string;
+      sourceRevision: string;
+      lastAttemptAt: string;
+      lastSuccessAt: string;
+      latestSourceAt: string;
+      evidenceIds: string[];
+      errorCode: null;
+      errorSummary: null;
+    }) => void;
+    const sourceStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const store = {
+      getPolicy: vi.fn(async () => policy),
+      admitCycle: vi.fn(async () => true),
+      getCycleState: vi.fn(async () => null),
+      updateCycleProgress: vi.fn(async () => true),
+      settleCycle: vi.fn(async () => {}),
+      advanceNextDue: vi.fn(async () => true),
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const result = {
+      outcome: "succeeded" as const,
+      coverage: "full" as const,
+      searchCount: 1,
+      pageReadCount: 2,
+      candidateCount: 3,
+      duplicateCount: 0,
+      costStatus: "confirmed" as const,
+      costMicros: "0",
+      sourceRevision: "poll-recovery-1",
+      lastAttemptAt: "2026-11-08T06:05:00.000Z",
+      lastSuccessAt: "2026-11-08T06:05:00.000Z",
+      latestSourceAt: "2026-11-08T06:00:00.000Z",
+      evidenceIds: ["80000000-0000-4000-8000-000000000002"],
+      errorCode: null,
+      errorSummary: null,
+    };
+    const executor = {
+      executeSource: vi.fn(
+        () =>
+          new Promise<typeof result>((resolve) => {
+            started();
+            complete = resolve;
+          }),
+      ),
+    };
+    const handler = createMarketScoutingHandler({
+      store: store as never,
+      loadApplication: async () => app,
+      isStopped: async () => false,
+      logger: logger as never,
+      executor,
+      sourceAuthority: {
+        resolve: async () => ({
+          readiness: "ready",
+          authorityRevision: "permies-authority-poll",
+          reason: null,
+        }),
+      },
+      now: () => new Date("2026-11-08T06:05:00.000Z"),
+    });
+
+    try {
+      let cancellationChecks = 0;
+      const operation = handler({
+        ...executionContext(),
+        isCancellationRequested: async () => {
+          cancellationChecks += 1;
+          if (cancellationChecks >= 4)
+            throw new Error("cancellation status temporarily unavailable");
+          return false;
+        },
+      });
+      await sourceStarted;
+      await vi.advanceTimersByTimeAsync(250);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "market_scouting.cancellation_check_failed",
+        }),
+        expect.any(String),
+      );
+      complete(result);
+      const settled = (await operation) as {
+        status: string;
+        sources: Array<{ outcome: string; evidenceIds: string[] }>;
+      };
+      expect(settled).toMatchObject({
+        status: "completed",
+        sources: [
+          {
+            outcome: "succeeded",
+            evidenceIds: ["80000000-0000-4000-8000-000000000002"],
+          },
+        ],
+      });
+      expect(store.settleCycle).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "completed" }),
+      );
+      expect(executor.executeSource).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("reloads registered source authority and settles bounded free retrieval receipts", async () => {
     const persistedProgressSnapshots: unknown[] = [];
