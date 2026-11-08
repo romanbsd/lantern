@@ -17,8 +17,8 @@ export type ForumSourceEligibilityInput = {
   sourceId: string;
   allowedHost: string;
   accessStatus: "public" | "access_needed" | "blocked" | "unknown";
-  termsStatus: "permitted" | "restricted" | "unreviewed";
-  robotsStatus: "allowed" | "disallowed" | "unknown";
+  termsStatus: "reviewed_bounded_public_read" | "restricted" | "unreviewed";
+  robotsStatus: "reviewed_path_specific" | "disallowed" | "unknown";
 };
 
 export type ForumSourceEligibility =
@@ -40,6 +40,7 @@ type ForumSourceProvenance = {
   applicationId: string;
   sourceId: string;
   sourceRevision: string;
+  sourceAuthoritySha256: string;
   provider: "public-forum";
   query: string;
   sourceUrl: string;
@@ -82,6 +83,7 @@ export class ForumSourceReadError extends Error {
       | "unsupported_page",
     message: string,
     options?: ErrorOptions,
+    readonly statusCode: number | null = null,
   ) {
     super(message, options);
   }
@@ -89,6 +91,7 @@ export class ForumSourceReadError extends Error {
 
 export type ForumSourceReaderSource = ForumSourceEligibilityInput & {
   sourceRevision: string;
+  sourceAuthoritySha256: string;
   query: string;
   discoveryUrls: readonly string[];
   threadPathPrefix: string;
@@ -130,11 +133,11 @@ export function classifyForumSourceEligibility(
     return { status: "blocked", reason: "access_needed" };
   if (input.termsStatus === "restricted")
     return { status: "blocked", reason: "policy_restricted" };
-  if (input.termsStatus !== "permitted")
+  if (input.termsStatus !== "reviewed_bounded_public_read")
     return { status: "blocked", reason: "policy_unreviewed" };
   if (input.robotsStatus === "disallowed")
     return { status: "blocked", reason: "robots_disallowed" };
-  if (input.robotsStatus !== "allowed")
+  if (input.robotsStatus !== "reviewed_path_specific")
     return { status: "blocked", reason: "robots_unverified" };
   return { status: "eligible" };
 }
@@ -326,6 +329,8 @@ async function readHtml(
         throw new ForumSourceReadError(
           "http_status",
           `Forum request returned HTTP ${String(response.statusCode)}`,
+          undefined,
+          response.statusCode,
         );
       const contentType = header(response.headers, "content-type")
         ?.split(";")[0]
@@ -542,6 +547,7 @@ function provenance(input: {
     applicationId: input.source.applicationId,
     sourceId: input.source.sourceId,
     sourceRevision: input.source.sourceRevision,
+    sourceAuthoritySha256: input.source.sourceAuthoritySha256,
     provider: "public-forum",
     query: input.source.query,
     sourceUrl: input.sourceUrl,
