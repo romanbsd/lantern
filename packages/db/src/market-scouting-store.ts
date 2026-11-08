@@ -836,7 +836,7 @@ export class PostgresMarketScoutingStore {
          AND evidence.company_id = cycle.company_id
          AND evidence.id = mention.current_evidence_id
          AND evidence.source = ${publicDiscussionEvidenceSource}
-         AND evidence.sensitivity = 'public'
+         AND evidence.sensitivity IN ('public', 'internal')
          AND (evidence.expires_at IS NULL OR evidence.expires_at > statement_timestamp())
          AND evidence.content->>'lifecycle' = 'active'
        WHERE cycle.application_id = ${applicationId}

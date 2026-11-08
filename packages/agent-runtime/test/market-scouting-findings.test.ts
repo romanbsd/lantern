@@ -32,7 +32,7 @@ function makeEvidence(overrides: Partial<Evidence> = {}): Evidence {
     content,
     contentSha256: canonicalSha256(content),
     confidence: 1,
-    sensitivity: "public",
+    sensitivity: "internal",
     ...overrides,
   };
 }
@@ -214,6 +214,28 @@ describe("market scouting findings materializer", () => {
     const warningFields = harness.logger.warn.mock.calls[0]?.[0];
     expect(JSON.stringify(warningFields)).not.toContain(foreignCompanyId);
     expect(JSON.stringify(warningFields)).not.toContain(evidenceId);
+  });
+
+  it("continues to refuse restricted and confidential evidence", async () => {
+    for (const sensitivity of ["restricted", "confidential"] as const) {
+      const harness = setup(matchingCandidate);
+      vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue([
+        makeEvidence({ sensitivity }),
+      ]);
+
+      const result = await harness.materializer.materialize({
+        applicationId,
+        expectedCompanyId: companyId,
+        evidenceIds: [evidenceId],
+        policy,
+      });
+
+      expect(result.findings).toEqual([]);
+      expect(result.rejectedEvidenceIds).toEqual([evidenceId]);
+      expect(harness.savedObservations.size).toBe(0);
+      expect(harness.savedOpportunities.size).toBe(0);
+      expect(harness.savedHypotheses.size).toBe(0);
+    }
   });
 
   it("fails closed when the expected company scope is missing", async () => {

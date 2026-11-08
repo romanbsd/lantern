@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
   MarketScoutingPolicyConfigSchema,
@@ -10,6 +11,7 @@ import {
 import {
   canonicalSha256,
   PostgresEvidenceStore,
+  PostgresIntegrationConnectionStore,
   PostgresLifecycleStore,
   PostgresMarketScoutingStore,
   PostgresSocialListeningStore,
@@ -20,6 +22,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import type { ApplicationExecutionState } from "../src/application-execution-state.js";
 import { MarketScoutingFindingsProjector } from "../src/market-scouting-findings.js";
+import { createPublicForumMarketScoutingSourceExecutor } from "../src/market-scouting-public-forum.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -40,7 +43,7 @@ if (!databaseUrl) {
   const evidenceId = randomUUID();
   const externalKeySha256 = "a".repeat(64);
   const capturedAt = "2026-11-08T10:00:00.000Z";
-  const sourceId = "permies-fungi";
+  const sourceId = publicForumSourceProfile.sourceId;
   const policy = MarketScoutingPolicyConfigSchema.parse({
     schemaVersion: 1,
     cadenceHours: 6,
@@ -50,8 +53,8 @@ if (!databaseUrl) {
         channel: "forums",
         provider: publicForumProvider,
         connectionId,
-        allowedHosts: ["permies.com"],
-        discoveryUrls: ["https://permies.com/forums"],
+        allowedHosts: [...publicForumSourceProfile.allowedHosts],
+        discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
         queries: ["grow journal"],
         maxSearches: 12,
         maxPageReads: 20,
@@ -83,6 +86,7 @@ if (!databaseUrl) {
   const configuration = {
     verifiedProductClaims: ["grow journal helps with cultivation planning"],
     contentPolicy: { allowedTopics: ["cultivation"], forbiddenTopics: [] },
+    contentReviewPolicy: { claimSensitivePhrases: [] },
   };
   const application = {
     id: applicationId,
@@ -321,10 +325,12 @@ if (!databaseUrl) {
     ]) {
       await setup`INSERT INTO integration_connections
         (id, company_id, application_id, scope, provider, display_name,
-         capabilities, granted_scopes, account_identity, manifest_revision, created_by)
+         capabilities, granted_scopes, account_identity, manifest_revision,
+         enabled, health_status, created_by)
         VALUES (${id}, ${companyId}, ${appId}, 'application', ${publicForumProvider},
           'Forum fixture', '["marketing.scout"]', '["public_forum.read"]',
-          'https://permies.com', 'fixture-r1', 'test')`;
+          'https://permies.com', 'permies-public-read-2026-11-08-v1',
+          true, 'healthy', 'test')`;
     }
     await setup`INSERT INTO market_scouting_policy_revisions
       (application_id, company_id, revision, config, policy_digest, created_by)
@@ -535,6 +541,134 @@ if (!databaseUrl) {
     expect(
       await scoutingStore.listPendingFindingsProjections(applicationId),
     ).toHaveLength(0);
+  });
+
+  it("projects actual internally classified forum evidence and returns the linked current finding", async () => {
+    if (!sql) throw new Error("PostgreSQL fixture was not initialized");
+    const cycleId = randomUUID();
+    const cycleKey = "2026-11-08T10:09:00.000Z";
+    const sourceExecutor = createPublicForumMarketScoutingSourceExecutor({
+      authority: {
+        connections: new PostgresIntegrationConnectionStore(sql),
+        applicationCompanyId: async (id) => {
+          const rows = await sql<Array<{ company_id: string }>>`
+            SELECT company_id::text FROM applications WHERE id = ${id}
+          `;
+          const resolvedCompanyId: unknown = rows[0]?.company_id;
+          return typeof resolvedCompanyId === "string"
+            ? resolvedCompanyId
+            : null;
+        },
+      },
+      socialListening,
+      loadApplication: async (id) =>
+        id === applicationId ? projectionApplication : null,
+      isStopped: async () => false,
+      logger: { info() {}, warn() {}, error() {} } as never,
+      now: () => new Date(cycleKey),
+      readerDependencies: {
+        now: () => new Date(cycleKey),
+        lookup: async () => [{ address: "8.8.8.8", family: 4 }],
+        request: async (url) => ({
+          statusCode: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+          body: (async function* () {
+            const html = url.pathname.startsWith("/t/")
+              ? "<html><body><main><article>How do I keep a grow journal while planning mushroom cultivation? I want a reliable way to track each step and review what changed over time.</article></main></body></html>"
+              : '<html><body><a href="/t/255615/grow-journal">How to keep a grow journal for mushroom cultivation</a></body></html>';
+            yield Buffer.from(html);
+          })(),
+          close: async () => undefined,
+        }),
+      },
+    });
+
+    const collected = await sourceExecutor.executeSource({
+      applicationId,
+      companyId,
+      runId: randomUUID(),
+      cycleKey,
+      policyRevision: 1,
+      policyDigest,
+      source: policy.sources[0]!,
+      remaining: {
+        searches: 12,
+        pageReads: 20,
+        candidates: 50,
+        maxCostMicros: "500000",
+      },
+      signal: new AbortController().signal,
+    });
+    expect(collected).toMatchObject({
+      outcome: "succeeded",
+      candidateCount: 1,
+      coverage: "full",
+    });
+    expect(collected.evidenceIds).toHaveLength(1);
+    const [collectedEvidenceId] = collected.evidenceIds;
+    const evidenceStore = new PostgresEvidenceStore(sql);
+    const storedEvidence = await evidenceStore.getManyForModel(applicationId, [
+      collectedEvidenceId!,
+    ]);
+    expect(storedEvidence).toHaveLength(1);
+    expect(storedEvidence[0]).toMatchObject({
+      id: collectedEvidenceId,
+      applicationId,
+      companyId,
+      source: publicDiscussionEvidenceSource,
+      sensitivity: "internal",
+    });
+    const storedContent = PublicDiscussionEvidenceContentSchema.parse(
+      storedEvidence[0]!.content,
+    );
+    expect(storedContent.sourceAuthoritySha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(storedContent.lifecycle).toBe("active");
+    const currentPointer = await socialListening.getMentionEvidenceState(
+      applicationId,
+      publicForumProvider,
+      storedContent.externalKeySha256,
+    );
+    expect(currentPointer).toMatchObject({
+      evidenceId: collectedEvidenceId,
+      lifecycle: "active",
+      sourceUpdatedAt: cycleKey,
+    });
+
+    await admitAndSettle(cycleId, cycleKey, collected.evidenceIds);
+    failHypothesisOnce = false;
+    await projector.runPending();
+    const snapshot = await lifecycle.snapshot(applicationId);
+    const observation = snapshot.observations.find((item) =>
+      item.evidenceIds.includes(collectedEvidenceId!),
+    );
+    expect(observation).toBeDefined();
+    const opportunity = snapshot.opportunities.find((item) =>
+      item.observationIds.includes(observation!.id),
+    );
+    expect(opportunity).toBeDefined();
+    const hypothesis = snapshot.hypotheses.find((item) =>
+      item.opportunityIds.includes(opportunity!.id),
+    );
+    expect(hypothesis).toBeDefined();
+    const findings = await scoutingStore.listCurrentFindings(applicationId);
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        evidenceId: collectedEvidenceId,
+        observationId: observation!.id,
+        opportunityId: opportunity!.id,
+        hypothesisId: hypothesis!.id,
+      }),
+    );
+
+    await sql`
+      UPDATE evidence_records SET expires_at = clock_timestamp() - interval '1 second'
+      WHERE application_id = ${applicationId} AND id = ${collectedEvidenceId}
+    `;
+    expect(
+      (await scoutingStore.listCurrentFindings(applicationId)).some(
+        (finding) => finding.evidenceId === collectedEvidenceId,
+      ),
+    ).toBe(false);
   });
 
   it("refuses current hydrated evidence owned by another company", async () => {

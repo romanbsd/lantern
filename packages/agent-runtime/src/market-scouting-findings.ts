@@ -116,7 +116,7 @@ function createCurrentPublicDiscussionEvidenceVerifier(
     if (
       !parsed.success ||
       parsed.data.lifecycle !== "active" ||
-      evidence.sensitivity !== "public" ||
+      !["public", "internal"].includes(evidence.sensitivity) ||
       parsed.data.capturedAt !== evidence.createdAt
     )
       return false;
@@ -259,7 +259,7 @@ function validateEvidence(
     evidence.applicationId === applicationId &&
     evidence.companyId === expectedCompanyId &&
     evidence.source === EVIDENCE_SOURCE &&
-    evidence.sensitivity === "public" &&
+    ["public", "internal"].includes(evidence.sensitivity) &&
     canonicalSha256(evidence.content) === evidence.contentSha256 &&
     Number.isFinite(Date.parse(evidence.createdAt)) &&
     Number.isFinite(Date.parse(evidence.observedAt)) &&
