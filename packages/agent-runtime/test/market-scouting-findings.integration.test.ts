@@ -16,7 +16,7 @@ import {
   applyMigrations,
 } from "@lantern/db";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import type { ApplicationExecutionState } from "../src/application-execution-state.js";
 import { MarketScoutingFindingsProjector } from "../src/market-scouting-findings.js";
@@ -104,8 +104,16 @@ if (!databaseUrl) {
   let projectionApplication: ApplicationExecutionState = application;
   let emergencyStopped = false;
   let afterObservationWrite: (() => Promise<void>) | null = null;
+  let afterOpportunityWrite: (() => Promise<void>) | null = null;
   let failHypothesisOnce = true;
   let hypothesisAttempts = 0;
+
+  afterEach(() => {
+    projectionApplication = application;
+    emergencyStopped = false;
+    afterObservationWrite = null;
+    afterOpportunityWrite = null;
+  });
 
   function publicMention(input: {
     evidenceId: string;
@@ -348,8 +356,15 @@ if (!databaseUrl) {
         await afterObservationWrite?.();
         return observation;
       },
-      ensureOpportunityCandidate:
-        lifecycle.ensureOpportunityCandidate.bind(lifecycle),
+      ensureOpportunityCandidate: async (
+        ...args: Parameters<
+          PostgresLifecycleStore["ensureOpportunityCandidate"]
+        >
+      ) => {
+        const result = await lifecycle.ensureOpportunityCandidate(...args);
+        await afterOpportunityWrite?.();
+        return result;
+      },
       createHypothesis: async (
         ...args: Parameters<PostgresLifecycleStore["createHypothesis"]>
       ) => {
@@ -602,6 +617,83 @@ if (!databaseUrl) {
       hypothesis.opportunityIds.includes(guardedOpportunity!.id),
     );
     expect(guardedHypothesis).toBeDefined();
+  });
+
+  it("stops when content policy changes after an opportunity and safely rejects it on resume", async () => {
+    if (!sql) throw new Error("PostgreSQL fixture was not initialized");
+    const guardedEvidenceId = randomUUID();
+    const guardedCycleId = randomUUID();
+    const guardedCycleKey = "2026-11-08T10:08:00.000Z";
+    await socialListening.recordMention(
+      publicMention({
+        evidenceId: guardedEvidenceId,
+        key: "f".repeat(64),
+        capturedAt: guardedCycleKey,
+      }),
+    );
+    await admitAndSettle(guardedCycleId, guardedCycleKey, [guardedEvidenceId]);
+    const originalSnapshot = await lifecycle.snapshot(applicationId);
+    const restrictedApplication = {
+      ...application,
+      configuration: {
+        ...application.configuration,
+        contentPolicy: {
+          ...application.configuration.contentPolicy,
+          forbiddenTopics: ["cultivation"],
+        },
+      },
+    } as ApplicationExecutionState;
+    afterOpportunityWrite = async () => {
+      projectionApplication = restrictedApplication;
+    };
+    await projector.runPending();
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(1);
+    const interrupted = await lifecycle.snapshot(applicationId);
+    expect(interrupted.observations).toHaveLength(
+      originalSnapshot.observations.length + 1,
+    );
+    expect(interrupted.opportunities).toHaveLength(
+      originalSnapshot.opportunities.length + 1,
+    );
+    expect(interrupted.hypotheses).toHaveLength(
+      originalSnapshot.hypotheses.length,
+    );
+    const guardedObservation = interrupted.observations.find((observation) =>
+      observation.evidenceIds.includes(guardedEvidenceId),
+    );
+    expect(guardedObservation).toBeDefined();
+    const guardedOpportunity = interrupted.opportunities.find((opportunity) =>
+      opportunity.observationIds.includes(guardedObservation!.id),
+    );
+    expect(guardedOpportunity).toBeDefined();
+    afterOpportunityWrite = null;
+    await projector.runPending();
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(0);
+    const resumed = await lifecycle.snapshot(applicationId);
+    expect(resumed.observations).toHaveLength(interrupted.observations.length);
+    expect(resumed.opportunities).toHaveLength(
+      interrupted.opportunities.length,
+    );
+    expect(resumed.hypotheses).toHaveLength(interrupted.hypotheses.length);
+    expect(
+      resumed.hypotheses.some((hypothesis) =>
+        hypothesis.opportunityIds.includes(guardedOpportunity!.id),
+      ),
+    ).toBe(false);
+    const checkpoint = await sql<Array<{ findings_projection: unknown }>>`
+      SELECT findings_projection FROM market_scouting_cycle_state
+      WHERE id = ${guardedCycleId} AND application_id = ${applicationId}
+    `;
+    expect(checkpoint[0]?.findings_projection).toMatchObject({
+      disposition: "projected",
+      findingCount: 0,
+      rejectedCount: 1,
+      findings: [],
+    });
   });
 
   it("resumes a paused capture under a newly active revision with the exact same policy digest", async () => {

@@ -668,6 +668,8 @@ export class MarketScoutingFindingsProjector {
         canonicalSha256(
           currentApplication.configuration.verifiedProductClaims ?? [],
         ) !== claimsRevision ||
+        canonicalSha256(currentApplication.configuration.contentPolicy) !==
+          contentPolicyRevision ||
         stopped
       )
         throw new Error(
@@ -703,6 +705,9 @@ export class MarketScoutingFindingsProjector {
     }
     const claims = application.configuration.verifiedProductClaims ?? [];
     const claimsRevision = canonicalSha256(claims);
+    const contentPolicyRevision = canonicalSha256(
+      application.configuration.contentPolicy,
+    );
     const findings: MaterializedMarketScoutingFinding[] = [];
     const sourceUrls = new Map<string, string>();
     let rejectedCount = 0;
