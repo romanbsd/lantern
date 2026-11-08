@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  MarketScoutingCycleReceiptSchema,
   MarketScoutingPolicyConfigSchema,
   OperatorApplicationSchema,
+  type MarketScoutingCycleReceipt,
+  type MarketScoutingSourceReceipt,
 } from "@lantern/contracts";
 import { MarketScoutingCommandService } from "../src/market-scouting-command-service.js";
 import { OperatorCommandService } from "../src/operator-command-service.js";
@@ -72,14 +75,91 @@ const connection = {
   updatedAt: now.toISOString(),
 } as const;
 
-function harness(withAuthority = true) {
+function sourceReceipt(
+  overrides: Partial<MarketScoutingSourceReceipt> = {},
+): MarketScoutingSourceReceipt {
+  return {
+    sourceId: "public-forum:permies",
+    channel: "forums",
+    provider: "public-forum",
+    connectionId,
+    sourceRevision: "permies-v1",
+    authorityRevision: "permies-v1",
+    readiness: "configured",
+    outcome: "succeeded",
+    coverage: "full",
+    queryCount: 1,
+    pageReadCount: 1,
+    candidateCount: 1,
+    duplicateCount: 0,
+    costStatus: "confirmed",
+    costMicros: "100",
+    lastAttemptAt: "2026-11-08T08:00:00.000Z",
+    lastSuccessAt: "2026-11-08T08:10:00.000Z",
+    latestSourceAt: "2026-11-08T08:05:00.000Z",
+    evidenceIds: ["81000000-0000-4000-8000-000000000001"],
+    nextDueAt: "2026-11-08T12:00:00.000Z",
+    errorCode: null,
+    errorSummary: null,
+    policyDigest: "a".repeat(64),
+    ...overrides,
+  };
+}
+
+function cycleReceipt(
+  overrides: Partial<MarketScoutingCycleReceipt> = {},
+): MarketScoutingCycleReceipt {
+  return MarketScoutingCycleReceiptSchema.parse({
+    id: "82000000-0000-4000-8000-000000000001",
+    applicationId,
+    policyRevision: 1,
+    cycleKey: "cycle-2026-11-08T08:00:00.000Z",
+    scheduleId,
+    runId: "83000000-0000-4000-8000-000000000001",
+    status: "completed",
+    startedAt: "2026-11-08T08:00:00.000Z",
+    finishedAt: "2026-11-08T08:15:00.000Z",
+    nextDueAt: "2026-11-08T12:00:00.000Z",
+    searchCount: 1,
+    pageReadCount: 1,
+    candidateCount: 1,
+    duplicateCount: 0,
+    costStatus: "confirmed",
+    costMicros: "100",
+    policyDigest: "a".repeat(64),
+    sources: [sourceReceipt()],
+    ...overrides,
+  });
+}
+
+function harness(withAuthority = true, withInjectedNow = true) {
   let head: Record<string, unknown> | null = null;
   let activationReceipt: Record<string, unknown> | null = null;
   let activationIntent: Record<string, unknown> | null = null;
   let activeCycleCount = 0;
+  let cycleReceipts: MarketScoutingCycleReceipt[] = [];
+  let pendingFindings: unknown[] = [];
   let currentApplication = application;
+  let currentConnection = connection;
   const audit = vi.fn(async () => {});
-  const listCycleReceipts = vi.fn(async () => []);
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const getPolicy = vi.fn(async () => head);
+  const listCycleReceipts = vi.fn(
+    async (
+      _applicationId: string,
+      limit: number,
+      range?: { from: string; before: string },
+    ) => {
+      const selected = range
+        ? cycleReceipts.filter(
+            (receipt) =>
+              receipt.startedAt >= range.from &&
+              receipt.startedAt < range.before,
+          )
+        : cycleReceipts;
+      return selected.slice(0, limit);
+    },
+  );
   const listCurrentFindings = vi.fn(async () => []);
   const countActiveCycles = vi.fn(async () => activeCycleCount);
   const activatePolicy = vi.fn(async (input) => {
@@ -124,11 +204,11 @@ function harness(withAuthority = true) {
   const service = new MarketScoutingCommandService(
     { list: async () => [currentApplication] } as never,
     {
-      get: async () => connection,
-      list: async () => [connection],
+      get: async () => currentConnection,
+      list: async () => [currentConnection],
     } as never,
     {
-      getPolicy: async () => head,
+      getPolicy,
       getActivationRequest: async (
         _applicationId: string,
         requestId: string,
@@ -167,15 +247,15 @@ function harness(withAuthority = true) {
       activatePolicy,
       pausePolicy,
       listCycleReceipts,
-      listPendingFindingsProjections: async () => [],
+      listPendingFindingsProjections: async () => pendingFindings,
       listCurrentFindings,
       countActiveCycles,
     } as never,
     schedules as never,
     audit as never,
-    { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    logger as never,
     async () => false,
-    () => now,
+    withInjectedNow ? () => now : undefined,
     withAuthority
       ? {
           resolve: async () => ({
@@ -189,10 +269,21 @@ function harness(withAuthority = true) {
   return {
     service,
     audit,
+    logger,
+    getPolicy,
     activatePolicy,
     pausePolicy,
     schedules,
     listCycleReceipts,
+    setCycleReceipts: (receipts: MarketScoutingCycleReceipt[]) => {
+      cycleReceipts = receipts;
+    },
+    setPendingFindings: (findings: unknown[]) => {
+      pendingFindings = findings;
+    },
+    setConnectionEnabled: (enabled: boolean) => {
+      currentConnection = { ...connection, enabled };
+    },
     listCurrentFindings,
     countActiveCycles,
     setActiveCycleCount: (count: number) => {
@@ -217,7 +308,7 @@ function harness(withAuthority = true) {
         policyDigest: "a".repeat(64),
         config,
         lifecycle: "active",
-        scheduleId: null,
+        scheduleId,
         nextDueAt: "2026-11-08T12:00:00.000Z",
         activationRequestId: "60000000-0000-4000-8000-000000000099",
         previewDigest: "b".repeat(64),
@@ -303,6 +394,359 @@ describe("MarketScoutingCommandService", () => {
     expect(
       result.schedules.installMarketScoutingSchedule,
     ).not.toHaveBeenCalled();
+  });
+
+  it("summarizes only UTC-day receipts and preserves source and evidence totals", async () => {
+    const result = harness();
+    result.setActivePolicy();
+    const evidenceA = "81000000-0000-4000-8000-000000000011";
+    const evidenceB = "81000000-0000-4000-8000-000000000012";
+    const evidenceC = "81000000-0000-4000-8000-000000000013";
+    const evidenceD = "81000000-0000-4000-8000-000000000014";
+    result.setCycleReceipts([
+      cycleReceipt({
+        id: "82000000-0000-4000-8000-000000000011",
+        cycleKey: "newest-daily-cycle",
+        startedAt: "2026-11-08T08:00:00.000Z",
+        duplicateCount: 3,
+        costMicros: "400",
+        sources: [
+          sourceReceipt({
+            sourceId: "public-forum:success",
+            outcome: "succeeded",
+            evidenceIds: [evidenceA, evidenceB],
+            lastSuccessAt: "2026-11-08T08:21:00.000Z",
+            latestSourceAt: "2026-11-08T08:30:00.000Z",
+          }),
+          sourceReceipt({
+            sourceId: "public-forum:empty",
+            outcome: "empty",
+            evidenceIds: [evidenceB, evidenceC],
+            lastSuccessAt: "2026-11-08T08:20:00.000Z",
+            latestSourceAt: "2026-11-08T08:25:00.000Z",
+          }),
+          sourceReceipt({
+            sourceId: "public-forum:blocked",
+            outcome: "blocked",
+            lastSuccessAt: null,
+            latestSourceAt: null,
+          }),
+          sourceReceipt({
+            sourceId: "public-forum:failed",
+            outcome: "failed",
+            lastSuccessAt: null,
+            latestSourceAt: null,
+          }),
+        ],
+      }),
+      cycleReceipt({
+        id: "82000000-0000-4000-8000-000000000012",
+        cycleKey: "earlier-daily-cycle",
+        startedAt: "2026-11-08T02:00:00.000Z",
+        duplicateCount: 4,
+        costMicros: "200",
+        sources: [
+          sourceReceipt({
+            sourceId: "public-forum:earlier",
+            evidenceIds: [evidenceD],
+            lastSuccessAt: "2026-11-08T02:10:00.000Z",
+            latestSourceAt: "2026-11-08T02:05:00.000Z",
+          }),
+        ],
+      }),
+      cycleReceipt({
+        id: "82000000-0000-4000-8000-000000000013",
+        cycleKey: "previous-utc-day",
+        startedAt: "2026-11-07T23:59:00.000Z",
+        duplicateCount: 99,
+        costMicros: "9900",
+        status: "failed",
+        sources: [sourceReceipt({ sourceId: "public-forum:outside-day" })],
+      }),
+    ]);
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.dailySummary).toMatchObject({
+      day: "2026-11-08",
+      coverage: "complete",
+      state: "partial",
+      cycleCount: 2,
+      successfulSourceCount: 3,
+      blockedSourceCount: 1,
+      failedSourceCount: 1,
+      newEvidenceCount: 5,
+      duplicateEvidenceCount: 7,
+      costStatus: "confirmed",
+      costMicros: "600",
+      latestAttemptAt: "2026-11-08T08:00:00.000Z",
+      latestSuccessAt: "2026-11-08T08:21:00.000Z",
+      latestSourceAt: "2026-11-08T08:30:00.000Z",
+      nextDueAt: "2026-11-08T12:00:00.000Z",
+    });
+    expect(result.listCycleReceipts).toHaveBeenCalledWith(applicationId, 1001, {
+      from: "2026-11-08T00:00:00.000Z",
+      before: "2026-11-09T00:00:00.000Z",
+    });
+    expect(status.history).toHaveLength(3);
+  });
+
+  it.each([
+    {
+      name: "empty checks",
+      receiptStatus: "completed" as const,
+      outcome: "empty" as const,
+      costStatus: "estimated" as const,
+      costMicros: "75",
+      state: "unchanged" as const,
+    },
+    {
+      name: "new evidence",
+      receiptStatus: "completed" as const,
+      outcome: "succeeded" as const,
+      costStatus: "confirmed" as const,
+      costMicros: "75",
+      state: "observed" as const,
+    },
+    {
+      name: "only failed sources",
+      receiptStatus: "failed" as const,
+      outcome: "failed" as const,
+      costStatus: "confirmed" as const,
+      costMicros: "75",
+      state: "failed" as const,
+    },
+    {
+      name: "ambiguous execution",
+      receiptStatus: "unknown" as const,
+      outcome: "unknown" as const,
+      costStatus: "unknown" as const,
+      costMicros: null,
+      state: "unknown" as const,
+    },
+  ])("derives $name state and cost lineage from receipts", async (caseData) => {
+    const result = harness();
+    result.setActivePolicy();
+    result.setCycleReceipts([
+      cycleReceipt({
+        status: caseData.receiptStatus,
+        costStatus: caseData.costStatus,
+        costMicros: caseData.costMicros,
+        sources: [
+          sourceReceipt({
+            outcome: caseData.outcome,
+            costStatus: caseData.costStatus,
+            costMicros: caseData.costMicros,
+            lastSuccessAt:
+              caseData.outcome === "empty" || caseData.outcome === "succeeded"
+                ? "2026-11-08T08:10:00.000Z"
+                : null,
+            latestSourceAt:
+              caseData.outcome === "succeeded"
+                ? "2026-11-08T08:05:00.000Z"
+                : null,
+          }),
+        ],
+      }),
+    ]);
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.dailySummary).toMatchObject({
+      state: caseData.state,
+      costStatus: caseData.costStatus,
+      costMicros: caseData.costMicros,
+    });
+  });
+
+  it("returns unknown source time when a completed source has no known date", async () => {
+    const result = harness();
+    result.setActivePolicy();
+    result.setCycleReceipts([
+      cycleReceipt({ sources: [sourceReceipt({ latestSourceAt: null })] }),
+    ]);
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.dailySummary.latestSuccessAt).toBe(
+      "2026-11-08T08:10:00.000Z",
+    );
+    expect(status.dailySummary.latestSourceAt).toBeNull();
+  });
+
+  it("returns unknown daily cost while a cycle is currently running", async () => {
+    const result = harness();
+    result.setActivePolicy();
+    result.setCycleReceipts([cycleReceipt()]);
+    result.setActiveCycleCount(1);
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.dailySummary).toMatchObject({
+      state: "running",
+      activeCycleCount: 1,
+      cycleCount: 1,
+      costStatus: "unknown",
+      costMicros: null,
+      nextAction: "Wait for the current source checks to finish.",
+    });
+  });
+
+  it.each([
+    ["pending findings projection", "pending"],
+    ["truncated current findings", "truncated"],
+  ])(
+    "marks %s aggregates partial without presenting exact totals",
+    async (_name, kind) => {
+      const result = harness();
+      result.setActivePolicy();
+      result.setCycleReceipts([cycleReceipt()]);
+      result.setVerifiedProductClaims(["verified claim"]);
+      if (kind === "pending") {
+        result.setPendingFindings([{}]);
+      } else {
+        result.listCurrentFindings.mockResolvedValue(
+          Array.from({ length: 1001 }, () => ({
+            evidenceId: "81000000-0000-4000-8000-000000000021",
+            observationId: "85000000-0000-4000-8000-000000000021",
+            opportunityId: "84000000-0000-4000-8000-000000000021",
+            hypothesisId: "86000000-0000-4000-8000-000000000021",
+            rank: 0.8,
+            claim: "verified claim",
+            sourceUrl: "https://permies.com/t/123",
+            sourceDate: "2026-11-08T08:00:00.000Z",
+            sourceDateUnknown: false,
+          })),
+        );
+      }
+
+      const status = await result.service.status(applicationId);
+
+      expect(status.dailySummary).toMatchObject({
+        coverage: "partial",
+        state: "partial",
+        cycleCount: null,
+        successfulSourceCount: null,
+        blockedSourceCount: null,
+        failedSourceCount: null,
+        newEvidenceCount: null,
+        duplicateEvidenceCount: null,
+        findingCount: null,
+        costStatus: "unknown",
+        costMicros: null,
+      });
+      expect(status.history).toHaveLength(1);
+      expect(status.activeCycleCount).toBe(0);
+    },
+  );
+
+  it("marks truncated daily receipt history partial and hides incomplete aggregates", async () => {
+    const result = harness();
+    result.setActivePolicy();
+    result.setCycleReceipts(
+      Array.from({ length: 1001 }, (_, index) =>
+        cycleReceipt({
+          id: `82000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+          cycleKey: `daily-cycle-${index}`,
+        }),
+      ),
+    );
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.dailySummary).toMatchObject({
+      coverage: "partial",
+      state: "partial",
+      cycleCount: null,
+      successfulSourceCount: null,
+      blockedSourceCount: null,
+      failedSourceCount: null,
+      newEvidenceCount: null,
+      duplicateEvidenceCount: null,
+      findingCount: null,
+      costStatus: "unknown",
+      costMicros: null,
+    });
+    expect(status.history).toHaveLength(20);
+    expect(result.listCycleReceipts).toHaveBeenCalledWith(applicationId, 1001, {
+      from: "2026-11-08T00:00:00.000Z",
+      before: "2026-11-09T00:00:00.000Z",
+    });
+  });
+
+  it("returns a not-due daily view when the active policy has no receipt yet", async () => {
+    const result = harness();
+    result.setActivePolicy();
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.dailySummary).toMatchObject({
+      state: "not_due",
+      cycleCount: 0,
+      costStatus: "unknown",
+      costMicros: null,
+      nextAction: "The next scheduled check has not run yet.",
+    });
+  });
+
+  it("reports current source readiness separately from the last successful receipt", async () => {
+    const result = harness();
+    result.setActivePolicy();
+    result.setConnectionEnabled(false);
+    result.setCycleReceipts([cycleReceipt()]);
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.readiness).toMatchObject({
+      activatable: false,
+      blockers: ["public-forum:permies:access_needed"],
+      sources: [
+        expect.objectContaining({
+          sourceId: "public-forum:permies",
+          readiness: "access_needed",
+        }),
+      ],
+    });
+    expect(status.forumConnections[0]).toMatchObject({ enabled: false });
+    expect(status.dailySummary.state).toBe("observed");
+  });
+
+  it("returns the current policy and logs authoritative policy-read failures", async () => {
+    const result = harness();
+    result.setActivePolicy();
+
+    await expect(result.service.current(applicationId)).resolves.toEqual(
+      result.getHead(),
+    );
+    const error = new Error("policy store unavailable");
+    result.getPolicy.mockRejectedValueOnce(error);
+    await expect(result.service.current(applicationId)).rejects.toBe(error);
+    expect(result.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "market_scouting.policy_read_failed",
+        applicationId,
+        err: expect.any(Object),
+      }),
+      "Market scouting policy read failed",
+    );
+  });
+
+  it("uses the default clock for UTC daily boundaries when no clock is injected", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-09T00:15:00.000Z"));
+    try {
+      const { service, listCycleReceipts } = harness(true, false);
+
+      const status = await service.status(applicationId);
+
+      expect(status.dailySummary.day).toBe("2026-11-09");
+      expect(listCycleReceipts).toHaveBeenCalledWith(applicationId, 1001, {
+        from: "2026-11-09T00:00:00.000Z",
+        before: "2026-11-10T00:00:00.000Z",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("deduplicates repeated current findings in the UTC daily count and operator list", async () => {
@@ -656,6 +1100,78 @@ describe("MarketScoutingCommandService", () => {
       policyRevision: 1,
     });
     expect(schedules.runScheduleNow).toHaveBeenCalledOnce();
+  });
+
+  it("recovers an enable failure without repeating policy creation or the initial run", async () => {
+    const { service, schedules, activatePolicy, getIntent } = harness();
+    const preview = await service.preview(applicationId, { config });
+    const requestId = "60000000-0000-4000-8000-000000000006";
+    schedules.setMarketScoutingScheduleEnabled.mockRejectedValueOnce(
+      new Error("schedule enable failed"),
+    );
+    await expect(
+      service.activate(
+        applicationId,
+        { requestId, previewDigest: preview.previewDigest, config },
+        "operator-1",
+      ),
+    ).rejects.toThrow("schedule enable failed");
+    expect(getIntent()).toMatchObject({ status: "pending", policyRevision: 1 });
+    expect(schedules.runScheduleNow).not.toHaveBeenCalled();
+
+    await service.reconcilePendingActivationIntents();
+
+    expect(getIntent()).toMatchObject({
+      status: "completed",
+      policyRevision: 1,
+    });
+    expect(schedules.installMarketScoutingSchedule).toHaveBeenCalledTimes(2);
+    expect(activatePolicy).toHaveBeenCalledOnce();
+    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledTimes(2);
+    expect(schedules.runScheduleNow).toHaveBeenCalledOnce();
+    expect(schedules.runScheduleNow).toHaveBeenCalledWith(
+      applicationId,
+      scheduleId,
+      { requestId },
+      "operator-1",
+    );
+  });
+
+  it("supersedes a stale pending request when the policy is paused", async () => {
+    const {
+      service,
+      activatePolicy,
+      schedules,
+      getIntent,
+      setActivePolicy,
+      pauseHead,
+    } = harness();
+    const preview = await service.preview(applicationId, { config });
+    activatePolicy.mockRejectedValueOnce(
+      new Error("policy transaction failed"),
+    );
+    const requestId = "60000000-0000-4000-8000-000000000008";
+    await expect(
+      service.activate(
+        applicationId,
+        { requestId, previewDigest: preview.previewDigest, config },
+        "operator-1",
+      ),
+    ).rejects.toThrow("policy transaction failed");
+    expect(getIntent()).toMatchObject({ status: "pending", scheduleId });
+
+    setActivePolicy();
+    pauseHead();
+    await service.reconcilePendingActivationIntents();
+
+    expect(getIntent()).toMatchObject({ status: "superseded" });
+    expect(schedules.setMarketScoutingScheduleEnabled).toHaveBeenCalledWith(
+      applicationId,
+      scheduleId,
+      false,
+      "operator-1",
+    );
+    expect(schedules.runScheduleNow).not.toHaveBeenCalled();
   });
 
   it("supersedes a pending request when a pause wins the enable boundary", async () => {
