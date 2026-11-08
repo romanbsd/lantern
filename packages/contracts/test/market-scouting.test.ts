@@ -162,6 +162,25 @@ describe("market scouting contracts", () => {
     };
     expect(MarketScoutingCycleReceiptSchema.parse(receipt)).toEqual(receipt);
     const source = receipt.sources[0];
+    expect(
+      MarketScoutingCycleReceiptSchema.safeParse({
+        ...receipt,
+        sources: [{ ...source, policyDigest: "b".repeat(64) }],
+      }).success,
+    ).toBe(false);
+    expect(
+      MarketScoutingCycleReceiptSchema.safeParse({
+        ...receipt,
+        sources: [source, { ...source, channel: "forums" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      MarketScoutingCycleReceiptSchema.safeParse({
+        ...receipt,
+        costStatus: "confirmed",
+        costMicros: "0",
+      }).success,
+    ).toBe(false);
     for (const cost of [
       { costStatus: "unknown", costMicros: "0" },
       { costStatus: "confirmed", costMicros: null },
@@ -171,8 +190,12 @@ describe("market scouting contracts", () => {
           .success,
       ).toBe(false);
       expect(
-        MarketScoutingCycleReceiptSchema.safeParse({ ...receipt, ...cost })
-          .success,
+        MarketScoutingCycleReceiptSchema.safeParse({
+          ...receipt,
+          ...cost,
+          sources:
+            cost.costStatus === "unknown" ? [source] : [{ ...source, ...cost }],
+        }).success,
       ).toBe(false);
     }
     for (const cost of [
@@ -185,9 +208,34 @@ describe("market scouting contracts", () => {
           .success,
       ).toBe(true);
       expect(
-        MarketScoutingCycleReceiptSchema.safeParse({ ...receipt, ...cost })
-          .success,
+        MarketScoutingCycleReceiptSchema.safeParse({
+          ...receipt,
+          ...cost,
+          sources:
+            cost.costStatus === "unknown" ? [source] : [{ ...source, ...cost }],
+        }).success,
       ).toBe(true);
     }
+    const knownSource = {
+      ...source,
+      costStatus: "confirmed",
+      costMicros: "123",
+    };
+    expect(
+      MarketScoutingCycleReceiptSchema.safeParse({
+        ...receipt,
+        costStatus: "confirmed",
+        costMicros: "122",
+        sources: [knownSource],
+      }).success,
+    ).toBe(false);
+    expect(
+      MarketScoutingCycleReceiptSchema.safeParse({
+        ...receipt,
+        costStatus: "estimated",
+        costMicros: "123",
+        sources: [knownSource],
+      }).success,
+    ).toBe(true);
   });
 });
