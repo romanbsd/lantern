@@ -87,6 +87,12 @@ type DispatchBlockReason = {
   errorCode: string;
   errorSummary: string;
 };
+type SourceAuthorityResolution = {
+  readiness: "ready" | "access_needed" | "unsupported";
+  authorityRevision: string | null;
+  reason: string | null;
+  errorCode?: string;
+};
 const blankSourceReceipt = (input: {
   policy: MarketScoutingPolicyHead;
   source: MarketScoutingSourcePolicy;
@@ -270,6 +276,42 @@ export function createMarketScoutingHandler(deps: {
     let pageReads = 0;
     let candidates = 0;
     let uncertain = false;
+    const resolveAuthority = async (
+      source: MarketScoutingSourcePolicy,
+    ): Promise<SourceAuthorityResolution> => {
+      if (!deps.sourceAuthority) {
+        return {
+          readiness: "access_needed",
+          authorityRevision: null,
+          reason: "Source authority registry is unavailable",
+          errorCode: "source_authority_unavailable",
+        };
+      }
+      try {
+        return await deps.sourceAuthority.resolve({
+          applicationId: run.applicationId,
+          source,
+        });
+      } catch (error) {
+        deps.logger.warn(
+          {
+            eventType: "market_scouting.source_authority_failed",
+            applicationId: run.applicationId,
+            companyId: run.companyId,
+            runId: run.id,
+            sourceId: source.sourceId,
+            err: normalizeError(error),
+          },
+          "Market scouting source authority lookup failed before provider dispatch",
+        );
+        return {
+          readiness: "access_needed",
+          authorityRevision: null,
+          reason: "Source authority resolution failed",
+          errorCode: "source_authority_unavailable",
+        };
+      }
+    };
     const dispatchBlock = async (): Promise<DispatchBlockReason | null> => {
       const currentPolicy = await deps.store.getPolicy(run.applicationId);
       if (
@@ -317,6 +359,31 @@ export function createMarketScoutingHandler(deps: {
       }
       return null;
     };
+    const checkDispatchBlock =
+      async (): Promise<DispatchBlockReason | null> => {
+        try {
+          return await dispatchBlock();
+        } catch (error) {
+          deps.logger.warn(
+            {
+              eventType: "market_scouting.dispatch_guard_failed",
+              applicationId: run.applicationId,
+              companyId: run.companyId,
+              runId: run.id,
+              cycleId,
+              sourceId: sources.at(-1)?.sourceId,
+              err: normalizeError(error),
+            },
+            "Market scouting dispatch guard failed closed",
+          );
+          return {
+            readiness: "access_needed",
+            outcome: "blocked",
+            errorCode: "dispatch_guard_unavailable",
+            errorSummary: "Current dispatch controls could not be verified",
+          };
+        }
+      };
     const persistProgress = async (progress: MarketScoutingCycleReceipt) => {
       const persisted = await deps.store.updateCycleProgress({
         applicationId: run.applicationId,
@@ -376,70 +443,17 @@ export function createMarketScoutingHandler(deps: {
       }
     };
     for (const source of policy.config.sources) {
-      if (await isCancellationRequested()) {
-        sources.push(
-          blankSourceReceipt({
-            policy,
-            source,
-            readiness: "configured",
-            outcome: "not_attempted",
-            now: (deps.now ?? (() => new Date()))().toISOString(),
-            errorCode: "cancelled_before_dispatch",
-            errorSummary: "The run was cancelled before source dispatch",
-          }),
-        );
-        break;
-      }
-      const current = await deps.store.getPolicy(run.applicationId);
-      if (
-        current?.lifecycle !== "active" ||
-        current.revision !== policy.revision ||
-        current.policyDigest !== policy.policyDigest
-      ) {
-        sources.push(
-          blankSourceReceipt({
-            policy,
-            source,
-            readiness: "configured",
-            outcome: "blocked",
-            now: (deps.now ?? (() => new Date()))().toISOString(),
-            errorCode: "policy_changed",
-            errorSummary: "The active scouting policy changed before dispatch",
-          }),
-        );
-        break;
-      }
-      const liveApp = await deps.loadApplication(run.applicationId);
-      if (
-        liveApp?.companyId !== run.companyId ||
-        liveApp.status !== "active" ||
-        !liveApp.controls.externalActionsEnabled ||
-        (await deps.isStopped())
-      ) {
-        sources.push(
-          blankSourceReceipt({
-            policy,
-            source,
-            readiness: "access_needed",
-            outcome: "blocked",
-            now: (deps.now ?? (() => new Date()))().toISOString(),
-            errorCode: "external_reads_disabled",
-            errorSummary:
-              "Application or platform read controls stopped dispatch",
-          }),
-        );
-        break;
-      }
-      let authority = await (deps.sourceAuthority?.resolve({
-        applicationId: run.applicationId,
-        source,
-      }) ??
-        Promise.resolve({
-          readiness: "access_needed" as const,
+      const beforeAuthorityBlock = await checkDispatchBlock();
+      if (beforeAuthorityBlock) {
+        await recordBlockedBeforeDispatch({
+          source,
           authorityRevision: null,
-          reason: "Source authority registry is unavailable",
-        }));
-      const afterAuthorityBlock = await dispatchBlock();
+          reason: beforeAuthorityBlock,
+        });
+        break;
+      }
+      let authority = await resolveAuthority(source);
+      const afterAuthorityBlock = await checkDispatchBlock();
       if (afterAuthorityBlock) {
         await recordBlockedBeforeDispatch({
           source,
@@ -461,13 +475,15 @@ export function createMarketScoutingHandler(deps: {
             outcome: "blocked",
             now: (deps.now ?? (() => new Date()))().toISOString(),
             errorCode:
-              readiness === "unsupported"
+              authority.errorCode ??
+              (readiness === "unsupported"
                 ? "source_unsupported"
-                : "source_access_needed",
+                : "source_access_needed"),
             errorSummary:
-              readiness === "unsupported"
+              authority.reason ??
+              (readiness === "unsupported"
                 ? "No supported source executor is registered"
-                : "Source access or the production reader is unavailable",
+                : "Source access or the production reader is unavailable"),
           }),
         );
         continue;
@@ -532,20 +548,12 @@ export function createMarketScoutingHandler(deps: {
         status: "executing",
       });
       await persistProgress(executing);
-      authority = await (deps.sourceAuthority?.resolve({
-        applicationId: run.applicationId,
-        source,
-      }) ??
-        Promise.resolve({
-          readiness: "access_needed" as const,
-          authorityRevision: null,
-          reason: "Source authority registry is unavailable",
-        }));
+      authority = await resolveAuthority(source);
       const refreshedReadiness =
         source.provider === "public-forum"
           ? authority.readiness
           : "access_needed";
-      const afterPersistBlock = await dispatchBlock();
+      const afterPersistBlock = await checkDispatchBlock();
       const authorityChanged =
         refreshedReadiness !== "ready" ||
         authority.authorityRevision !== executingSource.authorityRevision;
@@ -560,9 +568,10 @@ export function createMarketScoutingHandler(deps: {
                 : ("access_needed" as const),
             outcome: "blocked" as const,
             errorCode:
-              refreshedReadiness === "unsupported"
+              authority.errorCode ??
+              (refreshedReadiness === "unsupported"
                 ? "source_unsupported"
-                : "source_authority_changed",
+                : "source_authority_changed"),
             errorSummary:
               authority.reason ?? "Source authority changed before dispatch",
           },
