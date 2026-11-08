@@ -732,6 +732,7 @@ export function registerMarketScouting(
   database: DatabaseClient,
   logger: LanternLogger,
   executor?: MarketScoutingSourceExecutor,
+  sourceAuthority?: MarketScoutingSourceAuthority,
 ) {
   const store = new PostgresMarketScoutingStore(database.sql);
   runtime.register(
@@ -743,6 +744,7 @@ export function registerMarketScouting(
         new PostgresPlatformEmergencyStopStore(database.sql).isStopped(),
       logger,
       ...(executor ? { executor } : {}),
+      ...(sourceAuthority ? { sourceAuthority } : {}),
     }),
   );
 }

@@ -1,4 +1,9 @@
 import {
+  discoverForumThreads,
+  ForumSourceReadError,
+  publicForumSourceAuthority,
+  resolvePublicForumSourceAuthority,
+  type ForumSourceReaderDependencies,
   createGa4ServiceAccountTokenProvider,
   Ga4CollectorError,
   Ga4DataApiCollector,
@@ -104,6 +109,9 @@ import {
   mastodonAccountsReadScope,
   mastodonStatusesReadScope,
   mastodonStatusesWriteScope,
+  marketScoutingCapability,
+  publicForumProvider,
+  publicForumReadScope,
   parseMastodonAccountIdentity,
 } from "@lantern/contracts";
 import {
@@ -495,10 +503,83 @@ export function registerIntegrationHealthCapabilities(
       logger,
     }),
   );
+  registry.register(
+    publicForumProvider,
+    createPublicForumIntegrationHealthChecker(),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry, logger }),
   );
+}
+
+export function createPublicForumIntegrationHealthChecker(
+  dependencies: {
+    readerDependencies?: ForumSourceReaderDependencies;
+  } = {},
+): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== publicForumProvider ||
+      connection.manifestRevision !== publicForumSourceAuthority.revision ||
+      connection.secretRef !== null ||
+      !connection.capabilities.includes(marketScoutingCapability) ||
+      !connection.grantedScopes.includes(publicForumReadScope)
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    const authority = resolvePublicForumSourceAuthority({
+      source: {
+        sourceId: publicForumSourceAuthority.sourceId,
+        provider: publicForumProvider,
+        allowedHosts: ["permies.com"],
+        discoveryUrls: [...publicForumSourceAuthority.discoveryUrls],
+      },
+      connectionOrigin: connection.accountIdentity,
+    });
+    if (authority.status !== "eligible")
+      throw new IntegrationHealthCheckError("configuration");
+    const [discoveryUrl] = authority.discoveryUrls;
+    if (!discoveryUrl) throw new IntegrationHealthCheckError("configuration");
+    try {
+      await discoverForumThreads({
+        source: {
+          applicationId,
+          sourceId: authority.sourceId,
+          allowedHost: authority.allowedHost,
+          accessStatus: "public",
+          termsStatus: authority.termsStatus,
+          robotsStatus: authority.robotsStatus,
+          sourceRevision: authority.sourceRevision,
+          sourceAuthoritySha256: authority.sourceAuthoritySha256,
+          query: "public forum health check",
+          discoveryUrls: authority.discoveryUrls,
+          threadPathPrefix: authority.threadPathPrefix,
+          allowedPathPrefixes: authority.allowedPathPrefixes,
+        },
+        discoveryUrl,
+        ...(dependencies.readerDependencies
+          ? { dependencies: dependencies.readerDependencies }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof ForumSourceReadError) {
+        const configurationFailure =
+          error.reason === "eligibility_blocked" ||
+          error.reason === "invalid_url" ||
+          error.reason === "host_not_allowed" ||
+          (error.reason === "http_status" &&
+            [401, 403, 404].includes(error.statusCode ?? 0));
+        throw new IntegrationHealthCheckError(
+          configurationFailure ? "configuration" : "outage",
+          null,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  };
 }
 
 export function createMastodonIntegrationHealthChecker(dependencies: {
