@@ -47,12 +47,17 @@ import type { MastodonRecoveryAcceptanceService } from "./mastodon-recovery-acce
 import type { MastodonDispatchGapService } from "./mastodon-dispatch-gap-service.js";
 import type { GitHubIssueProposalService } from "./github-issue-proposal-service.js";
 import type { OperationalAlertTriageService } from "./operational-alert-triage-service.js";
+import type { MarketScoutingCommandService } from "./market-scouting-command-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  marketScouting?: Pick<
+    MarketScoutingCommandService,
+    "preview" | "activate" | "pause"
+  >;
   playListingMetrics?: PlayListingMetricsService;
   growthStages?: {
     approve(
@@ -271,6 +276,21 @@ function buildOperatorCommandHandlers(
         services.researchRuns,
         "One-off researcher runs are unavailable",
       ).queue(command.applicationId, command.input, command.requestId, actorId),
+    "market_scouting.preview": (command) =>
+      requireService(
+        services.marketScouting,
+        "Market scouting is unavailable",
+      ).preview(command.applicationId, command.input),
+    "market_scouting.activate": (command, actorId) =>
+      requireService(
+        services.marketScouting,
+        "Market scouting is unavailable",
+      ).activate(command.applicationId, command.input, actorId),
+    "market_scouting.pause": (command, actorId) =>
+      requireService(
+        services.marketScouting,
+        "Market scouting is unavailable",
+      ).pause(command.applicationId, command.input, actorId),
     "paid_media.draft.preview": (command) =>
       paidMediaDrafts().preview(command.applicationId, command.input),
     "paid_media.draft.provider_preview": (command, actorId) =>

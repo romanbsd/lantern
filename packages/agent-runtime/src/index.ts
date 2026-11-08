@@ -1,5 +1,6 @@
 export * from "./deterministic-id.js";
 export * from "./growth-stage.js";
+export * from "./market-scouting.js";
 export * from "./aso-connect-inspection.js";
 export * from "./aso-connect-publication-actions.js";
 export * from "./social-publisher-actions.js";

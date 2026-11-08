@@ -71,6 +71,7 @@ export * from "./asset-approval-store.js";
 export * from "./asset-review-store.js";
 export * from "./run-store.js";
 export * from "./schedule-store.js";
+export * from "./market-scouting-store.js";
 export * from "./social-export-store.js";
 export * from "./social-listening-store.js";
 export * from "./social-publisher-reservation-store.js";
