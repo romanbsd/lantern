@@ -31,6 +31,11 @@ import {
   DraftPolicySimulationInputSchema,
 } from "./capability-autonomy.js";
 import { ContentReviewPolicySchema } from "./content-review.js";
+import {
+  MarketScoutingActivationInputSchema,
+  MarketScoutingPauseInputSchema,
+  MarketScoutingPreviewInputSchema,
+} from "./market-scouting.js";
 import { MoneyMicrosSchema } from "./budgets.js";
 import {
   ApplicationSchema,
@@ -632,6 +637,27 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       requestId: z.uuid(),
       input: OneOffResearchRunInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("market_scouting.preview"),
+      applicationId: ApplicationIdSchema,
+      input: MarketScoutingPreviewInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("market_scouting.activate"),
+      applicationId: ApplicationIdSchema,
+      input: MarketScoutingActivationInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("market_scouting.pause"),
+      applicationId: ApplicationIdSchema,
+      input: MarketScoutingPauseInputSchema,
     })
     .strict(),
   z
