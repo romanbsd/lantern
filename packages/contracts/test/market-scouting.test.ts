@@ -40,6 +40,7 @@ describe("market scouting contracts", () => {
       day: "2026-11-08",
       coverage: "complete",
       state: "not_due",
+      activeCycleCount: 0,
       cycleCount: 0,
       successfulSourceCount: 0,
       blockedSourceCount: 0,

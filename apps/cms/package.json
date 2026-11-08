@@ -12,6 +12,7 @@
     "payload": "payload"
   },
   "dependencies": {
+    "@lantern/adapters": "workspace:*",
     "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/core": "workspace:*",

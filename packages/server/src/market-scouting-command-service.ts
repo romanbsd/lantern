@@ -36,6 +36,7 @@ type MarketScoutingStore = Pick<
   | "listCycleReceipts"
   | "listPendingFindingsProjections"
   | "listCurrentFindings"
+  | "countActiveCycles"
 >;
 type MarketScoutingSchedules = Pick<
   ScheduleCommandService,
@@ -520,6 +521,7 @@ export class MarketScoutingCommandService {
       dayCurrentFindings,
       dayPendingFindings,
       findings,
+      activeCycleCount,
     ] = await Promise.all([
       this.store.getPolicy(applicationId),
       this.store.listCycleReceipts(applicationId, 20),
@@ -538,6 +540,7 @@ export class MarketScoutingCommandService {
         before: dayEndDate.toISOString(),
       }),
       this.store.listCurrentFindings(applicationId, { limit: 20 }),
+      this.store.countActiveCycles(applicationId),
     ]);
     const forumConnections = connections
       .filter(
@@ -580,9 +583,7 @@ export class MarketScoutingCommandService {
     const dayCycles = dayReceiptWindow.slice(0, 1000);
     const daySources = dayCycles.flatMap((receipt) => receipt.sources);
     const latestDayCycle = dayCycles[0] ?? null;
-    const running = dayCycles.some((receipt) =>
-      ["admitted", "executing"].includes(receipt.status),
-    );
+    const running = activeCycleCount > 0;
     const unknownExecution = dayCycles.some(
       (receipt) => receipt.status === "unknown",
     );
@@ -615,10 +616,10 @@ export class MarketScoutingCommandService {
           .toString();
     const sourceState = !policy
       ? "not_configured"
-      : policy.lifecycle === "paused"
-        ? "paused"
-        : running
-          ? "running"
+      : running
+        ? "running"
+        : policy.lifecycle === "paused"
+          ? "paused"
           : unknownExecution
             ? "unknown"
             : dailyHistoryTruncated
@@ -649,6 +650,7 @@ export class MarketScoutingCommandService {
           ? "partial"
           : "complete",
       state,
+      activeCycleCount,
       cycleCount: dailyHistoryTruncated ? null : dayCycles.length,
       successfulSourceCount: dailyHistoryTruncated
         ? null
@@ -707,6 +709,7 @@ export class MarketScoutingCommandService {
     });
     return MarketScoutingStatusSchema.parse({
       applicationId,
+      activeCycleCount,
       policy: policy
         ? {
             revision: policy.revision,

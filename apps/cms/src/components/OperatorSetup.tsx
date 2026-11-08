@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import type { SubmitEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApplicationSetup } from "@lantern/db";
+import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import {
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
@@ -1194,12 +1195,12 @@ function integrationProviderDefaults(
   if (provider === publicForumProvider)
     return {
       displayName: "Public forum reader",
-      accountIdentity: "https://permies.com",
+      accountIdentity: publicForumSourceProfile.origin,
       secretRef: "",
       capabilities: [marketScoutingCapability],
       grantedScopes: [publicForumReadScope],
       applicationOnly: true,
-      manifestRevision: "public-forum/v1",
+      manifestRevision: publicForumSourceProfile.revision,
     };
   if (provider === adportProvider)
     return {

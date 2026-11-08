@@ -4,7 +4,15 @@ ALTER TABLE market_scouting_cycle_state
 
 UPDATE market_scouting_cycle_state cycle
    SET findings_projected_at = receipt.settled_at,
-       findings_projection = '{"findingCount":0,"rejectedCount":0,"findings":[]}'::jsonb
+      findings_projection = jsonb_build_object(
+        'disposition', 'projected',
+        'authorizingPolicyRevision', cycle.policy_revision,
+        'supersededByPolicyRevision', NULL,
+        'supersededReason', NULL,
+        'findingCount', 0,
+        'rejectedCount', 0,
+        'findings', '[]'::jsonb
+      )
   FROM market_scouting_cycle_receipts receipt
  WHERE receipt.cycle_id = cycle.id;
 

@@ -583,6 +583,8 @@ export class MarketScoutingFindingsProjector {
         await this.dependencies.store.listPendingFindingsProjections(
           undefined,
           limit,
+          undefined,
+          true,
         );
       for (const cycle of pending) {
         try {
@@ -661,7 +663,8 @@ export class MarketScoutingFindingsProjector {
         currentApplication.status !== "active" ||
         !currentApplication.controls.externalActionsEnabled ||
         policy?.lifecycle !== "active" ||
-        policy.revision !== receipt.policyRevision ||
+        policy.revision !== currentPolicy?.revision ||
+        policy.policyDigest !== receipt.policyDigest ||
         canonicalSha256(
           currentApplication.configuration.verifiedProductClaims ?? [],
         ) !== claimsRevision ||
@@ -671,13 +674,33 @@ export class MarketScoutingFindingsProjector {
           "Market scouting findings projection is not currently authorized",
         );
     };
-    if (
-      currentPolicy?.lifecycle !== "active" ||
-      currentPolicy.revision !== receipt.policyRevision
-    )
+    if (currentPolicy?.lifecycle !== "active")
       throw new Error(
         "Market scouting findings projection is deferred until its policy is active",
       );
+    if (currentPolicy.policyDigest !== receipt.policyDigest) {
+      const superseded: MarketScoutingFindingProjectionCheckpoint = {
+        disposition: "superseded",
+        authorizingPolicyRevision: null,
+        supersededByPolicyRevision: currentPolicy.revision,
+        supersededReason: "policy_changed",
+        findingCount: 0,
+        rejectedCount: 0,
+        findings: [],
+      };
+      const marked =
+        await this.dependencies.store.markFindingsProjectionComplete({
+          applicationId: cycle.applicationId,
+          cycleId: cycle.cycleId,
+          now: (this.dependencies.now ?? (() => new Date()))().toISOString(),
+          projection: superseded,
+        });
+      if (!marked)
+        throw new Error(
+          "Superseded market scouting projection could not be recorded",
+        );
+      return;
+    }
     const claims = application.configuration.verifiedProductClaims ?? [];
     const claimsRevision = canonicalSha256(claims);
     const findings: MaterializedMarketScoutingFinding[] = [];
@@ -746,6 +769,10 @@ export class MarketScoutingFindingsProjector {
     }
     await assertAuthorized(claimsRevision);
     const projection: MarketScoutingFindingProjectionCheckpoint = {
+      disposition: "projected",
+      authorizingPolicyRevision: currentPolicy.revision,
+      supersededByPolicyRevision: null,
+      supersededReason: null,
       findingCount: findings.length,
       rejectedCount,
       findings: findings.map((finding) => {

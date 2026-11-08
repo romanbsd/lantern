@@ -3,12 +3,13 @@ import {
   publicForumSourceAuthority,
   resolvePublicForumSourceAuthority,
 } from "../src/public-forum-source-authority.js";
+import { publicForumSourceProfile } from "../src/public-forum-source-profile.js";
 
 const source = {
-  sourceId: "permies-fungi",
-  provider: "public-forum",
-  allowedHosts: ["permies.com"],
-  discoveryUrls: ["https://permies.com/f/39/fungi"],
+  sourceId: publicForumSourceProfile.sourceId,
+  provider: publicForumSourceProfile.provider,
+  allowedHosts: [...publicForumSourceProfile.allowedHosts],
+  discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
 } as const;
 
 describe("reviewed public forum source authority", () => {
@@ -16,20 +17,23 @@ describe("reviewed public forum source authority", () => {
     expect(
       resolvePublicForumSourceAuthority({
         source,
-        connectionOrigin: "https://permies.com",
+        connectionOrigin: publicForumSourceProfile.origin,
       }),
     ).toMatchObject({
       status: "eligible",
       provider: "public-forum",
       sourceId: "permies-fungi",
-      origin: "https://permies.com",
-      discoveryUrls: ["https://permies.com/f/39/fungi"],
+      origin: publicForumSourceProfile.origin,
+      discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
       allowedPathPrefixes: ["/f/39/fungi", "/t/"],
       sourceRevision: "permies-public-read-2026-11-08-v1",
       termsStatus: "reviewed_bounded_public_read",
       robotsStatus: "reviewed_path_specific",
     });
     expect(publicForumSourceAuthority.licenseClaim).toBe("none");
+    expect(publicForumSourceAuthority.revision).toBe(
+      publicForumSourceProfile.revision,
+    );
     expect(publicForumSourceAuthority.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(publicForumSourceAuthority.policyEvidence).toHaveLength(3);
   });

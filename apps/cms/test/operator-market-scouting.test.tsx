@@ -5,6 +5,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolvePublicForumSourceAuthority } from "@lantern/adapters/public-forum-source-authority";
+import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import { OperatorMarketScouting } from "../src/components/OperatorMarketScouting.js";
 
 const { submitLanternCommand } = vi.hoisted(() => ({
@@ -36,6 +38,7 @@ describe("OperatorMarketScouting", () => {
       json: async () => ({
         result: {
           applicationId,
+          activeCycleCount: 0,
           policy: null,
           schedule: null,
           nextDueAt: null,
@@ -55,6 +58,7 @@ describe("OperatorMarketScouting", () => {
             day: "2026-11-08",
             coverage: "complete",
             state: "not_configured",
+            activeCycleCount: 0,
             cycleCount: 0,
             successfulSourceCount: 0,
             blockedSourceCount: 0,
@@ -109,12 +113,12 @@ describe("OperatorMarketScouting", () => {
       cadenceHours: 6,
       sources: [
         {
-          sourceId: `public-forum:${forumConnectionId}`,
+          sourceId: publicForumSourceProfile.sourceId,
           channel: "forums",
           provider: "public-forum",
           connectionId: forumConnectionId,
-          allowedHosts: ["permies.com"],
-          discoveryUrls: ["https://permies.com/"],
+          allowedHosts: [...publicForumSourceProfile.allowedHosts],
+          discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
           queries: ["mushroom cultivation problem"],
           maxSearches: 12,
           maxPageReads: 20,
@@ -138,6 +142,7 @@ describe("OperatorMarketScouting", () => {
           json: async () => ({
             result: {
               applicationId,
+              activeCycleCount: 0,
               policy: null,
               schedule: null,
               nextDueAt: null,
@@ -165,6 +170,7 @@ describe("OperatorMarketScouting", () => {
                 day: "2026-11-08",
                 coverage: "complete",
                 state: "not_configured",
+                activeCycleCount: 0,
                 cycleCount: 0,
                 successfulSourceCount: 0,
                 blockedSourceCount: 0,
@@ -199,12 +205,12 @@ describe("OperatorMarketScouting", () => {
               config: expectedConfig,
               sources: [
                 {
-                  sourceId: `public-forum:${forumConnectionId}`,
+                  sourceId: publicForumSourceProfile.sourceId,
                   channel: "forums",
                   provider: "public-forum",
                   connectionId: forumConnectionId,
                   readiness: "configured",
-                  authorityRevision: "forums/v1",
+                  authorityRevision: publicForumSourceProfile.revision,
                   reason: null,
                 },
               ],
@@ -293,6 +299,23 @@ describe("OperatorMarketScouting", () => {
     const firstActivation = submitLanternCommand.mock.calls.find(
       ([command]) => command.type === "market_scouting.activate",
     )?.[0];
+    const previewCommand = submitLanternCommand.mock.calls.find(
+      ([command]) => command.type === "market_scouting.preview",
+    )?.[0];
+    expect(previewCommand?.type).toBe("market_scouting.preview");
+    if (previewCommand?.type !== "market_scouting.preview")
+      throw new Error("Expected the operator to submit a scouting preview");
+    expect(
+      resolvePublicForumSourceAuthority({
+        source: previewCommand.input.config.sources[0]!,
+        connectionOrigin: "https://permies.com",
+      }),
+    ).toMatchObject({
+      status: "eligible",
+      sourceId: publicForumSourceProfile.sourceId,
+      sourceRevision: publicForumSourceProfile.revision,
+      discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
+    });
     expect(firstActivation).toMatchObject({
       type: "market_scouting.activate",
       applicationId,

@@ -76,9 +76,11 @@ function harness(withAuthority = true) {
   let head: Record<string, unknown> | null = null;
   let activationReceipt: Record<string, unknown> | null = null;
   let activationIntent: Record<string, unknown> | null = null;
+  let activeCycleCount = 0;
   const audit = vi.fn(async () => {});
   const listCycleReceipts = vi.fn(async () => []);
   const listCurrentFindings = vi.fn(async () => []);
+  const countActiveCycles = vi.fn(async () => activeCycleCount);
   const activatePolicy = vi.fn(async (input) => {
     head = {
       applicationId,
@@ -166,6 +168,7 @@ function harness(withAuthority = true) {
       listCycleReceipts,
       listPendingFindingsProjections: async () => [],
       listCurrentFindings,
+      countActiveCycles,
     } as never,
     schedules as never,
     audit as never,
@@ -190,6 +193,26 @@ function harness(withAuthority = true) {
     schedules,
     listCycleReceipts,
     listCurrentFindings,
+    countActiveCycles,
+    setActiveCycleCount: (count: number) => {
+      activeCycleCount = count;
+    },
+    setActivePolicy: () => {
+      head = {
+        applicationId,
+        companyId,
+        revision: 1,
+        policyDigest: "a".repeat(64),
+        config,
+        lifecycle: "active",
+        scheduleId: null,
+        nextDueAt: "2026-11-08T12:00:00.000Z",
+        activationRequestId: "60000000-0000-4000-8000-000000000099",
+        previewDigest: "b".repeat(64),
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+      };
+    },
     getHead: () => head,
     getIntent: () => activationIntent,
     pauseHead: () => {
@@ -214,6 +237,7 @@ describe("MarketScoutingCommandService", () => {
       day: "2026-11-08",
       coverage: "complete",
       state: "not_configured",
+      activeCycleCount: 0,
       cycleCount: 0,
       successfulSourceCount: 0,
       blockedSourceCount: 0,
@@ -245,6 +269,28 @@ describe("MarketScoutingCommandService", () => {
       from: "2026-11-08T00:00:00.000Z",
       before: "2026-11-09T00:00:00.000Z",
     });
+  });
+
+  it("reads active cycle state from the authoritative store without performing writes", async () => {
+    const result = harness();
+    result.setActivePolicy();
+    result.setActiveCycleCount(1);
+
+    const status = await result.service.status(applicationId);
+
+    expect(status.activeCycleCount).toBe(1);
+    expect(status.dailySummary).toMatchObject({
+      activeCycleCount: 1,
+      state: "running",
+      costStatus: "unknown",
+      costMicros: null,
+    });
+    expect(result.countActiveCycles).toHaveBeenCalledTimes(1);
+    expect(result.activatePolicy).not.toHaveBeenCalled();
+    expect(result.pausePolicy).not.toHaveBeenCalled();
+    expect(
+      result.schedules.installMarketScoutingSchedule,
+    ).not.toHaveBeenCalled();
   });
 
   it("deduplicates repeated current findings in the UTC daily count and operator list", async () => {
