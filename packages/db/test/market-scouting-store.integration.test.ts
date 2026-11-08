@@ -205,12 +205,36 @@ if (!databaseUrl) {
       actorId: "operator-1",
       now: "2026-11-08T05:00:00.000Z",
     };
+    const intent = await store.prepareActivationIntent({
+      applicationId,
+      companyId,
+      config: policy,
+      policyDigest,
+      previewDigest: activation.previewDigest,
+      requestId: activation.requestId,
+      actorId: activation.actorId,
+      expectedRevision: null,
+      expectedLifecycle: null,
+      now: activation.now,
+    });
+    expect(intent.status).toBe("pending");
+    expect(
+      await store.linkActivationIntentSchedule({
+        applicationId,
+        requestId: activation.requestId,
+        scheduleId,
+        now: activation.now,
+      }),
+    ).toBe(true);
     const [first, retry] = await Promise.all([
       store.activatePolicy(activation),
       store.activatePolicy(activation),
     ]);
     expect(first.revision).toBe(2);
     expect(retry.revision).toBe(first.revision);
+    expect(
+      await store.getActivationIntent(applicationId, activation.requestId),
+    ).toMatchObject({ status: "pending", policyRevision: first.revision });
     expect(
       await store.getActivationRequest(applicationId, activation.requestId),
     ).toMatchObject({
@@ -230,5 +254,16 @@ if (!databaseUrl) {
       WHERE application_id = ${applicationId}
     `;
     expect(requests).toHaveLength(1);
+    expect(
+      await store.completeActivationIntent({
+        applicationId,
+        requestId: activation.requestId,
+        policyRevision: first.revision,
+        now: activation.now,
+      }),
+    ).toBe(true);
+    expect(
+      await store.getActivationIntent(applicationId, activation.requestId),
+    ).toMatchObject({ status: "completed", policyRevision: first.revision });
   });
 }

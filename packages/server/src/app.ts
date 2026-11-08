@@ -1011,6 +1011,8 @@ export function createApp(options: {
     logger.child({ component: "market-scouting" }),
     () => platformEmergencyStop.isStopped(),
   );
+  app.locals.marketScoutingReconcile = () =>
+    marketScoutingCommands.reconcilePendingActivationIntents();
   const commands = new OperatorCommandService({
     marketScouting: marketScoutingCommands,
     playListingMetrics: createPlayListingMetricsService(

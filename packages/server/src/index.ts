@@ -51,6 +51,7 @@ type ServerResources = {
   server: Server;
   memoryBackend: MnemonDerivedMemoryBackend;
   telemetry: TelemetryRuntime;
+  marketScoutingReconcileTimer: ReturnType<typeof setInterval>;
   authEmail?: ManagedAuthEmailSender;
 };
 
@@ -167,6 +168,33 @@ async function main(): Promise<void> {
         },
       ],
     });
+    const reconcileMarketScouting = app.locals.marketScoutingReconcile as
+      (() => Promise<void>) | undefined;
+    if (reconcileMarketScouting) {
+      try {
+        await reconcileMarketScouting();
+      } catch (error) {
+        logger.error(
+          {
+            eventType: "market_scouting.activation_reconcile_failed",
+            err: normalizeError(error),
+          },
+          "Market scouting startup reconciliation failed",
+        );
+      }
+    }
+    const marketScoutingReconcileTimer = setInterval(() => {
+      void reconcileMarketScouting?.().catch((error: unknown) => {
+        logger.error(
+          {
+            eventType: "market_scouting.activation_reconcile_failed",
+            err: normalizeError(error),
+          },
+          "Market scouting scheduled reconciliation failed",
+        );
+      });
+    }, 30_000);
+    marketScoutingReconcileTimer.unref();
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);
     resources = {
@@ -175,6 +203,7 @@ async function main(): Promise<void> {
       server,
       memoryBackend,
       telemetry,
+      marketScoutingReconcileTimer,
       ...(authEmail ? { authEmail } : {}),
     };
     logger.info(
@@ -231,6 +260,14 @@ async function shutdown(signal: string): Promise<void> {
   const current = resources;
   if (!current) return;
   const failureCount = await runCleanupSteps(logger, [
+    {
+      eventType: "market_scouting.reconciler_shutdown_failed",
+      message: "Market scouting reconciler shutdown failed",
+      run: () => {
+        clearInterval(current.marketScoutingReconcileTimer);
+        return Promise.resolve();
+      },
+    },
     {
       eventType: "telemetry.shutdown_failed",
       message: "Telemetry shutdown failed",
