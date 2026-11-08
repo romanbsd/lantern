@@ -1,9 +1,13 @@
 import type { OperatorApplication } from "@lantern/contracts";
 import {
+  MarketScoutingDailySummarySchema,
   MarketScoutingActivationInputSchema,
   MarketScoutingPauseInputSchema,
   MarketScoutingPolicyConfigSchema,
   MarketScoutingPreviewInputSchema,
+  MarketScoutingStatusSchema,
+  publicForumProvider,
+  publicForumReadScope,
   type MarketScoutingPolicyConfig,
 } from "@lantern/contracts";
 import type {
@@ -39,8 +43,6 @@ type MarketScoutingSchedules = Pick<
   | "getOwnedMarketScoutingSchedule"
   | "runScheduleNow"
 >;
-const publicForumProvider = "public-forum";
-const publicForumReadScope = "public_forum.read";
 
 export type MarketScoutingSourceAuthorityResolver = {
   resolve(input: {
@@ -503,10 +505,39 @@ export class MarketScoutingCommandService {
 
   async status(applicationId: string) {
     await this.requireApplication(applicationId);
-    const [policy, receipts] = await Promise.all([
-      this.store.getPolicy(applicationId),
-      this.store.listCycleReceipts(applicationId, 20),
-    ]);
+    const companyId = await this.schedules.applicationCompanyId(applicationId);
+    const utcDay = this.now().toISOString().slice(0, 10);
+    const dayStart = `${utcDay}T00:00:00.000Z`;
+    const dayEndDate = new Date(`${utcDay}T00:00:00.000Z`);
+    dayEndDate.setUTCDate(dayEndDate.getUTCDate() + 1);
+    const [policy, receipts, dayReceiptWindow, connections] = await Promise.all(
+      [
+        this.store.getPolicy(applicationId),
+        this.store.listCycleReceipts(applicationId, 20),
+        this.store.listCycleReceipts(applicationId, 1001, {
+          from: dayStart,
+          before: dayEndDate.toISOString(),
+        }),
+        this.connections.list(applicationId),
+      ],
+    );
+    const forumConnections = connections
+      .filter(
+        (connection) =>
+          connection.applicationId === applicationId &&
+          connection.companyId === companyId &&
+          connection.scope === "application" &&
+          connection.provider === publicForumProvider &&
+          connection.capabilities.includes("marketing.scout") &&
+          connection.grantedScopes.includes(publicForumReadScope),
+      )
+      .map((connection) => ({
+        id: connection.id,
+        displayName: connection.displayName,
+        accountIdentity: connection.accountIdentity,
+        enabled: connection.enabled,
+        healthStatus: connection.health.status,
+      }));
     const readiness = policy
       ? await this.preview(applicationId, { config: policy.config })
       : null;
@@ -517,7 +548,125 @@ export class MarketScoutingCommandService {
         )
       : null;
     const latest = receipts[0] ?? null;
-    return {
+    const dailyHistoryTruncated = dayReceiptWindow.length > 1000;
+    const dayCycles = dayReceiptWindow.slice(0, 1000);
+    const daySources = dayCycles.flatMap((receipt) => receipt.sources);
+    const latestDayCycle = dayCycles[0] ?? null;
+    const running = dayCycles.some((receipt) =>
+      ["admitted", "executing"].includes(receipt.status),
+    );
+    const unknownExecution = dayCycles.some(
+      (receipt) => receipt.status === "unknown",
+    );
+    const successfulSourceCount = daySources.filter((source) =>
+      ["succeeded", "empty"].includes(source.outcome),
+    ).length;
+    const blockedSourceCount = daySources.filter(
+      (source) => source.outcome === "blocked",
+    ).length;
+    const failedSourceCount = daySources.filter(
+      (source) => source.outcome === "failed",
+    ).length;
+    const dailyCostUnknown =
+      dailyHistoryTruncated ||
+      dayCycles.length === 0 ||
+      dayCycles.some(
+        (receipt) =>
+          receipt.costStatus === "unknown" || receipt.costMicros === null,
+      );
+    const dailyCostEstimated = dayCycles.some(
+      (receipt) => receipt.costStatus === "estimated",
+    );
+    const dailyCostMicros = dailyCostUnknown
+      ? null
+      : dayCycles
+          .reduce(
+            (total, receipt) => total + BigInt(receipt.costMicros ?? "0"),
+            0n,
+          )
+          .toString();
+    const state = !policy
+      ? "not_configured"
+      : policy.lifecycle === "paused"
+        ? "paused"
+        : running
+          ? "running"
+          : unknownExecution
+            ? "unknown"
+            : dailyHistoryTruncated
+              ? "partial"
+              : dayCycles.length === 0
+                ? "not_due"
+                : failedSourceCount > 0 ||
+                    blockedSourceCount > 0 ||
+                    dayCycles.some((receipt) => receipt.status === "partial")
+                  ? successfulSourceCount > 0
+                    ? "partial"
+                    : failedSourceCount > 0
+                      ? "failed"
+                      : "partial"
+                  : daySources.length > 0 &&
+                      daySources.every((source) => source.outcome === "empty")
+                    ? "unchanged"
+                    : "observed";
+    const dailySummary = MarketScoutingDailySummarySchema.parse({
+      day: utcDay,
+      coverage: dailyHistoryTruncated ? "partial" : "complete",
+      state,
+      cycleCount: dailyHistoryTruncated ? null : dayCycles.length,
+      successfulSourceCount: dailyHistoryTruncated
+        ? null
+        : successfulSourceCount,
+      blockedSourceCount: dailyHistoryTruncated ? null : blockedSourceCount,
+      failedSourceCount: dailyHistoryTruncated ? null : failedSourceCount,
+      newEvidenceCount: dailyHistoryTruncated
+        ? null
+        : new Set(daySources.flatMap((source) => source.evidenceIds)).size,
+      duplicateEvidenceCount: dailyHistoryTruncated
+        ? null
+        : dayCycles.reduce(
+            (total, receipt) => total + receipt.duplicateCount,
+            0,
+          ),
+      findingCount: null,
+      costStatus: dailyCostUnknown
+        ? "unknown"
+        : dailyCostEstimated
+          ? "estimated"
+          : "confirmed",
+      costMicros: dailyCostMicros,
+      latestAttemptAt: latestDayCycle?.startedAt ?? null,
+      latestSuccessAt:
+        daySources
+          .map((source) => source.lastSuccessAt)
+          .filter((value): value is string => value !== null)
+          .sort()
+          .at(-1) ?? null,
+      latestSourceAt:
+        daySources
+          .map((source) => source.latestSourceAt)
+          .filter((value): value is string => value !== null)
+          .sort()
+          .at(-1) ?? null,
+      nextDueAt: policy?.nextDueAt ?? null,
+      nextAction:
+        state === "not_configured"
+          ? "Configure the public forum sources available to this application."
+          : state === "paused"
+            ? "Scouting is paused. Review saved source policy before resuming."
+            : state === "running"
+              ? "Wait for the current source checks to finish."
+              : state === "unknown"
+                ? "A cycle outcome is ambiguous. Inspect its saved receipt before taking any retry action."
+                : state === "partial" || state === "failed"
+                  ? "Review source access and the latest cycle before the next scheduled check."
+                  : state === "not_due"
+                    ? "The next scheduled check has not run yet."
+                    : state === "unchanged"
+                      ? "No new source evidence was found in today's completed checks."
+                      : "Review the new evidence and proposed opportunities below.",
+    });
+    return MarketScoutingStatusSchema.parse({
       applicationId,
       policy: policy
         ? {
@@ -547,6 +696,7 @@ export class MarketScoutingCommandService {
             blockers: ["policy_not_configured"],
             sources: [],
           },
+      forumConnections,
       latestAttemptAt: latest?.startedAt ?? null,
       latestSuccessAt:
         latest?.sources
@@ -557,6 +707,7 @@ export class MarketScoutingCommandService {
       latest,
       sources: latest?.sources ?? [],
       history: receipts,
-    };
+      dailySummary,
+    });
   }
 }

@@ -60,6 +60,9 @@ import {
   type IntegrationConnectionId,
   type IdempotencyKey,
   type MarketClaimInput,
+  marketScoutingCapability,
+  publicForumProvider,
+  publicForumReadScope,
   type MoneyMicros,
   type PayloadOperatorCommand,
   type PosthogContractSchedulePreview,
@@ -1113,6 +1116,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           <option value={googlePlayConsoleProvider} />
           <option value={googlePlayCloudStorageProvider} />
           <option value={customerVoiceFeedProvider} />
+          <option value={publicForumProvider} />
           <option value={adportProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${setup.id}`)}
@@ -1131,6 +1135,14 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           required
           className={fieldClass}
         />
+        {provider.trim() === publicForumProvider ? (
+          <p className="text-xs text-lantern-muted">
+            Enter the exact HTTPS origin of the public forum, for example
+            https://permies.com. This connection requests only public_forum.read
+            and marketing.scout access; no secret is needed. It is saved
+            disabled.
+          </p>
+        ) : null}
         {formLabel(
           "Secret environment reference",
           `integration-secret-${setup.id}`,
@@ -1179,6 +1191,16 @@ function integrationProviderDefaults(
   applicationOnly: boolean;
   manifestRevision?: string;
 } {
+  if (provider === publicForumProvider)
+    return {
+      displayName: "Public forum reader",
+      accountIdentity: "https://permies.com",
+      secretRef: "",
+      capabilities: [marketScoutingCapability],
+      grantedScopes: [publicForumReadScope],
+      applicationOnly: true,
+      manifestRevision: "public-forum/v1",
+    };
   if (provider === adportProvider)
     return {
       displayName: "Paid-media reports (adport)",

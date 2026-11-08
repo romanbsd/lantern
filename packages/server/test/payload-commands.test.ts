@@ -2451,8 +2451,13 @@ describe("Play listing CSV authenticated command boundary", () => {
       await import("../src/operator-command-service.js");
     const { createLogger } = await import("@lantern/observability");
     const preview = vi.fn(async () => ({ preview: true }));
+    const status = vi.fn(async (requestedApplicationId: string) => ({
+      applicationId: requestedApplicationId,
+      state: "read_only",
+    }));
     const ingest = vi.fn(async () => ({ imported: true }));
     const commands = new OperatorCommandService({
+      marketScouting: { status } as never,
       playListingMetrics: {
         preview,
         import: ingest,
@@ -2508,5 +2513,19 @@ describe("Play listing CSV authenticated command boundary", () => {
       });
     expect(read.status).toBe(200);
     expect(preview).toHaveBeenCalledWith(applicationId, { csv: "Date\n" });
+    const scoutingStatus = await request(app)
+      .post("/commands")
+      .set("authorization", `Bearer ${commandSecret}`)
+      .set("x-lantern-service-id", serviceId)
+      .send({
+        actor: body.actor,
+        command: { type: "market_scouting.status", applicationId },
+      });
+    expect(scoutingStatus.status).toBe(200);
+    expect(scoutingStatus.body.result).toEqual({
+      applicationId,
+      state: "read_only",
+    });
+    expect(status).toHaveBeenCalledWith(applicationId);
   });
 });

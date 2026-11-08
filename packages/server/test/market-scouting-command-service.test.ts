@@ -77,6 +77,7 @@ function harness(withAuthority = true) {
   let activationReceipt: Record<string, unknown> | null = null;
   let activationIntent: Record<string, unknown> | null = null;
   const audit = vi.fn(async () => {});
+  const listCycleReceipts = vi.fn(async () => []);
   const activatePolicy = vi.fn(async (input) => {
     head = {
       applicationId,
@@ -118,7 +119,10 @@ function harness(withAuthority = true) {
   };
   const service = new MarketScoutingCommandService(
     { list: async () => [application] } as never,
-    { get: async () => connection } as never,
+    {
+      get: async () => connection,
+      list: async () => [connection],
+    } as never,
     {
       getPolicy: async () => head,
       getActivationRequest: async (
@@ -158,7 +162,7 @@ function harness(withAuthority = true) {
       },
       activatePolicy,
       pausePolicy,
-      listCycleReceipts: async () => [],
+      listCycleReceipts,
     } as never,
     schedules as never,
     audit as never,
@@ -181,6 +185,7 @@ function harness(withAuthority = true) {
     activatePolicy,
     pausePolicy,
     schedules,
+    listCycleReceipts,
     getHead: () => head,
     getIntent: () => activationIntent,
     pauseHead: () => {
@@ -198,6 +203,46 @@ function harness(withAuthority = true) {
 }
 
 describe("MarketScoutingCommandService", () => {
+  it("returns a non-mutating, explicitly unconfigured UTC daily view", async () => {
+    const { service, activatePolicy, schedules, listCycleReceipts } = harness();
+    const status = await service.status(applicationId);
+    expect(status.dailySummary).toEqual({
+      day: "2026-11-08",
+      coverage: "complete",
+      state: "not_configured",
+      cycleCount: 0,
+      successfulSourceCount: 0,
+      blockedSourceCount: 0,
+      failedSourceCount: 0,
+      newEvidenceCount: 0,
+      duplicateEvidenceCount: 0,
+      findingCount: null,
+      costStatus: "unknown",
+      costMicros: null,
+      latestAttemptAt: null,
+      latestSuccessAt: null,
+      latestSourceAt: null,
+      nextDueAt: null,
+      nextAction:
+        "Configure the public forum sources available to this application.",
+    });
+    expect(status.forumConnections).toEqual([
+      {
+        id: connectionId,
+        displayName: "Public forum",
+        accountIdentity: "https://permies.com",
+        enabled: true,
+        healthStatus: "healthy",
+      },
+    ]);
+    expect(activatePolicy).not.toHaveBeenCalled();
+    expect(schedules.installMarketScoutingSchedule).not.toHaveBeenCalled();
+    expect(listCycleReceipts).toHaveBeenCalledWith(applicationId, 1001, {
+      from: "2026-11-08T00:00:00.000Z",
+      before: "2026-11-09T00:00:00.000Z",
+    });
+  });
+
   it("routes preview through the existing operator command dispatcher", async () => {
     const preview = vi.fn(async (appId: string, input: unknown) => ({
       applicationId: appId,
