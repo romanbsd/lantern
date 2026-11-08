@@ -139,9 +139,7 @@ export class ScheduleCommandService {
           misfirePolicy: "latest",
           misfireGraceSeconds: 3_600,
           maxCatchUpRuns: 1,
-          // The durable scouting activation intent enables this schedule only
-          // after policy and request receipts have committed.
-          enabled: false,
+          enabled: true,
           template: {
             role: "growth-mission",
             capability: growthMissionCapability,
