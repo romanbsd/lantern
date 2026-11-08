@@ -34,7 +34,7 @@ import type {
   IntegrationConnectionStore,
   SocialListeningStore,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 import type { ApplicationExecutionState } from "./application-execution-state.js";
 
 export type PublicForumAuthorityDependencies = {
@@ -306,7 +306,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           snippetDigest: candidate.item.provenance.contentSha256,
         });
         let capturedAt = candidate.item.provenance.retrievedAt;
-        let tombstoned = false;
+        let suppressActiveFallback = false;
         if (
           pageReadCount <
           Math.min(input.source.maxPageReads, input.remaining.pageReads)
@@ -342,10 +342,10 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                   candidate.item.threadUrl,
                 ),
               );
-            if (
-              [404, 410].includes(error.statusCode ?? 0) &&
-              known?.lifecycle === "active"
-            ) {
+            if ([404, 410].includes(error.statusCode ?? 0)) {
+              suppressActiveFallback = true;
+            }
+            if (suppressActiveFallback && known?.lifecycle === "active") {
               const deleted = buildPublicDiscussionEvidence({
                 applicationId: input.applicationId,
                 companyId: input.companyId,
@@ -384,7 +384,6 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                 tombstoneOutcome === "updated"
               )
                 persistedCount += 1;
-              tombstoned = true;
             }
             partialFailure = true;
             dependencies.logger.warn(
@@ -394,13 +393,18 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                 companyId: input.companyId,
                 runId: input.runId,
                 sourceId: input.source.sourceId,
+                actor: {
+                  kind: "service",
+                  id: "market-scouting-public-forum",
+                },
                 errorCode: forumReadErrorCode(error),
+                err: normalizeError(error),
               },
               "Bounded public forum topic read failed",
             );
           }
         }
-        if (tombstoned) {
+        if (suppressActiveFallback) {
           latestCoverage = mergeCoverage(latestCoverage, "partial");
           continue;
         }
