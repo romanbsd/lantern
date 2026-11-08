@@ -29,6 +29,7 @@ function setup(
     html?: string;
     topicStatus?: number;
     knownLifecycle?: "active" | "deleted" | null;
+    topicTransportFailure?: boolean;
   } = {},
 ) {
   const html =
@@ -61,23 +62,30 @@ function setup(
       contentReviewPolicy: { claimSensitivePhrases: ["Sensitive Phrase"] },
     },
   } as unknown as ApplicationExecutionState;
-  const recordMention = vi.fn(async (state: unknown) => {
+  let currentLifecycle = options.knownLifecycle ?? null;
+  const recordMention = vi.fn(async (rawState: unknown) => {
+    const state = rawState as { lifecycle: "active" | "deleted" };
     expect(state).toBeDefined();
+    currentLifecycle = state.lifecycle;
     return "created" as "created" | "unchanged";
   });
   const get = vi.fn(async () => connection);
   const lookup = vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]);
-  const request = vi.fn(async (url: URL) => ({
-    statusCode:
-      url.pathname.startsWith("/t/") && options.topicStatus
-        ? options.topicStatus
-        : 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-    body: (async function* () {
-      if (!url.pathname.startsWith("/t/")) yield Buffer.from(html);
-    })(),
-    close: vi.fn(async () => undefined),
-  }));
+  const request = vi.fn(async (url: URL) => {
+    if (url.pathname.startsWith("/t/") && options.topicTransportFailure)
+      throw new Error("fixture transport failure");
+    return {
+      statusCode:
+        url.pathname.startsWith("/t/") && options.topicStatus
+          ? options.topicStatus
+          : 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: (async function* () {
+        if (!url.pathname.startsWith("/t/")) yield Buffer.from(html);
+      })(),
+      close: vi.fn(async () => undefined),
+    };
+  });
   const authorityDependencies = {
     connections: { get },
     applicationCompanyId: async () => companyId,
@@ -87,9 +95,7 @@ function setup(
     authority: authorityDependencies,
     socialListening: {
       getMentionEvidenceState: vi.fn(async () =>
-        options.knownLifecycle
-          ? ({ lifecycle: options.knownLifecycle } as never)
-          : null,
+        currentLifecycle ? ({ lifecycle: currentLifecycle } as never) : null,
       ),
       recordMention,
     } as unknown as Pick<
@@ -109,6 +115,7 @@ function setup(
     lookup,
     request,
     authorityDependencies,
+    getCurrentLifecycle: () => currentLifecycle,
   };
 }
 
@@ -209,16 +216,73 @@ describe("public forum scouting intake", () => {
     expect(result.evidenceIds).toHaveLength(1);
   });
 
-  it("tombstones a known topic on 404 without reintroducing snippet evidence", async () => {
-    const { executor, recordMention } = setup({
-      topicStatus: 404,
+  it.each([
+    [404, "active", "deleted", 1],
+    [404, "deleted", "deleted", 0],
+    [404, null, null, 0],
+    [410, "active", "deleted", 1],
+    [410, "deleted", "deleted", 0],
+    [410, null, null, 0],
+  ] as const)(
+    "suppresses active evidence on %i for %s topics",
+    async (topicStatus, knownLifecycle, expectedLifecycle, expectedWrites) => {
+      const { executor, recordMention, getCurrentLifecycle } = setup({
+        topicStatus,
+        knownLifecycle,
+      });
+      const result = await executor.executeSource({
+        applicationId,
+        companyId,
+        runId,
+        cycleKey: `cycle-${String(topicStatus)}-${knownLifecycle ?? "absent"}`,
+        policyRevision: 1,
+        policyDigest: "a".repeat(64),
+        source,
+        remaining: {
+          searches: 0,
+          pageReads: 2,
+          candidates: 5,
+          maxCostMicros: "500000",
+        },
+        signal: new AbortController().signal,
+      });
+      expect(recordMention).toHaveBeenCalledTimes(expectedWrites);
+      expect(getCurrentLifecycle()).toBe(expectedLifecycle);
+      if (expectedWrites) {
+        expect(recordMention.mock.calls[0]?.[0].lifecycle).toBe("deleted");
+        expect(recordMention.mock.calls[0]?.[0].evidence.content).toMatchObject(
+          {
+            lifecycle: "deleted",
+            excerpt: null,
+            title: null,
+          },
+        );
+      }
+      expect(result).toMatchObject({
+        outcome: expectedWrites ? "partial" : "failed",
+        pageReadCount: 2,
+        evidenceIds: [],
+      });
+    },
+  );
+
+  it.each([
+    { label: "403", topicStatus: 403 },
+    { label: "transport failure", topicTransportFailure: true },
+  ] as const)("does not treat %s as deletion", async (failure) => {
+    const { executor, recordMention, getCurrentLifecycle } = setup({
       knownLifecycle: "active",
+      topicStatus: "topicStatus" in failure ? failure.topicStatus : undefined,
+      topicTransportFailure:
+        "topicTransportFailure" in failure
+          ? failure.topicTransportFailure
+          : undefined,
     });
     const result = await executor.executeSource({
       applicationId,
       companyId,
       runId,
-      cycleKey: "cycle-3",
+      cycleKey: "cycle-nondeletion-failure",
       policyRevision: 1,
       policyDigest: "a".repeat(64),
       source,
@@ -231,16 +295,9 @@ describe("public forum scouting intake", () => {
       signal: new AbortController().signal,
     });
     expect(recordMention).toHaveBeenCalledOnce();
-    expect(recordMention.mock.calls[0]?.[0].lifecycle).toBe("deleted");
-    expect(recordMention.mock.calls[0]?.[0].evidence.content).toMatchObject({
-      lifecycle: "deleted",
-      excerpt: null,
-      title: null,
-    });
-    expect(result).toMatchObject({
-      outcome: "partial",
-      pageReadCount: 2,
-      evidenceIds: [],
-    });
+    expect(recordMention.mock.calls[0]?.[0].lifecycle).toBe("active");
+    expect(getCurrentLifecycle()).toBe("active");
+    expect(result.evidenceIds).toHaveLength(1);
+    expect(result.outcome).toBe("partial");
   });
 });
