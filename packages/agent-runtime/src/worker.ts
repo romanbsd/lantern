@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import { registerMastodonRecoveryReadCapability } from "./mastodon-recovery-read.js";
 import { registerGrowthMission } from "./growth-mission.js";
+import { registerMarketScouting } from "./market-scouting.js";
 import { registerPublicPlayCollection } from "./public-play-collection.js";
 import {
   createDatabaseClient,
@@ -517,6 +518,11 @@ async function main(): Promise<void> {
     runCoordinator,
     logger.child({ component: "growth-mission" }),
     recordAudit,
+  );
+  registerMarketScouting(
+    runtime,
+    database,
+    logger.child({ component: "market-scouting" }),
   );
   registerEvidenceCollectionCapabilities(
     runtime,

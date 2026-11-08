@@ -141,10 +141,12 @@ describe("market scouting contracts", () => {
           provider: "reddit-api",
           connectionId: null,
           sourceRevision: null,
+          authorityRevision: null,
           readiness: "access_needed",
           outcome: "unknown",
           coverage: "none",
           queryCount: 0,
+          pageReadCount: 0,
           candidateCount: 0,
           duplicateCount: 0,
           costStatus: "unknown",
@@ -162,6 +164,12 @@ describe("market scouting contracts", () => {
     };
     expect(MarketScoutingCycleReceiptSchema.parse(receipt)).toEqual(receipt);
     const source = receipt.sources[0];
+    expect(
+      MarketScoutingCycleReceiptSchema.safeParse({
+        ...receipt,
+        sources: [{ ...source, costStatus: "confirmed", costMicros: "0" }],
+      }).success,
+    ).toBe(false);
     expect(
       MarketScoutingCycleReceiptSchema.safeParse({
         ...receipt,
@@ -204,20 +212,27 @@ describe("market scouting contracts", () => {
       { costStatus: "unknown", costMicros: null },
     ]) {
       expect(
-        MarketScoutingSourceReceiptSchema.safeParse({ ...source, ...cost })
-          .success,
+        MarketScoutingSourceReceiptSchema.safeParse({
+          ...source,
+          ...cost,
+          outcome: "failed",
+        }).success,
       ).toBe(true);
       expect(
         MarketScoutingCycleReceiptSchema.safeParse({
           ...receipt,
           ...cost,
+          status: "partial",
           sources:
-            cost.costStatus === "unknown" ? [source] : [{ ...source, ...cost }],
+            cost.costStatus === "unknown"
+              ? [source]
+              : [{ ...source, ...cost, outcome: "failed" }],
         }).success,
       ).toBe(true);
     }
     const knownSource = {
       ...source,
+      outcome: "failed",
       costStatus: "confirmed",
       costMicros: "123",
     };

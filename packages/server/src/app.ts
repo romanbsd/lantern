@@ -107,6 +107,7 @@ import {
   PostgresCapabilityAutonomyStore,
   PostgresCapabilityReliabilityStore,
   PostgresPlatformEmergencyStopStore,
+  PostgresMarketScoutingStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -199,6 +200,7 @@ import { OpportunityPlanningCommandService } from "./opportunity-planning-comman
 import { ProductFeedbackCommandService } from "./product-feedback-command-service.js";
 import { ReleaseTrainCommandService } from "./release-train-command-service.js";
 import { ScheduleCommandService } from "./schedule-command-service.js";
+import { MarketScoutingCommandService } from "./market-scouting-command-service.js";
 import { OneOffResearchRunService } from "./one-off-research-run-service.js";
 import { SocialExportCommandService } from "./social-export-command-service.js";
 import type {
@@ -251,6 +253,7 @@ import {
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
+import { createMarketScoutingRouter } from "./routes/market-scouting.js";
 import { createOpportunityPlanningRouter } from "./routes/opportunity-planning.js";
 import { createAssetReviewsRouter } from "./routes/asset-reviews.js";
 import { createCampaignsRouter } from "./routes/campaigns.js";
@@ -999,7 +1002,17 @@ export function createApp(options: {
     audit: recordAudit,
     logger: logger.child({ component: "paid-media-drafts" }),
   });
+  const marketScoutingCommands = new MarketScoutingCommandService(
+    applicationStore,
+    integrationConnectionStore,
+    new PostgresMarketScoutingStore(options.database.sql),
+    scheduleCommands,
+    recordAudit,
+    logger.child({ component: "market-scouting" }),
+    () => platformEmergencyStop.isStopped(),
+  );
   const commands = new OperatorCommandService({
+    marketScouting: marketScoutingCommands,
     playListingMetrics: createPlayListingMetricsService(
       options.database.sql,
       logger.child({ component: "play-listing-metrics" }),
@@ -1213,6 +1226,10 @@ export function createApp(options: {
   app.use(
     "/api/applications",
     createApplicationsRouter(applicationStore, applicationCommands),
+  );
+  app.use(
+    "/api/applications/:applicationId/market-scouting",
+    createMarketScoutingRouter(marketScoutingCommands),
   );
   app.use(
     "/api/applications/:applicationId/integration-connections",
