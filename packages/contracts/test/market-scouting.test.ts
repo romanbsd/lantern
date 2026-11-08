@@ -4,6 +4,7 @@ import {
   MARKET_SCOUTING_DAILY_MAX_COST_MICROS,
   MarketScoutingCycleReceiptSchema,
   MarketScoutingPolicyConfigSchema,
+  MarketScoutingSourceReceiptSchema,
 } from "../src/index.js";
 
 const validPolicy = {
@@ -101,6 +102,17 @@ describe("market scouting contracts", () => {
         ],
       }).success,
     ).toBe(false);
+    expect(
+      MarketScoutingPolicyConfigSchema.safeParse({
+        ...validPolicy,
+        sources: [
+          {
+            ...validPolicy.sources[0],
+            discoveryUrls: [`https://example.org/${"a".repeat(2_048)}`],
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 
   it("keeps unknown execution and partial channel coverage explicit", () => {
@@ -119,7 +131,7 @@ describe("market scouting contracts", () => {
       pageReadCount: 0,
       candidateCount: 0,
       duplicateCount: 0,
-      costMicros: "0",
+      costMicros: null,
       costStatus: "unknown",
       policyDigest: "a".repeat(64),
       sources: [
@@ -149,5 +161,33 @@ describe("market scouting contracts", () => {
       ],
     };
     expect(MarketScoutingCycleReceiptSchema.parse(receipt)).toEqual(receipt);
+    const source = receipt.sources[0];
+    for (const cost of [
+      { costStatus: "unknown", costMicros: "0" },
+      { costStatus: "confirmed", costMicros: null },
+    ]) {
+      expect(
+        MarketScoutingSourceReceiptSchema.safeParse({ ...source, ...cost })
+          .success,
+      ).toBe(false);
+      expect(
+        MarketScoutingCycleReceiptSchema.safeParse({ ...receipt, ...cost })
+          .success,
+      ).toBe(false);
+    }
+    for (const cost of [
+      { costStatus: "confirmed", costMicros: "0" },
+      { costStatus: "estimated", costMicros: "123" },
+      { costStatus: "unknown", costMicros: null },
+    ]) {
+      expect(
+        MarketScoutingSourceReceiptSchema.safeParse({ ...source, ...cost })
+          .success,
+      ).toBe(true);
+      expect(
+        MarketScoutingCycleReceiptSchema.safeParse({ ...receipt, ...cost })
+          .success,
+      ).toBe(true);
+    }
   });
 });

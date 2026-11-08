@@ -21,7 +21,9 @@ export const MarketScoutingSourcePolicySchema = z
     connectionId: z.uuid(),
     allowedHosts: z.array(z.string().trim().min(1).max(253)).min(1).max(30),
     discoveryUrls: z
-      .array(z.url({ protocol: /^https$/, hostname: z.regexes.domain }))
+      .array(
+        z.url({ protocol: /^https$/, hostname: z.regexes.domain }).max(2_048),
+      )
       .max(20),
     queries: z.array(z.string().trim().min(1).max(300)).min(1).max(20),
     maxSearches: z.number().int().min(0).max(12),
@@ -145,6 +147,32 @@ export const MarketScoutingCoverageSchema = z.enum([
   "full",
   "partial",
 ]);
+const CostLineageShape = {
+  costStatus: z.enum(["confirmed", "estimated", "unknown"]),
+  costMicros: CostMicrosSchema.nullable(),
+};
+function validateCostLineage(
+  cost: {
+    costStatus: "confirmed" | "estimated" | "unknown";
+    costMicros: string | null;
+  },
+  context: z.RefinementCtx,
+) {
+  if (cost.costStatus === "unknown" && cost.costMicros !== null) {
+    context.addIssue({
+      code: "custom",
+      path: ["costMicros"],
+      message: "Unknown cost must remain null, never zero",
+    });
+  }
+  if (cost.costStatus !== "unknown" && cost.costMicros === null) {
+    context.addIssue({
+      code: "custom",
+      path: ["costMicros"],
+      message: "Confirmed or estimated cost requires an amount",
+    });
+  }
+}
 
 export const MarketScoutingSourceReceiptSchema = z
   .object({
@@ -159,8 +187,7 @@ export const MarketScoutingSourceReceiptSchema = z
     queryCount: z.number().int().nonnegative(),
     candidateCount: z.number().int().nonnegative(),
     duplicateCount: z.number().int().nonnegative(),
-    costStatus: z.enum(["confirmed", "estimated", "unknown"]),
-    costMicros: CostMicrosSchema.nullable(),
+    ...CostLineageShape,
     lastAttemptAt: z.iso.datetime().nullable(),
     lastSuccessAt: z.iso.datetime().nullable(),
     latestSourceAt: z.iso.datetime().nullable(),
@@ -170,7 +197,8 @@ export const MarketScoutingSourceReceiptSchema = z
     errorSummary: z.string().max(500).nullable(),
     policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })
-  .strict();
+  .strict()
+  .superRefine(validateCostLineage);
 export type MarketScoutingSourceReceipt = z.infer<
   typeof MarketScoutingSourceReceiptSchema
 >;
@@ -198,12 +226,12 @@ export const MarketScoutingCycleReceiptSchema = z
     pageReadCount: z.number().int().nonnegative(),
     candidateCount: z.number().int().nonnegative(),
     duplicateCount: z.number().int().nonnegative(),
-    costStatus: z.enum(["confirmed", "estimated", "unknown"]),
-    costMicros: CostMicrosSchema.nullable(),
+    ...CostLineageShape,
     policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
     sources: z.array(MarketScoutingSourceReceiptSchema).max(20),
   })
-  .strict();
+  .strict()
+  .superRefine(validateCostLineage);
 export type MarketScoutingCycleReceipt = z.infer<
   typeof MarketScoutingCycleReceiptSchema
 >;
