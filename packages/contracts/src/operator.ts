@@ -648,6 +648,12 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({
+      type: z.literal("market_scouting.status"),
+      applicationId: ApplicationIdSchema,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("market_scouting.activate"),
       applicationId: ApplicationIdSchema,
       input: MarketScoutingActivationInputSchema,

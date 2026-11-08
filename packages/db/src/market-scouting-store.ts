@@ -617,13 +617,18 @@ export class PostgresMarketScoutingStore {
   async listCycleReceipts(
     applicationId: string,
     limit = 20,
+    window?: { from: string; before: string },
   ): Promise<readonly MarketScoutingCycleReceipt[]> {
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const safeLimit = Math.max(1, Math.min(1001, Math.floor(limit)));
     const rows = await this.sql<Array<{ receipt: unknown }>>`
       SELECT receipt
       FROM market_scouting_cycle_receipts
       WHERE application_id = ${applicationId}
-      ORDER BY settled_at DESC
+        AND (${window?.from ?? null}::timestamptz IS NULL
+          OR (receipt->>'startedAt')::timestamptz >= ${window?.from ?? null}::timestamptz)
+        AND (${window?.before ?? null}::timestamptz IS NULL
+          OR (receipt->>'startedAt')::timestamptz < ${window?.before ?? null}::timestamptz)
+      ORDER BY (receipt->>'startedAt')::timestamptz DESC
       LIMIT ${safeLimit}
     `;
     return rows.map((row) =>

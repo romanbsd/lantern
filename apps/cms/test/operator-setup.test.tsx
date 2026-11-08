@@ -75,6 +75,41 @@ function renderSetup(value: ApplicationSetup = setup, section?: string) {
 }
 
 describe("OperatorSetup", () => {
+  it("saves a disabled, application-scoped public forum reader with exact read permissions", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = renderSetup();
+    const provider = container.querySelector<HTMLInputElement>(
+      `#integration-provider-${applicationId}`,
+    )!;
+    changeInput(provider, "public-forum");
+    expect(
+      container.querySelector<HTMLInputElement>(
+        `#integration-account-${applicationId}`,
+      )?.value,
+    ).toBe("https://permies.com");
+    expect(container.textContent).toContain("exact HTTPS origin");
+    expect(container.textContent).toContain("saved disabled");
+    provider.form?.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "integration_connection.create",
+      applicationId,
+      input: {
+        enabled: false,
+        scope: "application",
+        provider: "public-forum",
+        capabilities: ["marketing.scout"],
+        grantedScopes: ["public_forum.read"],
+        secretRef: null,
+        accountIdentity: "https://permies.com",
+      },
+    });
+  });
+
   beforeEach(() => {
     applicationSetup.mockReset();
     requireOperatorUser.mockReset();

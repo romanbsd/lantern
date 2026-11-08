@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Sql } from "postgres";
 import { PostgresMarketScoutingStore } from "../src/market-scouting-store.js";
+const applicationId = "20000000-0000-4000-8000-000000000001";
 
 function fakeSql(
   handler: (statement: string, values: readonly unknown[]) => unknown,
@@ -30,6 +31,40 @@ const state = {
 };
 
 describe("PostgresMarketScoutingStore", () => {
+  it("bounds cycle history to an application-scoped UTC window", async () => {
+    let query = "";
+    let values: readonly unknown[] = [];
+    const store = new PostgresMarketScoutingStore(
+      fakeSql((statement, parameters) => {
+        query = statement;
+        values = parameters;
+        return [];
+      }),
+    );
+    await expect(
+      store.listCycleReceipts(applicationId, 1001, {
+        from: "2026-11-08T00:00:00.000Z",
+        before: "2026-11-09T00:00:00.000Z",
+      }),
+    ).resolves.toEqual([]);
+    expect(query).toContain("WHERE application_id = ?");
+    expect(query).toContain(
+      "(receipt->>'startedAt')::timestamptz >= ?::timestamptz",
+    );
+    expect(query).toContain(
+      "(receipt->>'startedAt')::timestamptz < ?::timestamptz",
+    );
+    expect(query).toContain("LIMIT ?");
+    expect(values).toEqual([
+      applicationId,
+      "2026-11-08T00:00:00.000Z",
+      "2026-11-08T00:00:00.000Z",
+      "2026-11-09T00:00:00.000Z",
+      "2026-11-09T00:00:00.000Z",
+      1001,
+    ]);
+  });
+
   it("uses the scoped policy-revision-cycle unique key for atomic admission", async () => {
     const statements: string[] = [];
     let inserted = true;

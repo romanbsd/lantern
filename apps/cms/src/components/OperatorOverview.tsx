@@ -6,6 +6,7 @@ import type {
 } from "@lantern/db";
 import type { GrowthStageReview, RunSchedule } from "@lantern/contracts";
 import { OperatorGrowthStage } from "./OperatorGrowthStage";
+import { OperatorMarketScouting } from "./OperatorMarketScouting";
 import {
   OperatorGrowthMission,
   type MissionRun,
@@ -57,6 +58,7 @@ export function OperatorOverview({
         run={missionRun}
         stages={missionStages}
       />
+      <OperatorMarketScouting applicationId={overview.id} />
       {pilotStage ? (
         <OperatorGrowthStage
           review={pilotStage}

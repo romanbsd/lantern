@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const marketScoutingCapability = "marketing.scout";
+export const publicForumProvider = "public-forum";
+export const publicForumReadScope = "public_forum.read";
 export const MARKET_SCOUTING_POLICY_VERSION = 1 as const;
 export const MARKET_SCOUTING_DEFAULT_CADENCE_HOURS = 6 as const;
 export const MARKET_SCOUTING_CYCLE_MAX_COST_MICROS = "500000" as const;
@@ -317,3 +319,172 @@ export const MarketScoutingCycleReceiptSchema = z
 export type MarketScoutingCycleReceipt = z.infer<
   typeof MarketScoutingCycleReceiptSchema
 >;
+
+/** UTC-day summary shown beside the existing experiment observation. */
+export const MarketScoutingDailySummarySchema = z
+  .object({
+    day: z.iso.date(),
+    coverage: z.enum(["complete", "partial"]),
+    state: z.enum([
+      "not_configured",
+      "paused",
+      "not_due",
+      "unchanged",
+      "observed",
+      "partial",
+      "failed",
+      "running",
+      "unknown",
+    ]),
+    cycleCount: z.number().int().nonnegative().nullable(),
+    successfulSourceCount: z.number().int().nonnegative().nullable(),
+    blockedSourceCount: z.number().int().nonnegative().nullable(),
+    failedSourceCount: z.number().int().nonnegative().nullable(),
+    newEvidenceCount: z.number().int().nonnegative().nullable(),
+    duplicateEvidenceCount: z.number().int().nonnegative().nullable(),
+    findingCount: z.number().int().nonnegative().nullable(),
+    costStatus: z.enum(["confirmed", "estimated", "unknown"]),
+    costMicros: CostMicrosSchema.nullable(),
+    latestAttemptAt: z.iso.datetime().nullable(),
+    latestSuccessAt: z.iso.datetime().nullable(),
+    latestSourceAt: z.iso.datetime().nullable(),
+    nextDueAt: z.iso.datetime().nullable(),
+    nextAction: z.string().trim().min(1).max(500),
+  })
+  .strict()
+  .superRefine((summary, context) => {
+    validateCostLineage(summary, context);
+    if (
+      summary.state === "not_configured" &&
+      summary.cycleCount !== null &&
+      summary.cycleCount !== 0
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["cycleCount"],
+        message: "An unconfigured daily view cannot contain cycles",
+      });
+    }
+    if (
+      ["running", "unknown"].includes(summary.state) &&
+      summary.costStatus !== "unknown"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["costStatus"],
+        message: "A running daily view must keep cost unknown",
+      });
+    }
+    if (summary.coverage === "partial" && summary.costStatus !== "unknown") {
+      context.addIssue({
+        code: "custom",
+        path: ["costStatus"],
+        message: "Partial daily history cannot claim a complete cost total",
+      });
+    }
+    if (
+      summary.coverage === "partial" &&
+      [
+        summary.cycleCount,
+        summary.successfulSourceCount,
+        summary.blockedSourceCount,
+        summary.failedSourceCount,
+        summary.newEvidenceCount,
+        summary.duplicateEvidenceCount,
+      ].some((count) => count !== null)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["coverage"],
+        message: "Partial history must not present incomplete totals as exact",
+      });
+    }
+  });
+export type MarketScoutingDailySummary = z.infer<
+  typeof MarketScoutingDailySummarySchema
+>;
+
+const MarketScoutingStatusSourceSchema = z
+  .object({
+    sourceId: z.string().min(1).max(120),
+    channel: z.string().min(1).max(80),
+    provider: z.string().min(1).max(80),
+    connectionId: z.uuid(),
+    readiness: z.enum(["configured", "unsupported", "access_needed"]),
+    authorityRevision: z.string().max(200).nullable(),
+    reason: z.string().max(500).nullable(),
+  })
+  .strict();
+
+export const MarketScoutingPreviewResponseSchema = z
+  .object({
+    applicationId: z.uuid(),
+    companyId: z.uuid(),
+    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    previewDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    expectedRevision: z.number().int().positive().nullable(),
+    expectedLifecycle: z.enum(["active", "paused"]).nullable(),
+    config: MarketScoutingPolicyConfigSchema,
+    sources: z.array(MarketScoutingStatusSourceSchema).max(20),
+    cadenceHours: z.number().int().min(1).max(24),
+    limits: MarketScoutingLimitsSchema,
+    activatable: z.boolean(),
+    blockers: z.array(z.string().min(1).max(200)).max(100),
+    createdAt: z.iso.datetime(),
+  })
+  .strict();
+export type MarketScoutingPreviewResponse = z.infer<
+  typeof MarketScoutingPreviewResponseSchema
+>;
+
+export const MarketScoutingStatusSchema = z
+  .object({
+    applicationId: z.uuid(),
+    policy: z
+      .object({
+        revision: z.number().int().positive(),
+        digest: z.string().regex(/^[a-f0-9]{64}$/),
+        lifecycle: z.enum(["active", "paused"]),
+        config: MarketScoutingPolicyConfigSchema,
+      })
+      .strict()
+      .nullable(),
+    schedule: z
+      .object({
+        id: z.uuid(),
+        enabled: z.boolean(),
+        cronExpression: z.string().min(1).max(200),
+        timezone: z.string().min(1).max(100),
+      })
+      .strict()
+      .nullable(),
+    nextDueAt: z.iso.datetime().nullable(),
+    readiness: z
+      .object({
+        activatable: z.boolean(),
+        blockers: z.array(z.string().min(1).max(200)).max(100),
+        sources: z.array(MarketScoutingStatusSourceSchema).max(20),
+      })
+      .strict(),
+    forumConnections: z
+      .array(
+        z
+          .object({
+            id: z.uuid(),
+            displayName: z.string().min(1).max(200),
+            accountIdentity: z.string().min(1).max(500),
+            enabled: z.boolean(),
+            healthStatus: z.string().min(1).max(80),
+          })
+          .strict(),
+      )
+      .max(100),
+    latestAttemptAt: z.iso.datetime().nullable(),
+    latestSuccessAt: z.iso.datetime().nullable(),
+    latest: MarketScoutingCycleReceiptSchema.nullable(),
+    sources: z.array(MarketScoutingSourceReceiptSchema).max(20),
+    history: z.array(MarketScoutingCycleReceiptSchema).max(20),
+    dailySummary: MarketScoutingDailySummarySchema,
+  })
+  .strict();
+export type MarketScoutingStatus = z.infer<typeof MarketScoutingStatusSchema>;

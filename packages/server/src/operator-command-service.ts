@@ -56,7 +56,7 @@ export { LifecycleDeliveryNotReadyError };
 export type OperatorCommandServices = {
   marketScouting?: Pick<
     MarketScoutingCommandService,
-    "preview" | "activate" | "pause"
+    "preview" | "activate" | "pause" | "status"
   >;
   playListingMetrics?: PlayListingMetricsService;
   growthStages?: {
@@ -281,6 +281,11 @@ function buildOperatorCommandHandlers(
         services.marketScouting,
         "Market scouting is unavailable",
       ).preview(command.applicationId, command.input),
+    "market_scouting.status": (command) =>
+      requireService(
+        services.marketScouting,
+        "Market scouting is unavailable",
+      ).status(command.applicationId),
     "market_scouting.activate": (command, actorId) =>
       requireService(
         services.marketScouting,

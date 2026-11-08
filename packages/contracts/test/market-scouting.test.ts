@@ -3,6 +3,7 @@ import {
   MARKET_SCOUTING_CYCLE_MAX_COST_MICROS,
   MARKET_SCOUTING_DAILY_MAX_COST_MICROS,
   MarketScoutingCycleReceiptSchema,
+  MarketScoutingDailySummarySchema,
   MarketScoutingPolicyConfigSchema,
   MarketScoutingSourceReceiptSchema,
 } from "../src/index.js";
@@ -34,6 +35,62 @@ const validPolicy = {
 };
 
 describe("market scouting contracts", () => {
+  it("keeps daily view state, UTC date, and unknown lineage explicit", () => {
+    const summary = {
+      day: "2026-11-08",
+      coverage: "complete",
+      state: "not_due",
+      cycleCount: 0,
+      successfulSourceCount: 0,
+      blockedSourceCount: 0,
+      failedSourceCount: 0,
+      newEvidenceCount: 0,
+      duplicateEvidenceCount: 0,
+      findingCount: null,
+      costStatus: "unknown",
+      costMicros: null,
+      latestAttemptAt: null,
+      latestSuccessAt: null,
+      latestSourceAt: null,
+      nextDueAt: "2026-11-08T12:00:00.000Z",
+      nextAction: "The next scheduled check has not run yet.",
+    } as const;
+    expect(MarketScoutingDailySummarySchema.parse(summary)).toEqual(summary);
+    expect(
+      MarketScoutingDailySummarySchema.safeParse({
+        ...summary,
+        costMicros: "0",
+      }).success,
+    ).toBe(false);
+    expect(
+      MarketScoutingDailySummarySchema.safeParse({
+        ...summary,
+        state: "not_configured",
+        cycleCount: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      MarketScoutingDailySummarySchema.safeParse({
+        ...summary,
+        coverage: "partial",
+        cycleCount: null,
+        successfulSourceCount: null,
+        blockedSourceCount: null,
+        failedSourceCount: null,
+        newEvidenceCount: null,
+        duplicateEvidenceCount: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      MarketScoutingDailySummarySchema.safeParse({
+        ...summary,
+        coverage: "partial",
+        costStatus: "confirmed",
+        costMicros: "0",
+      }).success,
+    ).toBe(false);
+  });
+
   it("accepts a bounded, explicitly connected six-hour policy", () => {
     expect(MarketScoutingPolicyConfigSchema.parse(validPolicy)).toEqual(
       validPolicy,
