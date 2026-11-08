@@ -56,6 +56,12 @@ Do not spend the first release building a general social-network platform. Use
 at most two independent implementation workers, integrating shared contracts
 before their consumers. No deployment or provider spend occurs during planning.
 
+For the first working release, the user confirmed on November 8: "No access yet;
+finish forums and show the blockers" for Reddit and X. Deliver the permitted forum
+path end to end. Show those two channels as access-needed; their missing access
+does not block this forum release or justify invented coverage, credentials, or a
+subscription. Later network qualification remains separate.
+
 ### 1. Independent scouting cadence
 
 Add a versioned application scouting policy and durable state with its own
@@ -194,9 +200,10 @@ Live exit requires:
 
 1. One real canonical scouting run while the original experiment remains
    `observing`, producing persisted provenance and accurate per-channel coverage.
-2. Evidence from at least one actual public forum thread and one Reddit thread,
-   with snippet versus original-page coverage explicit. If Reddit is blocked,
-   the fallback may launch but Reddit coverage remains an open gate.
+2. Evidence from at least one actual public forum thread, with snippet versus
+   original-page coverage explicit. Reddit and X remain explicit access-needed
+   coverage gaps under the user-confirmed forum-first release scope; later claims
+   of coverage for either network require their own permitted-source proof.
 3. At least one human-checked useful finding linked through canonical evidence →
    opportunity → proposed hypothesis/next action. Never manufacture findings to
    satisfy a numeric target. Valid empty runs are operational proof only.
