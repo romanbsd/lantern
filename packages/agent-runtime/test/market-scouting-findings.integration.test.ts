@@ -32,6 +32,7 @@ if (!databaseUrl) {
   const schema = `lantern_findings_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "abababab-abab-4bab-8bab-abababababab";
+  const foreignCompanyId = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd";
   const applicationId = randomUUID();
   const otherApplicationId = randomUUID();
   const connectionId = randomUUID();
@@ -119,6 +120,7 @@ if (!databaseUrl) {
     evidenceId: string;
     key: string;
     capturedAt: string;
+    evidenceCompanyId?: string;
     lifecycle?: "active" | "deleted";
     sensitivity?: Evidence["sensitivity"];
   }) {
@@ -153,7 +155,7 @@ if (!databaseUrl) {
       id: input.evidenceId,
       type: "evidence",
       schemaVersion: "1.0.0",
-      companyId,
+      companyId: input.evidenceCompanyId ?? companyId,
       applicationId,
       createdAt: input.capturedAt,
       createdBy: { kind: "service", id: "fixture" },
@@ -300,6 +302,8 @@ if (!databaseUrl) {
     }
     await setup`INSERT INTO companies (id, slug, name, status)
       VALUES (${companyId}, 'findings-company', 'Findings Company', 'active')`;
+    await setup`INSERT INTO companies (id, slug, name, status)
+      VALUES (${foreignCompanyId}, 'findings-foreign-company', 'Findings Foreign Company', 'active')`;
     for (const [id, slug, name] of [
       [applicationId, "findings-app", "Findings App"],
       [otherApplicationId, "findings-other", "Findings Other"],
@@ -531,6 +535,63 @@ if (!databaseUrl) {
     expect(
       await scoutingStore.listPendingFindingsProjections(applicationId),
     ).toHaveLength(0);
+  });
+
+  it("refuses current hydrated evidence owned by another company", async () => {
+    if (!sql) throw new Error("PostgreSQL fixture was not initialized");
+    const foreignEvidenceId = randomUUID();
+    const foreignEvidenceKey = "9".repeat(64);
+    const foreignCycleId = randomUUID();
+    const foreignCycleKey = "2026-11-08T10:06:10.000Z";
+    await socialListening.recordMention(
+      publicMention({
+        evidenceId: foreignEvidenceId,
+        key: foreignEvidenceKey,
+        capturedAt: foreignCycleKey,
+        evidenceCompanyId: foreignCompanyId,
+      }),
+    );
+
+    const evidenceStore = new PostgresEvidenceStore(sql);
+    const hydrated = await evidenceStore.getManyForModel(applicationId, [
+      foreignEvidenceId,
+    ]);
+    expect(hydrated).toHaveLength(1);
+    expect(hydrated[0]).toMatchObject({
+      id: foreignEvidenceId,
+      applicationId,
+      companyId: foreignCompanyId,
+      source: publicDiscussionEvidenceSource,
+      sensitivity: "public",
+    });
+    const currentPointer = await socialListening.getMentionEvidenceState(
+      applicationId,
+      publicForumProvider,
+      foreignEvidenceKey,
+    );
+    expect(currentPointer).toMatchObject({
+      evidenceId: foreignEvidenceId,
+      lifecycle: "active",
+      sourceUpdatedAt: foreignCycleKey,
+    });
+    await admitAndSettle(foreignCycleId, foreignCycleKey, [foreignEvidenceId]);
+
+    const before = await lifecycle.snapshot(applicationId);
+    await projector.runPending();
+    expect(await lifecycle.snapshot(applicationId)).toEqual(before);
+    expect(
+      await scoutingStore.listPendingFindingsProjections(applicationId),
+    ).toHaveLength(0);
+    const checkpoint = await sql<Array<{ findings_projection: unknown }>>`
+      SELECT findings_projection FROM market_scouting_cycle_state
+      WHERE id = ${foreignCycleId} AND application_id = ${applicationId}
+    `;
+    expect(checkpoint[0]?.findings_projection).toMatchObject({
+      disposition: "projected",
+      findingCount: 0,
+      rejectedCount: 1,
+      findings: [],
+    });
   });
 
   it("defers persisted findings while paused, stopped, or on changed product claims", async () => {

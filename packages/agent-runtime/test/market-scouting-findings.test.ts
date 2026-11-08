@@ -9,6 +9,7 @@ import {
 } from "../src/market-scouting-findings.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const evidenceId = "22222222-2222-4222-8222-222222222222";
 const capturedAt = "2026-11-08T10:00:00.000Z";
 
@@ -18,7 +19,7 @@ function makeEvidence(overrides: Partial<Evidence> = {}): Evidence {
     id: evidenceId,
     type: "evidence",
     schemaVersion: "1.0.0",
-    companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    companyId,
     applicationId,
     createdAt: capturedAt,
     createdBy: { kind: "human", id: "collector" },
@@ -75,11 +76,14 @@ function setup(candidate: unknown) {
       },
     ),
   };
+  const logger = { warn: vi.fn() };
+  const normalizeCandidate = vi.fn(() => candidate as never);
   const materializer = createMarketScoutingFindingsMaterializer({
     evidence: hydrator,
+    logger: logger as never,
     isCurrentEvidence: async () => true,
     assertCanWrite: async () => {},
-    normalizeCandidate: () => candidate as never,
+    normalizeCandidate,
     lifecycle,
   });
   return {
@@ -87,6 +91,8 @@ function setup(candidate: unknown) {
     hydrator,
     lifecycle,
     materializer,
+    logger,
+    normalizeCandidate,
     savedObservations,
     savedOpportunities,
     savedHypotheses,
@@ -110,11 +116,13 @@ describe("market scouting findings materializer", () => {
     const harness = setup(matchingCandidate);
     const first = await harness.materializer.materialize({
       applicationId,
+      expectedCompanyId: companyId,
       evidenceIds: [evidenceId],
       policy,
     });
     const replay = await harness.materializer.materialize({
       applicationId,
+      expectedCompanyId: companyId,
       evidenceIds: [evidenceId],
       policy,
     });
@@ -150,6 +158,7 @@ describe("market scouting findings materializer", () => {
       const harness = setup(candidate);
       const result = await harness.materializer.materialize({
         applicationId,
+        expectedCompanyId: companyId,
         evidenceIds: [evidenceId],
         policy,
       });
@@ -164,11 +173,60 @@ describe("market scouting findings materializer", () => {
     vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue([]);
     const result = await harness.materializer.materialize({
       applicationId,
+      expectedCompanyId: companyId,
       evidenceIds: [evidenceId],
       policy,
     });
     expect(result.rejectedEvidenceIds).toEqual([evidenceId]);
     expect(result.findings).toEqual([]);
+    expect(harness.savedObservations.size).toBe(0);
+  });
+
+  it("refuses hydrated evidence from another company before normalization or writes", async () => {
+    const harness = setup(matchingCandidate);
+    const foreignCompanyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    vi.mocked(harness.hydrator.getManyForModel).mockResolvedValue([
+      makeEvidence({ companyId: foreignCompanyId }),
+    ]);
+
+    const result = await harness.materializer.materialize({
+      applicationId,
+      expectedCompanyId: companyId,
+      evidenceIds: [evidenceId],
+      policy,
+    });
+
+    expect(result.findings).toEqual([]);
+    expect(result.rejectedEvidenceIds).toEqual([evidenceId]);
+    expect(harness.normalizeCandidate).not.toHaveBeenCalled();
+    expect(harness.savedObservations.size).toBe(0);
+    expect(harness.savedOpportunities.size).toBe(0);
+    expect(harness.savedHypotheses.size).toBe(0);
+    expect(harness.logger.warn).toHaveBeenCalledWith(
+      {
+        eventType: "market_scouting.findings_company_scope_refused",
+        applicationId,
+        companyId,
+        reason: "evidence_company_mismatch",
+      },
+      "Market scouting refused hydrated evidence outside company scope",
+    );
+    const warningFields = harness.logger.warn.mock.calls[0]?.[0];
+    expect(JSON.stringify(warningFields)).not.toContain(foreignCompanyId);
+    expect(JSON.stringify(warningFields)).not.toContain(evidenceId);
+  });
+
+  it("fails closed when the expected company scope is missing", async () => {
+    const harness = setup(matchingCandidate);
+    await expect(
+      harness.materializer.materialize({
+        applicationId,
+        expectedCompanyId: "",
+        evidenceIds: [evidenceId],
+        policy,
+      }),
+    ).rejects.toThrow("Company scope is required");
+    expect(harness.hydrator.getManyForModel).not.toHaveBeenCalled();
     expect(harness.savedObservations.size).toBe(0);
   });
 });

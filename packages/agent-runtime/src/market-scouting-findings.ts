@@ -250,12 +250,14 @@ function matchVerifiedClaim(
 
 function validateEvidence(
   applicationId: string,
+  expectedCompanyId: string,
   requestedIds: ReadonlySet<string>,
   evidence: Evidence,
 ): boolean {
   return (
     requestedIds.has(evidence.id) &&
     evidence.applicationId === applicationId &&
+    evidence.companyId === expectedCompanyId &&
     evidence.source === EVIDENCE_SOURCE &&
     evidence.sensitivity === "public" &&
     canonicalSha256(evidence.content) === evidence.contentSha256 &&
@@ -390,6 +392,7 @@ function buildFinding(input: {
 
 export function createMarketScoutingFindingsMaterializer(input: {
   evidence: MarketScoutingEvidenceHydrator;
+  logger: Pick<LanternLogger, "warn">;
   isCurrentEvidence(evidence: Evidence): Promise<boolean>;
   assertCanWrite(evidence: Evidence): Promise<void>;
   normalizeCandidate: MarketScoutingCandidateNormalizer;
@@ -398,10 +401,16 @@ export function createMarketScoutingFindingsMaterializer(input: {
   return {
     async materialize(request: {
       applicationId: string;
+      expectedCompanyId: string;
       evidenceIds: readonly string[];
       policy: MarketScoutingFindingPolicy;
     }): Promise<MarketScoutingFindingsResult> {
       const applicationId = ApplicationIdSchema.parse(request.applicationId);
+      const expectedCompanyId = z
+        .string()
+        .trim()
+        .min(1, "Company scope is required")
+        .parse(request.expectedCompanyId);
       const evidenceIds = [...new Set(request.evidenceIds)]
         .map((id) => EvidenceIdSchema.parse(id))
         .sort();
@@ -455,9 +464,30 @@ export function createMarketScoutingFindingsMaterializer(input: {
       const rejectedEvidenceIds: string[] = [];
       for (const evidenceId of evidenceIds) {
         const evidence = recordsById.get(evidenceId);
+        if (!evidence) {
+          rejectedEvidenceIds.push(evidenceId);
+          continue;
+        }
+        if (evidence.companyId !== expectedCompanyId) {
+          input.logger.warn(
+            {
+              eventType: "market_scouting.findings_company_scope_refused",
+              applicationId,
+              companyId: expectedCompanyId,
+              reason: "evidence_company_mismatch",
+            },
+            "Market scouting refused hydrated evidence outside company scope",
+          );
+          rejectedEvidenceIds.push(evidenceId);
+          continue;
+        }
         if (
-          !evidence ||
-          !validateEvidence(applicationId, requestedIds, evidence)
+          !validateEvidence(
+            applicationId,
+            expectedCompanyId,
+            requestedIds,
+            evidence,
+          )
         ) {
           rejectedEvidenceIds.push(evidenceId);
           continue;
@@ -727,6 +757,7 @@ export class MarketScoutingFindingsProjector {
         );
       const materialized = await createMarketScoutingFindingsMaterializer({
         evidence: this.dependencies.evidence,
+        logger: this.dependencies.logger,
         lifecycle: this.dependencies.lifecycle,
         isCurrentEvidence: verifyCurrentEvidence,
         assertCanWrite: async (evidence) => {
@@ -758,6 +789,7 @@ export class MarketScoutingFindingsProjector {
         },
       }).materialize({
         applicationId: cycle.applicationId,
+        expectedCompanyId: cycle.companyId,
         evidenceIds,
         policy: {
           verifiedProductClaims: claims,
