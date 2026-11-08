@@ -34,6 +34,8 @@ type MarketScoutingStore = Pick<
   | "activatePolicy"
   | "pausePolicy"
   | "listCycleReceipts"
+  | "listPendingFindingsProjections"
+  | "listCurrentFindings"
 >;
 type MarketScoutingSchedules = Pick<
   ScheduleCommandService,
@@ -510,17 +512,33 @@ export class MarketScoutingCommandService {
     const dayStart = `${utcDay}T00:00:00.000Z`;
     const dayEndDate = new Date(`${utcDay}T00:00:00.000Z`);
     dayEndDate.setUTCDate(dayEndDate.getUTCDate() + 1);
-    const [policy, receipts, dayReceiptWindow, connections] = await Promise.all(
-      [
-        this.store.getPolicy(applicationId),
-        this.store.listCycleReceipts(applicationId, 20),
-        this.store.listCycleReceipts(applicationId, 1001, {
-          from: dayStart,
-          before: dayEndDate.toISOString(),
-        }),
-        this.connections.list(applicationId),
-      ],
-    );
+    const [
+      policy,
+      receipts,
+      dayReceiptWindow,
+      connections,
+      dayCurrentFindings,
+      dayPendingFindings,
+      findings,
+    ] = await Promise.all([
+      this.store.getPolicy(applicationId),
+      this.store.listCycleReceipts(applicationId, 20),
+      this.store.listCycleReceipts(applicationId, 1001, {
+        from: dayStart,
+        before: dayEndDate.toISOString(),
+      }),
+      this.connections.list(applicationId),
+      this.store.listCurrentFindings(applicationId, {
+        limit: 1001,
+        from: dayStart,
+        before: dayEndDate.toISOString(),
+      }),
+      this.store.listPendingFindingsProjections(applicationId, 1001, {
+        from: dayStart,
+        before: dayEndDate.toISOString(),
+      }),
+      this.store.listCurrentFindings(applicationId, { limit: 20 }),
+    ]);
     const forumConnections = connections
       .filter(
         (connection) =>
@@ -549,6 +567,16 @@ export class MarketScoutingCommandService {
       : null;
     const latest = receipts[0] ?? null;
     const dailyHistoryTruncated = dayReceiptWindow.length > 1000;
+    const dailyProjectionPartial =
+      dayPendingFindings.length > 0 || dayCurrentFindings.length > 1000;
+    const uniqueDayFindingCount = new Set(
+      dayCurrentFindings.map((finding) => finding.opportunityId),
+    ).size;
+    const currentFindings = [
+      ...new Map(
+        findings.map((finding) => [finding.opportunityId, finding]),
+      ).values(),
+    ];
     const dayCycles = dayReceiptWindow.slice(0, 1000);
     const daySources = dayCycles.flatMap((receipt) => receipt.sources);
     const latestDayCycle = dayCycles[0] ?? null;
@@ -585,7 +613,7 @@ export class MarketScoutingCommandService {
             0n,
           )
           .toString();
-    const state = !policy
+    const sourceState = !policy
       ? "not_configured"
       : policy.lifecycle === "paused"
         ? "paused"
@@ -609,9 +637,17 @@ export class MarketScoutingCommandService {
                       daySources.every((source) => source.outcome === "empty")
                     ? "unchanged"
                     : "observed";
+    const state =
+      dailyProjectionPartial &&
+      (sourceState === "observed" || sourceState === "unchanged")
+        ? "partial"
+        : sourceState;
     const dailySummary = MarketScoutingDailySummarySchema.parse({
       day: utcDay,
-      coverage: dailyHistoryTruncated ? "partial" : "complete",
+      coverage:
+        dailyHistoryTruncated || dailyProjectionPartial
+          ? "partial"
+          : "complete",
       state,
       cycleCount: dailyHistoryTruncated ? null : dayCycles.length,
       successfulSourceCount: dailyHistoryTruncated
@@ -628,7 +664,10 @@ export class MarketScoutingCommandService {
             (total, receipt) => total + receipt.duplicateCount,
             0,
           ),
-      findingCount: null,
+      findingCount:
+        dailyHistoryTruncated || dailyProjectionPartial
+          ? null
+          : uniqueDayFindingCount,
       costStatus: dailyCostUnknown
         ? "unknown"
         : dailyCostEstimated
@@ -708,6 +747,7 @@ export class MarketScoutingCommandService {
       sources: latest?.sources ?? [],
       history: receipts,
       dailySummary,
+      findings: currentFindings.slice(0, 20),
     });
   }
 }

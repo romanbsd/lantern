@@ -1,8 +1,6 @@
 import { z } from "zod";
 
 export const marketScoutingCapability = "marketing.scout";
-export const publicForumProvider = "public-forum";
-export const publicForumReadScope = "public_forum.read";
 export const MARKET_SCOUTING_POLICY_VERSION = 1 as const;
 export const MARKET_SCOUTING_DEFAULT_CADENCE_HOURS = 6 as const;
 export const MARKET_SCOUTING_CYCLE_MAX_COST_MICROS = "500000" as const;
@@ -404,6 +402,33 @@ export type MarketScoutingDailySummary = z.infer<
   typeof MarketScoutingDailySummarySchema
 >;
 
+export const MarketScoutingFindingProjectionSchema = z
+  .object({
+    evidenceId: z.uuid(),
+    observationId: z.uuid(),
+    opportunityId: z.uuid(),
+    hypothesisId: z.uuid(),
+    rank: z.number().min(0).max(1),
+    claim: z.string().trim().min(1).max(2_000),
+    sourceUrl: z.url({ protocol: /^https$/ }).max(2_048),
+    sourceDate: z.iso.datetime().nullable(),
+    sourceDateUnknown: z.boolean(),
+  })
+  .strict();
+export type MarketScoutingFindingProjection = z.infer<
+  typeof MarketScoutingFindingProjectionSchema
+>;
+export const MarketScoutingFindingProjectionCheckpointSchema = z
+  .object({
+    findingCount: z.number().int().nonnegative(),
+    rejectedCount: z.number().int().nonnegative(),
+    findings: z.array(MarketScoutingFindingProjectionSchema).max(100),
+  })
+  .strict();
+export type MarketScoutingFindingProjectionCheckpoint = z.infer<
+  typeof MarketScoutingFindingProjectionCheckpointSchema
+>;
+
 const MarketScoutingStatusSourceSchema = z
   .object({
     sourceId: z.string().min(1).max(120),
@@ -485,6 +510,7 @@ export const MarketScoutingStatusSchema = z
     sources: z.array(MarketScoutingSourceReceiptSchema).max(20),
     history: z.array(MarketScoutingCycleReceiptSchema).max(20),
     dailySummary: MarketScoutingDailySummarySchema,
+    findings: z.array(MarketScoutingFindingProjectionSchema).max(20),
   })
   .strict();
 export type MarketScoutingStatus = z.infer<typeof MarketScoutingStatusSchema>;

@@ -26,7 +26,7 @@ function makeEvidence(overrides: Partial<Evidence> = {}): Evidence {
     causationId: null,
     correlationId: null,
     provenance: [],
-    source: "public_discussion",
+    source: "social_listening:public_forum",
     observedAt: capturedAt,
     content,
     contentSha256: canonicalSha256(content),
@@ -77,6 +77,8 @@ function setup(candidate: unknown) {
   };
   const materializer = createMarketScoutingFindingsMaterializer({
     evidence: hydrator,
+    isCurrentEvidence: async () => true,
+    assertCanWrite: async () => {},
     normalizeCandidate: () => candidate as never,
     lifecycle,
   });

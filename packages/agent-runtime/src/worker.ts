@@ -7,6 +7,7 @@ import {
 import { registerMastodonRecoveryReadCapability } from "./mastodon-recovery-read.js";
 import { registerGrowthMission } from "./growth-mission.js";
 import { registerMarketScouting } from "./market-scouting.js";
+import { MarketScoutingFindingsProjector } from "./market-scouting-findings.js";
 import { loadApplicationExecutionState } from "./application-execution-state.js";
 import {
   createPublicForumMarketScoutingSourceAuthority,
@@ -25,6 +26,9 @@ import {
   PostgresScheduleStore,
   PostgresEveRunBindingStore,
   PostgresIntegrationConnectionStore,
+  PostgresEvidenceStore,
+  PostgresLifecycleStore,
+  PostgresMarketScoutingStore,
   PostgresCodingSandboxStore,
   PostgresRepositoryCiEvidenceStore,
   PostgresSupportInvestigationStore,
@@ -143,6 +147,7 @@ type WorkerResources = {
   codingSandboxRuntime?: CodingSandboxRuntime;
   memoryProjector: MemoryOutboxProjector;
   safetyProjector: CapabilityReliabilitySafetyProjector;
+  marketScoutingFindingsProjector: MarketScoutingFindingsProjector;
   memoryBackend: MnemonDerivedMemoryBackend;
   telemetry: TelemetryRuntime;
   scheduler: ScheduleDispatcher;
@@ -454,6 +459,17 @@ async function main(): Promise<void> {
     logger.child({ component: "capability-reliability-safety" }),
     { pollIntervalMs: 15_000 },
   );
+  const marketScoutingFindingsProjector = new MarketScoutingFindingsProjector({
+    store: new PostgresMarketScoutingStore(database.sql),
+    evidence: new PostgresEvidenceStore(database.sql),
+    lifecycle: new PostgresLifecycleStore(database.sql),
+    socialListening: new PostgresSocialListeningStore(database.sql),
+    loadApplication: (applicationId) =>
+      loadApplicationExecutionState(database, applicationId),
+    isStopped: () =>
+      new PostgresPlatformEmergencyStopStore(database.sql).isStopped(),
+    logger: logger.child({ component: "market-scouting.findings-projector" }),
+  });
   // Make partial startup resources visible to the shared shutdown path.
   resources = {
     database,
@@ -463,6 +479,7 @@ async function main(): Promise<void> {
     ...(codingSandboxRuntime ? { codingSandboxRuntime } : {}),
     memoryProjector,
     safetyProjector,
+    marketScoutingFindingsProjector,
     memoryBackend,
     telemetry,
     scheduler,
@@ -548,12 +565,14 @@ async function main(): Promise<void> {
         new PostgresPlatformEmergencyStopStore(database.sql).isStopped(),
       logger: logger.child({ component: "market-scouting.public-forum" }),
     });
+
   registerMarketScouting(
     runtime,
     database,
     logger.child({ component: "market-scouting" }),
     marketScoutingSourceExecutor,
     marketScoutingSourceAuthority,
+    () => marketScoutingFindingsProjector.runPending(),
   );
   registerEvidenceCollectionCapabilities(
     runtime,
@@ -768,9 +787,11 @@ async function main(): Promise<void> {
   );
 
   await runtime.start();
+  const startedResources = resources;
   scheduler.start();
   memoryProjector.start();
   safetyProjector.start();
+  startedResources.marketScoutingFindingsProjector.start();
   await actionRuntime.start();
   await supportAcknowledgementScheduler.start();
   await codingSandboxRuntime?.start();
@@ -789,7 +810,7 @@ async function main(): Promise<void> {
     );
   });
   await listenHttpServer(healthServer, healthPort, healthHost);
-  resources.healthServer = healthServer;
+  startedResources.healthServer = healthServer;
 
   const purgeAuditEvents = async () => {
     try {
@@ -845,7 +866,7 @@ async function main(): Promise<void> {
     24 * 60 * 60 * 1_000,
   );
   retentionTimer.unref();
-  resources.retentionTimer = retentionTimer;
+  startedResources.retentionTimer = retentionTimer;
 
   logger.info(
     {
@@ -940,6 +961,7 @@ async function shutdown(signal: string): Promise<void> {
   current.codingSandboxRuntime?.stop();
   current.memoryProjector.stop();
   current.safetyProjector.stop();
+  current.marketScoutingFindingsProjector.stop();
   const healthServer = current.healthServer;
   const artifactBlobStore = current.artifactBlobStore;
   const cleanupSteps = [

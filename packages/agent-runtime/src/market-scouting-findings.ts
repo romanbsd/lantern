@@ -8,6 +8,8 @@ import {
   ObservationIdSchema,
   OpportunityIdSchema,
   type Hypothesis,
+  type MarketScoutingCycleReceipt,
+  type MarketScoutingFindingProjectionCheckpoint,
   type Observation,
   type Opportunity,
 } from "@lantern/contracts";
@@ -16,7 +18,20 @@ import {
   deterministicUuid,
   scoreOpportunity,
 } from "@lantern/core";
-import type { LifecycleStore, PostgresEvidenceStore } from "@lantern/db";
+import type {
+  LifecycleStore,
+  MarketScoutingPendingFindingsProjection,
+  PostgresMarketScoutingStore,
+  PostgresEvidenceStore,
+  SocialListeningStore,
+} from "@lantern/db";
+import {
+  PublicDiscussionEvidenceContentSchema,
+  publicDiscussionEvidenceSource,
+  publicForumProvider,
+} from "@lantern/contracts";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
+import type { ApplicationExecutionState } from "./application-execution-state.js";
 
 const MarketScoutingWorkflowCategorySchema = z.enum([
   "planning",
@@ -28,7 +43,7 @@ const MarketScoutingWorkflowCategorySchema = z.enum([
 ]);
 
 /** Ephemeral normalized input; raw forum text is never persisted in lifecycle prose. */
-export const MarketScoutingNormalizedCandidateSchema = z
+const MarketScoutingNormalizedCandidateSchema = z
   .object({
     workflowCategory: MarketScoutingWorkflowCategorySchema,
     questionText: z.string().trim().min(1).max(8_000),
@@ -36,7 +51,7 @@ export const MarketScoutingNormalizedCandidateSchema = z
     sourceDate: z.iso.datetime().nullable(),
   })
   .strict();
-export type MarketScoutingNormalizedCandidate = z.infer<
+type MarketScoutingNormalizedCandidate = z.infer<
   typeof MarketScoutingNormalizedCandidateSchema
 >;
 
@@ -54,6 +69,70 @@ export type MarketScoutingEvidenceHydrator = Pick<
 export type MarketScoutingCandidateNormalizer = (
   evidence: Evidence,
 ) => MarketScoutingNormalizedCandidate | null;
+
+function normalizePublicDiscussionCandidate(
+  evidence: Evidence,
+): MarketScoutingNormalizedCandidate | null {
+  if (evidence.source !== publicDiscussionEvidenceSource) return null;
+  const content = PublicDiscussionEvidenceContentSchema.safeParse(
+    evidence.content,
+  );
+  if (!content.success || content.data.lifecycle !== "active") return null;
+  const text = [content.data.title, content.data.excerpt]
+    .filter((value): value is string => value !== null)
+    .join(" ")
+    .trim();
+  if (!text) return null;
+  const lower = text.toLocaleLowerCase("en-US");
+  const workflowCategory = /\b(harvest|yield|fruiting|flush)\b/.test(lower)
+    ? "harvest"
+    : /\b(substrate|spawn|compost|steril|pasteur)\b/.test(lower)
+      ? "substrate"
+      : /\b(log|track|record|journal|history)\b/.test(lower)
+        ? "tracking"
+        : /\b(plan|schedule|calendar|when)\b/.test(lower)
+          ? "planning"
+          : /\b(problem|issue|fail|trouble|not work|can't|cannot|help)\b/.test(
+                lower,
+              )
+            ? "troubleshooting"
+            : "other";
+  return MarketScoutingNormalizedCandidateSchema.parse({
+    workflowCategory,
+    questionText: text,
+    contextText: content.data.excerpt ?? "",
+    sourceDate: content.data.sourceTime,
+  });
+}
+
+function createCurrentPublicDiscussionEvidenceVerifier(
+  socialListening: Pick<SocialListeningStore, "getMentionEvidenceState">,
+): (evidence: Evidence) => Promise<boolean> {
+  return async (evidence) => {
+    if (evidence.source !== publicDiscussionEvidenceSource) return false;
+    const parsed = PublicDiscussionEvidenceContentSchema.safeParse(
+      evidence.content,
+    );
+    if (
+      !parsed.success ||
+      parsed.data.lifecycle !== "active" ||
+      evidence.sensitivity !== "public" ||
+      parsed.data.capturedAt !== evidence.createdAt
+    )
+      return false;
+    const current = await socialListening.getMentionEvidenceState(
+      evidence.applicationId,
+      publicForumProvider,
+      parsed.data.externalKeySha256,
+    );
+    return (
+      current !== null &&
+      current.lifecycle === "active" &&
+      current.evidenceId === evidence.id &&
+      current.sourceUpdatedAt === parsed.data.capturedAt
+    );
+  };
+}
 
 export type MaterializedMarketScoutingFinding = {
   evidenceId: string;
@@ -86,7 +165,7 @@ export type MarketScoutingFindingLifecycle = Pick<
 
 const RULE_ID = "market_scouting.cultivation_workflow_fit";
 const RULE_VERSION = "1.0.0";
-const EVIDENCE_SOURCE = "public_discussion";
+const EVIDENCE_SOURCE = publicDiscussionEvidenceSource;
 const FINDING_CONFIDENCE = 0.35;
 const COOLDOWN_DAYS = 7;
 const stopWords = new Set([
@@ -311,6 +390,8 @@ function buildFinding(input: {
 
 export function createMarketScoutingFindingsMaterializer(input: {
   evidence: MarketScoutingEvidenceHydrator;
+  isCurrentEvidence(evidence: Evidence): Promise<boolean>;
+  assertCanWrite(evidence: Evidence): Promise<void>;
   normalizeCandidate: MarketScoutingCandidateNormalizer;
   lifecycle: MarketScoutingFindingLifecycle;
 }) {
@@ -381,6 +462,10 @@ export function createMarketScoutingFindingsMaterializer(input: {
           rejectedEvidenceIds.push(evidenceId);
           continue;
         }
+        if (!(await input.isCurrentEvidence(evidence))) {
+          rejectedEvidenceIds.push(evidenceId);
+          continue;
+        }
         const candidate = input.normalizeCandidate(evidence);
         if (!candidate) {
           rejectedEvidenceIds.push(evidenceId);
@@ -413,15 +498,18 @@ export function createMarketScoutingFindingsMaterializer(input: {
           claimFit: matchedClaim.fit,
           productClaimsRevision,
         });
+        await input.assertCanWrite(evidence);
         const observation = await input.lifecycle.createObservation(
           proposal.observation,
           { idempotent: true },
         );
+        await input.assertCanWrite(evidence);
         const opportunityResult =
           await input.lifecycle.ensureOpportunityCandidate({
             ...proposal.opportunity,
             observationIds: [observation.id],
           });
+        await input.assertCanWrite(evidence);
         const hypothesis = await input.lifecycle.createHypothesis(
           {
             ...proposal.hypothesis,
@@ -447,4 +535,260 @@ export function createMarketScoutingFindingsMaterializer(input: {
       };
     },
   };
+}
+
+export class MarketScoutingFindingsProjector {
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+
+  constructor(
+    private readonly dependencies: {
+      store: Pick<
+        PostgresMarketScoutingStore,
+        | "listPendingFindingsProjections"
+        | "getPolicyRevision"
+        | "getPolicy"
+        | "markFindingsProjectionComplete"
+      >;
+      evidence: MarketScoutingEvidenceHydrator;
+      lifecycle: MarketScoutingFindingLifecycle;
+      socialListening: Pick<SocialListeningStore, "getMentionEvidenceState">;
+      loadApplication(
+        applicationId: string,
+      ): Promise<ApplicationExecutionState | null>;
+      isStopped(): Promise<boolean>;
+      logger: LanternLogger;
+      now?: () => Date;
+    },
+  ) {}
+
+  start(pollIntervalMs = 60_000): void {
+    if (this.timer) return;
+    void this.runPending();
+    this.timer = setInterval(() => void this.runPending(), pollIntervalMs);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (!this.timer) return;
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async runPending(limit = 50): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      const pending =
+        await this.dependencies.store.listPendingFindingsProjections(
+          undefined,
+          limit,
+        );
+      for (const cycle of pending) {
+        try {
+          await this.projectCycle(cycle);
+        } catch (error) {
+          this.dependencies.logger.error(
+            {
+              eventType: "market_scouting.findings_projection_failed",
+              applicationId: cycle.applicationId,
+              companyId: cycle.companyId,
+              cycleId: cycle.cycleId,
+              err: normalizeError(error),
+            },
+            "Market scouting findings projection remains pending for retry",
+          );
+        }
+      }
+    } catch (error) {
+      this.dependencies.logger.error(
+        {
+          eventType: "market_scouting.findings_projection_scan_failed",
+          err: normalizeError(error),
+        },
+        "Market scouting pending findings scan failed",
+      );
+    } finally {
+      this.running = false;
+    }
+  }
+
+  async projectCycle(
+    cycle: MarketScoutingPendingFindingsProjection,
+  ): Promise<void> {
+    const receipt = cycle.receipt satisfies MarketScoutingCycleReceipt;
+    if (
+      receipt.applicationId !== cycle.applicationId ||
+      receipt.policyRevision < 1 ||
+      receipt.status === "executing" ||
+      receipt.status === "admitted"
+    )
+      throw new Error(
+        "Persisted market scouting projection receipt is invalid",
+      );
+    const revision = await this.dependencies.store.getPolicyRevision(
+      cycle.applicationId,
+      receipt.policyRevision,
+    );
+    if (
+      revision?.companyId !== cycle.companyId ||
+      revision.policyDigest !== receipt.policyDigest
+    )
+      throw new Error(
+        "Market scouting projection policy revision is unavailable",
+      );
+    const application = await this.dependencies.loadApplication(
+      cycle.applicationId,
+    );
+    if (
+      application?.id !== cycle.applicationId ||
+      application.companyId !== cycle.companyId
+    )
+      throw new Error(
+        "Market scouting projection application scope is unavailable",
+      );
+    const currentPolicy = await this.dependencies.store.getPolicy(
+      cycle.applicationId,
+    );
+    const assertAuthorized = async (claimsRevision: string): Promise<void> => {
+      const [currentApplication, policy, stopped] = await Promise.all([
+        this.dependencies.loadApplication(cycle.applicationId),
+        this.dependencies.store.getPolicy(cycle.applicationId),
+        this.dependencies.isStopped(),
+      ]);
+      if (
+        currentApplication?.companyId !== cycle.companyId ||
+        currentApplication.status !== "active" ||
+        !currentApplication.controls.externalActionsEnabled ||
+        policy?.lifecycle !== "active" ||
+        policy.revision !== receipt.policyRevision ||
+        canonicalSha256(
+          currentApplication.configuration.verifiedProductClaims ?? [],
+        ) !== claimsRevision ||
+        stopped
+      )
+        throw new Error(
+          "Market scouting findings projection is not currently authorized",
+        );
+    };
+    if (
+      currentPolicy?.lifecycle !== "active" ||
+      currentPolicy.revision !== receipt.policyRevision
+    )
+      throw new Error(
+        "Market scouting findings projection is deferred until its policy is active",
+      );
+    const claims = application.configuration.verifiedProductClaims ?? [];
+    const claimsRevision = canonicalSha256(claims);
+    const findings: MaterializedMarketScoutingFinding[] = [];
+    const sourceUrls = new Map<string, string>();
+    let rejectedCount = 0;
+    const sources = revision.config.sources.filter(
+      (source) => source.provider === publicForumProvider,
+    );
+    for (const source of sources) {
+      const sourceReceipt = receipt.sources.find(
+        (entry) => entry.sourceId === source.sourceId,
+      );
+      if (sourceReceipt?.provider !== publicForumProvider) continue;
+      const evidenceIds = [...new Set(sourceReceipt.evidenceIds)];
+      if (evidenceIds.length === 0) continue;
+      const verifyCurrentEvidence =
+        createCurrentPublicDiscussionEvidenceVerifier(
+          this.dependencies.socialListening,
+        );
+      const materialized = await createMarketScoutingFindingsMaterializer({
+        evidence: this.dependencies.evidence,
+        lifecycle: this.dependencies.lifecycle,
+        isCurrentEvidence: verifyCurrentEvidence,
+        assertCanWrite: async (evidence) => {
+          await assertAuthorized(claimsRevision);
+          if (!(await verifyCurrentEvidence(evidence)))
+            throw new Error(
+              "Current public discussion source changed before lifecycle write",
+            );
+        },
+        normalizeCandidate: (evidence) => {
+          const parsed = PublicDiscussionEvidenceContentSchema.safeParse(
+            evidence.content,
+          );
+          if (
+            !parsed.success ||
+            parsed.data.sourceId !== source.sourceId ||
+            parsed.data.lifecycle !== "active" ||
+            !source.queries.some(
+              (query) =>
+                parsed.data.query
+                  .replace(/^local match:\s*/i, "")
+                  .toLocaleLowerCase("en-US") ===
+                query.toLocaleLowerCase("en-US"),
+            )
+          )
+            return null;
+          sourceUrls.set(evidence.id, parsed.data.sourceUrl);
+          return normalizePublicDiscussionCandidate(evidence);
+        },
+      }).materialize({
+        applicationId: cycle.applicationId,
+        evidenceIds,
+        policy: {
+          verifiedProductClaims: claims,
+          allowedTopics: [
+            ...source.queries,
+            ...application.configuration.contentPolicy.allowedTopics,
+          ],
+          forbiddenTopics:
+            application.configuration.contentPolicy.forbiddenTopics,
+        },
+      });
+      findings.push(...materialized.findings);
+      rejectedCount += materialized.rejectedEvidenceIds.length;
+    }
+    await assertAuthorized(claimsRevision);
+    const projection: MarketScoutingFindingProjectionCheckpoint = {
+      findingCount: findings.length,
+      rejectedCount,
+      findings: findings.map((finding) => {
+        const sourceUrl = sourceUrls.get(finding.evidenceId);
+        if (!sourceUrl)
+          throw new Error("Current source URL was not hydrated for a finding");
+        return {
+          evidenceId: finding.evidenceId,
+          observationId: finding.observation.id,
+          opportunityId: finding.opportunity.id,
+          hypothesisId: finding.hypothesis.id,
+          rank: finding.rank,
+          claim: finding.opportunity.topic,
+          sourceUrl,
+          sourceDate: finding.sourceDateUnknown
+            ? null
+            : finding.observation.observedAt,
+          sourceDateUnknown: finding.sourceDateUnknown,
+        };
+      }),
+    };
+    const marked = await this.dependencies.store.markFindingsProjectionComplete(
+      {
+        applicationId: cycle.applicationId,
+        cycleId: cycle.cycleId,
+        now: (this.dependencies.now ?? (() => new Date()))().toISOString(),
+        projection,
+      },
+    );
+    if (!marked)
+      throw new Error(
+        "Market scouting findings projection checkpoint was not persisted",
+      );
+    this.dependencies.logger.info(
+      {
+        eventType: "market_scouting.findings_projected",
+        applicationId: cycle.applicationId,
+        companyId: cycle.companyId,
+        cycleId: cycle.cycleId,
+        findingCount: projection.findingCount,
+        rejectedCount,
+      },
+      "Market scouting source cycle projected into canonical findings",
+    );
+  }
 }

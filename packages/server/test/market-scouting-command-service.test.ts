@@ -78,6 +78,7 @@ function harness(withAuthority = true) {
   let activationIntent: Record<string, unknown> | null = null;
   const audit = vi.fn(async () => {});
   const listCycleReceipts = vi.fn(async () => []);
+  const listCurrentFindings = vi.fn(async () => []);
   const activatePolicy = vi.fn(async (input) => {
     head = {
       applicationId,
@@ -163,6 +164,8 @@ function harness(withAuthority = true) {
       activatePolicy,
       pausePolicy,
       listCycleReceipts,
+      listPendingFindingsProjections: async () => [],
+      listCurrentFindings,
     } as never,
     schedules as never,
     audit as never,
@@ -186,6 +189,7 @@ function harness(withAuthority = true) {
     pausePolicy,
     schedules,
     listCycleReceipts,
+    listCurrentFindings,
     getHead: () => head,
     getIntent: () => activationIntent,
     pauseHead: () => {
@@ -216,7 +220,7 @@ describe("MarketScoutingCommandService", () => {
       failedSourceCount: 0,
       newEvidenceCount: 0,
       duplicateEvidenceCount: 0,
-      findingCount: null,
+      findingCount: 0,
       costStatus: "unknown",
       costMicros: null,
       latestAttemptAt: null,
@@ -241,6 +245,40 @@ describe("MarketScoutingCommandService", () => {
       from: "2026-11-08T00:00:00.000Z",
       before: "2026-11-09T00:00:00.000Z",
     });
+  });
+
+  it("deduplicates repeated current findings in the UTC daily count and operator list", async () => {
+    const { service, listCurrentFindings } = harness();
+    const sameOpportunity = "70000000-0000-4000-8000-000000000001";
+    const rows = [
+      {
+        evidenceId: "71000000-0000-4000-8000-000000000001",
+        observationId: "72000000-0000-4000-8000-000000000001",
+        opportunityId: sameOpportunity,
+        hypothesisId: "73000000-0000-4000-8000-000000000001",
+        rank: 0.8,
+        claim: "Verified grow journal support",
+        sourceUrl: "https://permies.com/t/123/grow-journal",
+        sourceDate: "2026-11-07T08:00:00.000Z",
+        sourceDateUnknown: false,
+      },
+      {
+        evidenceId: "71000000-0000-4000-8000-000000000002",
+        observationId: "72000000-0000-4000-8000-000000000002",
+        opportunityId: sameOpportunity,
+        hypothesisId: "73000000-0000-4000-8000-000000000002",
+        rank: 0.8,
+        claim: "Verified grow journal support",
+        sourceUrl: "https://permies.com/t/123/grow-journal",
+        sourceDate: "2026-11-07T08:00:00.000Z",
+        sourceDateUnknown: false,
+      },
+    ];
+    listCurrentFindings.mockResolvedValue(rows);
+    const status = await service.status(applicationId);
+    expect(status.dailySummary.findingCount).toBe(1);
+    expect(status.findings).toHaveLength(1);
+    expect(status.findings[0]?.sourceUrl).toBe(rows[0]?.sourceUrl);
   });
 
   it("routes preview through the existing operator command dispatcher", async () => {

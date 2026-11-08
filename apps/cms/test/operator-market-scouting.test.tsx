@@ -50,6 +50,7 @@ describe("OperatorMarketScouting", () => {
           latest: null,
           sources: [],
           history: [],
+          findings: [],
           dailySummary: {
             day: "2026-11-08",
             coverage: "complete",
@@ -60,7 +61,7 @@ describe("OperatorMarketScouting", () => {
             failedSourceCount: 0,
             newEvidenceCount: 0,
             duplicateEvidenceCount: 0,
-            findingCount: null,
+            findingCount: 0,
             costStatus: "unknown",
             costMicros: null,
             latestAttemptAt: null,
@@ -90,7 +91,7 @@ describe("OperatorMarketScouting", () => {
       "Configure the public forum sources available to this application.",
     );
     expect(rendered).toContain("UTC daily view · 2026-11-08");
-    expect(rendered).toContain("Not projected");
+    expect(rendered).toContain("0");
     expect(rendered.match(/Access needed/g)).toHaveLength(3);
     expect(rendered).toContain("approved commercial Data API access");
     expect(rendered).toContain("scoped developer API read connection");
@@ -159,6 +160,7 @@ describe("OperatorMarketScouting", () => {
               latest: null,
               sources: [],
               history: [],
+              findings: [],
               dailySummary: {
                 day: "2026-11-08",
                 coverage: "complete",
@@ -169,7 +171,7 @@ describe("OperatorMarketScouting", () => {
                 failedSourceCount: 0,
                 newEvidenceCount: 0,
                 duplicateEvidenceCount: 0,
-                findingCount: null,
+                findingCount: 0,
                 costStatus: "unknown",
                 costMicros: null,
                 latestAttemptAt: null,

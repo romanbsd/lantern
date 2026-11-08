@@ -1,7 +1,14 @@
+import type { JsonValue } from "@lantern/company-model";
 import {
   MarketScoutingCycleReceiptSchema,
+  MarketScoutingFindingProjectionCheckpointSchema,
+  MarketScoutingFindingProjectionSchema,
+  PublicDiscussionEvidenceContentSchema,
+  publicDiscussionEvidenceSource,
+  publicForumProvider,
   MarketScoutingPolicyConfigSchema,
   type MarketScoutingCycleReceipt,
+  type MarketScoutingFindingProjection,
   type MarketScoutingPolicyConfig,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
@@ -38,6 +45,24 @@ export type MarketScoutingCycleState = {
   progress: unknown;
 };
 
+export type MarketScoutingPolicyRevision = {
+  applicationId: string;
+  companyId: string;
+  revision: number;
+  policyDigest: string;
+  config: MarketScoutingPolicyConfig;
+  createdAt: string;
+};
+export type MarketScoutingPendingFindingsProjection = {
+  cycleId: string;
+  applicationId: string;
+  companyId: string;
+  receipt: MarketScoutingCycleReceipt;
+  projection: JsonValue | null;
+};
+export type MarketScoutingCurrentFinding = MarketScoutingFindingProjection & {
+  sourceUrl: string;
+};
 export type MarketScoutingActivationIntent = {
   applicationId: string;
   companyId: string;
@@ -634,5 +659,178 @@ export class PostgresMarketScoutingStore {
     return rows.map((row) =>
       MarketScoutingCycleReceiptSchema.parse(row.receipt),
     );
+  }
+
+  async listPendingFindingsProjections(
+    applicationId?: string,
+    limit = 50,
+    window?: { from: string; before: string },
+  ): Promise<readonly MarketScoutingPendingFindingsProjection[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = await this.sql<
+      Array<{
+        cycle_id: string;
+        application_id: string;
+        company_id: string;
+        receipt: unknown;
+        findings_projection: unknown;
+      }>
+    >`
+      SELECT cycle.id AS cycle_id, cycle.application_id, cycle.company_id,
+             receipt.receipt, cycle.findings_projection
+        FROM market_scouting_cycle_state cycle
+        JOIN market_scouting_cycle_receipts receipt
+          ON receipt.cycle_id = cycle.id
+         AND receipt.application_id = cycle.application_id
+         AND receipt.company_id = cycle.company_id
+       WHERE (${applicationId ?? null}::uuid IS NULL
+          OR cycle.application_id = ${applicationId ?? null}::uuid)
+         AND cycle.findings_projected_at IS NULL
+         AND (${window?.from ?? null}::timestamptz IS NULL
+           OR cycle.started_at >= ${window?.from ?? null}::timestamptz)
+         AND (${window?.before ?? null}::timestamptz IS NULL
+           OR cycle.started_at < ${window?.before ?? null}::timestamptz)
+       ORDER BY receipt.settled_at ASC, cycle.id ASC
+       LIMIT ${safeLimit}
+    `;
+    return rows.map((row) => ({
+      cycleId: row.cycle_id,
+      applicationId: row.application_id,
+      companyId: row.company_id,
+      receipt: MarketScoutingCycleReceiptSchema.parse(row.receipt),
+      projection:
+        row.findings_projection === null
+          ? null
+          : MarketScoutingFindingProjectionCheckpointSchema.parse(
+              row.findings_projection,
+            ),
+    }));
+  }
+
+  async markFindingsProjectionComplete(input: {
+    applicationId: string;
+    cycleId: string;
+    now: string;
+    projection: JsonValue;
+  }): Promise<boolean> {
+    const rows = await this.sql<Array<{ id: string }>>`
+      UPDATE market_scouting_cycle_state cycle
+         SET findings_projected_at = ${input.now},
+             findings_projection = ${this.sql.json(input.projection)},
+             updated_at = ${input.now}
+       WHERE cycle.application_id = ${input.applicationId}
+         AND cycle.id = ${input.cycleId}
+         AND cycle.findings_projected_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM market_scouting_cycle_receipts receipt
+            WHERE receipt.cycle_id = cycle.id
+              AND receipt.application_id = cycle.application_id
+         )
+      RETURNING cycle.id
+    `;
+    return rows.length === 1;
+  }
+
+  async getPolicyRevision(
+    applicationId: string,
+    revision: number,
+  ): Promise<MarketScoutingPolicyRevision | null> {
+    const rows = await this.sql<
+      Array<{
+        application_id: string;
+        company_id: string;
+        revision: number;
+        config: unknown;
+        policy_digest: string;
+        created_at: Date;
+      }>
+    >`
+      SELECT application_id, company_id, revision, config, policy_digest,
+             created_at
+        FROM market_scouting_policy_revisions
+       WHERE application_id = ${applicationId} AND revision = ${revision}
+       LIMIT 1
+    `;
+    const row = rows[0];
+    return row
+      ? {
+          applicationId: row.application_id,
+          companyId: row.company_id,
+          revision: row.revision,
+          policyDigest: row.policy_digest,
+          config: MarketScoutingPolicyConfigSchema.parse(row.config),
+          createdAt: row.created_at.toISOString(),
+        }
+      : null;
+  }
+
+  async listCurrentFindings(
+    applicationId: string,
+    options: { limit?: number; from?: string; before?: string } = {},
+  ): Promise<readonly MarketScoutingCurrentFinding[]> {
+    const limit = Math.min(Math.max(Math.floor(options.limit ?? 20), 1), 1001);
+    const rows = await this.sql<
+      Array<{
+        finding: unknown;
+        content: unknown;
+        content_sha256: string;
+        external_key_sha256: string;
+        lifecycle: "active" | "deleted";
+        source_updated_at: Date;
+      }>
+    >`
+      SELECT finding.value AS finding, evidence.content,
+             evidence.content_sha256, mention.external_key_sha256,
+             mention.lifecycle, mention.source_updated_at
+        FROM market_scouting_cycle_state cycle
+        JOIN market_scouting_cycle_receipts receipt
+          ON receipt.cycle_id = cycle.id
+         AND receipt.application_id = cycle.application_id
+         AND receipt.company_id = cycle.company_id
+        CROSS JOIN LATERAL jsonb_array_elements(
+          COALESCE(cycle.findings_projection->'findings', '[]'::jsonb)
+        ) finding(value)
+        JOIN social_listening_mentions mention
+          ON mention.application_id = cycle.application_id
+         AND mention.company_id = cycle.company_id
+         AND mention.provider = ${publicForumProvider}
+         AND mention.lifecycle = 'active'
+         AND mention.current_evidence_id = (finding.value->>'evidenceId')::uuid
+        JOIN evidence_records evidence
+          ON evidence.application_id = cycle.application_id
+         AND evidence.company_id = cycle.company_id
+         AND evidence.id = mention.current_evidence_id
+         AND evidence.source = ${publicDiscussionEvidenceSource}
+         AND evidence.sensitivity = 'public'
+         AND (evidence.expires_at IS NULL OR evidence.expires_at > statement_timestamp())
+         AND evidence.content->>'lifecycle' = 'active'
+       WHERE cycle.application_id = ${applicationId}
+         AND cycle.findings_projected_at IS NOT NULL
+         AND (${options.from ?? null}::timestamptz IS NULL
+           OR cycle.started_at >= ${options.from ?? null}::timestamptz)
+         AND (${options.before ?? null}::timestamptz IS NULL
+           OR cycle.started_at < ${options.before ?? null}::timestamptz)
+       ORDER BY cycle.started_at DESC, finding.value->>'rank' DESC,
+                finding.value->>'opportunityId' ASC
+       LIMIT ${limit}
+    `;
+    return rows.map((row) => {
+      const content = PublicDiscussionEvidenceContentSchema.safeParse(
+        row.content,
+      );
+      if (
+        !content.success ||
+        row.lifecycle !== "active" ||
+        content.data.lifecycle !== row.lifecycle ||
+        content.data.externalKeySha256 !== row.external_key_sha256 ||
+        content.data.capturedAt !== row.source_updated_at.toISOString() ||
+        canonicalSha256(content.data) !== row.content_sha256
+      )
+        throw new Error(
+          "Current public forum evidence failed source projection validation",
+        );
+      const finding = MarketScoutingFindingProjectionSchema.parse(row.finding);
+      return { ...finding, sourceUrl: content.data.sourceUrl };
+    });
   }
 }
