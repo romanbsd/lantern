@@ -375,17 +375,23 @@ if (!databaseUrl) {
       expect(first.days).toHaveLength(1);
       expect(first.days[0]?.plan?.reportingDay).toBe("2026-07-10");
       expect(first.days[0]?.plan?.metrics).toHaveLength(3);
+      expect(first.days[0]?.notReadyReasons).toEqual([]);
       const originalIds = first.days[0]!.plan!.metrics.map(
         (item) => item.observationId,
       );
-      await insertDay("2026-07-10", {
-        store_listing_install_intent_visitors: "0",
-        store_listing_unique_user_install_clicks: "0",
-        store_listing_install_click_through_rate: "0",
-      });
+      await insertDay(
+        "2026-07-10",
+        {
+          store_listing_install_intent_visitors: "0",
+          store_listing_unique_user_install_clicks: "0",
+          store_listing_install_click_through_rate: "0",
+        },
+        applicationId,
+        "2026-11-04T01:00:00Z",
+      );
       const latest = await reader.readHistoricalDaily(applicationId);
       expect(latest.days[0]?.plan).toBeNull();
-      expect(latest.days[0]?.notReadyReasons.length).toBeGreaterThan(0);
+      expect(latest.days[0]?.notReadyReasons).toEqual(["invalid_value"]);
       const replay = await reader.readHistoricalDaily(
         applicationId,
         originalIds,
@@ -394,6 +400,11 @@ if (!databaseUrl) {
         replay.days[0]?.plan?.metrics.map((item) => item.observationId).sort(),
       ).toEqual(originalIds.sort());
       expect(replay.days[0]?.notReadyReasons).toEqual([]);
+      expect(
+        replay.days[0]?.plan?.metrics.find(
+          (item) => item.metric === "store_listing_install_intent_visitors",
+        )?.value,
+      ).toBe("100");
     });
   });
 
