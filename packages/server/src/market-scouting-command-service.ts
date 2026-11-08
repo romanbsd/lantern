@@ -614,7 +614,10 @@ export class MarketScoutingCommandService {
       (source) => source.outcome === "failed",
     ).length;
     const dailyCostUnknown =
+      running ||
+      unknownExecution ||
       dailyHistoryTruncated ||
+      dailyProjectionPartial ||
       dayCycles.length === 0 ||
       dayCycles.some(
         (receipt) =>
@@ -660,33 +663,29 @@ export class MarketScoutingCommandService {
       (sourceState === "observed" || sourceState === "unchanged")
         ? "partial"
         : sourceState;
+    const dailyCoveragePartial =
+      dailyHistoryTruncated || dailyProjectionPartial;
     const dailySummary = MarketScoutingDailySummarySchema.parse({
       day: utcDay,
-      coverage:
-        dailyHistoryTruncated || dailyProjectionPartial
-          ? "partial"
-          : "complete",
+      coverage: dailyCoveragePartial ? "partial" : "complete",
       state,
       activeCycleCount,
-      cycleCount: dailyHistoryTruncated ? null : dayCycles.length,
-      successfulSourceCount: dailyHistoryTruncated
+      cycleCount: dailyCoveragePartial ? null : dayCycles.length,
+      successfulSourceCount: dailyCoveragePartial
         ? null
         : successfulSourceCount,
-      blockedSourceCount: dailyHistoryTruncated ? null : blockedSourceCount,
-      failedSourceCount: dailyHistoryTruncated ? null : failedSourceCount,
-      newEvidenceCount: dailyHistoryTruncated
+      blockedSourceCount: dailyCoveragePartial ? null : blockedSourceCount,
+      failedSourceCount: dailyCoveragePartial ? null : failedSourceCount,
+      newEvidenceCount: dailyCoveragePartial
         ? null
         : new Set(daySources.flatMap((source) => source.evidenceIds)).size,
-      duplicateEvidenceCount: dailyHistoryTruncated
+      duplicateEvidenceCount: dailyCoveragePartial
         ? null
         : dayCycles.reduce(
             (total, receipt) => total + receipt.duplicateCount,
             0,
           ),
-      findingCount:
-        dailyHistoryTruncated || dailyProjectionPartial
-          ? null
-          : uniqueDayFindingCount,
+      findingCount: dailyCoveragePartial ? null : uniqueDayFindingCount,
       costStatus: dailyCostUnknown
         ? "unknown"
         : dailyCostEstimated
