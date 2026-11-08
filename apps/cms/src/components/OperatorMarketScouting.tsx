@@ -298,6 +298,47 @@ export function OperatorMarketScouting({
             refresh={refresh}
           />
 
+          {data.findings.length > 0 ? (
+            <Card>
+              <h3 className="font-semibold">Proposed findings</h3>
+              <p className="mt-1 text-xs text-lantern-muted">
+                Deterministic, low-confidence proposals. Review their source and
+                product fit before making a decision.
+              </p>
+              <ul className="mt-3 space-y-3 text-sm">
+                {data.findings.map((finding) => (
+                  <li
+                    key={finding.opportunityId}
+                    className="rounded border border-lantern-border p-3"
+                  >
+                    <p className="font-medium">{finding.claim}</p>
+                    <p className="mt-1 text-xs text-lantern-muted">
+                      Rank {(finding.rank * 100).toFixed(0)} · source date{" "}
+                      {finding.sourceDateUnknown
+                        ? "unknown"
+                        : displayDate(finding.sourceDate)}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-3 text-xs">
+                      <Link
+                        className="underline underline-offset-2"
+                        href={`${base}/evidence/${encodeURIComponent(finding.evidenceId)}`}
+                      >
+                        Review canonical evidence
+                      </Link>
+                      <a
+                        className="underline underline-offset-2"
+                        href={finding.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open original discussion
+                      </a>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ) : null}
           {data.latest?.sources.some((source) => source.evidenceIds.length) ? (
             <Card>
               <h3 className="font-semibold">Canonical source evidence</h3>

@@ -194,6 +194,7 @@ export function createMarketScoutingHandler(deps: {
   logger: LanternLogger;
   executor?: MarketScoutingSourceExecutor;
   sourceAuthority?: MarketScoutingSourceAuthority;
+  projectPendingFindings?: () => Promise<void>;
   now?: () => Date;
 }): AgentCapabilityHandler {
   return async ({ run, isCancellationRequested }) => {
@@ -704,6 +705,7 @@ export function createMarketScoutingHandler(deps: {
             .toString(),
     });
     await deps.store.settleCycle(settled);
+    await deps.projectPendingFindings?.();
     await deps.store.advanceNextDue({
       applicationId: run.applicationId,
       expectedRevision: policy.revision,
@@ -733,6 +735,7 @@ export function registerMarketScouting(
   logger: LanternLogger,
   executor?: MarketScoutingSourceExecutor,
   sourceAuthority?: MarketScoutingSourceAuthority,
+  projectPendingFindings?: () => Promise<void>,
 ) {
   const store = new PostgresMarketScoutingStore(database.sql);
   runtime.register(
@@ -745,6 +748,7 @@ export function registerMarketScouting(
       logger,
       ...(executor ? { executor } : {}),
       ...(sourceAuthority ? { sourceAuthority } : {}),
+      ...(projectPendingFindings ? { projectPendingFindings } : {}),
     }),
   );
 }
