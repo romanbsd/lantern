@@ -11,10 +11,12 @@ const validPolicy = {
   cadenceHours: 6,
   sources: [
     {
+      sourceId: "community:forums",
       channel: "forums",
       provider: "community-reader",
       connectionId: "00000000-0000-4000-8000-000000000001",
       allowedHosts: ["example.org"],
+      discoveryUrls: ["https://example.org/community"],
       queries: ["mushroom grow journal"],
       maxSearches: 12,
       maxPageReads: 20,
@@ -55,7 +57,10 @@ describe("market scouting contracts", () => {
   it("rejects duplicate channels and source limits exceeding the policy cap", () => {
     const duplicate = {
       ...validPolicy,
-      sources: [validPolicy.sources[0], { ...validPolicy.sources[0] }],
+      sources: [
+        validPolicy.sources[0],
+        { ...validPolicy.sources[0], channel: "forums" },
+      ],
     };
     expect(MarketScoutingPolicyConfigSchema.safeParse(duplicate).success).toBe(
       false,
@@ -85,8 +90,11 @@ describe("market scouting contracts", () => {
       candidateCount: 0,
       duplicateCount: 0,
       costMicros: "0",
+      costStatus: "unknown",
+      policyDigest: "a".repeat(64),
       sources: [
         {
+          sourceId: "reddit:gardening",
           channel: "reddit",
           provider: "reddit-api",
           connectionId: null,
@@ -97,7 +105,8 @@ describe("market scouting contracts", () => {
           queryCount: 0,
           candidateCount: 0,
           duplicateCount: 0,
-          costMicros: "0",
+          costStatus: "unknown",
+          costMicros: null,
           lastAttemptAt: "2026-11-08T06:00:00.000Z",
           lastSuccessAt: null,
           latestSourceAt: null,
@@ -105,6 +114,7 @@ describe("market scouting contracts", () => {
           nextDueAt: null,
           errorCode: "access_missing",
           errorSummary: "An explicitly scoped source connection is required",
+          policyDigest: "a".repeat(64),
         },
       ],
     };

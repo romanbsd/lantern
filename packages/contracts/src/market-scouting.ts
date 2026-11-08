@@ -10,10 +10,19 @@ const CostMicrosSchema = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
 
 export const MarketScoutingSourcePolicySchema = z
   .object({
+    sourceId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/),
     channel: z.string().trim().min(1).max(80),
     provider: z.string().trim().min(1).max(80),
     connectionId: z.uuid(),
     allowedHosts: z.array(z.string().trim().min(1).max(253)).min(1).max(30),
+    discoveryUrls: z
+      .array(z.url({ protocol: /^https$/, hostname: z.regexes.domain }))
+      .max(20),
     queries: z.array(z.string().trim().min(1).max(300)).min(1).max(20),
     maxSearches: z.number().int().min(0).max(12),
     maxPageReads: z.number().int().min(0).max(20),
@@ -70,14 +79,14 @@ export const MarketScoutingPolicyConfigSchema = z
   .superRefine((policy, context) => {
     const seen = new Set<string>();
     policy.sources.forEach((source, index) => {
-      if (seen.has(source.channel)) {
+      if (seen.has(source.sourceId)) {
         context.addIssue({
           code: "custom",
-          path: ["sources", index, "channel"],
-          message: "A channel can only be configured once per policy",
+          path: ["sources", index, "sourceId"],
+          message: "A source can only be configured once per policy",
         });
       }
-      seen.add(source.channel);
+      seen.add(source.sourceId);
     });
     if (
       policy.sources.reduce((sum, source) => sum + source.maxSearches, 0) >
@@ -139,6 +148,7 @@ export const MarketScoutingCoverageSchema = z.enum([
 
 export const MarketScoutingSourceReceiptSchema = z
   .object({
+    sourceId: z.string().min(1).max(120),
     channel: z.string().min(1).max(80),
     provider: z.string().min(1).max(80),
     connectionId: z.uuid().nullable(),
@@ -149,7 +159,8 @@ export const MarketScoutingSourceReceiptSchema = z
     queryCount: z.number().int().nonnegative(),
     candidateCount: z.number().int().nonnegative(),
     duplicateCount: z.number().int().nonnegative(),
-    costMicros: CostMicrosSchema,
+    costStatus: z.enum(["confirmed", "estimated", "unknown"]),
+    costMicros: CostMicrosSchema.nullable(),
     lastAttemptAt: z.iso.datetime().nullable(),
     lastSuccessAt: z.iso.datetime().nullable(),
     latestSourceAt: z.iso.datetime().nullable(),
@@ -157,6 +168,7 @@ export const MarketScoutingSourceReceiptSchema = z
     nextDueAt: z.iso.datetime().nullable(),
     errorCode: z.string().max(100).nullable(),
     errorSummary: z.string().max(500).nullable(),
+    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
 export type MarketScoutingSourceReceipt = z.infer<
@@ -186,7 +198,9 @@ export const MarketScoutingCycleReceiptSchema = z
     pageReadCount: z.number().int().nonnegative(),
     candidateCount: z.number().int().nonnegative(),
     duplicateCount: z.number().int().nonnegative(),
-    costMicros: CostMicrosSchema,
+    costStatus: z.enum(["confirmed", "estimated", "unknown"]),
+    costMicros: CostMicrosSchema.nullable(),
+    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
     sources: z.array(MarketScoutingSourceReceiptSchema).max(20),
   })
   .strict();
