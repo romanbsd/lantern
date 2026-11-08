@@ -478,4 +478,103 @@ describe("market scouting worker handler", () => {
     expect(store.updateCycleProgress).toHaveBeenCalledOnce();
     expect(executor.executeSource).not.toHaveBeenCalled();
   });
+  it.each(["initial", "refreshed"] as const)(
+    "settles a zero-dispatch cycle when source authority %s lookup rejects",
+    async (failureStage) => {
+      let rejectRefresh!: (error: Error) => void;
+      const refreshGate = new Promise<never>((_resolve, reject) => {
+        rejectRefresh = reject;
+      });
+      let authorityCalls = 0;
+      const authority = {
+        resolve: vi.fn(async () => {
+          authorityCalls += 1;
+          if (failureStage === "initial" || authorityCalls === 2) {
+            if (failureStage === "initial")
+              throw new Error("registry unavailable");
+            return refreshGate;
+          }
+          return {
+            readiness: "ready" as const,
+            authorityRevision: "permies-authority-7",
+            reason: null,
+          };
+        }),
+      };
+      const persisted: unknown[] = [];
+      const store = {
+        getPolicy: vi.fn(async () => policy),
+        admitCycle: vi.fn(async () => true),
+        getCycleState: vi.fn(async () => null),
+        updateCycleProgress: vi.fn(
+          async ({ progress }: { progress: unknown }) => {
+            persisted.push(structuredClone(progress));
+            return true;
+          },
+        ),
+        settleCycle: vi.fn(async () => {}),
+        advanceNextDue: vi.fn(async () => true),
+      };
+      const executor = { executeSource: vi.fn() };
+      const handler = createMarketScoutingHandler({
+        store: store as never,
+        loadApplication: async () => app,
+        isStopped: async () => false,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+        executor,
+        sourceAuthority: authority,
+        now: () => new Date("2026-11-08T06:05:00.000Z"),
+      });
+      const run = handler(executionContext());
+      if (failureStage === "refreshed") {
+        await vi.waitFor(() =>
+          expect(authority.resolve).toHaveBeenCalledTimes(2),
+        );
+        rejectRefresh(new Error("registry unavailable"));
+      }
+      const result = (await run) as {
+        status: string;
+        costStatus: string;
+        costMicros: string | null;
+        sources: Array<{
+          outcome: string;
+          costStatus: string;
+          costMicros: string | null;
+          errorCode: string | null;
+        }>;
+      };
+      expect(result).toMatchObject({
+        status: "partial",
+        costStatus: "confirmed",
+        costMicros: "0",
+        sources: [
+          {
+            outcome: "blocked",
+            costStatus: "confirmed",
+            costMicros: "0",
+            errorCode:
+              failureStage === "initial"
+                ? "source_authority_unavailable"
+                : "source_authority_unavailable",
+          },
+        ],
+      });
+      expect(executor.executeSource).not.toHaveBeenCalled();
+      expect(store.settleCycle).toHaveBeenCalledOnce();
+      expect(store.advanceNextDue).toHaveBeenCalledOnce();
+      if (failureStage === "refreshed") {
+        expect(persisted).toHaveLength(2);
+        expect(persisted[0]).toMatchObject({
+          sources: [
+            { outcome: "executing", costStatus: "unknown", costMicros: null },
+          ],
+        });
+        expect(persisted[1]).toMatchObject({
+          sources: [
+            { outcome: "blocked", costStatus: "confirmed", costMicros: "0" },
+          ],
+        });
+      }
+    },
+  );
 });
