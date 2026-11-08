@@ -647,7 +647,7 @@ describe("MarketScoutingCommandService", () => {
       Array.from({ length: 1001 }, (_, index) =>
         cycleReceipt({
           id: `82000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-          cycleKey: `daily-cycle-${index}`,
+          cycleKey: `daily-cycle-${String(index)}`,
         }),
       ),
     );

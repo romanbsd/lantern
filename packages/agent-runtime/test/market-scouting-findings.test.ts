@@ -58,7 +58,7 @@ function setup(candidate: unknown) {
         ids.includes(evidence.id) ? [evidence] : [],
     ),
   } as unknown as MarketScoutingEvidenceHydrator;
-  const lifecycle: MarketScoutingFindingLifecycle = {
+  const lifecycle = {
     createObservation: vi.fn<
       MarketScoutingFindingLifecycle["createObservation"]
     >(async (value) => {
@@ -85,7 +85,7 @@ function setup(candidate: unknown) {
         return value;
       },
     ),
-  };
+  } satisfies MarketScoutingFindingLifecycle;
   const logger = { warn: vi.fn() };
   const normalizeCandidate = vi.fn(() => candidate as never);
   const materializer = createMarketScoutingFindingsMaterializer({

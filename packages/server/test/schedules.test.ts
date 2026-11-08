@@ -53,7 +53,7 @@ function harness() {
       return updated;
     },
   );
-  const schedules: RunScheduleStore = {
+  const schedules = {
     applicationCompanyId: vi.fn(async (id) =>
       id === applicationId ? companyId : null,
     ),
@@ -76,7 +76,7 @@ function harness() {
       if (index >= 0 && stored[index])
         stored[index] = { ...stored[index], lastRunId: runId };
     }),
-  };
+  } satisfies RunScheduleStore;
   const application = OperatorApplicationSchema.parse({
     id: applicationId,
     slug: "scheduled-app",
@@ -280,8 +280,8 @@ describe("schedule routes", () => {
   });
 
   it("rejects attempts to control a schedule that belongs to another capability", async () => {
-    const { commands, scheduleCommands } = harness();
-    const mission = await commands.execute(
+    const { commands, scheduleCommands, stored } = harness();
+    await commands.execute(
       {
         type: "growth_mission.start",
         applicationId,
@@ -289,6 +289,10 @@ describe("schedule routes", () => {
       },
       "operator-1",
     );
+    expect(stored).toHaveLength(1);
+    const mission = stored[0];
+    if (!mission)
+      throw new Error("Fixture did not persist the growth schedule");
 
     await expect(
       scheduleCommands.setMarketScoutingScheduleEnabled(
