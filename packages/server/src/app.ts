@@ -32,8 +32,10 @@ import {
   type BilledToolBudgetPort,
   UnifapiSerpEvidenceProjector,
   createPaidMediaAdportClient,
+  createPublicForumMarketScoutingSourceAuthority,
 } from "@lantern/agent-runtime";
 import {
+  ApplicationIdSchema,
   unifapiProvider,
   unifapiPublicDataCapability,
   unifapiPublicDataScope,
@@ -1010,6 +1012,12 @@ export function createApp(options: {
     recordAudit,
     logger.child({ component: "market-scouting" }),
     () => platformEmergencyStop.isStopped(),
+    undefined,
+    createPublicForumMarketScoutingSourceAuthority({
+      connections: integrationConnectionStore,
+      applicationCompanyId: (applicationId) =>
+        applicationStore.companyId(ApplicationIdSchema.parse(applicationId)),
+    }),
   );
   app.locals.marketScoutingReconcile = () =>
     marketScoutingCommands.reconcilePendingActivationIntents();

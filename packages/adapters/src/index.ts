@@ -36,6 +36,8 @@ export * from "./s3-artifact-smoke.js";
 export * from "./unifapi.js";
 export * from "./mastodon.js";
 export * from "./mastodon-status-text.js";
+export * from "./public-forum-source-authority.js";
+export * from "./forum-source-reader.js";
 export * from "./github.js";
 export * from "./github-issue-auth.js";
 export * from "./github-issue-write.js";

@@ -7,6 +7,11 @@ import {
 import { registerMastodonRecoveryReadCapability } from "./mastodon-recovery-read.js";
 import { registerGrowthMission } from "./growth-mission.js";
 import { registerMarketScouting } from "./market-scouting.js";
+import { loadApplicationExecutionState } from "./application-execution-state.js";
+import {
+  createPublicForumMarketScoutingSourceAuthority,
+  createPublicForumMarketScoutingSourceExecutor,
+} from "./market-scouting-public-forum.js";
 import { registerPublicPlayCollection } from "./public-play-collection.js";
 import {
   createDatabaseClient,
@@ -24,6 +29,7 @@ import {
   PostgresRepositoryCiEvidenceStore,
   PostgresSupportInvestigationStore,
   PostgresApplicationStore,
+  PostgresSocialListeningStore,
   PostgresSupportProductSignalStore,
   type DatabaseClient,
 } from "@lantern/db";
@@ -519,10 +525,35 @@ async function main(): Promise<void> {
     logger.child({ component: "growth-mission" }),
     recordAudit,
   );
+  const marketScoutingConnections = new PostgresIntegrationConnectionStore(
+    database.sql,
+  );
+  const marketScoutingAuthorityDependencies = {
+    connections: marketScoutingConnections,
+    applicationCompanyId: async (applicationId: string) =>
+      (await loadApplicationExecutionState(database, applicationId))
+        ?.companyId ?? null,
+  };
+  const marketScoutingSourceAuthority =
+    createPublicForumMarketScoutingSourceAuthority(
+      marketScoutingAuthorityDependencies,
+    );
+  const marketScoutingSourceExecutor =
+    createPublicForumMarketScoutingSourceExecutor({
+      authority: marketScoutingAuthorityDependencies,
+      socialListening: new PostgresSocialListeningStore(database.sql),
+      loadApplication: (applicationId) =>
+        loadApplicationExecutionState(database, applicationId),
+      isStopped: () =>
+        new PostgresPlatformEmergencyStopStore(database.sql).isStopped(),
+      logger: logger.child({ component: "market-scouting.public-forum" }),
+    });
   registerMarketScouting(
     runtime,
     database,
     logger.child({ component: "market-scouting" }),
+    marketScoutingSourceExecutor,
+    marketScoutingSourceAuthority,
   );
   registerEvidenceCollectionCapabilities(
     runtime,

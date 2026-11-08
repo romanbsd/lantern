@@ -51,6 +51,7 @@ export * from "./search-console.js";
 export * from "./schedules.js";
 export * from "./social-exports.js";
 export * from "./social-listening.js";
+export * from "./public-discussion.js";
 export * from "./social-publisher.js";
 export * from "./store-reports.js";
 export * from "./store-listings.js";

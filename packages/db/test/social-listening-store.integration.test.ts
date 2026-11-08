@@ -38,6 +38,7 @@ if (!databaseUrl) {
   const otherCompanyConnectionId = "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2";
   const projectionConnectionId = "84848484-8484-4484-8484-848484848484";
   const malformedConnectionId = "86868686-8686-4686-8686-868686868686";
+  const publicForumConnectionId = "87878787-8787-4787-8787-878787878787";
   let sql: ReturnType<typeof postgres>;
   let store: PostgresSocialListeningStore;
 
@@ -75,6 +76,12 @@ if (!databaseUrl) {
       VALUES (${connectionId}, ${companyId}, ${applicationId}, 'application',
        'mastodon', 'Mastodon fixture', '["evidence.collect.social_listening.mastodon_mentions"]',
        '["read:notifications"]', 'mastodon://mastodon.social/accounts/1', 'mastodon@1.0.0', 'test')`;
+    await sql`INSERT INTO integration_connections
+(id, company_id, application_id, scope, provider, display_name, capabilities,
+granted_scopes, account_identity, manifest_revision, created_by)
+VALUES (${publicForumConnectionId}, ${companyId}, ${applicationId}, 'application',
+'public-forum', 'Permies public forum fixture', '["marketing.scout"]',
+'["public_forum.read"]', 'https://permies.com', 'permies-public-read-2026-11-08-v1', 'test')`;
     for (const [id, appId, ownerId] of [
       [otherApplicationConnectionId, otherApplicationId, companyId],
       [otherCompanyConnectionId, otherCompanyApplicationId, otherCompanyId],
@@ -182,6 +189,187 @@ if (!databaseUrl) {
     expect(row).toMatchObject({ lifecycle: "deleted" });
     expect(await store.listMentions(applicationId)).toEqual([]);
     expect(await store.listOperatorMentions(applicationId)).toEqual([]);
+  });
+
+  it("serializes public discussion identity and preserves only current normalized evidence", async () => {
+    const key = "c".repeat(64);
+    const normalizedDigest = "d".repeat(64);
+    const first = publicDiscussionMention({
+      evidenceId: "90909090-9090-4090-8090-909090909090",
+      externalKeySha256: key,
+      normalizedContentSha256: normalizedDigest,
+      capturedAt: "2026-09-05T00:00:00.000Z",
+      query: "shiitake on sawdust",
+      sourceRevision: "authority-v1",
+      excerpt: "The block produced a flush outdoors.",
+    });
+    await expect(store.recordMention(first)).resolves.toBe("created");
+    const initial = await store.getMentionEvidenceState(
+      applicationId,
+      "public-forum",
+      key,
+    );
+    expect(initial).toMatchObject({
+      evidenceId: first.evidence.id,
+      lifecycle: "active",
+      content: { normalizedContentSha256: normalizedDigest },
+    });
+
+    const evidenceStore = new PostgresEvidenceStore(sql);
+    const unchanged = publicDiscussionMention({
+      evidenceId: "91919191-9191-4191-8191-919191919191",
+      externalKeySha256: key,
+      normalizedContentSha256: normalizedDigest,
+      capturedAt: "2026-09-05T06:00:00.000Z",
+      query: "outdoor shiitake blocks",
+      sourceRevision: "authority-v2",
+      excerpt: "The block produced a flush outdoors.",
+    });
+    await expect(store.recordMention(unchanged)).resolves.toBe("unchanged");
+    expect(
+      await store.getMentionEvidenceState(applicationId, "public-forum", key),
+    ).toMatchObject({
+      evidenceId: first.evidence.id,
+      sourceUpdatedAt: "2026-09-05T00:00:00.000Z",
+      lastSeenAt: "2026-09-05T06:00:00.000Z",
+    });
+    expect(
+      (await evidenceStore.listForModel(applicationId)).map((row) => row.id),
+    ).toContain(first.evidence.id);
+    expect(
+      await evidenceStore.get(applicationId, unchanged.evidence.id),
+    ).toBeNull();
+
+    const correction = publicDiscussionMention({
+      evidenceId: "92929292-9292-4292-8292-929292929292",
+      externalKeySha256: key,
+      normalizedContentSha256: "e".repeat(64),
+      capturedAt: "2026-09-06T00:00:00.000Z",
+      query: "shiitake blocks outdoors",
+      sourceRevision: "authority-v2",
+      excerpt: "The block produced a second flush after resting.",
+    });
+    await expect(store.recordMention(correction)).resolves.toBe("updated");
+    expect(
+      await store.getMentionEvidenceState(applicationId, "public-forum", key),
+    ).toMatchObject({
+      evidenceId: correction.evidence.id,
+      content: { normalizedContentSha256: "e".repeat(64) },
+    });
+    const modelEvidenceIds = (
+      await evidenceStore.listForModel(applicationId)
+    ).map((row) => row.id);
+    expect(modelEvidenceIds).toContain(correction.evidence.id);
+    expect(modelEvidenceIds).not.toContain(first.evidence.id);
+
+    const stale = publicDiscussionMention({
+      evidenceId: "93939393-9393-4393-8393-939393939393",
+      externalKeySha256: key,
+      normalizedContentSha256: "f".repeat(64),
+      capturedAt: "2026-09-05T12:00:00.000Z",
+      query: "shiitake blocks outdoors",
+      sourceRevision: "authority-v2",
+      excerpt: "Older captured content.",
+    });
+    await expect(store.recordMention(stale)).resolves.toBe("stale");
+    expect(
+      await evidenceStore.get(applicationId, stale.evidence.id),
+    ).toBeNull();
+
+    const corruptKey = "7".repeat(64);
+    const corrupt = publicDiscussionMention({
+      evidenceId: "94949494-9494-4494-8494-949494949494",
+      externalKeySha256: corruptKey,
+      normalizedContentSha256: "6".repeat(64),
+      capturedAt: "2026-09-08T00:00:00.000Z",
+      query: "shiitake on sawdust",
+      sourceRevision: "authority-v1",
+      excerpt: "A new flush is visible.",
+    });
+    await expect(store.recordMention(corrupt)).resolves.toBe("created");
+    await sql`
+      UPDATE evidence_records SET content_sha256 = ${"0".repeat(64)}
+      WHERE application_id = ${applicationId} AND id = ${corrupt.evidence.id}
+    `;
+    await expect(
+      store.getMentionEvidenceState(applicationId, "public-forum", corruptKey),
+    ).rejects.toBeInstanceOf(EvidenceDigestMismatchError);
+  });
+
+  it("serializes concurrent absent-row public discussion writes by stable source identity", async () => {
+    const key = "9".repeat(64);
+    const normalizedDigest = "8".repeat(64);
+    const first = publicDiscussionMention({
+      evidenceId: "95959595-9595-4595-8595-959595959595",
+      externalKeySha256: key,
+      normalizedContentSha256: normalizedDigest,
+      capturedAt: "2026-09-07T00:00:00.000Z",
+      query: "shiitake sawdust",
+      sourceRevision: "authority-v1",
+      excerpt: "Pins appeared on the block.",
+    });
+    const sameContent = publicDiscussionMention({
+      evidenceId: "96969696-9696-4696-8696-969696969696",
+      externalKeySha256: key,
+      normalizedContentSha256: normalizedDigest,
+      capturedAt: "2026-09-07T00:00:00.000Z",
+      query: "sawdust shiitake",
+      sourceRevision: "authority-v2",
+      excerpt: "Pins appeared on the block.",
+    });
+    const outcomes = await Promise.all([
+      store.recordMention(first),
+      store.recordMention(sameContent),
+    ]);
+    expect(outcomes.sort()).toEqual(["created", "unchanged"]);
+    const state = await store.getMentionEvidenceState(
+      applicationId,
+      "public-forum",
+      key,
+    );
+    const candidateIds = [first.evidence.id, sameContent.evidence.id];
+    expect(candidateIds).toContain(state?.evidenceId);
+    const currentCandidates = (
+      await new PostgresEvidenceStore(sql).listForModel(applicationId)
+    ).filter((row) => candidateIds.includes(row.id));
+    expect(currentCandidates).toHaveLength(1);
+    expect(currentCandidates[0]?.id).toBe(state?.evidenceId);
+  });
+  it("advances a deletion tombstone even when its normalized digest matches active content", async () => {
+    const key = "a".repeat(64);
+    const digest = "b".repeat(64);
+    const active = publicDiscussionMention({
+      evidenceId: "97979797-9797-4797-8797-979797979797",
+      externalKeySha256: key,
+      normalizedContentSha256: digest,
+      capturedAt: "2026-09-08T00:00:00.000Z",
+      query: "oyster logs",
+      sourceRevision: "authority-v1",
+      excerpt: "The outdoor log fruited.",
+    });
+    await expect(store.recordMention(active)).resolves.toBe("created");
+    const tombstone = publicDiscussionMention({
+      evidenceId: "98989898-9898-4898-8898-989898989898",
+      externalKeySha256: key,
+      normalizedContentSha256: digest,
+      capturedAt: "2026-09-09T00:00:00.000Z",
+      query: "oyster logs",
+      sourceRevision: "authority-v1",
+      excerpt: null,
+      lifecycle: "deleted",
+    });
+    await expect(store.recordMention(tombstone)).resolves.toBe("updated");
+    await expect(
+      store.getMentionEvidenceState(applicationId, "public-forum", key),
+    ).resolves.toMatchObject({
+      evidenceId: tombstone.evidence.id,
+      lifecycle: "deleted",
+    });
+    await expect(
+      new PostgresEvidenceStore(sql).listForModel(applicationId),
+    ).resolves.not.toContainEqual(
+      expect.objectContaining({ id: tombstone.evidence.id }),
+    );
   });
 
   it("scopes mentions to their own application", async () => {
@@ -457,6 +645,72 @@ if (!databaseUrl) {
       ),
     ).resolves.toMatchObject({ cursor: checkpoint });
   });
+
+  function publicDiscussionMention(input: {
+    evidenceId: string;
+    externalKeySha256: string;
+    normalizedContentSha256: string;
+    capturedAt: string;
+    query: string;
+    sourceRevision: string;
+    excerpt: string | null;
+    lifecycle?: "active" | "deleted";
+  }) {
+    const lifecycle = input.lifecycle ?? "active";
+    const content = {
+      kind: "public_discussion",
+      schemaVersion: "1.0.0",
+      provider: "public-forum",
+      sourceId: "permies-fungi",
+      externalKeySha256: input.externalKeySha256,
+      sourceUrl: "https://permies.com/t/123/oyster-logs",
+      query: input.query,
+      title: lifecycle === "active" ? "Oyster logs outdoors" : null,
+      excerpt: input.excerpt,
+      sourceRevision: input.sourceRevision,
+      sourceAuthoritySha256: "b".repeat(64),
+      sourceContentSha256: canonicalSha256(input.excerpt),
+      normalizedContentSha256: input.normalizedContentSha256,
+      capturedAt: input.capturedAt,
+      sourceTime: null,
+      coverage: "original_thread",
+      lifecycle,
+      untrusted: true,
+    };
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: input.evidenceId,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: input.capturedAt,
+      createdBy: { kind: "service", id: "test" },
+      traceId: "71717171-7171-4171-8171-717171717171",
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      source: "social_listening:public_forum",
+      observedAt: input.capturedAt,
+      content,
+      contentSha256: canonicalSha256(content),
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+    return {
+      companyId,
+      applicationId,
+      provider: "public-forum",
+      connectionId: publicForumConnectionId,
+      externalKeySha256: input.externalKeySha256,
+      evidence,
+      lifecycle,
+      sourceUpdatedAt: input.capturedAt,
+      seenAt: input.capturedAt,
+      normalizedContentSha256: input.normalizedContentSha256,
+    };
+  }
 
   function mention(input: {
     evidenceId: string;
