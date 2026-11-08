@@ -39,11 +39,9 @@ describe("public discussion evidence contract", () => {
   });
 
   it.each([
-    { sourceUrl: "https://permies.com/forums/rss/recentTopics" },
-    { sourceUrl: "https://permies.com/forums/search?q=shiitake" },
-    { sourceUrl: "https://evil.example/t/123/topic" },
-    { sourceUrl: "https://permies.com/t/not-numeric/topic" },
-    { sourceUrl: "https://permies.com/t/123/%2e%2e%2fsearch" },
+    { sourceUrl: "http://permies.com/t/123/topic" },
+    { sourceUrl: "https://user:pass@example.com/source" },
+    { sourceUrl: "https://example.com/source#fragment" },
     { provider: "mastodon" },
     { sourceTime: "not-a-date" },
     { sourceAuthoritySha256: "not-a-digest" },

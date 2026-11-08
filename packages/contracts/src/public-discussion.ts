@@ -7,22 +7,12 @@ export const publicDiscussionEvidenceKind = "public_discussion";
 export const publicDiscussionEvidenceSource = `${socialListeningEvidenceSourcePrefix}public_forum`;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
-const PermiesUrlSchema = z
-  .url({ protocol: /^https$/, hostname: z.regexes.domain })
+const PublicSourceUrlSchema = z
+  .url({ protocol: /^https$/ })
   .max(2_048)
   .refine((value) => {
     const url = new URL(value);
-    return (
-      url.hostname.toLowerCase() === "permies.com" &&
-      (url.pathname === "/f/39/fungi" ||
-        /^\/t\/\d+(?:\/[^/]+)?$/.test(url.pathname)) &&
-      !url.pathname.includes("\\") &&
-      !/%(?:2f|5c|2e|25)/i.test(url.pathname) &&
-      !url.search &&
-      !url.hash &&
-      !url.username &&
-      !url.password
-    );
+    return !url.username && !url.password && !url.hash;
   });
 
 export const PublicDiscussionCoverageSchema = z.enum([
@@ -47,7 +37,7 @@ export const PublicDiscussionEvidenceContentSchema = z
     provider: z.literal(publicForumProvider),
     sourceId: z.string().trim().min(1).max(120),
     externalKeySha256: Sha256Schema,
-    sourceUrl: PermiesUrlSchema,
+    sourceUrl: PublicSourceUrlSchema,
     query: z.string().trim().min(1).max(300),
     title: z.string().max(300).nullable(),
     excerpt: z.string().max(12_000).nullable(),
@@ -81,16 +71,6 @@ export const PublicDiscussionEvidenceContentSchema = z
         code: "custom",
         path: ["excerpt"],
         message: "Active discussion evidence needs a bounded excerpt",
-      });
-    }
-    if (
-      value.sourceUrl.includes("/forums/rss/") ||
-      value.sourceUrl.includes("/forums/search/")
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["sourceUrl"],
-        message: "Robots-disallowed Permies source paths cannot be evidence",
       });
     }
   });
