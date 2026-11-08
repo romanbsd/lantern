@@ -1,6 +1,9 @@
 import type { CollectionCursor, Evidence } from "@lantern/company-model";
 import {
   ApplicationIdSchema,
+  PublicDiscussionEvidenceContentSchema,
+  publicDiscussionEvidenceSource,
+  publicForumProvider,
   MastodonMentionEvidenceContentSchema,
   SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
   SocialListeningOperatorMentionContentSchema,
@@ -26,6 +29,7 @@ export type SocialListeningMentionState = {
   lifecycle: "active" | "deleted";
   sourceUpdatedAt: string;
   seenAt: string;
+  normalizedContentSha256?: string;
 };
 
 export class SocialListeningConflictError extends Error {
@@ -47,22 +51,43 @@ export async function recordSocialListeningMentionInTransaction(
   transaction: Sql,
   input: SocialListeningMentionState,
 ): Promise<"created" | "updated" | "unchanged" | "stale"> {
-  const evidence = await recordEvidenceInTransaction(
-    transaction,
-    input.evidence,
-  );
+  await lockSocialListeningMentionKey(transaction, input);
   const currentRows = await transaction<
-    Array<{ current_evidence_id: string; source_updated_at: Date }>
+    Array<{
+      current_evidence_id: string;
+      lifecycle: "active" | "deleted";
+      source_updated_at: Date;
+      content: Evidence["content"];
+      content_sha256: string;
+      source: string;
+    }>
   >`
-    SELECT current_evidence_id, source_updated_at
-      FROM social_listening_mentions
-     WHERE application_id = ${input.applicationId}
-       AND provider = ${input.provider}
-       AND external_key_sha256 = ${input.externalKeySha256}
-     FOR UPDATE
+SELECT item.current_evidence_id, item.lifecycle, item.source_updated_at,
+evidence.content, evidence.content_sha256, evidence.source
+FROM social_listening_mentions item
+JOIN evidence_records evidence
+ ON evidence.application_id = item.application_id
+ AND evidence.id = item.current_evidence_id
+WHERE item.application_id = ${input.applicationId}
+ AND item.provider = ${input.provider}
+ AND item.external_key_sha256 = ${input.externalKeySha256}
+FOR UPDATE OF item
   `;
   const current = currentRows[0];
+  if (input.provider === publicForumProvider)
+    assertPublicForumMentionState(
+      input,
+      input.evidence.content,
+      input.evidence.source,
+      input.lifecycle,
+      input.sourceUpdatedAt,
+      input.evidence.applicationId,
+    );
   if (!current) {
+    const evidence = await recordEvidenceInTransaction(
+      transaction,
+      input.evidence,
+    );
     await transaction`
       INSERT INTO social_listening_mentions (
         application_id, company_id, provider, connection_id,
@@ -79,7 +104,41 @@ export async function recordSocialListeningMentionInTransaction(
   }
   const incomingTime = new Date(input.sourceUpdatedAt).getTime();
   const currentTime = current.source_updated_at.getTime();
-  if (incomingTime < currentTime) return "stale";
+  assertStoredEvidenceDigest(current.content, current.content_sha256);
+  if (input.provider === publicForumProvider)
+    assertPublicForumMentionState(
+      input,
+      current.content,
+      current.source,
+      current.lifecycle,
+      current.source_updated_at.toISOString(),
+    );
+  if (incomingTime < currentTime) {
+    // Public discussion intake deliberately refuses a stale capture before it
+    // becomes model evidence. Existing provider collectors retain their
+    // historical immutable observation trail for stale pages.
+    if (input.provider === publicForumProvider) return "stale";
+    await recordEvidenceInTransaction(transaction, input.evidence);
+    return "stale";
+  }
+  if (
+    input.normalizedContentSha256 &&
+    current.lifecycle === input.lifecycle &&
+    readNormalizedContentSha256(current.content) ===
+      input.normalizedContentSha256
+  ) {
+    await transaction`
+UPDATE social_listening_mentions SET last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
+WHERE application_id = ${input.applicationId}
+ AND provider = ${input.provider}
+ AND external_key_sha256 = ${input.externalKeySha256}
+`;
+    return "unchanged";
+  }
+  const evidence = await recordEvidenceInTransaction(
+    transaction,
+    input.evidence,
+  );
   if (incomingTime === currentTime) {
     if (current.current_evidence_id !== evidence.id) {
       throw new SocialListeningConflictError(
@@ -101,6 +160,76 @@ export async function recordSocialListeningMentionInTransaction(
        AND provider = ${input.provider} AND external_key_sha256 = ${input.externalKeySha256}
   `;
   return "updated";
+}
+
+function readNormalizedContentSha256(
+  content: Evidence["content"],
+): string | null {
+  if (typeof content !== "object" || content === null || Array.isArray(content))
+    return null;
+  const digest = (content as Record<string, unknown>).normalizedContentSha256;
+  return typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)
+    ? digest
+    : null;
+}
+
+function assertStoredEvidenceDigest(
+  content: Evidence["content"],
+  contentSha256: string,
+): void {
+  if (canonicalSha256(content) !== contentSha256)
+    throw new EvidenceDigestMismatchError(
+      "Current social listening evidence failed canonical digest validation",
+    );
+}
+
+function assertPublicForumMentionState(
+  state: Pick<
+    SocialListeningMentionState,
+    "applicationId" | "provider" | "externalKeySha256"
+  >,
+  content: Evidence["content"],
+  source: string,
+  lifecycle: "active" | "deleted",
+  sourceUpdatedAt: string,
+  evidenceApplicationId = state.applicationId,
+): void {
+  if (
+    state.provider !== publicForumProvider ||
+    evidenceApplicationId !== state.applicationId
+  )
+    throw new SocialListeningProjectionError(
+      "Public forum evidence has a mismatched provider or application scope",
+    );
+  if (source !== publicDiscussionEvidenceSource)
+    throw new SocialListeningProjectionError(
+      "Public forum evidence has an unexpected source namespace",
+    );
+  const parsed = PublicDiscussionEvidenceContentSchema.safeParse(content);
+  if (
+    !parsed.success ||
+    parsed.data.externalKeySha256 !== state.externalKeySha256 ||
+    parsed.data.lifecycle !== lifecycle ||
+    parsed.data.capturedAt !== sourceUpdatedAt
+  ) {
+    throw new SocialListeningProjectionError(
+      "Public forum evidence does not match its current source identity or capture ordering",
+    );
+  }
+}
+
+async function lockSocialListeningMentionKey(
+  transaction: Sql,
+  input: SocialListeningMentionState,
+): Promise<void> {
+  const lockKey = canonicalSha256({
+    applicationId: input.applicationId,
+    provider: input.provider,
+    externalKeySha256: input.externalKeySha256,
+  });
+  await transaction`
+SELECT pg_advisory_xact_lock(hashtextextended(${`social-listening-mention:${lockKey}`}, 0))
+`;
 }
 
 export type SocialListeningMentionRow = {
@@ -129,6 +258,11 @@ export interface SocialListeningStore {
     lifecycle: "active" | "deleted";
     sourceUpdatedAt: string;
   } | null>;
+  getMentionEvidenceState(
+    applicationId: string,
+    provider: string,
+    externalKeySha256: string,
+  ): Promise<SocialListeningMentionRow | null>;
   recordMention(
     input: SocialListeningMentionState,
   ): Promise<"created" | "updated" | "unchanged" | "stale">;
@@ -184,6 +318,59 @@ export class PostgresSocialListeningStore implements SocialListeningStore {
     return {
       lifecycle: row.lifecycle,
       sourceUpdatedAt: row.source_updated_at.toISOString(),
+    };
+  }
+
+  async getMentionEvidenceState(
+    applicationId: string,
+    provider: string,
+    externalKeySha256: string,
+  ): Promise<SocialListeningMentionRow | null> {
+    const rows = await this.sql<
+      Array<{
+        external_key_sha256: string;
+        lifecycle: "active" | "deleted";
+        source_updated_at: Date;
+        first_seen_at: Date;
+        last_seen_at: Date;
+        evidence_id: string;
+        content: Evidence["content"];
+        content_sha256: string;
+        source: string;
+      }>
+    >`
+      SELECT item.external_key_sha256, item.lifecycle, item.source_updated_at,
+        item.first_seen_at, item.last_seen_at,
+        item.current_evidence_id AS evidence_id,
+        evidence.content, evidence.content_sha256, evidence.source
+      FROM social_listening_mentions item
+      JOIN evidence_records evidence
+        ON evidence.application_id = item.application_id
+        AND evidence.id = item.current_evidence_id
+      WHERE item.application_id = ${applicationId}
+        AND item.provider = ${provider}
+        AND item.external_key_sha256 = ${externalKeySha256}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) return null;
+    assertStoredEvidenceDigest(row.content, row.content_sha256);
+    if (provider === publicForumProvider)
+      assertPublicForumMentionState(
+        { applicationId, provider, externalKeySha256 },
+        row.content,
+        row.source,
+        row.lifecycle,
+        row.source_updated_at.toISOString(),
+      );
+    return {
+      externalKeySha256: row.external_key_sha256,
+      lifecycle: row.lifecycle,
+      sourceUpdatedAt: row.source_updated_at.toISOString(),
+      firstSeenAt: row.first_seen_at.toISOString(),
+      lastSeenAt: row.last_seen_at.toISOString(),
+      evidenceId: row.evidence_id,
+      content: row.content,
     };
   }
 
