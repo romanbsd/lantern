@@ -19,23 +19,37 @@ const successfulPayload = {
 
 async function fixture(
   payload: unknown,
-  options: { delayMs?: number; toolError?: boolean } = {},
+  options: {
+    delayMs?: number;
+    toolError?: boolean;
+    pendingInitialize?: boolean;
+    structuredContentOnly?: boolean;
+  } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "lantern-firepanda-test-"));
   const command = join(directory, "firepanda-fixture");
   const capture = join(directory, "capture.json");
+  const pid = join(directory, "pid");
+  const initializing = join(directory, "initializing");
   const source = `#!${process.execPath}
 const fs = require("node:fs");
 const readline = require("node:readline");
+    fs.writeFileSync(${JSON.stringify(pid)}, String(process.pid));
 const payload = ${JSON.stringify(payload)};
 const delayMs = ${String(options.delayMs ?? 0)};
 const toolError = ${String(options.toolError ?? false)};
+const pendingInitialize = ${String(options.pendingInitialize ?? false)};
+const structuredContentOnly = ${String(options.structuredContentOnly ?? false)};
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   let request;
   try { request = JSON.parse(line); } catch { return; }
   if (!Object.hasOwn(request, "id")) return;
-  let result;
+let result;
+if (request.method === "initialize" && pendingInitialize) {
+fs.writeFileSync(${JSON.stringify(initializing)}, "pending");
+return;
+}
   if (request.method === "initialize") result = {
     protocolVersion: "2025-03-26", capabilities: { tools: {} },
     serverInfo: { name: "fixture", version: "1" },
@@ -47,14 +61,16 @@ rl.on("line", (line) => {
     fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({
       env: process.env, name: request.params.name, args: request.params.arguments,
     }));
-    result = { content: [{ type: "text", text: JSON.stringify(payload) }], isError: toolError };
+result = structuredContentOnly
+? { content: [], structuredContent: payload, isError: toolError }
+: { content: [{ type: "text", text: JSON.stringify(payload) }], isError: toolError };
   }
   if (result) setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n"), delayMs);
 });
 `;
   await writeFile(command, source, { mode: 0o700 });
   await chmod(command, 0o700);
-  return { directory, command, capture };
+  return { directory, command, capture, pid, initializing };
 }
 
 const search = (command: string, signal = new AbortController().signal) =>
@@ -137,6 +153,18 @@ describe("Firepanda bounded MCP search", () => {
       code: "command_unavailable",
     });
   });
+  it("rejects structuredContent-only responses when the pinned text contract is absent", async () => {
+    const structuredOnly = await fixture(successfulPayload.data, {
+      structuredContentOnly: true,
+    });
+    try {
+      await expect(search(structuredOnly.command)).rejects.toMatchObject({
+        code: "invalid_response",
+      });
+    } finally {
+      await rm(structuredOnly.directory, { recursive: true, force: true });
+    }
+  });
 
   it("treats tool errors and oversized protocol messages as failures without exposing payload text", async () => {
     const toolError = await fixture(successfulPayload, { toolError: true });
@@ -186,6 +214,48 @@ describe("Firepanda bounded MCP search", () => {
       await expect(running).rejects.toMatchObject({ code: "cancelled" });
     } finally {
       await rm(aborting.directory, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels a pending initialization handshake and closes the healthy stdio process", async () => {
+    const pending = await fixture(successfulPayload, {
+      pendingInitialize: true,
+    });
+    const controller = new AbortController();
+    const running = search(pending.command, controller.signal);
+    try {
+      const startedAt = Date.now();
+      let pidText: string | undefined;
+      let handshakePending = false;
+      while (Date.now() - startedAt < 1_000 && !handshakePending) {
+        try {
+          pidText = await readFile(pending.pid, "utf8");
+          await readFile(pending.initializing, "utf8");
+          handshakePending = true;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
+      expect(pidText).toBeDefined();
+      expect(handshakePending).toBe(true);
+      const abortedAt = Date.now();
+      controller.abort();
+      await expect(running).rejects.toMatchObject({ code: "cancelled" });
+      expect(Date.now() - abortedAt).toBeLessThan(1_000);
+      const pid = Number(pidText);
+      let exited = false;
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        try {
+          process.kill(pid, 0);
+        } catch {
+          exited = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(exited).toBe(true);
+    } finally {
+      await rm(pending.directory, { recursive: true, force: true });
     }
   });
 });

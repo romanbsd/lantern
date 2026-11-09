@@ -34,7 +34,14 @@ function setup(
     knownLifecycle?: "active" | "deleted" | null;
     topicTransportFailure?: boolean;
     firepandaCommand?: string;
-    isCurrentPolicy?: () => Promise<boolean>;
+    isCurrentPolicy?: (input: {
+      applicationId: string;
+      companyId: string;
+      policyRevision: number;
+      policyDigest: string;
+    }) => Promise<boolean>;
+    omitCurrentPolicy?: boolean;
+    changePolicyAfterThreadRead?: "pause" | "revision";
   } = {},
 ) {
   const html =
@@ -68,6 +75,9 @@ function setup(
     },
   } as unknown as ApplicationExecutionState;
   let currentLifecycle = options.knownLifecycle ?? null;
+  let currentPolicyActive = true;
+  let currentPolicyRevision = 1;
+  let currentPolicyDigest = "a".repeat(64);
   const recordMention = vi.fn(async (rawState: unknown) => {
     const state = rawState as { lifecycle: "active" | "deleted" };
     expect(state).toBeDefined();
@@ -77,6 +87,18 @@ function setup(
   const get = vi.fn(async () => connection);
   const lookup = vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]);
   const request = vi.fn(async (url: URL) => {
+    if (
+      url.pathname.startsWith("/t/") &&
+      options.changePolicyAfterThreadRead === "pause"
+    )
+      currentPolicyActive = false;
+    if (
+      url.pathname.startsWith("/t/") &&
+      options.changePolicyAfterThreadRead === "revision"
+    ) {
+      currentPolicyRevision = 2;
+      currentPolicyDigest = "b".repeat(64);
+    }
     if (url.pathname.startsWith("/t/") && options.topicTransportFailure)
       throw new Error("fixture transport failure");
     return {
@@ -100,7 +122,7 @@ function setup(
     applicationCompanyId: async () => companyId,
   };
   const logger = { warn: vi.fn() } as never;
-  const executor = createPublicForumMarketScoutingSourceExecutor({
+  const executorDependencies = {
     authority: authorityDependencies,
     ...(options.firepandaCommand
       ? {
@@ -108,7 +130,23 @@ function setup(
           firepandaLightpandaCommand: "/usr/bin/true",
         }
       : {}),
-    isCurrentPolicy: options.isCurrentPolicy ?? (async () => true),
+    ...(options.omitCurrentPolicy
+      ? {}
+      : {
+          isCurrentPolicy:
+            options.isCurrentPolicy ??
+            (async ({
+              applicationId: checkedApplicationId,
+              companyId: checkedCompanyId,
+              policyRevision,
+              policyDigest,
+            }) =>
+              checkedApplicationId === applicationId &&
+              checkedCompanyId === companyId &&
+              currentPolicyActive &&
+              policyRevision === currentPolicyRevision &&
+              policyDigest === currentPolicyDigest),
+        }),
     socialListening: {
       getMentionEvidenceState: vi.fn(async () =>
         currentLifecycle ? ({ lifecycle: currentLifecycle } as never) : null,
@@ -123,7 +161,12 @@ function setup(
     logger,
     now: () => new Date("2026-11-08T12:00:00.000Z"),
     readerDependencies: { lookup, request },
-  });
+  };
+  const executor = createPublicForumMarketScoutingSourceExecutor(
+    executorDependencies as Parameters<
+      typeof createPublicForumMarketScoutingSourceExecutor
+    >[0],
+  );
   return {
     executor,
     recordMention,
@@ -131,6 +174,7 @@ function setup(
     lookup,
     request,
     authorityDependencies,
+    logger,
     getCurrentLifecycle: () => currentLifecycle,
   };
 }
@@ -164,7 +208,7 @@ rl.on("line", (line) => {
   };
   if (request.method === "tools/call") fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(request.params.arguments) + "\\n");
   if (result) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
-});
+  });
 `;
   await writeFile(command, source, { mode: 0o700 });
   await chmod(command, 0o700);
@@ -288,6 +332,65 @@ describe("public forum scouting intake", () => {
     }
   });
 
+  it("fails closed in category mode when the current-policy guard is missing", async () => {
+    const { executor, request, recordMention } = setup({
+      omitCurrentPolicy: true,
+    });
+    const result = await executor.executeSource({
+      applicationId,
+      companyId,
+      runId,
+      cycleKey: "category-without-policy-guard",
+      policyRevision: 1,
+      policyDigest: "a".repeat(64),
+      source,
+      remaining: {
+        searches: 0,
+        pageReads: 2,
+        candidates: 5,
+        maxCostMicros: "500000",
+      },
+      signal: new AbortController().signal,
+    });
+    expect(result).toMatchObject({
+      outcome: "blocked",
+      errorCode: "policy_recheck_unavailable",
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(recordMention).not.toHaveBeenCalled();
+  });
+  it.each(["pause", "revision"] as const)(
+    "blocks category evidence when the current policy %s after the thread read",
+    async (changePolicyAfterThreadRead) => {
+      const { executor, request, recordMention } = setup({
+        changePolicyAfterThreadRead,
+      });
+      const result = await executor.executeSource({
+        applicationId,
+        companyId,
+        runId,
+        cycleKey: `category-policy-${changePolicyAfterThreadRead}`,
+        policyRevision: 1,
+        policyDigest: "a".repeat(64),
+        source,
+        remaining: {
+          searches: 0,
+          pageReads: 2,
+          candidates: 5,
+          maxCostMicros: "500000",
+        },
+        signal: new AbortController().signal,
+      });
+      expect(result).toMatchObject({
+        outcome: "failed",
+        searchCount: 0,
+        pageReadCount: 2,
+        errorCode: "source_controls_changed",
+      });
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(recordMention).not.toHaveBeenCalled();
+    },
+  );
   it("counts failed searches and does not substitute category discovery", async () => {
     const { executor, request } = setup({
       firepandaCommand: join(tmpdir(), "missing-firepanda-runtime"),
