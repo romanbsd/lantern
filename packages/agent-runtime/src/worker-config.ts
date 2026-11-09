@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { googlePlayMcpAdapterRevision } from "@lantern/contracts";
 import { z } from "zod";
 import { lanternLogLevels, type LanternLogLevel } from "@lantern/observability";
@@ -52,6 +53,16 @@ const AllowedHostListSchema = z
       )
       .max(100),
   );
+
+const OptionalAbsoluteExecutableSchema = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine(isAbsolute, "must be an absolute executable path")
+    .optional(),
+);
 
 const EnvironmentSchema = z
   .object({
@@ -235,6 +246,14 @@ const EnvironmentSchema = z
       (value) => (value === "" ? undefined : value),
       z.string().trim().min(1).optional(),
     ),
+    LANTERN_FIREPANDA_COMMAND: OptionalAbsoluteExecutableSchema,
+    LANTERN_FIREPANDA_LIGHTPANDA: OptionalAbsoluteExecutableSchema,
+    LANTERN_FIREPANDA_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(60_000)
+      .default(15_000),
     LANTERN_GOOGLE_PLAY_MCP_CONFIG_PATH: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z.string().trim().min(1).optional(),
@@ -445,6 +464,9 @@ export type WorkerConfig = {
   asoConnectTimeoutMs: number;
   googlePlayTimeoutMs: number;
   googlePlayMcpCommand?: string;
+  firepandaCommand?: string;
+  firepandaLightpandaCommand?: string;
+  firepandaTimeoutMs: number;
   googlePlayMcpConfigPath?: string;
   googlePlayMcpManifestRevision: string;
   googlePlayExportTimeoutMs: number;
@@ -558,6 +580,13 @@ export function loadWorkerConfig(
       : {}),
     asoConnectTimeoutMs: value.LANTERN_ASO_CONNECT_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
+    ...(value.LANTERN_FIREPANDA_COMMAND
+      ? { firepandaCommand: value.LANTERN_FIREPANDA_COMMAND }
+      : {}),
+    ...(value.LANTERN_FIREPANDA_LIGHTPANDA
+      ? { firepandaLightpandaCommand: value.LANTERN_FIREPANDA_LIGHTPANDA }
+      : {}),
+    firepandaTimeoutMs: value.LANTERN_FIREPANDA_TIMEOUT_MS,
     ...(value.LANTERN_GOOGLE_PLAY_MCP_COMMAND
       ? { googlePlayMcpCommand: value.LANTERN_GOOGLE_PLAY_MCP_COMMAND }
       : {}),

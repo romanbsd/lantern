@@ -122,6 +122,7 @@ describe("loadWorkerConfig", () => {
       appMarketMcpTimeoutMs: 120_000,
       asoConnectTimeoutMs: 120_000,
       googlePlayTimeoutMs: 30_000,
+      firepandaTimeoutMs: 15_000,
       googlePlayMcpManifestRevision:
         "mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db",
       googlePlayExportTimeoutMs: 30_000,
@@ -369,4 +370,25 @@ describe("loadWorkerConfig", () => {
       }),
     ).toThrow(/Invalid Eve marketing role host URL/);
   });
+});
+it("accepts only absolute Firepanda and Lightpanda executables", () => {
+  expect(
+    loadWorkerConfig({
+      ...baseEnvironment,
+      LANTERN_FIREPANDA_COMMAND: "/usr/local/bin/firepanda",
+      LANTERN_FIREPANDA_LIGHTPANDA: "/usr/local/bin/lightpanda",
+    }),
+  ).toMatchObject({
+    firepandaCommand: "/usr/local/bin/firepanda",
+    firepandaLightpandaCommand: "/usr/local/bin/lightpanda",
+    firepandaTimeoutMs: 15_000,
+  });
+  for (const field of [
+    "LANTERN_FIREPANDA_COMMAND",
+    "LANTERN_FIREPANDA_LIGHTPANDA",
+  ]) {
+    expect(() =>
+      loadWorkerConfig({ ...baseEnvironment, [field]: "firepanda" }),
+    ).toThrow("absolute executable path");
+  }
 });
