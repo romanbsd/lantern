@@ -40,6 +40,24 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters \
   ./scripts/build.sh
 
+FROM rust:1.99-slim-trixie AS firepanda-build
+ARG FIREPANDA_REVISION=6c0dcdcaa376efb143e64bda1ffcf00061bdf3f5
+WORKDIR /source/firepanda
+RUN apt-get update \
+&& apt-get install -y --no-install-recommends git python3 ca-certificates \
+&& rm -rf /var/lib/apt/lists/* \
+&& git init \
+&& git remote add origin https://github.com/romanbsd/firepanda.git \
+&& git fetch --no-tags --depth 1 origin "$FIREPANDA_REVISION" \
+&& git checkout --detach FETCH_HEAD \
+&& test "$(git rev-parse HEAD)" = "$FIREPANDA_REVISION"
+RUN cargo build --locked --release --target-dir /tmp/firepanda-target \
+&& mkdir -p /out \
+&& install -m 0755 /tmp/firepanda-target/release/firepanda /out/firepanda \
+&& python3 scripts/install-lightpanda.py --release 1.0.2 --output /out/lightpanda \
+&& test -s /out/lightpanda.json \
+&& test "$(python3 -c 'import json; print(json.load(open("/out/lightpanda.json"))["release"])')" = "1.0.2" \
+&& rm -rf /tmp/firepanda-target
 FROM rust:1.99-slim-trixie AS mcp-factory-build
 WORKDIR /source
 COPY vendor/mcp-factory ./
@@ -98,6 +116,8 @@ ENV NODE_ENV=production \
   LANTERN_GOOGLE_PLAY_MCP_COMMAND=/usr/local/bin/google-play-mcp \
   LANTERN_GOOGLE_ANALYTICS_MCP_COMMAND=/usr/local/bin/google-analytics-mcp \
   LANTERN_APP_STORE_CONNECT_MCP_COMMAND=/usr/local/bin/app-store-connect-mcp \
+LANTERN_FIREPANDA_COMMAND=/usr/local/bin/firepanda \
+LANTERN_FIREPANDA_LIGHTPANDA=/usr/local/bin/lightpanda \
     LANTERN_APP_MARKET_MCP_COMMAND=/app/vendor/app-market-mcp/dist/index.js \
     LANTERN_ASO_CONNECT_COMMAND=/app/scripts/run-aso-connect-mcp.sh
 WORKDIR /app
@@ -111,6 +131,9 @@ COPY --from=build --chown=node:node /workspace/packages ./packages
 COPY --from=mcp-factory-build --chmod=755 /out/ /usr/local/bin/
 COPY --from=mcp-factory-build --chmod=644 \
   /source/google-play-mcp/config.toml /usr/local/bin/config.toml
+COPY --from=firepanda-build --chmod=755 /out/firepanda /usr/local/bin/firepanda
+COPY --from=firepanda-build --chmod=755 /out/lightpanda /usr/local/bin/lightpanda
+COPY --from=firepanda-build --chmod=644 /out/lightpanda.json /usr/local/bin/lightpanda.json
 COPY --from=build --chown=node:node --chmod=755 \
     /workspace/vendor/app-market-mcp/dist /app/vendor/app-market-mcp/dist
 COPY --from=aso-connect-build --chown=node:node /source/aso-connect /app/vendor/aso-connect

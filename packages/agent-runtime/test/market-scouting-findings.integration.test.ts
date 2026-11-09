@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
@@ -112,6 +115,7 @@ if (!databaseUrl) {
   let afterOpportunityWrite: (() => Promise<void>) | null = null;
   let failHypothesisOnce = true;
   let hypothesisAttempts = 0;
+  let firepandaFixtureDirectory: string | undefined;
 
   afterEach(() => {
     projectionApplication = application;
@@ -119,6 +123,51 @@ if (!databaseUrl) {
     afterObservationWrite = null;
     afterOpportunityWrite = null;
   });
+  async function createFirepandaSearchFixture() {
+    const directory = await mkdtemp(join(tmpdir(), "lantern-findings-search-"));
+    const command = join(directory, "firepanda-fixture");
+    const payload = {
+      success: true,
+      data: {
+        web: [
+          {
+            title: "How to keep a grow journal",
+            url: "https://permies.com/t/255615/grow-journal",
+            description:
+              "A detailed discussion about keeping a grow journal for mushroom cultivation.",
+          },
+        ],
+      },
+    };
+    const source = `#!${process.execPath}
+const readline = require("node:readline");
+const payload = ${JSON.stringify(payload)};
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  let request;
+  try { request = JSON.parse(line); } catch { return; }
+  if (!Object.hasOwn(request, "id")) return;
+  let result;
+  if (request.method === "initialize") result = {
+    protocolVersion: "2025-03-26", capabilities: { tools: {} },
+    serverInfo: { name: "fixture", version: "1" },
+  };
+  else if (request.method === "tools/list") result = { tools: [{
+    name: "search", description: "search", inputSchema: {
+      type: "object", properties: { query: { type: "string" }, limit: { type: "integer" }, timeout: { type: "integer" } },
+    },
+  }] };
+  else if (request.method === "tools/call") result = {
+    content: [{ type: "text", text: JSON.stringify(payload) }], isError: false,
+  };
+  if (result) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
+});
+`;
+    await writeFile(command, source, { mode: 0o700 });
+    await chmod(command, 0o700);
+    firepandaFixtureDirectory = directory;
+    return command;
+  }
 
   function publicMention(input: {
     evidenceId: string;
@@ -403,6 +452,8 @@ if (!databaseUrl) {
 
   afterAll(async () => {
     if (sql) await sql.end();
+    if (firepandaFixtureDirectory)
+      await rm(firepandaFixtureDirectory, { recursive: true, force: true });
     if (setup) {
       await setup.unsafe(`DROP SCHEMA IF EXISTS ${quote(schema)} CASCADE`);
       await setup.end();
@@ -549,6 +600,7 @@ if (!databaseUrl) {
 
   it("projects actual internally classified forum evidence and returns the linked current finding", async () => {
     if (!sql) throw new Error("PostgreSQL fixture was not initialized");
+    const firepandaCommand = await createFirepandaSearchFixture();
     const cycleId = randomUUID();
     const cycleKey = "2026-11-08T10:09:00.000Z";
     const sourceExecutor = createPublicForumMarketScoutingSourceExecutor({
@@ -563,6 +615,23 @@ if (!databaseUrl) {
             ? resolvedCompanyId
             : null;
         },
+      },
+      firepandaCommand,
+      firepandaLightpandaCommand: "/usr/bin/true",
+      isCurrentPolicy: async ({
+        applicationId: checkedApplicationId,
+        companyId: checkedCompanyId,
+        policyRevision,
+        policyDigest: checkedPolicyDigest,
+      }) => {
+        const current = await scoutingStore.getPolicy(checkedApplicationId);
+        return (
+          current?.applicationId === checkedApplicationId &&
+          current.companyId === checkedCompanyId &&
+          current.lifecycle === "active" &&
+          current.revision === policyRevision &&
+          current.policyDigest === checkedPolicyDigest
+        );
       },
       socialListening,
       loadApplication: async (id) =>
@@ -605,6 +674,7 @@ if (!databaseUrl) {
     });
     expect(collected).toMatchObject({
       outcome: "succeeded",
+      searchCount: 1,
       candidateCount: 1,
       coverage: "full",
     });
@@ -627,6 +697,7 @@ if (!databaseUrl) {
     );
     expect(storedContent.sourceAuthoritySha256).toMatch(/^[a-f0-9]{64}$/);
     expect(storedContent.lifecycle).toBe("active");
+    expect(storedContent.query).toBe("Firepanda search: grow journal");
     const currentPointer = await socialListening.getMentionEvidenceState(
       applicationId,
       publicForumProvider,

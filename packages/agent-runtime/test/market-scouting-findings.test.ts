@@ -130,6 +130,8 @@ function setupProjector(
     currentPointer?: boolean;
     sensitivity?: Evidence["sensitivity"];
     useSystemClock?: boolean;
+    query?: string;
+    configuredQuery?: string;
   } = {},
 ) {
   const content = PublicDiscussionEvidenceContentSchema.parse({
@@ -139,7 +141,7 @@ function setupProjector(
     sourceId: "public-forum:permies",
     externalKeySha256: "c".repeat(64),
     sourceUrl: "https://permies.com/t/123/misting-journal",
-    query: "local match: mushroom grow journal",
+    query: overrides.query ?? "local match: mushroom grow journal",
     title: "How do I keep a mushroom grow journal?",
     excerpt: "I need help tracking misting and humidity in my grow journal.",
     sourceRevision: "thread-r1",
@@ -169,7 +171,7 @@ function setupProjector(
         connectionId: "44444444-4444-4444-8444-444444444444",
         allowedHosts: ["permies.com"],
         discoveryUrls: ["https://permies.com/forums"],
-        queries: ["mushroom grow journal"],
+        queries: [overrides.configuredQuery ?? "mushroom grow journal"],
         maxSearches: 1,
         maxPageReads: 2,
         maxCandidates: 3,
@@ -293,6 +295,34 @@ function setupProjector(
 }
 
 describe("market scouting findings materializer", () => {
+  it("projects Firepanda discovery markers while matching the exact configured query", async () => {
+    const matching = setupProjector({
+      query: "Firepanda search: mushroom grow journal",
+    });
+    await matching.projector.runPending();
+    expect(matching.savedObservations.size).toBe(1);
+    expect(matching.savedOpportunities.size).toBe(1);
+    expect(matching.savedHypotheses.size).toBe(1);
+
+    const mismatch = setupProjector({
+      query: "Firepanda search: mushroom grow journal extra",
+    });
+    await mismatch.projector.runPending();
+    expect(mismatch.savedObservations.size).toBe(0);
+    expect(mismatch.savedOpportunities.size).toBe(0);
+    expect(mismatch.savedHypotheses.size).toBe(0);
+  });
+
+  it("preserves and projects an exact maximum-length search query", async () => {
+    const query = `mushroom grow journal${"x".repeat(279)}`;
+    expect(query).toHaveLength(300);
+    const harness = setupProjector({ query, configuredQuery: query });
+    await harness.projector.runPending();
+    expect(harness.savedObservations.size).toBe(1);
+    expect(harness.savedOpportunities.size).toBe(1);
+    expect(harness.savedHypotheses.size).toBe(1);
+  });
+
   it("hydrates scoped evidence and persists deterministic observation, opportunity, hypothesis links", async () => {
     const harness = setup(matchingCandidate);
     const first = await harness.materializer.materialize({

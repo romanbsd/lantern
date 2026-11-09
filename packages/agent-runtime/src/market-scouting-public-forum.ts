@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   discoverForumThreads,
+  FirepandaSearchError,
   ForumSourceReadError,
   publicForumSourceAuthority,
   readForumThread,
   resolvePublicForumSourceAuthority,
+  searchWithFirepanda,
   type ForumSourceReaderDependencies,
 } from "@lantern/adapters";
 import {
@@ -63,6 +65,15 @@ export function createPublicForumMarketScoutingSourceAuthority(
 
 export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
   authority: PublicForumAuthorityDependencies;
+  firepandaCommand?: string;
+  firepandaLightpandaCommand?: string;
+  firepandaTimeoutMs?: number;
+  isCurrentPolicy?(input: {
+    applicationId: string;
+    companyId: string;
+    policyRevision: number;
+    policyDigest: string;
+  }): Promise<boolean>;
   socialListening: Pick<
     SocialListeningStore,
     "getMentionEvidenceState" | "recordMention"
@@ -161,16 +172,47 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           "Reviewed public forum discovery URL is unavailable",
         );
       const originalAuthorityRevision = binding.authorityRevision;
+      const searchDiscovery = input.source.maxSearches > 0;
+      if (searchDiscovery && !input.remaining.searches)
+        return blank(
+          "blocked",
+          "search_budget_exhausted",
+          "No approved Firepanda search allowance remains",
+        );
+      if (
+        searchDiscovery &&
+        (!dependencies.firepandaCommand ||
+          !dependencies.firepandaLightpandaCommand)
+      )
+        return blank(
+          "blocked",
+          "firepanda_unavailable",
+          "Configured Firepanda search is unavailable",
+        );
+      if (searchDiscovery && !dependencies.isCurrentPolicy)
+        return blank(
+          "blocked",
+          "policy_recheck_unavailable",
+          "Current source policy cannot be rechecked before search",
+        );
       const refreshReadAuthorization = async () => {
         const currentApplication = await dependencies.loadApplication(
           input.applicationId,
         );
         if (
+          isSignalAborted() ||
           currentApplication?.id !== input.applicationId ||
           currentApplication.companyId !== input.companyId ||
           currentApplication.status !== "active" ||
           !currentApplication.controls.externalActionsEnabled ||
-          (await dependencies.isStopped())
+          (await dependencies.isStopped()) ||
+          (searchDiscovery &&
+            !(await dependencies.isCurrentPolicy?.({
+              applicationId: input.applicationId,
+              companyId: input.companyId,
+              policyRevision: input.policyRevision,
+              policyDigest: input.policyDigest,
+            })))
         ) {
           return null;
         }
@@ -215,69 +257,212 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           ? { dependencies: dependencies.readerDependencies }
           : {}),
       };
-      let pageReadCount = 1;
-      let lastSuccessAt: string | null;
+      let searchCount = 0;
+      let pageReadCount = searchDiscovery ? 0 : 1;
+      let lastSuccessAt: string | null = null;
       let partialFailure = false;
+      let lastFailureCode: string | null = null;
+      let lastFailureSummary: string | null = null;
       let latestCoverage: MarketScoutingSourceExecutionResult["coverage"] =
         "none";
       let duplicateCount = 0;
       let persistedCount = 0;
       const evidenceIds: string[] = [];
-      const categoryReadAuthorization = await refreshReadAuthorization();
-      if (!categoryReadAuthorization)
-        return blank(
-          "blocked",
-          "source_controls_changed",
-          "Current source connection or application controls stopped discovery",
-        );
-      let discovered;
-      try {
-        discovered = await discoverForumThreads({
-          source: makeReaderSource(
-            categoryReadAuthorization.authority,
-            "category discovery; configured terms filtered locally",
-          ),
-          discoveryUrl,
-          ...readOptions,
-        });
-        lastSuccessAt = (
-          dependencies.now ?? (() => new Date())
-        )().toISOString();
-      } catch (error) {
-        if (!(error instanceof ForumSourceReadError)) throw error;
-        dependencies.logger.warn(
-          {
-            eventType: "market_scouting.public_forum.discovery_failed",
-            applicationId: input.applicationId,
-            companyId: input.companyId,
-            runId: input.runId,
-            sourceId: input.source.sourceId,
-            errorCode: forumReadErrorCode(error),
-          },
-          "Bounded public forum discovery failed",
-        );
-        return {
-          ...blank(
-            "failed",
-            forumReadErrorCode(error),
-            forumReadErrorSummary(error),
-          ),
-          pageReadCount,
-          lastSuccessAt: null,
+      type Candidate = {
+        item: {
+          title: string;
+          excerpt: string;
+          threadUrl: string;
+          provenance: { contentSha256: string; retrievedAt: string };
         };
-      }
-
-      const cappedDiscovered = discovered.slice(
-        0,
-        Math.min(input.source.maxCandidates, input.remaining.candidates),
-      );
-      const candidates = cappedDiscovered.flatMap((item) => {
-        const matchingQuery = findMatchingQuery(
-          `${item.title} ${item.excerpt}`,
-          input.source.queries,
+        query: string;
+      };
+      let candidates: Candidate[] = [];
+      if (searchDiscovery) {
+        const firepandaCommand = dependencies.firepandaCommand;
+        const firepandaLightpandaCommand =
+          dependencies.firepandaLightpandaCommand;
+        if (!firepandaCommand || !firepandaLightpandaCommand)
+          return blank(
+            "blocked",
+            "firepanda_unavailable",
+            "Configured Firepanda search is unavailable",
+          );
+        const seenTopics = new Set<string>();
+        const searchLimit = Math.min(
+          input.source.maxSearches,
+          input.remaining.searches,
+          input.source.queries.length,
         );
-        return matchingQuery ? [{ item, query: matchingQuery }] : [];
-      });
+        for (const query of input.source.queries.slice(0, searchLimit)) {
+          if (isSignalAborted()) {
+            partialFailure = searchCount > 0;
+            break;
+          }
+          const beforeSearch = await refreshReadAuthorization();
+          if (!beforeSearch) {
+            if (searchCount === 0)
+              return blank(
+                "blocked",
+                "source_controls_changed",
+                "Current source policy or controls stopped search",
+              );
+            partialFailure = true;
+            break;
+          }
+          searchCount += 1;
+          try {
+            const rows = await searchWithFirepanda({
+              command: firepandaCommand,
+              lightpandaCommand: firepandaLightpandaCommand,
+              query: makeSiteScopedSearchQuery(
+                beforeSearch.authority.allowedHost,
+                query,
+              ),
+              limit: Math.min(20, input.remaining.candidates),
+              timeoutMs: dependencies.firepandaTimeoutMs ?? 15_000,
+              signal: input.signal,
+            });
+            const afterSearch = await refreshReadAuthorization();
+            if (!afterSearch) {
+              partialFailure = true;
+              break;
+            }
+            lastSuccessAt = (
+              dependencies.now ?? (() => new Date())
+            )().toISOString();
+            for (const row of rows) {
+              const validated = validateSearchThreadUrl(
+                row.url,
+                beforeSearch.authority.allowedHost,
+                beforeSearch.authority.threadPathPrefix,
+              );
+              if (!validated) continue;
+              const topicId = validated.pathname
+                .slice(beforeSearch.authority.threadPathPrefix.length)
+                .split("/", 1)[0];
+              if (!topicId) continue;
+              if (seenTopics.has(topicId)) {
+                duplicateCount += 1;
+                continue;
+              }
+              seenTopics.add(topicId);
+              const matchingQuery = findMatchingQuery(
+                `${row.title} ${row.description}`,
+                [query],
+              );
+              if (!matchingQuery) continue;
+              candidates.push({
+                item: {
+                  title: row.title,
+                  excerpt: row.description,
+                  threadUrl: validated.href,
+                  provenance: {
+                    contentSha256: canonicalSha256({
+                      title: row.title,
+                      description: row.description,
+                    }),
+                    retrievedAt: (
+                      dependencies.now ?? (() => new Date())
+                    )().toISOString(),
+                  },
+                },
+                query: matchingQuery,
+              });
+            }
+          } catch (error) {
+            partialFailure = true;
+            const errorCode =
+              error instanceof FirepandaSearchError
+                ? error.code
+                : "transport_failed";
+            lastFailureCode = errorCode;
+            lastFailureSummary = "Bounded Firepanda search did not complete";
+            dependencies.logger.warn(
+              {
+                eventType: "market_scouting.public_forum.search_failed",
+                applicationId: input.applicationId,
+                companyId: input.companyId,
+                runId: input.runId,
+                sourceId: input.source.sourceId,
+                errorCode,
+              },
+              "Bounded Firepanda public forum search failed",
+            );
+          }
+        }
+      } else {
+        const categoryReadAuthorization = await refreshReadAuthorization();
+        if (!categoryReadAuthorization)
+          return blank(
+            "blocked",
+            "source_controls_changed",
+            "Current source connection or application controls stopped discovery",
+          );
+        try {
+          const discovered = await discoverForumThreads({
+            source: makeReaderSource(
+              categoryReadAuthorization.authority,
+              "category discovery; configured terms filtered locally",
+            ),
+            discoveryUrl,
+            ...readOptions,
+          });
+          if (!(await refreshReadAuthorization()))
+            return blank(
+              "blocked",
+              "source_controls_changed",
+              "Source controls changed during category discovery",
+            );
+          lastSuccessAt = (
+            dependencies.now ?? (() => new Date())
+          )().toISOString();
+          candidates = discovered
+            .slice(
+              0,
+              Math.min(input.source.maxCandidates, input.remaining.candidates),
+            )
+            .flatMap((item) => {
+              const matchingQuery = findMatchingQuery(
+                `${item.title} ${item.excerpt}`,
+                input.source.queries,
+              );
+              return matchingQuery ? [{ item, query: matchingQuery }] : [];
+            });
+        } catch (error) {
+          if (!(error instanceof ForumSourceReadError)) throw error;
+          dependencies.logger.warn(
+            {
+              eventType: "market_scouting.public_forum.discovery_failed",
+              applicationId: input.applicationId,
+              companyId: input.companyId,
+              runId: input.runId,
+              sourceId: input.source.sourceId,
+              errorCode: forumReadErrorCode(error),
+            },
+            "Bounded public forum discovery failed",
+          );
+          return {
+            ...blank(
+              "failed",
+              forumReadErrorCode(error),
+              forumReadErrorSummary(error),
+            ),
+            pageReadCount,
+            lastSuccessAt: null,
+          };
+        }
+      }
+      candidates = candidates.slice(
+        0,
+        Math.min(
+          input.source.maxCandidates,
+          input.remaining.candidates,
+          ...(searchDiscovery
+            ? [input.source.maxPageReads, input.remaining.pageReads]
+            : []),
+        ),
+      );
       for (const candidate of candidates) {
         if (isSignalAborted()) {
           partialFailure = true;
@@ -289,16 +474,20 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           break;
         }
         const currentAuthority = fresh.authority;
-        const currentConnection = fresh.connection;
+        let currentConnection = fresh.connection;
         const currentSource = makeReaderSource(
           currentAuthority,
-          `local topic match: ${candidate.query}`.slice(0, 300),
+          discoveryEvidenceQuery(searchDiscovery, candidate.query),
         );
         const title = redactCustomerText(
           candidate.item.title,
           sensitiveTerms,
         ).text.slice(0, 300);
-        let excerpt = title;
+        let excerpt =
+          redactCustomerText(candidate.item.excerpt, sensitiveTerms).text.slice(
+            0,
+            500,
+          ) || title;
         let coverage: "discovered_snippet" | "original_thread" | "partial" =
           "discovered_snippet";
         let sourceContentSha256 = canonicalSha256({
@@ -331,8 +520,25 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
             lastSuccessAt = (
               dependencies.now ?? (() => new Date())
             )().toISOString();
+            const afterRead = await refreshReadAuthorization();
+            if (!afterRead) {
+              partialFailure = true;
+              lastFailureCode = "source_controls_changed";
+              lastFailureSummary =
+                "Source policy or controls changed during original page read";
+              break;
+            }
+            currentConnection = afterRead.connection;
           } catch (error) {
             if (!(error instanceof ForumSourceReadError)) throw error;
+            const afterReadFailure = await refreshReadAuthorization();
+            if (!afterReadFailure) {
+              partialFailure = true;
+              lastFailureCode = "source_controls_changed";
+              lastFailureSummary =
+                "Source policy or controls changed during original page read";
+              break;
+            }
             const known =
               await dependencies.socialListening.getMentionEvidenceState(
                 input.applicationId,
@@ -342,6 +548,15 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                   candidate.item.threadUrl,
                 ),
               );
+            const beforeTombstone = await refreshReadAuthorization();
+            if (!beforeTombstone) {
+              partialFailure = true;
+              lastFailureCode = "source_controls_changed";
+              lastFailureSummary =
+                "Source policy or controls changed before tombstone persistence";
+              break;
+            }
+            currentConnection = beforeTombstone.connection;
             if ([404, 410].includes(error.statusCode ?? 0)) {
               suppressActiveFallback = true;
             }
@@ -352,7 +567,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                 runId: input.runId,
                 sourceId: input.source.sourceId,
                 sourceUrl: candidate.item.threadUrl,
-                query: `local match: ${candidate.query}`.slice(0, 300),
+                query: discoveryEvidenceQuery(searchDiscovery, candidate.query),
                 title: null,
                 excerpt: null,
                 sourceRevision: currentAuthority.sourceRevision,
@@ -421,7 +636,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           runId: input.runId,
           sourceId: input.source.sourceId,
           sourceUrl: candidate.item.threadUrl,
-          query: `local match: ${candidate.query}`.slice(0, 300),
+          query: discoveryEvidenceQuery(searchDiscovery, candidate.query),
           title,
           excerpt,
           sourceRevision: currentAuthority.sourceRevision,
@@ -460,7 +675,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
       return {
         outcome,
         coverage: latestCoverage,
-        searchCount: 0,
+        searchCount,
         pageReadCount,
         candidateCount,
         duplicateCount,
@@ -471,9 +686,12 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
         lastSuccessAt,
         latestSourceAt: null,
         evidenceIds,
-        errorCode: partialFailure ? "source_partially_read" : null,
+        errorCode: partialFailure
+          ? (lastFailureCode ?? "source_partially_read")
+          : null,
         errorSummary: partialFailure
-          ? "Some bounded topic reads failed or became stale"
+          ? (lastFailureSummary ??
+            "Some bounded topic reads failed or became stale")
           : null,
       };
     },
@@ -727,4 +945,58 @@ function forumReadErrorSummary(error: ForumSourceReadError): string {
   if (error.reason === "http_status" && statusCode !== null)
     return `The public forum returned HTTP ${String(statusCode)}`;
   return `The bounded public forum read failed (${error.reason})`;
+}
+
+function makeSiteScopedSearchQuery(allowedHost: string, query: string): string {
+  const characters: string[] = [];
+  for (let index = 0; index < query.length; index++) {
+    const character = query.charAt(index);
+    const code = character.charCodeAt(0);
+    characters.push(
+      code <= 31 || (code >= 127 && code <= 159) || /["\\]/.test(character)
+        ? " "
+        : character,
+    );
+  }
+  const safePhrase = characters
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+  return `site:${allowedHost} "${safePhrase}"`;
+}
+
+function discoveryEvidenceQuery(
+  searchDiscovery: boolean,
+  query: string,
+): string {
+  if (!searchDiscovery) return `local match: ${query}`.slice(0, 300);
+  const labeled = `Firepanda search: ${query}`;
+  return labeled.length <= 300 ? labeled : query;
+}
+
+function validateSearchThreadUrl(
+  rawUrl: string,
+  allowedHost: string,
+  threadPathPrefix: string,
+): URL | null {
+  try {
+    const url = new URL(rawUrl);
+    if (
+      url.protocol !== "https:" ||
+      url.hostname.toLowerCase() !== allowedHost.toLowerCase() ||
+      (url.port && url.port !== "443") ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      /%(?:2f|5c|2e|25)/i.test(url.pathname) ||
+      !url.pathname.startsWith(threadPathPrefix) ||
+      !/^\d+(?:\/[^/]+)?\/?$/.test(url.pathname.slice(threadPathPrefix.length))
+    )
+      return null;
+    return url;
+  } catch {
+    return null;
+  }
 }

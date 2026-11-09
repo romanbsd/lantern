@@ -558,6 +558,29 @@ async function main(): Promise<void> {
   const marketScoutingSourceExecutor =
     createPublicForumMarketScoutingSourceExecutor({
       authority: marketScoutingAuthorityDependencies,
+      ...(config.firepandaCommand
+        ? { firepandaCommand: config.firepandaCommand }
+        : {}),
+      ...(config.firepandaLightpandaCommand
+        ? { firepandaLightpandaCommand: config.firepandaLightpandaCommand }
+        : {}),
+      firepandaTimeoutMs: config.firepandaTimeoutMs,
+      isCurrentPolicy: async ({
+        applicationId,
+        companyId,
+        policyRevision,
+        policyDigest,
+      }) => {
+        const policy = await new PostgresMarketScoutingStore(
+          database.sql,
+        ).getPolicy(applicationId);
+        return (
+          policy?.lifecycle === "active" &&
+          policy.companyId === companyId &&
+          policy.revision === policyRevision &&
+          policy.policyDigest === policyDigest
+        );
+      },
       socialListening: new PostgresSocialListeningStore(database.sql),
       loadApplication: (applicationId) =>
         loadApplicationExecutionState(database, applicationId),

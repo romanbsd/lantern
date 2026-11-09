@@ -778,7 +778,7 @@ export class MarketScoutingFindingsProjector {
             !source.queries.some(
               (query) =>
                 parsed.data.query
-                  .replace(/^local match:\s*/i, "")
+                  .replace(/^(?:local match|Firepanda search):\s*/i, "")
                   .toLocaleLowerCase("en-US") ===
                 query.toLocaleLowerCase("en-US"),
             )
