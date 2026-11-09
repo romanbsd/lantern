@@ -90,6 +90,7 @@ export async function searchWithFirepanda(input: {
     await client.connect(transport, {
       timeout: input.timeoutMs,
       maxTotalTimeout: input.timeoutMs,
+      signal: input.signal,
     });
     const response = await client.callTool(
       {
@@ -111,8 +112,7 @@ export async function searchWithFirepanda(input: {
         "tool_failed",
         "Firepanda search tool failed",
       );
-    const payload =
-      response.structuredContent ?? parseTextContent(response.content);
+    const payload = parseTextContent(response.content);
     const serialized = JSON.stringify(payload);
     if (Buffer.byteLength(serialized, "utf8") > MAX_RESPONSE_BYTES)
       throw new FirepandaSearchError(

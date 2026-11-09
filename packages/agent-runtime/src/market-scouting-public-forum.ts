@@ -68,7 +68,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
   firepandaCommand?: string;
   firepandaLightpandaCommand?: string;
   firepandaTimeoutMs?: number;
-  isCurrentPolicy?(input: {
+  isCurrentPolicy(input: {
     applicationId: string;
     companyId: string;
     policyRevision: number;
@@ -189,7 +189,12 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           "firepanda_unavailable",
           "Configured Firepanda search is unavailable",
         );
-      if (searchDiscovery && !dependencies.isCurrentPolicy)
+      const currentPolicyChecker = (
+        dependencies as {
+          isCurrentPolicy?: typeof dependencies.isCurrentPolicy;
+        }
+      ).isCurrentPolicy;
+      if (typeof currentPolicyChecker !== "function")
         return blank(
           "blocked",
           "policy_recheck_unavailable",
@@ -206,13 +211,12 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           currentApplication.status !== "active" ||
           !currentApplication.controls.externalActionsEnabled ||
           (await dependencies.isStopped()) ||
-          (searchDiscovery &&
-            !(await dependencies.isCurrentPolicy?.({
-              applicationId: input.applicationId,
-              companyId: input.companyId,
-              policyRevision: input.policyRevision,
-              policyDigest: input.policyDigest,
-            })))
+          !(await currentPolicyChecker({
+            applicationId: input.applicationId,
+            companyId: input.companyId,
+            policyRevision: input.policyRevision,
+            policyDigest: input.policyDigest,
+          }))
         ) {
           return null;
         }
@@ -386,6 +390,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                 runId: input.runId,
                 sourceId: input.source.sourceId,
                 errorCode,
+                err: normalizeError(error),
               },
               "Bounded Firepanda public forum search failed",
             );
@@ -474,7 +479,7 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           break;
         }
         const currentAuthority = fresh.authority;
-        let currentConnection = fresh.connection;
+        let currentConnection: IntegrationConnection;
         const currentSource = makeReaderSource(
           currentAuthority,
           discoveryEvidenceQuery(searchDiscovery, candidate.query),
@@ -528,7 +533,6 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                 "Source policy or controls changed during original page read";
               break;
             }
-            currentConnection = afterRead.connection;
           } catch (error) {
             if (!(error instanceof ForumSourceReadError)) throw error;
             const afterReadFailure = await refreshReadAuthorization();
@@ -556,7 +560,6 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                 "Source policy or controls changed before tombstone persistence";
               break;
             }
-            currentConnection = beforeTombstone.connection;
             if ([404, 410].includes(error.statusCode ?? 0)) {
               suppressActiveFallback = true;
             }
@@ -590,6 +593,15 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
                   lifecycle: "deleted",
                 }),
               });
+              const beforeTombstoneWrite = await refreshReadAuthorization();
+              if (!beforeTombstoneWrite) {
+                partialFailure = true;
+                lastFailureCode = "source_controls_changed";
+                lastFailureSummary =
+                  "Source policy or controls changed before tombstone persistence";
+                break;
+              }
+              currentConnection = beforeTombstoneWrite.connection;
               const tombstoneOutcome =
                 await dependencies.socialListening.recordMention(
                   toMentionState(input, currentConnection, deleted),
@@ -652,6 +664,15 @@ export function createPublicForumMarketScoutingSourceExecutor(dependencies: {
           ),
           normalizedContentSha256: normalizedDigest,
         });
+        const beforeEvidenceWrite = await refreshReadAuthorization();
+        if (!beforeEvidenceWrite) {
+          partialFailure = true;
+          lastFailureCode = "source_controls_changed";
+          lastFailureSummary =
+            "Source policy or controls changed before evidence persistence";
+          break;
+        }
+        currentConnection = beforeEvidenceWrite.connection;
         const outcome = await dependencies.socialListening.recordMention(
           toMentionState(input, currentConnection, evidence),
         );
