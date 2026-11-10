@@ -112,6 +112,126 @@ describe("OperatorSetup", () => {
     });
   });
 
+  it("reviews public forum repair inertly and applies the exact scoped patch only on request", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "Temporary relay failure" }), {
+          status: 503,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    const connectionId = "e2222222-2222-4222-8222-222222222222";
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "public-forum",
+          displayName: "Existing forum connection",
+          accountIdentity: "https://legacy.example",
+          secretRef: "OLD_FORUM_SECRET",
+          enabled: false,
+          healthStatus: "misconfigured",
+          lastCheckedAt: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const review = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Review public forum repair",
+    )!;
+    review.click();
+    flushSync(() => {});
+    expect(container.textContent).toContain(publicForumSourceProfile.origin);
+    expect(container.textContent).toContain("marketing.scout");
+    expect(container.textContent).toContain("public_forum.read");
+    expect(container.textContent).toContain("Secret: none");
+    expect(container.textContent).toContain(publicForumSourceProfile.revision);
+    expect(container.textContent).toContain("health unchecked");
+    expect(vi.mocked(submitLanternCommand)).not.toHaveBeenCalled();
+
+    const apply = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Apply repair",
+    ) as HTMLButtonElement;
+    apply.click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Temporary relay failure"),
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "integration_connection.update",
+      applicationId,
+      connectionId,
+      input: {
+        accountIdentity: publicForumSourceProfile.origin,
+        capabilities: ["marketing.scout"],
+        grantedScopes: ["public_forum.read"],
+        secretRef: null,
+        manifestRevision: publicForumSourceProfile.revision,
+      },
+    });
+    const firstKey = vi.mocked(submitLanternCommand).mock.calls[0]?.[1];
+    expect(firstKey).toBeDefined();
+    apply.click();
+    await vi.waitFor(() =>
+      expect(vi.mocked(submitLanternCommand)).toHaveBeenCalledTimes(2),
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[1]).toBe(firstKey);
+  });
+
+  it("refuses enabled and portfolio forum repair and leaves other providers unchanged", () => {
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "f2222222-2222-4222-8222-222222222222",
+          scope: "application",
+          provider: "public-forum",
+          displayName: "Forum",
+          accountIdentity: publicForumSourceProfile.origin,
+          secretRef: null,
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: null,
+        },
+        {
+          id: "a2222222-2222-4222-8222-222222222222",
+          scope: "application",
+          provider: "app-market-mcp",
+          displayName: "Other provider",
+          accountIdentity: "apple-public-market",
+          secretRef: null,
+          enabled: false,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+        {
+          id: "b2222222-2222-4222-8222-222222222222",
+          scope: "portfolio",
+          provider: "public-forum",
+          displayName: "Shared forum",
+          accountIdentity: publicForumSourceProfile.origin,
+          secretRef: null,
+          enabled: false,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+      ],
+    });
+    const reviews = Array.from(container.querySelectorAll("button")).filter(
+      (button) => button.textContent === "Review public forum repair",
+    );
+    expect(reviews).toHaveLength(1);
+    reviews[0]!.click();
+    flushSync(() => {});
+    expect(container.textContent).toContain(
+      "Disable this application-scoped public forum connection before reviewing its repair.",
+    );
+    expect(container.textContent).not.toContain("Repair preview");
+    expect(vi.mocked(submitLanternCommand)).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     applicationSetup.mockReset();
     requireOperatorUser.mockReset();

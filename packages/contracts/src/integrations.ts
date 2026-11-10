@@ -69,7 +69,6 @@ export const IntegrationConnectionPatchSchema =
   IntegrationConnectionInputObjectSchema.omit({
     scope: true,
     provider: true,
-    manifestRevision: true,
     enabled: true,
   })
     .partial()
