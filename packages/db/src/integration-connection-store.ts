@@ -141,21 +141,42 @@ export class PostgresIntegrationConnectionStore implements IntegrationConnection
     raw: IntegrationConnectionPatch,
   ): Promise<IntegrationConnection> {
     const patch = IntegrationConnectionPatchSchema.parse(raw);
-    const current = await this.require(applicationId, connectionId);
-    const rows = await this.sql<ConnectionRow[]>`
-      UPDATE integration_connections SET
-        display_name = ${patch.displayName ?? current.displayName},
-        capabilities = ${this.sql.json(patch.capabilities ?? current.capabilities)},
-        secret_ref = ${patch.secretRef === undefined ? current.secretRef : patch.secretRef},
-        granted_scopes = ${this.sql.json(patch.grantedScopes ?? current.grantedScopes)},
-        account_identity = ${patch.accountIdentity ?? current.accountIdentity},
-        health_status = 'unchecked', health_code = NULL, health_message = NULL,
-        retry_at = NULL, last_checked_at = NULL,
-        updated_at = clock_timestamp(), version = version + 1
-      WHERE id = ${connectionId}
-      RETURNING *
-    `;
-    return mapConnection(requireUpdatedRow(rows));
+    return this.sql.begin(async (tx) => {
+      const rows = await tx<ConnectionRow[]>`
+        SELECT connection.* FROM integration_connections connection
+        JOIN applications context ON context.id = ${applicationId}
+        WHERE connection.company_id = context.company_id
+          AND (connection.application_id = context.id OR connection.scope = 'portfolio')
+          AND connection.id = ${connectionId}
+        FOR UPDATE OF connection
+      `;
+      const currentRow = rows[0];
+      if (!currentRow)
+        throw new IntegrationConnectionNotFoundError(
+          "Integration connection not found",
+        );
+      const current = mapConnection(currentRow);
+      if (patch.manifestRevision !== undefined && current.enabled)
+        throw new IntegrationConnectionStateError(
+          "Enabled connection manifest cannot be repaired",
+        );
+
+      const updated = await tx<ConnectionRow[]>`
+        UPDATE integration_connections SET
+          display_name = ${patch.displayName ?? current.displayName},
+          capabilities = ${tx.json(patch.capabilities ?? current.capabilities)},
+          secret_ref = ${patch.secretRef === undefined ? current.secretRef : patch.secretRef},
+          granted_scopes = ${tx.json(patch.grantedScopes ?? current.grantedScopes)},
+          account_identity = ${patch.accountIdentity ?? current.accountIdentity},
+          manifest_revision = ${patch.manifestRevision ?? current.manifestRevision},
+          health_status = 'unchecked', health_code = NULL, health_message = NULL,
+          retry_at = NULL, last_checked_at = NULL,
+          updated_at = clock_timestamp(), version = version + 1
+        WHERE id = ${connectionId}
+        RETURNING *
+      `;
+      return mapConnection(requireUpdatedRow(updated));
+    });
   }
 
   async setEnabled(

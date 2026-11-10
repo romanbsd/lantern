@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DatabaseClient } from "../src/client.js";
+import type { TransactionSql } from "postgres";
 import {
   IntegrationConnectionConflictError,
   IntegrationConnectionNotFoundError,
@@ -47,6 +48,9 @@ function taggedSql(
       values,
     )) as unknown as DatabaseClient["sql"];
   sql.json = ((value: unknown) => value) as typeof sql.json;
+  sql.begin = (async (
+    callback: (transaction: TransactionSql) => Promise<unknown>,
+  ) => callback(sql as unknown as TransactionSql)) as typeof sql.begin;
   return sql;
 }
 
@@ -135,6 +139,88 @@ describe("PostgresIntegrationConnectionStore", () => {
         "operator-1",
       ),
     ).rejects.toBeInstanceOf(IntegrationConnectionNotFoundError);
+  });
+
+  it("repairs disabled manifest fields under a scoped row lock and preserves omitted values", async () => {
+    let current = row({
+      enabled: false,
+      health_status: "misconfigured",
+      health_code: "legacy_manifest",
+      health_message: "Old source profile",
+      last_checked_at: now,
+    });
+    let updateCalls = 0;
+    const sql = taggedSql(async (statement, values) => {
+      if (statement.includes("select connection.*")) {
+        expect(statement).toContain(
+          "connection.company_id = context.company_id",
+        );
+        expect(statement).toContain("connection.application_id = context.id");
+        expect(statement).toContain("for update of connection");
+        return [current];
+      }
+      updateCalls += 1;
+      expect(statement).toContain("manifest_revision =");
+      current = row({
+        display_name: values[0],
+        capabilities: values[1],
+        secret_ref: values[2],
+        granted_scopes: values[3],
+        account_identity: values[4],
+        manifest_revision: values[5],
+        enabled: false,
+        health_status: "unchecked",
+      });
+      return [current];
+    });
+    await expect(
+      new PostgresIntegrationConnectionStore(sql).update(
+        applicationId,
+        connectionId,
+        {
+          manifestRevision: "2026-11-current",
+          accountIdentity: "https://permies.com",
+          capabilities: ["marketing.scout"],
+          grantedScopes: ["public_forum.read"],
+          secretRef: null,
+        },
+      ),
+    ).resolves.toMatchObject({
+      id: connectionId,
+      applicationId,
+      scope: "application",
+      provider: "fake-provider",
+      displayName: "Fake Provider",
+      accountIdentity: "https://permies.com",
+      manifestRevision: "2026-11-current",
+      capabilities: ["marketing.scout"],
+      grantedScopes: ["public_forum.read"],
+      secretRef: null,
+      enabled: false,
+      health: { status: "unchecked", code: null, message: null, retryAt: null },
+      lastCheckedAt: null,
+    });
+    expect(updateCalls).toBe(1);
+  });
+
+  it("refuses enabled manifest repairs before any update", async () => {
+    let updates = 0;
+    const sql = taggedSql(async (statement) => {
+      if (statement.includes("select connection.*"))
+        return [row({ enabled: true, manifest_revision: "v1" })];
+      updates += 1;
+      return [row()];
+    });
+    await expect(
+      new PostgresIntegrationConnectionStore(sql).update(
+        applicationId,
+        connectionId,
+        {
+          manifestRevision: "2026-11-current",
+        },
+      ),
+    ).rejects.toBeInstanceOf(IntegrationConnectionStateError);
+    expect(updates).toBe(0);
   });
 
   it("updates safe fields, enablement, and health through scoped lookups", async () => {

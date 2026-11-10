@@ -975,6 +975,13 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
   const [accountIdentity, setAccountIdentity] = useState("default");
   const [secretRef, setSecretRef] = useState("LANTERN_PAGESPEED_API_KEY");
   const [portfolio, setPortfolio] = useState(false);
+  const [repairConnectionId, setRepairConnectionId] = useState<string | null>(
+    null,
+  );
+  const repairAttempt = useRef<{
+    connectionId: string;
+    idempotencyKey: IdempotencyKey;
+  } | null>(null);
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
   async function create(event: SubmitEvent<HTMLFormElement>) {
@@ -1032,6 +1039,103 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
     router.refresh();
   }
 
+  function reviewPublicForumRepair(
+    connection: ApplicationSetup["integrationConnections"][number],
+  ) {
+    if (
+      connection.provider !== publicForumProvider ||
+      connection.scope !== "application"
+    )
+      return;
+    if (connection.enabled) {
+      setStatus({
+        kind: "error",
+        message:
+          "Disable this application-scoped public forum connection before reviewing its repair.",
+      });
+      setRepairConnectionId(null);
+      return;
+    }
+    setStatus({ kind: "idle" });
+    setRepairConnectionId(connection.id);
+  }
+
+  async function applyPublicForumRepair(
+    connection: ApplicationSetup["integrationConnections"][number],
+  ) {
+    if (status.kind === "loading") return;
+    if (
+      connection.provider !== publicForumProvider ||
+      connection.scope !== "application" ||
+      connection.enabled ||
+      repairConnectionId !== connection.id
+    ) {
+      setRepairConnectionId(null);
+      setStatus({
+        kind: "error",
+        message:
+          "Repair is available only after reloading a disabled application-scoped public forum connection.",
+      });
+      return;
+    }
+    const attempt =
+      repairAttempt.current?.connectionId === connection.id
+        ? repairAttempt.current
+        : {
+            connectionId: connection.id,
+            idempotencyKey: asIdempotencyKey(crypto.randomUUID()),
+          };
+    repairAttempt.current = attempt;
+    setStatus({ kind: "loading" });
+    try {
+      const response = await submitLanternCommand(
+        {
+          type: "integration_connection.update",
+          applicationId: asApplicationId(setup.id),
+          connectionId: asIntegrationConnectionId(connection.id),
+          input: {
+            accountIdentity: publicForumSourceProfile.origin,
+            capabilities: [marketScoutingCapability],
+            grantedScopes: [publicForumReadScope],
+            secretRef: null,
+            manifestRevision: publicForumSourceProfile.revision,
+          },
+        },
+        attempt.idempotencyKey,
+      );
+      let body: unknown = null;
+      try {
+        body = await response.json();
+      } catch {
+        // The status still classifies a response when its body is invalid.
+      }
+      if (!response.ok) {
+        if (!isOutcomeUnknown({ ok: false, status: response.status }))
+          repairAttempt.current = null;
+        setStatus({
+          kind: "error",
+          message: messageFromResponseBody(response.status, body),
+        });
+        return;
+      }
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error ? error.message : "Repair submission failed.",
+      });
+      return;
+    }
+    repairAttempt.current = null;
+    setRepairConnectionId(null);
+    setStatus({
+      kind: "success",
+      message:
+        "Repair applied. The connection remains disabled with unchecked health.",
+    });
+    router.refresh();
+  }
+
   return (
     <section
       className="space-y-4"
@@ -1059,6 +1163,52 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
             <p className="text-xs text-lantern-muted">
               Health: {connection.healthStatus}
             </p>
+            {connection.provider === publicForumProvider &&
+            connection.scope === "application" ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  disabled={status.kind === "loading"}
+                  onClick={() => reviewPublicForumRepair(connection)}
+                >
+                  Review public forum repair
+                </button>
+                {repairConnectionId === connection.id && !connection.enabled ? (
+                  <div
+                    className="space-y-2 rounded-xl border border-lantern-line p-3"
+                    aria-label={`Public forum repair preview ${connection.id}`}
+                  >
+                    <p className="text-sm font-semibold">Repair preview</p>
+                    <p className="text-sm">
+                      Origin: {publicForumSourceProfile.origin}
+                    </p>
+                    <p className="text-sm">
+                      Capability: {marketScoutingCapability}
+                    </p>
+                    <p className="text-sm">
+                      Granted scope: {publicForumReadScope}
+                    </p>
+                    <p className="text-sm">Secret: none</p>
+                    <p className="text-sm">
+                      Manifest revision: {publicForumSourceProfile.revision}
+                    </p>
+                    <p className="text-xs text-lantern-muted">
+                      Applying leaves the connection disabled and health
+                      unchecked. Enable and check health separately when ready.
+                    </p>
+                    <button
+                      type="button"
+                      className={primaryButtonClass}
+                      disabled={status.kind === "loading"}
+                      onClick={() => void applyPublicForumRepair(connection)}
+                    >
+                      Apply repair
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex gap-2">
               <button
                 type="button"
