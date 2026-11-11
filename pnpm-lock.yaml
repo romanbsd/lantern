@@ -370,8 +370,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@mradex77/google-play-scraper':
-        specifier: ^1.5.0
-        version: 1.5.0
+        specifier: ^1.6.0
+        version: 1.6.0
       csv-parse:
         specifier: ^7.0.3
         version: 7.0.3
@@ -2110,8 +2110,8 @@ packages:
       react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
-  '@mradex77/google-play-scraper@1.5.0':
-    resolution: {integrity: sha512-aqz2Fq+jbP18hOSEZy1QhGw0eEAHgw7mysfkxwhVy5YoVVIKx95uD2fQRRjYUFVUhAuMBw5cyUyCurLHwuwxZw==}
+  '@mradex77/google-play-scraper@1.6.0':
+    resolution: {integrity: sha512-a+/qZvRxPJb3rEm0C8/6RAS+syqrc/pNdBAz5d6Lrr8fxtCp3m5TlS/eloue1Dr5oi7TLHuHkKyd/t1nlLWblg==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -7504,7 +7504,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@mradex77/google-play-scraper@1.5.0':
+  '@mradex77/google-play-scraper@1.6.0':
     dependencies:
       lru-cache: 11.5.3
       zod: 4.6.7
