@@ -20,7 +20,7 @@
     "@lantern/publishing": "workspace:*",
     "@payloadcms/db-postgres": "^3.92.1",
     "@payloadcms/next": "^3.92.1",
-    "@tailwindcss/postcss": "^4.3.4",
+    "@tailwindcss/postcss": "^4.3.5",
     "next": "^16.4.4",
     "payload": "^3.92.1",
     "react": "^19.3.1",
