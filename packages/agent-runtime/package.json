@@ -30,8 +30,8 @@
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
     "eve": "^0.84.1",
-    "pg-boss": "^12.38.0",
-    "postgres": "^4.0.0",
+    "pg-boss": "^12.38.1",
+    "postgres": "^4.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
