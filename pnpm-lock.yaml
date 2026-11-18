@@ -672,8 +672,8 @@ importers:
         specifier: workspace:*
         version: link:../observability
       openai:
-        specifier: ^7.55.0
-        version: 7.55.0(@aws-sdk/credential-provider-node@3.972.95)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4(supports-color@7.2.0))(undici@8.12.3)(ws@8.21.3)(zod@4.6.7)
+        specifier: ^7.57.0
+        version: 7.57.0(@aws-sdk/credential-provider-node@3.972.95)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4(supports-color@7.2.0))(undici@8.12.3)(ws@8.21.3)(zod@4.6.7)
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -5443,8 +5443,8 @@ packages:
     resolution: {integrity: sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==}
     engines: {node: '>=6'}
 
-  openai@7.55.0:
-    resolution: {integrity: sha512-0r4snVSRN46m4wL2vXCW5Xw6CKGPbdNI8t79KZOpe8GKKPmhL8peDXN8YOY/2ipsOVWSfsP/vgkLjTmWB+kMug==}
+  openai@7.57.0:
+    resolution: {integrity: sha512-RbmrdE5NdfW6nGq/FaCJ3KFCZpotoExPzruQUSMCTw/ouUFO08vpvVdSmgmPxQMFAiv9EXZCEXvcWYU+n6NzsQ==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
@@ -10939,7 +10939,7 @@ snapshots:
     dependencies:
       mimic-fn: 2.1.0
 
-  openai@7.55.0(@aws-sdk/credential-provider-node@3.972.95)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4(supports-color@7.2.0))(undici@8.12.3)(ws@8.21.3)(zod@4.6.7):
+  openai@7.57.0(@aws-sdk/credential-provider-node@3.972.95)(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.4(supports-color@7.2.0))(undici@8.12.3)(ws@8.21.3)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.95
       '@smithy/signature-v4': 5.7.5
