@@ -47,7 +47,7 @@ describe("Search Console recorded contract", { concurrent: false }, () => {
 
     expect(definitions).toHaveLength(2);
     expect(serialized).not.toMatch(
-      /authorization|bearer\s|private_key|client_email|assertion|spore\.gugl\.org/i,
+      /authorization|bearer\s|private_key|client_email|assertion|spore\.example\.com/i,
     );
     expect(definitions.map((definition) => definition.path)).toEqual([
       "/webmasters/v3/sites/https%3A%2F%2Fspore.example%2F",

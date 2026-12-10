@@ -32,7 +32,7 @@ render_nginx() {
 	local dest="/etc/nginx/sites-available/lantern.conf"
 	[[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]] ||
 		die "nginx site directories are missing."
-	sed -e "s/lantern\\.gugl\\.org/${APP_HOST}/g" "$src" >"${dest}.new"
+	sed -e "s/lantern\\.example\\.com/${APP_HOST}/g" "$src" >"${dest}.new"
 	mv "${dest}.new" "$dest"
 	ln -sfn "$dest" /etc/nginx/sites-enabled/lantern.conf
 	rm -f /etc/nginx/sites-enabled/default

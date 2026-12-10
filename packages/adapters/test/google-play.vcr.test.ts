@@ -51,7 +51,7 @@ describe("Google Play recorded quality contract", { concurrent: false }, () => {
 
     expect(definitions).toHaveLength(3);
     expect(serialized).not.toMatch(
-      /authorization|bearer\s|private_key|client_email|assertion|org\.gugl\.spore/i,
+      /authorization|bearer\s|private_key|client_email|assertion|com\.example\.spore/i,
     );
     expect(definitions[0]?.path).toContain("/v1beta1/apps:search");
     expect(

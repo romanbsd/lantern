@@ -88,15 +88,14 @@ not required unless requested.
 
 ## Shared local task board
 
-- Development status/ownership lives in `/path/to/lantern/kanban`.
-  Always pass `--dir` explicitly, including from worktrees; never initialize a
-  second live board. Read [the task-board protocol](docs/local-task-board.md).
-- Installed 0.39.0 allowed two simultaneous picks to claim one task. Wrap **all
-  mutations** with `/usr/bin/lockf -k -t 10 /path/to/lantern/kanban/.lantern-cli.lock kanban-md`.
+- Development status/ownership lives in the git-ignored `kanban/` directory at
+  the repository root. Always pass `--dir` explicitly, including from worktrees;
+  never initialize a second live board.
+- Wrap **all mutations** with `/usr/bin/lockf -k -t 10 kanban/.lantern-cli.lock kanban-md`.
   Keep the lock file; do not delete it. TUI is for observation during agent work;
   manual edits use the same locked CLI path. A lock timeout means no mutation ran.
 - Before edits, read the task/spec and claim with a unique session name:
-  `lockf -k -t 10 /path/to/lantern/kanban/.lantern-cli.lock kanban-md pick --dir /path/to/lantern/kanban --claim <session> --status todo --move in-progress`.
+  `lockf -k -t 10 kanban/.lantern-cli.lock kanban-md pick --dir kanban --claim <session> --status todo --move in-progress`.
   Existing assigned/review work: `edit <id> --claim <session>`; stop on refusal.
 - Renew the one-hour lease with `edit <id> --claim <session>` at checkpoints
   (at least every 30 minutes). If expired/reassigned, stop edits and re-establish
@@ -120,7 +119,7 @@ not required unless requested.
   would cost more than the change, retaining independent committed-range review.
   If a concrete blocker requires more investigation, state it before expanding
   scope; do not turn the task into a new tooling project.
-- Use the [fast development pilot](docs/development-fast-path.md): exact task
+- Use the fast development pilot: exact task
   manifests and prerequisite/static/focused checks before paid review; one chosen
   primary lane, default explicitly authorized GPT-6-Luna with exact committed
   proof. Primary review does not require an unsuccessful paid native attempt.
@@ -146,12 +145,12 @@ not required unless requested.
   Jev advice never replaces required checks or OpenCodeReview.
 - Record phase time, available reported usage, OCR rounds/severity and verified
   lessons with the workflow accounting helper. Keep unknown metrics explicit.
-  Before a new spec, consult relevant [planner lessons](docs/planner-memory.md)
+  Before a new spec, consult relevant planner lessons
   and verify their evidence/freshness. Promote only stable, enforceable rules into
   AGENTS.md; retain rationale in Hindsight and tentative heuristics in planner
   memory. Mutable task status remains exclusively on the board.
 
-- Use [development workflow](docs/development-workflow.md) and
+- Use the development workflow and
   [seam recipes](docs/development-seams.md). Prepare the adverse-case matrix first;
   use `node scripts/slice-context.mjs <base>` for bounded handoffs and
   `./scripts/dev-check.sh --from <base>` for cheap iteration. These are not acceptance.
@@ -192,7 +191,7 @@ not required unless requested.
   range. Do not create a review/card per comment. Keep the same review allowance
   across full review, resumes, groups and fixes; exhaustion or unchanged
   no-progress requires a reported replan, never an automatic fresh allowance.
-  See [review allowances](docs/slice-review-allowance.md).
+  See the review allowance notes.
 - Start with shared contracts and the authoritative service/store seam, then
   wire transports and UI. Batch portfolio reads; avoid per-application query
   fan-out.

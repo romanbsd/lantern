@@ -3,6 +3,7 @@
 .serena
 kanban
 var
+docs/internal
 vendor/*
 !vendor/mcp-factory
 !vendor/mcp-factory/**

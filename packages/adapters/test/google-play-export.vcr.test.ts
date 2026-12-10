@@ -72,7 +72,7 @@ describe("Google Play export recorded contract", { concurrent: false }, () => {
 
     expect(definitions).toHaveLength(3);
     expect(serialized).not.toMatch(
-      /authorization|bearer\s|private_key|client_email|assertion|1234567890|org\.gugl\.spore/i,
+      /authorization|bearer\s|private_key|client_email|assertion|1234567890|com\.example\.spore/i,
     );
     expect(
       definitions.filter((definition) => definition.responseIsBinary),

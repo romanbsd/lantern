@@ -44,7 +44,7 @@ describe("Google Play reviews recorded contract", { concurrent: false }, () => {
 
     expect(definitions).toHaveLength(1);
     expect(serialized).not.toMatch(
-      /authorization|bearer\s|private_key|client_email|assertion|org\.gugl\.spore|reviewId|authorName|userComment|nextPageToken/i,
+      /authorization|bearer\s|private_key|client_email|assertion|com\.example\.spore|reviewId|authorName|userComment|nextPageToken/i,
     );
     expect(definitions[0]?.path).toContain(
       "/androidpublisher/v3/applications/com.example.spore/reviews",

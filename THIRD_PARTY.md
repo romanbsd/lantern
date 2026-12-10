@@ -1,5 +1,8 @@
 # Third-party provenance
 
+Lantern itself is licensed under the **GNU Affero General Public License v3.0**
+(`AGPL-3.0-only`). See [`LICENSE`](LICENSE).
+
 The inspected sources and decisions are documented in `docs/upstream-assessment.md`.
 
 When code, prompts, schemas, fixtures, or templates are incorporated, add an entry containing:
@@ -23,11 +26,36 @@ Inspected upstreams and current adoption status:
 | Pulse CMO          | `04626391e581f30dd3cfd89b5dab772292ec1d0c` | MIT                              | Reviewed orchestration concepts adapted into Lantern role packs         |
 | ASO Skills         | `4df730f456c21e42b9a2ea2be89fb32caf787728` | MIT                              | Reviewed ASO context and audit concepts adapted into Lantern role packs |
 | AdClaw             | `25bf9601f30f069dc5c24f4845abc9ce120d809b` | Apache-2.0                       | Integration patterns assessed only; no material incorporated            |
+| ASO Connect        | `7ecb8d977694e71e9cbd548415e78cf89307a946` | AGPL-3.0                         | Optional pinned MCP adapter; separate service boundary                  |
+| app-market-mcp     | `1ba0b15b2177228d0c86d1a330653316f2b1b50c` | MIT                              | Optional read-only market-intelligence MCP adapter                      |
+| mcp-factory        | `01bc5f9c49f37f75e1539d6fe5514d38f67b9e45` | First-party (see note)           | Optional provider MCP servers built into the worker image               |
+
+### Vendored submodules
+
+The `vendor/` directory contains pinned Git submodules, not copied source. A
+fresh clone needs `git clone --recurse-submodules` (or
+`git submodule update --init --recursive`). Each submodule retains its own
+license file; the revisions below are the ones this repository pins.
+
+| Submodule                   | Revision                                   | License                          | Retained notice                                     |
+| --------------------------- | ------------------------------------------ | -------------------------------- | --------------------------------------------------- |
+| `vendor/app-market-mcp`     | `1ba0b15b2177228d0c86d1a330653316f2b1b50c` | MIT                              | `vendor/app-market-mcp/LICENSE`                     |
+| `vendor/aso-connect`        | `7ecb8d977694e71e9cbd548415e78cf89307a946` | AGPL-3.0                         | `vendor/aso-connect/LICENSE`                        |
+| `vendor/aso-skills`         | `4df730f456c21e42b9a2ea2be89fb32caf787728` | MIT                              | `vendor/aso-skills/LICENSE`                         |
+| `vendor/brandcrew`          | `b64942513f4f4f2b93500fb9f90f561f321e6cb6` | MIT                              | `vendor/brandcrew/LICENSE`                          |
+| `vendor/marketing-agent-os` | `adb39acf84ce8920bc6880218eba38f6648aa599` | Apache-2.0 plus upstream notices | `vendor/marketing-agent-os/LICENSE` and `NOTICE.md` |
+| `vendor/mcp-factory`        | `01bc5f9c49f37f75e1539d6fe5514d38f67b9e45` | First-party, no upstream license | `third_party/mcp-factory.NOTICE.md`                 |
+| `vendor/opensoul`           | `32c1d1cbcb84bffbca39068367ef1ec33daa33c2` | MIT                              | `vendor/opensoul/LICENSE`                           |
+| `vendor/pulse-cmo`          | `04626391e581f30dd3cfd89b5dab772292ec1d0c` | MIT                              | `vendor/pulse-cmo/LICENSE`                          |
+
+**mcp-factory note:** `vendor/mcp-factory` points at the maintainer's own
+repository, which does not yet declare a license. It is treated as first-party
+Lantern code under `AGPL-3.0-only`; add a matching `LICENSE` to that repository
+before publishing the submodule or distributing its binaries.
 
 ### Named first adapters (inspection targets only)
 
-These products are named in
-`docs/autonomous-mobile-app-company-milestone-plan.md` as preferred first
+These products are named in the internal milestone plan as preferred first
 adapters. They are **not** runtime pins until a slice records exact revision,
 license notice, and validation. Full notes live in
 `docs/upstream-assessment.md` under "Named first adapters".

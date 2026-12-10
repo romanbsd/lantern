@@ -24,3 +24,6 @@ var/tools/
 /kanban/
 /var/development-backups/
 .turbo/
+
+# Internal planning/specs kept locally, not published
+docs/internal/

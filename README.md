@@ -8,31 +8,28 @@ for verified email, recovery, explicit activation/funding and the manual retenti
 boundary, and [the SaaS plan](docs/saas-mvp-plan.md) for scope. Billing and teams
 are deferred; a local rehearsal is not public-production acceptance.
 
-## Development progress
+## Documentation
 
-The shared local development board is managed with `kanban-md`:
+Start with the [documentation index](docs/README.md). It covers architecture,
+local and VPS deployment, operations, provider adapters, and testing guidance.
+Internal planning and slice specifications are intentionally not published.
+
+Clone with submodules, because provider adapters and the worker image use
+pinned `vendor/` revisions:
 
 ```sh
-kanban-md tui --dir /path/to/lantern/kanban
+git clone --recurse-submodules https://github.com/romanbsd/lantern.git
+# existing checkout:
+git submodule update --init --recursive
 ```
-
-Agents use that same directory from every worktree. See the
-[task-board protocol](docs/local-task-board.md) for claims, handoffs, backups and
-evidence-based closure. This is a local development tracker, not Lantern's runtime
-control plane or a production-readiness certificate.
 
 ## Run locally with Docker
 
 Requirements: Docker with Compose v2.
 
-For the private real-app pilot on this Mac (USD 20 per app, execution paused
-until approved), use the [local pilot runbook](docs/local-real-app-pilot.md).
-The gateway binds only to loopback. Signed-in staff can monitor local service
-health at `/operations`, alongside portfolio attention and fleet views.
-
-For a staged first-use checklist, safe Mycologist pilot, and production
-promotion criteria, follow the
-[operational pilot launch plan](docs/operational-pilot-launch-plan.md).
+The gateway binds only to loopback by default. Signed-in staff can monitor
+local service health at `/operations`, alongside portfolio attention and fleet
+views.
 
 ```sh
 ./scripts/docker-local.sh
@@ -364,9 +361,8 @@ normalizes textual localizations, deletes the edit without validating or
 committing it, then atomically records evidence and the versioned snapshot.
 Opt-in `includeScreenshots` adds only `edits_images_list`, verifies bounded
 PNG/JPEG bytes against the provider hash, and stores images plus source receipts
-through the shared object backend before recording a snapshot. See
-[screenshot capture](docs/slice-m08-google-play-screenshot-capture.md) for limits
-and the separate live-proof requirement. Native reads
+through the shared object backend before recording a snapshot. Screenshot
+capture is bounded and requires a separate live-account proof. Native reads
 remain the parity oracle, and Cloud Storage exports remain separate. Apple
 textual snapshots reuse the official JWT boundary through a separate
 application-scoped `apple-app-store-connect` connection with capability
@@ -379,11 +375,10 @@ Apple's optional `includeScreenshots` reads current App Asset Library placements
 captures rendered PNG/JPEG bytes from the Apple CDN, and stores image artifacts
 and a source receipt before the listing snapshot. Metadata-only remains the
 default. This verifies observed bytes and dimensions, not an original-upload
-checksum; see [Apple screenshot capture](docs/slice-m08-apple-screenshot-capture.md)
-for bounds, refusal cases and the separate live-account proof requirement.
-The listing workspace can queue native iOS refreshes with retained request IDs;
-see [Apple refresh controls](docs/slice-m08-apple-listing-collection-controls.md)
-for retry behavior and the renewed-proposal workflow after source drift.
+checksum; capture is bounded, fails closed on refusal cases, and requires a
+separate live-account proof. The listing workspace can queue native iOS
+refreshes with retained request IDs; retries and renewed proposals after source
+drift are approval-gated.
 
 AppTweak keyword intelligence uses an application-scoped `apptweak`
 connection with capability `aso.keyword_metrics.collect.apptweak`, grant
@@ -587,7 +582,7 @@ port default to `127.0.0.1:2000` and accept `LANTERN_EVE_HOST_BIND` and
 `LANTERN_EVE_HOST_PORT`.
 
 Run `node scripts/eve-restart-drill.mjs` for the separate, disposable
-[in-flight process-restart drill](docs/slice-w02a-eve-inflight-restart-drill.md).
+in-flight process-restart drill.
 It retains scoped evidence, needs no provider key, and exits nonzero unless the
 original session completes without repeating its checkpoint effect. The local
 0.77.0 drill currently times out; continuity is not restart certification.
@@ -640,7 +635,7 @@ metadata; it fails closed if the API key or authorization material would be
 written. The adapter contract test and billed-tool integration test both replay
 the same sanitized session. Broader UnifAPI operations remain pending.
 
-For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
+For the runtime design, extension seams, and tradeoffs, see [the architecture guide](docs/architecture.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). For the current SaaS scope, see [the SaaS plan](docs/saas-mvp-plan.md).
 
 Operational recovery utilities are intentionally explicit: `scripts/backup.sh`
 creates a validated age-encrypted dual-database bundle,
@@ -884,11 +879,8 @@ write. See `docs/growthbook-experiment-operations.md`.
 
 ## Development checks
 
-For the reusable Sol planning / Luna implementation workflow, including Jev
-advice, kanban claims, mandatory OpenCodeReview, accounting and planner learning,
-see [workflow setup](docs/sol-luna-workflow.md).
-
-After installing the pnpm workspace dependencies:
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor workflow. After
+installing the pnpm workspace dependencies:
 
 ```sh
 ./scripts/quality.sh
@@ -913,3 +905,11 @@ use. The default llama.cpp-compatible embedding endpoint is
 Embedding failures fall back to keyword ranking, and Mnemon failures fall
 back to PostgreSQL recall. Integration tests require PostgreSQL with pgvector
 and the guarded `DATABASE_URL` test database.
+
+## License
+
+Lantern is licensed under the **GNU Affero General Public License v3.0**
+(`AGPL-3.0-only`). See [LICENSE](LICENSE).
+
+Security reports follow [SECURITY.md](SECURITY.md). Third-party provenance and
+retained notices are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
