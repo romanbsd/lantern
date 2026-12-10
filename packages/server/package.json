@@ -28,9 +28,9 @@
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
     "@lantern/runwisp": "workspace:*",
-    "better-auth": "^1.7.29",
+    "better-auth": "^1.7.30",
     "express": "^5.3.0",
-    "nodemailer": "^10.6.2",
+    "nodemailer": "^10.6.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
