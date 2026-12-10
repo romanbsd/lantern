@@ -11,6 +11,7 @@ outside the published repository.
 
 ## Deployment and operations
 
+- [Local operations runbook](operations-runbook.md)
 - [Native Ubuntu deployment](VPS_DEPLOYMENT.md)
 - [Native Git-push deployment](git-push-deployment.md)
 - [SaaS operator runbook](saas-operations.md)
