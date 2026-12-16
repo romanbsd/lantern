@@ -31,12 +31,12 @@
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
     "eve": "^0.84.1",
-    "pg-boss": "^12.40.0",
-    "postgres": "^4.2.0",
+    "pg-boss": "^12.41.0",
+    "postgres": "^4.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }
