@@ -27,27 +27,27 @@
     "typecheck": "tsc --incremental -p tsconfig.json --noEmit --tsBuildInfoFile .turbo/typecheck.tsbuildinfo"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1182.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@daytona/sdk": "^0.226.1",
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/core": "workspace:*",
     "@lantern/observability": "workspace:*",
-    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@mradex77/google-play-scraper": "^1.6.0",
     "cheerio": "1.2.0",
     "csv-parse": "^7.0.3",
-    "fflate": "^0.8.3",
-    "google-auth-library": "^11.3.4",
+    "fflate": "^0.8.4",
+    "google-auth-library": "^11.4.0",
     "image-size": "^2.3.0",
-    "ipaddr.js": "2.2.0",
-    "jose": "^6.2.19",
+    "ipaddr.js": "2.5.0",
+    "jose": "^6.3.1",
     "json-canonicalize": "^3.0.1",
-    "undici": "^8.14.0",
+    "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }
