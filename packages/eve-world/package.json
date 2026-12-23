@@ -18,7 +18,7 @@
   "dependencies": {
     "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",
-    "@workflow/world": "5.4.5",
+    "@workflow/world": "5.5.2",
     "@workflow/world-postgres": "5.0.5",
     "pg": "^8.23.1"
   },
