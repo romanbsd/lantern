@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.134",
+    "@ai-sdk/openai": "^4.0.141",
     "@lantern/agent-runtime": "workspace:*",
     "@lantern/eve-world": "workspace:*",
     "@workflow/world-postgres": "5.0.5",
