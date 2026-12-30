@@ -1,3 +1,4 @@
+import nock from "nock";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DaytonaCodingSandboxProvider } from "../src/daytona-coding-sandbox.js";
@@ -54,6 +55,29 @@ describe("Daytona recorded contract", { concurrent: false }, () => {
     expect(outcome.blocked.networkBlockAll).toBe(true);
     expect(outcome.afterDelete).toBeNull();
   }, 120_000);
+
+  it("keeps a custom endpoint and its credential isolated even on failure", async () => {
+    const endpoint = "https://sandbox.example.invalid";
+    nock.disableNetConnect();
+    const cloud = nock("https://app.daytona.io").get(/.*/).reply(500);
+    const custom = nock(endpoint)
+      .matchHeader("authorization", `Bearer ${daytonaVcrApiKeyPlaceholder}`)
+      .get("/lantern/api/sandbox/missing")
+      .reply(404, { message: "Sandbox not found" });
+    try {
+      const provider = new DaytonaCodingSandboxProvider({
+        apiKey: daytonaVcrApiKeyPlaceholder,
+        apiUrl: `${endpoint}/lantern/api`,
+        snapshot: "offline",
+      });
+      await expect(provider.get("missing")).resolves.toBeNull();
+      custom.done();
+      expect(cloud.isDone()).toBe(false);
+    } finally {
+      nock.cleanAll();
+      nock.enableNetConnect();
+    }
+  });
 
   it("stores no credentials and records honest provenance", () => {
     const serialized = readFileSync(

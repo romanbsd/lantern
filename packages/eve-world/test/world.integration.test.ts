@@ -120,7 +120,7 @@ describe.skipIf(!url)(
               "private-stream",
               Buffer.from("foreign fixture"),
             ),
-          ).rejects.toMatchObject({ cause: { code: "42501" } });
+          ).rejects.toMatchObject({ code: "42501" });
           expect(
             (await director.world.runs.list()).data.map((run) => run.runId),
           ).toEqual([a]);
@@ -142,6 +142,27 @@ describe.skipIf(!url)(
             director.pool.query(
               `UPDATE workflow.workflow_runs SET lantern_role_key='researcher' WHERE id=$1`,
               [a],
+            ),
+          ).rejects.toMatchObject({ code: "42501" });
+          await director.pool.query(
+            `INSERT INTO workflow.workflow_rate_limits (scope, key) VALUES ('lantern_eve_director_', 'owned')`,
+          );
+          expect(
+            (
+              await researcher.pool.query(
+                "SELECT key FROM workflow.workflow_rate_limits",
+              )
+            ).rows,
+          ).toEqual([]);
+          await expect(
+            researcher.pool.query(
+              `INSERT INTO workflow.workflow_lock_keys (scope, key, state) VALUES ('lantern_eve_director_', 'foreign', '{}')`,
+            ),
+          ).rejects.toMatchObject({ code: "42501" });
+          await expect(
+            director.pool.query(
+              `INSERT INTO workflow.workflow_run_delivery_leases (run_id, owner_job_id) VALUES ($1, 1)`,
+              [b],
             ),
           ).rejects.toMatchObject({ code: "42501" });
           const queued = vi.spyOn(director.world, "queue");
@@ -263,7 +284,7 @@ describe.skipIf(!url)(
           const runtime = pathToFileURL(
             join(
               dirname(require.resolve("eve/package.json")),
-              "dist/src/internal/workflow/runtime.js",
+              "dist/src/hosts/workflow/world.js",
             ),
           ).href;
           const loaded = await promisify(execFile)(

@@ -1,0 +1,15 @@
+diff --git a/lib/test.js b/lib/test.js
+--- a/lib/test.js
++++ b/lib/test.js
+@@ -296,9 +296,7 @@
+    */// eslint-disable-next-line class-methods-use-this
+   formatServerUrl(app, addr, path) {
+-    // Map wildcard addresses of servers passed in already listening to the
+-    // IPv4 loopback so SuperAgent does not construct an IPv6 loopback URL;
+-    // explicit IPv6-only servers retain their own address family below.
++    // A v6-only wildcard can share its port with another v4 listener.
+     let host = addr.address;
+-    if (host === '::') host = '127.0.0.1';
++    if (host === '::') host = '::1';
+     else if (host === '0.0.0.0') host = '127.0.0.1';
+     if (host.includes(':')) host = `[${host}]`;

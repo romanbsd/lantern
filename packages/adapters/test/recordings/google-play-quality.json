@@ -23,8 +23,8 @@
           "displayName": "Spellbook"
         },
         {
-          "name": "apps/com.example.spore",
-          "packageName": "com.example.spore",
+          "name": "apps/org.example.lantern.replay",
+          "packageName": "org.example.lantern.replay",
           "displayName": "Spore"
         }
       ]
@@ -40,7 +40,7 @@
   {
     "scope": "https://playdeveloperreporting.googleapis.com:443",
     "method": "POST",
-    "path": "/v1beta1/apps/com.example.spore/crashRateMetricSet:query",
+    "path": "/v1beta1/apps/org.example.lantern.replay/crashRateMetricSet:query",
     "body": {
       "timelineSpec": {
         "aggregationPeriod": "DAILY",
@@ -79,7 +79,7 @@
   {
     "scope": "https://playdeveloperreporting.googleapis.com:443",
     "method": "POST",
-    "path": "/v1beta1/apps/com.example.spore/anrRateMetricSet:query",
+    "path": "/v1beta1/apps/org.example.lantern.replay/anrRateMetricSet:query",
     "body": {
       "timelineSpec": {
         "aggregationPeriod": "DAILY",

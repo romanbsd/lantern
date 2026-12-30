@@ -1,7 +1,7 @@
 # In-house provider MCPs
 
 Lantern pins Play, Google Analytics and App Store Connect together in
-`vendor/mcp-factory` at `01bc5f9c49f37f75e1539d6fe5514d38f67b9e45`.
+`vendor/mcp-factory` at `0f34222ae85207c95b04c94a6d51dad18fb28cff`.
 The parent submodule revision is the build source of truth; provider domain
 contracts and connection manifest revisions are independent of package version.
 

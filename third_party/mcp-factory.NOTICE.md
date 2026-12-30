@@ -2,12 +2,15 @@
 
 `vendor/mcp-factory` points at the maintainer's own repository
 <https://github.com/romanbsd/mcp_factory>, pinned at revision
-`01bc5f9c49f37f75e1539d6fe5514d38f67b9e45`.
+`0f34222ae85207c95b04c94a6d51dad18fb28cff`.
 
-The upstream repository does not currently contain a `LICENSE` file. The
-maintainer intends this code to be distributed under the same terms as Lantern
-(`AGPL-3.0-only`). A matching `LICENSE` should be added to the upstream
-repository before publishing the submodule or distributing its binaries.
+The workspace manifest declares MIT. The core library, provider-auth and
+Google Analytics manifests inherit that declaration. Google Play and App Store
+Connect omit the license field at this revision. There is no standalone
+upstream LICENSE file in the pinned tree.
 
-The provider MCP binaries are optional and are only included in the Docker
-worker image when that build stage is enabled.
+The worker build copies three provider binaries from the separate Rust build
+stage. Before distributing those binaries or the worker image, obtain the
+maintainer's explicit terms for the two undeclared packages and preserve the
+corresponding copyright and license notices. The Lantern license covers the
+Lantern integration code.

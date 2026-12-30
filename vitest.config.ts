@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Match the host's Eve imports and the root restart harness even when pnpm
+  // installs distinct peer contexts for the CLI and the role workspaces.
+  resolve: { dedupe: ["eve"] },
   test: {
     include: [
       "packages/*/test/**/*.test.ts",

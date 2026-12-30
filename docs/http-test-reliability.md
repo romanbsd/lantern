@@ -1,13 +1,13 @@
 # Keep HTTP tests on their own listener
 
-Lantern pins a small **test-only Supertest 7.3.1 patch** in
-`patches/supertest@7.3.1.patch`, registered in `pnpm-workspace.yaml` and hashed
+Lantern pins a small **test-only Supertest 7.3.2 patch** in
+`patches/supertest@7.3.2.patch`, registered in `pnpm-workspace.yaml` and hashed
 in `pnpm-lock.yaml`. Install with the normal frozen lockfile workflow. Do not
 remove this patch merely because a flaky test passes independently.
 
 ## Why it exists
 
-Supertest 7.3.1 converts an IPv6 wildcard listener (`::`) into an IPv4 client
+Supertest 7.3.2 converts an IPv6 wildcard listener (`::`) into an IPv4 client
 address (`127.0.0.1`). Those addresses need not identify the same service:
 an IPv4 listener can coexist on that port. On this development host a native
 stress diagnostic reached a different service over IPv4 while `::1` on the same
@@ -40,7 +40,7 @@ process via `vitest.vcr.config.ts`; the patch does not change that boundary.
 
 ## Remove the patch safely
 
-When upgrading Supertest, inspect its `serverAddress` implementation. Remove
+When upgrading Supertest, inspect its `formatServerUrl` implementation. Remove
 the pinned patch only when upstream preserves the listener's address family
 and the same-port regression passes against the unpatched upstream package.
 Update the lockfile and rerun focused tests, the full quality gate and builds.

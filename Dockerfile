@@ -6,7 +6,7 @@ COPY vendor/aso-connect/package.json vendor/aso-connect/package-lock.json ./
 RUN npm config set allow-scripts better-sqlite3 --location=project \
     && npm config set strict-allow-scripts true --location=project \
     && npm ci --omit=dev --ignore-scripts \
-    && npm install --no-save --package-lock=false --omit=dev better-sqlite3@13.0.3
+    && npm install --no-save --package-lock=false --omit=dev better-sqlite3@13.2.0
 COPY vendor/aso-connect ./
 
 FROM node:26-trixie-slim AS build
@@ -19,10 +19,10 @@ WORKDIR /workspace
 # npm 11 refuses dependency install scripts unless they are named. Without
 # pnpm's postinstall, the global binary is a stub and `pnpm fetch` rejects
 # the lockfile flag this image relies on.
-RUN npm install -g --allow-scripts=pnpm pnpm@12.6.0
+RUN npm install -g --allow-scripts=pnpm pnpm@12.31.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
-# pnpm 12.6.0 accepts --frozen-lockfile on install, not on fetch. The install
+# pnpm 12.31.0 accepts --frozen-lockfile on install, not on fetch. The install
 # below still refuses a lockfile drift.
 RUN pnpm fetch
 
@@ -41,7 +41,7 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
   ./scripts/build.sh
 
 FROM rust:1.99-slim-trixie AS firepanda-build
-ARG FIREPANDA_REVISION=6c0dcdcaa376efb143e64bda1ffcf00061bdf3f5
+ARG FIREPANDA_REVISION=33ec4cfea3cb56097e5f862a852d8d96b67cf11e
 WORKDIR /source/firepanda
 RUN apt-get update \
 && apt-get install -y --no-install-recommends git python3 ca-certificates \
@@ -54,9 +54,9 @@ RUN apt-get update \
 RUN cargo build --locked --release --target-dir /tmp/firepanda-target \
 && mkdir -p /out \
 && install -m 0755 /tmp/firepanda-target/release/firepanda /out/firepanda \
-&& python3 scripts/install-lightpanda.py --release 1.0.2 --output /out/lightpanda \
+&& python3 scripts/install-lightpanda.py --release 1.0.4 --output /out/lightpanda \
 && test -s /out/lightpanda.json \
-&& test "$(python3 -c 'import json; print(json.load(open("/out/lightpanda.json"))["release"])')" = "1.0.2" \
+&& test "$(python3 -c 'import json; print(json.load(open("/out/lightpanda.json"))["release"])')" = "1.0.4" \
 && rm -rf /tmp/firepanda-target
 FROM rust:1.99-slim-trixie AS mcp-factory-build
 WORKDIR /source
@@ -75,7 +75,7 @@ RUN cargo build --locked --release --target-dir /tmp/mcp-target \
 FROM python:3.14-slim-trixie AS runtime-base
 SHELL ["/bin/bash", "-lc"]
 ENV NVM_DIR=/opt/nvm \
-    NODE_VERSION=26.8.1
+    NODE_VERSION=26.11.1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates tar xz-utils libatomic1 git \
     && mkdir -p "$NVM_DIR" \

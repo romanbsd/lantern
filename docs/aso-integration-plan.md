@@ -299,7 +299,7 @@ exposed because Lantern already owns PostgreSQL rank checkpoints and public
 market sensing; adopting provider-local history would create a second
 authority. The pinned upstream revision locks `better-sqlite3` 12.9.0, whose
 declared engine range excludes Node 26. Lantern replaces only that install
-artifact with pinned `better-sqlite3` 13.0.3, allowing the isolated adapter to
+artifact with pinned `better-sqlite3` 13.2.0, allowing the isolated adapter to
 share Lantern's Node 26 runtime without modifying the submodule.
 Credential-free validation is subprocess-exercised; a production-credential
 current-metadata read remains an operational proof, not a prerequisite for the

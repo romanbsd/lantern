@@ -60,7 +60,7 @@ const sources = {
   brandCrew: {
     project: "BrandCrew",
     url: "https://github.com/E-mmanuelM/brandcrew",
-    revision: "b64942513f4f4f2b93500fb9f90f561f321e6cb6",
+    revision: "aa3f03a30acba59a787f78218592fd182547ffab",
     license: "MIT",
     adaptedConcepts: [
       "separate research, direction, production, and quality roles",
@@ -70,7 +70,7 @@ const sources = {
   marketingAgentOs: {
     project: "Marketing Agent OS",
     url: "https://github.com/iamwaqargulzar/Marketing-Agent-OS",
-    revision: "adb39acf84ce8920bc6880218eba38f6648aa599",
+    revision: "bc59a063363f8a1cfbfa8d1d1c11e29f1675fb54",
     license: "Apache-2.0",
     adaptedConcepts: [
       "evidence-labelled recommendations",
@@ -90,7 +90,7 @@ const sources = {
   asoSkills: {
     project: "ASO Skills",
     url: "https://github.com/Eronred/aso-skills",
-    revision: "4df730f456c21e42b9a2ea2be89fb32caf787728",
+    revision: "ed3ede48e242866a85b9bb88c5bcdb1771cbc655",
     license: "MIT",
     adaptedConcepts: [
       "application context before store analysis",

@@ -30,11 +30,13 @@ const runtimeLoaded: unknown = await import(
   pathToFileURL(
     join(
       dirname(require.resolve("eve/package.json")),
-      "dist/src/internal/workflow/runtime.js",
+      "dist/src/hosts/workflow/world-lifecycle.js",
     ),
   ).href
 );
-const runtime = runtimeLoaded as { setWorld: (world: unknown) => void };
+const runtime = runtimeLoaded as {
+  registerWorkflowWorldCloser: (close: () => Promise<void>) => void;
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -45,17 +47,6 @@ describe("pinned Eve Workflow shutdown patch", () => {
   it("closes the installed world once across concurrent signal and close hooks before exit", async () => {
     vi.stubEnv("EVE_DEV", undefined);
     vi.stubEnv("VERCEL_ENV", undefined);
-    const keys = [
-      "cache",
-      "stubbedCache",
-      "cachePromise",
-      "stubbedCachePromise",
-    ].map((name) => Symbol.for(`@workflow/world//${name}`));
-    const previous = keys.map((key) => ({
-      key,
-      present: Reflect.has(globalThis, key),
-      value: Reflect.get(globalThis, key) as unknown,
-    }));
     let release!: () => void;
     const pending = new Promise<void>((resolve) => {
       release = resolve;
@@ -66,7 +57,7 @@ describe("pinned Eve Workflow shutdown patch", () => {
     const signals = new Map<string, () => void>();
     let closeHook!: () => Promise<void>;
     try {
-      runtime.setWorld({ specVersion: 8, close });
+      runtime.registerWorkflowWorldCloser(close);
       installSandboxShutdownHandlers({
         log,
         process: {
@@ -94,10 +85,7 @@ describe("pinned Eve Workflow shutdown patch", () => {
       expect(close).toHaveBeenCalledTimes(1);
       expect(log).not.toHaveBeenCalled();
     } finally {
-      for (const entry of previous) {
-        if (entry.present) Reflect.set(globalThis, entry.key, entry.value);
-        else Reflect.deleteProperty(globalThis, entry.key);
-      }
+      release();
     }
   });
   it("does not finish shutdown while Workflow closure is pending", async () => {

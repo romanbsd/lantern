@@ -1,13 +1,12 @@
 diff --git a/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js b/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js
-index eaa5feff2d1270924ba691dc2d0ec438a1fbc8dd..303d6910f413a44da7dd8b382b9abc8197e79ab3 100644
 --- a/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js
 +++ b/dist/src/internal/nitro/host/sandbox-shutdown-plugin.js
 @@ -1 +1,82 @@
--import{isEveDevEnvironment}from"#internal/application/dev-environment.js";import{shutdownActiveSandboxConnections}from"#execution/sandbox/active-connections.js";const SHUTDOWN_SIGNALS=[`SIGINT`,`SIGTERM`];let installed=!1;function shouldInstallSandboxShutdown(e){return!(isEveDevEnvironment()||e.EVE_DEVELOPMENT_SANDBOX_RUN_ID!==void 0||e.VERCEL!==void 0)}async function runSandboxShutdown(e){let t,n=new Promise(n=>{t=setTimeout(()=>{e(`eve: sandbox shutdown timed out; continuing exit`),n()},15e3),t.unref?.()});try{await Promise.race([shutdownActiveSandboxConnections({log:e}),n])}finally{clearTimeout(t)}}function exitCodeForSignal(e){return e===`SIGINT`?130:143}function installSandboxShutdownHandlers(e){if(shouldInstallSandboxShutdown(e.process.env)){e.nitroApp?.hooks?.hook(`close`,async()=>{await runSandboxShutdown(e.log)});for(let t of SHUTDOWN_SIGNALS)e.process.once(t,()=>{runSandboxShutdown(e.log).finally(()=>{e.process.exit(exitCodeForSignal(t))})})}}function sandboxShutdownPlugin(e){installed||(installed=!0,installSandboxShutdownHandlers({log:e=>console.error(e),nitroApp:e,process}))}export{sandboxShutdownPlugin as default,installSandboxShutdownHandlers,runSandboxShutdown,shouldInstallSandboxShutdown};
+-import{isEveDevEnvironment}from"../../application/dev-environment.js";import{isVercelEnvironment}from"../../../shared/vercel-environment.js";function shouldInstallSandboxShutdown(e){return!(isEveDevEnvironment()||e.EVE_DEVELOPMENT_SANDBOX_RUN_ID!==void 0||isVercelEnvironment(e))}async function runSandboxShutdown(e){let t;let n=new Promise(n=>{t=setTimeout(()=>{e(`eve: sandbox shutdown timed out; continuing exit`),n()},15e3),t.unref?.()});try{let{shutdownActiveSandboxConnections:t}=await import(`../../../sandbox/runtime/active-connections.js`);await Promise.race([t({log:e}),n])}finally{clearTimeout(t)}}function installSandboxShutdown(e){shouldInstallSandboxShutdown(e.env)&&e.nitroApp?.hooks?.hook(`close`,async()=>{await runSandboxShutdown(e.log)})}function sandboxShutdownPlugin(e){installSandboxShutdown({env:process.env,log:e=>console.error(e),nitroApp:e})}export{sandboxShutdownPlugin as default,installSandboxShutdown,runSandboxShutdown,shouldInstallSandboxShutdown};
 \ No newline at end of file
-+import { getWorld } from "#internal/workflow/runtime.js";
-+import { isEveDevEnvironment } from "#internal/application/dev-environment.js";
-+import { shutdownActiveSandboxConnections } from "#execution/sandbox/active-connections.js";
++import { closeInstalledWorkflowWorld } from "../../../hosts/workflow/world-lifecycle.js";
++import { isEveDevEnvironment } from "../../application/dev-environment.js";
++import { isVercelEnvironment } from "../../../shared/vercel-environment.js";
 +
 +const SHUTDOWN_SIGNALS = [`SIGINT`, `SIGTERM`];
 +let installed = !1;
@@ -16,11 +15,11 @@ index eaa5feff2d1270924ba691dc2d0ec438a1fbc8dd..303d6910f413a44da7dd8b382b9abc81
 +  return !(
 +    isEveDevEnvironment() ||
 +    env.EVE_DEVELOPMENT_SANDBOX_RUN_ID !== void 0 ||
-+    env.VERCEL !== void 0
++    isVercelEnvironment(env)
 +  );
 +}
 +
-+async function runSandboxShutdown(log, closeWorld = async () => (await getWorld()).close?.()) {
++async function runSandboxShutdown(log, closeWorld = closeInstalledWorkflowWorld) {
 +  let timer;
 +  const timedOut = new Promise((resolve) => {
 +    timer = setTimeout(() => {
@@ -33,7 +32,7 @@ index eaa5feff2d1270924ba691dc2d0ec438a1fbc8dd..303d6910f413a44da7dd8b382b9abc81
 +    await Promise.race([
 +      Promise.allSettled([
 +        Promise.resolve().then(closeWorld),
-+        shutdownActiveSandboxConnections({ log }),
++        import("../../../sandbox/runtime/active-connections.js").then(({ shutdownActiveSandboxConnections }) => shutdownActiveSandboxConnections({ log })),
 +      ]).then((results) => {
 +        for (let index = 0; index < results.length; index++) {
 +          const result = results[index];

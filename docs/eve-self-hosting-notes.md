@@ -2,13 +2,13 @@
 
 Pinned for the Lantern Eve fleet control plane:
 
-| Component       | Version / path                                           |
-| --------------- | -------------------------------------------------------- |
-| Eve             | `^0.81.1` / locked `0.81.1` (`apps/eve-marketing-team`)  |
-| RunWisp         | `^1.5.0` (locked `1.5.0`, `@lantern/runwisp` dependency) |
-| RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`            |
-| Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`           |
-| RunWisp control | Unix socket `/run/lantern/runwisp.sock`, `User=lantern`  |
+| Component       | Version / path                                             |
+| --------------- | ---------------------------------------------------------- |
+| Eve             | `^1.31.0` / locked `1.31.0` (`apps/eve-marketing-team`)    |
+| RunWisp         | `^1.15.0` (locked `1.15.0`, `@lantern/runwisp` dependency) |
+| RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`              |
+| Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`             |
+| RunWisp control | Unix socket `/run/lantern/runwisp.sock`, `User=lantern`    |
 
 ## Unix sockets
 
@@ -56,6 +56,17 @@ Locked decisions that supersede earlier draft wording:
   (`runwisp openapi`) captured from the installed binary.
 
 ## Restart / Workflow caveats
+
+Before upgrading to Eve 1.31 and Workflow Postgres 5.9, drain all workers
+and back up the database. Run `node scripts/prepare-eve-workflow.mjs --role-isolation` with the operator
+migration connection in `DATABASE_URL` before starting the new workers. The policy manifest now covers run
+delivery leases, lock calls, application-scoped locks and rate limits,
+start-hook decisions and retention markers. Preparation refuses to claim
+existing unowned decisions or markers. Investigate those rows with the fleet
+stopped. Never infer their owner from the worker that happens to start first.
+
+Keep the old binaries and matching backup together. A healthy role process
+alone cannot verify replay of an older in-flight workflow.
 
 The bounded local mid-turn drill
 reproduces non-completion within 60 seconds after process replacement on
@@ -123,7 +134,7 @@ an old Eve workflow replay.
 
 ## Host assumptions
 
-- Ubuntu/Debian VPS, Node compatible with the pinned Eve `0.81.1`, `pnpm` workspace.
+- Ubuntu/Debian VPS, Node compatible with the pinned Eve `1.31.0`, `pnpm` workspace.
 - Secrets in root-owned env files under `/etc/lantern/eve-workers/`.
 - One shared Workflow database if/when enabled (`WORKFLOW_QUEUE_NAMESPACE=eve`
   unless the pinned Eve docs remove it).

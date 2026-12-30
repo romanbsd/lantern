@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import postgres from "postgres";
 
 const execFileAsync = promisify(execFile);
-const EXPECTED_WORKFLOW_VERSION = "5.0.5";
+const EXPECTED_WORKFLOW_VERSION = "5.9.0";
 const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const LOCK_WAIT_MS = BOOTSTRAP_TIMEOUT_MS + 10_000;
 class PreparationError extends Error {
@@ -25,7 +25,7 @@ const require = createRequire(
 );
 const fingerprints = {
   "dist/queue.js":
-    "6b738e34db3ce92fdc014041ee3921667eb53c82b5ab9e209bf85ce5b7d6785e",
+    "c85c915dbfac7aa9265fc348f66f796bc92daa5fabd752ccf259a0c2e3ae2bd5",
   "src/drizzle/migrations/0008_migrate_pgboss_to_graphile.sql":
     "7da1117d95a01052882f3f33bf9dfc768cbc469db4e701ae5c3bc3bb81ece450",
 };

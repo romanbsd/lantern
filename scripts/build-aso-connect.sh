@@ -26,6 +26,6 @@ NPM_CONFIG_USERCONFIG="$policy_file" $npm_command install \
   --package-lock=false \
   --omit=dev \
   --prefix "$source_dir" \
-  better-sqlite3@13.0.3
+  better-sqlite3@13.2.0
 echo "ASO Connect ready at pinned revision: $source_dir/mcp-server.js"
 echo "Set LANTERN_ASO_CONNECT_COMMAND=$repository_root/scripts/run-aso-connect-mcp.sh"

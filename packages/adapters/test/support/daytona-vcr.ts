@@ -3,7 +3,11 @@ import { fileURLToPath } from "node:url";
 import nock from "nock";
 
 type Definition = nock.Definition;
-import { daytonaSdkVersion } from "../../src/daytona-coding-sandbox.js";
+import {
+  daytonaSdkVersion,
+  daytonaCustomSdkVersion,
+  usesDaytonaCloud,
+} from "../../src/daytona-coding-sandbox.js";
 
 const fixtureName = "daytona-sandbox-lifecycle.json";
 const fixtureDirectory = fileURLToPath(
@@ -35,12 +39,10 @@ export function daytonaVcrConfig(): {
   apiUrl: string;
   target: string;
   image: string;
-  useDeprecatedPolling: true;
 } {
   const base = {
     target: nonEmpty(process.env.LANTERN_DAYTONA_TARGET) ?? "us",
     image: "node:22-bookworm",
-    useDeprecatedPolling: true as const,
   };
   if (process.env.LANTERN_VCR_RECORD !== "1") {
     return {
@@ -79,7 +81,9 @@ export async function withDaytonaVcr<T>(
     if (isRecording) {
       const provenance: DaytonaVcrProvenance = {
         source: "recorded",
-        sdkVersion: daytonaSdkVersion,
+        sdkVersion: usesDaytonaCloud(daytonaVcrConfig().apiUrl)
+          ? daytonaSdkVersion
+          : daytonaCustomSdkVersion,
         recordedAt: new Date().toISOString(),
         note: "Recorded against the configured Daytona API; replay proves SDK/adapter compatibility with that response, not current provider behavior.",
       };

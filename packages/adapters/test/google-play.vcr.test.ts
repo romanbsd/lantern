@@ -58,7 +58,7 @@ describe("Google Play recorded quality contract", { concurrent: false }, () => {
       definitions
         .slice(1)
         .every((definition) =>
-          definition.path?.includes("/apps/com.example.spore/"),
+          definition.path?.includes("/apps/org.example.lantern.replay/"),
         ),
     ).toBe(true);
     expect(Object.keys(definitions[0]?.reqheaders ?? {})).toEqual(["accept"]);

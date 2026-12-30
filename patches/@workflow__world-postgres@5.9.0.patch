@@ -1,8 +1,7 @@
 diff --git a/dist/queue.js b/dist/queue.js
-index 4ddc987279488b361878d922bc9ba8bef00ea80a..30b3e78d55d3e514d9bf0ad0d4ac61cb7007b3b2 100644
 --- a/dist/queue.js
 +++ b/dist/queue.js
-@@ -504,44 +504,6 @@ export function createQueue(config, pool) {
+@@ -849,44 +849,6 @@
          catch { }
          return { type: 'completed' };
      }
@@ -47,17 +46,16 @@ index 4ddc987279488b361878d922bc9ba8bef00ea80a..30b3e78d55d3e514d9bf0ad0d4ac61cb
      async function startRunnerWhenExecutorIsReady() {
          if (closing || runner || runnerStart) {
              return;
-@@ -581,7 +543,7 @@ export function createQueue(config, pool) {
+@@ -927,7 +889,7 @@
                          logger: graphileLogger,
                      });
                      await workerUtils.migrate();
 -                    await migratePgBossJobs(workerUtils);
 +                    // Lantern's pg-boss and legacy staging data are not owned here.
-                     await startRunnerWhenExecutorIsReady();
-                 }
-                 catch (err) {
+                     if (!config.skipWorkers) {
+                         await startRunnerWhenExecutorIsReady();
+                     }
 diff --git a/src/drizzle/migrations/0008_migrate_pgboss_to_graphile.sql b/src/drizzle/migrations/0008_migrate_pgboss_to_graphile.sql
-index 25ec8c039e1c625fb763a8e577360573f0ca1063..cf8d900a7e86387fd514574ce1c7afa984a1ade2 100644
 --- a/src/drizzle/migrations/0008_migrate_pgboss_to_graphile.sql
 +++ b/src/drizzle/migrations/0008_migrate_pgboss_to_graphile.sql
 @@ -1,20 +1,4 @@

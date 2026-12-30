@@ -2,7 +2,7 @@
   {
     "scope": "https://androidpublisher.googleapis.com:443",
     "method": "GET",
-    "path": "/androidpublisher/v3/applications/com.example.spore/reviews?maxResults=25",
+    "path": "/androidpublisher/v3/applications/org.example.lantern.replay/reviews?maxResults=25",
     "body": "",
     "status": 200,
     "response": {},

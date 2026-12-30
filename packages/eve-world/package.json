@@ -19,13 +19,13 @@
     "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",
     "@workflow/world": "5.5.3",
-    "@workflow/world-postgres": "5.0.5",
+    "@workflow/world-postgres": "5.9.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/pg": "8.23.1",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

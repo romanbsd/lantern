@@ -90,6 +90,16 @@ jobs that are not terminal.
   Update the env var named by the connection's `secretRef`, then restart the
   worker.
 
+## SDK compatibility
+
+Daytona Cloud uses the 2.x SDK through its `.v0` compatibility client. The
+existing snapshot, network, timeout and cleanup contracts still apply.
+Configure a custom host with `LANTERN_DAYTONA_API_URL`. Lantern routes that
+credential to the 0.244 client because the 2.x constructor rejects custom
+API URLs. A failed custom request never falls back to Cloud. Keep
+`DAYTONA_V0_API_URL` unset. The adapter rejects that separate SDK override
+when using Cloud.
+
 ## Refresh the Daytona replay
 
 The replay committed in `packages/adapters/test/recordings/` is **synthetic**

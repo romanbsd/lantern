@@ -25,7 +25,7 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Growth OS
 
 - Source: `https://github.com/nocodework/growth-os`
-- Inspected revision: `f059920ec11687d19002cf1893d3fcbc0a0fbb51`
+- Inspected revision: `01dffa035182ecbfae29ae04cd4b760d0d026373`
 - License: MIT
 - Runtime: Python CLI/MCP with read-side GA4, GSC, and PageSpeed adapters.
 - Reusable: read-only analytics contracts, credential onboarding guidance, portable adapter/MCP boundary.
@@ -143,7 +143,7 @@ are replaced together.
 
 ### Eve 0.81.1 upgrade review (2026-10-21)
 
-Lantern now pins `eve@0.81.1` in the host fixture, marketing role app, agent
+Lantern previously pinned `eve@0.81.1` in the host fixture, marketing role app, agent
 runtime, and the root development dependency. The 0.78.0–0.81.1 notes contain
 no breaking rename of `defineAgent`, `defineTool`, `disableTool`, or
 `eve/client`. The published sandbox shutdown file is unchanged from 0.77.0, so
@@ -151,13 +151,22 @@ the Workflow-world close patch moved to `patches/eve@0.81.1.patch`. Drain
 active sessions before replacing role bundles; a session still resumes by its
 existing session ID.
 
+### Eve 1.31 and PostgreSQL Workflow 5.9
+
+Eve now closes the installed Workflow world through its host lifecycle.
+Lantern also invokes the same closer on direct process signals and awaits
+sandbox cleanup. The queue ownership patch still prevents Workflow from
+adopting or dropping Lantern's separate pg-boss jobs. Read the
+[upgrade procedure](eve-self-hosting-notes.md#restart--workflow-caveats)
+before replacing the fleet.
+
 ## RunWisp
 
 - Source: `https://github.com/runwisp/runwisp`; GPL-3.0-or-later.
 - Published package reviewed on 2026-09-25: `runwisp@1.0.1` (Go daemon shipped
   as a per-platform binary behind the npm wrapper). Lantern now declares
-  `^1.5.0` in `packages/runwisp`; the 1.0.1 binary validation below does not
-  establish 1.5.0 compatibility. Lantern runs the daemon from its own systemd unit and
+  `^1.15.0` in `packages/runwisp`; the 1.0.1 binary validation below does not
+  establish 1.15.0 compatibility. Lantern runs the daemon from its own systemd unit and
   container entrypoint, never through `runwisp service install`.
 - Integration decision: RunWisp supervises the Eve role processes; Lantern's
   PostgreSQL `eve_fleet_agents` remains the desired-state source and the
@@ -191,10 +200,8 @@ pending.
 
 - Source: in-house `https://github.com/romanbsd/mcp_factory`, vendored as the
   `vendor/mcp-factory` submodule at
-  `d26c72c69d22f404665e39bfff0296b30d9463db`; `google-play-mcp` package version
-  `0.1.0`. The repository has no license file because it is owned in-house; do
-  not redistribute it as third-party licensed code without an explicit license
-  decision.
+  `0f34222ae85207c95b04c94a6d51dad18fb28cff`. The Play package is `0.2.0`. See the
+  [provider notice](../third_party/mcp-factory.NOTICE.md) for licensing scope.
 - Reviewed replacement of the prior Lantern pin
   `3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`: the histories diverged at
   `30a8a05a0d9b025da35152beee3ebfdc3d927779`. The old side contained one local
@@ -256,7 +263,7 @@ pending.
 ## BrandCrew
 
 - Source: `https://github.com/E-mmanuelM/brandcrew`
-- Inspected revision: `b64942513f4f4f2b93500fb9f90f561f321e6cb6`
+- Inspected revision: `aa3f03a30acba59a787f78218592fd182547ffab`
 - License: MIT
 - Runtime: shell/skill workflows, cron, Telegram, Supabase, Playwright.
 - Reusable: research → direction → ideation → writing → scoring → approval workflow and performance-pattern feedback.
@@ -269,7 +276,7 @@ pending.
 ## Marketing Agent OS
 
 - Source: `https://github.com/iamwaqargulzar/Marketing-Agent-OS`
-- Inspected revision: `adb39acf84ce8920bc6880218eba38f6648aa599`
+- Inspected revision: `bc59a063363f8a1cfbfa8d1d1c11e29f1675fb54`
 - License: Apache-2.0 wrapper with retained per-source licenses.
 - Runtime: portable instruction skills with optional standard-library Python helpers.
 - Reusable: a small audited subset covering product marketing, SEO, content quality, CRO, experiments, analytics, and referrals.
@@ -278,7 +285,7 @@ pending.
 ## ASO Skills
 
 - Source: `https://github.com/Eronred/aso-skills`
-- Inspected revision: `4df730f456c21e42b9a2ea2be89fb32caf787728`
+- Inspected revision: `ed3ede48e242866a85b9bb88c5bcdb1771cbc655`
 - License: MIT
 - Runtime: portable instruction skills and reference material.
 - Reusable: application context before analysis; explicit platform, locale,

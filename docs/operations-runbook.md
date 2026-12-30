@@ -322,7 +322,7 @@ has a separate bounded adapter.
 
 The pinned upstream revision still locks `better-sqlite3` 12.9.0, whose engine
 range stops at Node 25. Lantern's build helper replaces only that native package
-with pinned `better-sqlite3` 13.0.3, which supports Node 22 and newer. The
+with pinned `better-sqlite3` 13.2.0, which supports Node 22 and newer. The
 adapter therefore runs on Lantern's normal Node 26 runtime in Docker and native
 Linux; no second Node installation is required.
 Run `./scripts/aso-connect-smoke.mjs` to exercise the credential-free validation

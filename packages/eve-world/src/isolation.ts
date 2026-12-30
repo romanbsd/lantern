@@ -1,9 +1,25 @@
 import { MARKETING_EVE_FLEET_ROLES } from "@lantern/contracts";
 
-const ROLE_KEYED_TABLES = ["workflow_runs", "workflow_stream_chunks"] as const;
+// Hook refusals and retention tombstones may have no matching live run.
+const DETACHED_TABLES = [
+  "workflow_start_hook_admissions",
+  "workflow_swept_runs",
+] as const;
+const EXISTING_ROLE_TABLES = [
+  "workflow_runs",
+  "workflow_stream_chunks",
+] as const;
+const ROLE_KEYED_TABLES = [
+  ...EXISTING_ROLE_TABLES,
+  ...DETACHED_TABLES,
+] as const;
+const SCOPED_TABLES = ["workflow_lock_keys", "workflow_rate_limits"] as const;
 
 const WORKFLOW_ROLE_TABLES = [
   ...ROLE_KEYED_TABLES,
+  ...SCOPED_TABLES,
+  "workflow_lock_calls",
+  "workflow_run_delivery_leases",
   "workflow_events",
   "workflow_event_slots",
   "workflow_steps",
@@ -14,6 +30,9 @@ const WORKFLOW_ROLE_TABLES = [
 ] as const;
 
 // Trusted static identifiers only; never interpolate user configuration here.
+const baseTables = EXISTING_ROLE_TABLES.map((name) => `'${name}'`).join(",");
+const detached = DETACHED_TABLES.map((name) => `'${name}'`).join(",");
+const scoped = SCOPED_TABLES.map((name) => `'${name}'`).join(",");
 const tables = WORKFLOW_ROLE_TABLES.map((name) => `'${name}'`).join(",");
 const roles = MARKETING_EVE_FLEET_ROLES.map((name) => `'${name}'`).join(",");
 const keyedTables = ROLE_KEYED_TABLES.map((name) => `'${name}'`).join(",");
@@ -52,7 +71,7 @@ BEGIN
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM workflow.%I LIMIT 1)', t) INTO populated;
       IF populated THEN RAISE EXCEPTION 'Refusing unowned existing Workflow state'; END IF;
     END LOOP;
-    FOREACH t IN ARRAY ARRAY[${keyedTables}] LOOP
+    FOREACH t IN ARRAY ARRAY[${baseTables}] LOOP
       EXECUTE format($column$ALTER TABLE workflow.%I ADD COLUMN lantern_role_key text NOT NULL
         DEFAULT current_setting('lantern.workflow_role', true)$column$, t);
     END LOOP;
@@ -62,6 +81,16 @@ BEGIN
     SELECT version INTO recorded_version FROM workflow.lantern_role_isolation WHERE id = 1;
     IF recorded_version IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'Unknown Workflow isolation version'; END IF;
   END IF;
+  -- Workflow 5.0 installations predate these tables. Refuse unattested data
+  -- rather than assigning it to the current operator during an upgrade.
+  FOREACH t IN ARRAY ARRAY[${detached}] LOOP
+    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = format('workflow.%I', t)::regclass
+      AND attname = 'lantern_role_key' AND NOT attisdropped) THEN
+      EXECUTE format('SELECT EXISTS (SELECT FROM workflow.%I LIMIT 1)', t) INTO populated;
+      IF populated THEN RAISE EXCEPTION 'Refusing unowned existing Workflow state'; END IF;
+      EXECUTE format('ALTER TABLE workflow.%I ADD COLUMN lantern_role_key text', t);
+    END IF;
+  END LOOP;
   FOREACH t IN ARRAY ARRAY[${keyedTables}] LOOP
     -- Repair owned defaults/nullability/checks, never attest an unknown column
     -- shape or a foreign role constraint as canonical isolation.
@@ -87,7 +116,10 @@ BEGIN
     EXECUTE format('ALTER TABLE workflow.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE workflow.%I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS lantern_role_scope ON workflow.%I', t);
-    IF t = 'workflow_runs' THEN
+    IF t IN (${scoped}) THEN
+      EXECUTE format('CREATE POLICY lantern_role_scope ON workflow.%I USING
+        (scope = ''lantern_eve_'' || current_setting(''lantern.workflow_role'', true) || ''_'')', t);
+    ELSIF t = 'workflow_runs' OR t IN (${detached}) THEN
       EXECUTE format('CREATE POLICY lantern_role_scope ON workflow.%I USING
         (lantern_role_key = current_setting(''lantern.workflow_role'', true))', t);
     ELSIF t = 'workflow_stream_chunks' THEN

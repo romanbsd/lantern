@@ -19,8 +19,8 @@ import { z } from "zod";
 import { isMain, repositoryRoot } from "./development-lib.mjs";
 
 const versions = Object.freeze({
-  "@workflow/world": "5.0.5",
-  "@workflow/world-postgres": "5.0.5",
+  "@workflow/world": "5.5.3",
+  "@workflow/world-postgres": "5.9.0",
 });
 const packageNames = Object.keys(versions);
 export const dependencyToolName = "lantern_read_dependency_source";

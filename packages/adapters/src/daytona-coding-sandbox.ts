@@ -1,12 +1,13 @@
+import { Daytona, V0_API_URL } from "@daytona/sdk";
+import * as customSdk from "@daytona/sdk-custom";
 import {
-  Daytona,
   DaytonaConnectionError,
   DaytonaError,
   DaytonaNotFoundError,
   DaytonaProcessExecutionTimeoutError,
   DaytonaTimeoutError,
   type Sandbox,
-} from "@daytona/sdk";
+} from "@daytona/sdk/v0";
 import {
   CodingSandboxProviderError,
   type CodingSandboxCloneRequest,
@@ -18,11 +19,18 @@ import {
 } from "@lantern/contracts";
 
 /**
- * Targets @daytona/sdk 0.226.1. The adapter is the only place provider
+ * Targets @daytona/sdk 2.22.0. The adapter is the only place provider
  * shapes exist; Lantern sees CodingSandboxObservedState and
  * CodingSandboxProviderError only.
  */
-export const daytonaSdkVersion = "^0.226.1";
+export const daytonaSdkVersion = "2.22.0";
+export const daytonaCustomSdkVersion = "0.244.0";
+
+export function usesDaytonaCloud(apiUrl?: string): boolean {
+  return (
+    apiUrl === undefined || apiUrl === V0_API_URL || apiUrl === `${V0_API_URL}/`
+  );
+}
 
 export type DaytonaCodingSandboxConfig = {
   apiKey: string;
@@ -31,8 +39,6 @@ export type DaytonaCodingSandboxConfig = {
   /** Exactly one of snapshot or image selects the sandbox base. */
   snapshot?: string;
   image?: string;
-  /** Replay tests only: the SDK's HTTP polling path is recordable by nock. */
-  useDeprecatedPolling?: boolean;
 };
 
 type DaytonaSandbox = Pick<
@@ -74,6 +80,38 @@ export type DaytonaClientLike = {
   ): Promise<void>;
 };
 
+function createClient(config: DaytonaCodingSandboxConfig): DaytonaClientLike {
+  const { apiKey, apiUrl } = config;
+  // SDK 2.x rejects custom URLs, even through .v0. Pass them verbatim to
+  // the compatible client and never retry them against the Cloud endpoint.
+  if (apiUrl !== undefined && !usesDaytonaCloud(apiUrl)) {
+    if (!apiUrl.trim())
+      throw new CodingSandboxProviderError(
+        "Empty Daytona API URL",
+        "daytona_invalid_url",
+        "rejected",
+      );
+    return new customSdk.Daytona({ apiKey, apiUrl });
+  }
+  // The root SDK honors this process-wide development override even in v0.
+  // Lantern routes jobs by explicit worker configuration only.
+  if (process.env.DAYTONA_V0_API_URL?.trim()) {
+    throw new CodingSandboxProviderError(
+      "Use LANTERN_DAYTONA_API_URL to select a Daytona endpoint",
+      "daytona_ambient_url",
+      "rejected",
+    );
+  }
+  return new Daytona({ apiKey }).v0;
+}
+
+function isMissing(error: unknown): boolean {
+  return (
+    error instanceof DaytonaNotFoundError ||
+    error instanceof customSdk.DaytonaNotFoundError
+  );
+}
+
 const fileDownloadTimeoutSeconds = 60;
 const deleteTimeoutSeconds = 120;
 
@@ -99,14 +137,7 @@ export class DaytonaCodingSandboxProvider implements CodingSandboxProvider {
         "rejected",
       );
     }
-    this.client =
-      client ??
-      new Daytona({
-        apiKey: config.apiKey,
-        ...(config.apiUrl ? { apiUrl: config.apiUrl } : {}),
-        ...(config.target ? { target: config.target } : {}),
-        ...(config.useDeprecatedPolling ? { useDeprecatedPolling: true } : {}),
-      });
+    this.client = client ?? createClient(config);
   }
 
   async create(
@@ -125,6 +156,7 @@ export class DaytonaCodingSandboxProvider implements CodingSandboxProvider {
     const sandbox = await this.call("create", () =>
       this.client.create({
         ...base,
+        ...(this.config.target ? { target: this.config.target } : {}),
         labels: spec.labels,
         // Deleted as soon as it stops; the wall-clock TTL bounds a lost worker.
         ephemeral: true,
@@ -144,7 +176,7 @@ export class DaytonaCodingSandboxProvider implements CodingSandboxProvider {
     try {
       return observe(await this.client.get(sandboxId));
     } catch (error) {
-      if (error instanceof DaytonaNotFoundError) return null;
+      if (isMissing(error)) return null;
       throw mapError("get", error);
     }
   }
@@ -217,7 +249,10 @@ export class DaytonaCodingSandboxProvider implements CodingSandboxProvider {
       };
     } catch (error) {
       // The daemon enforces the timeout and kills the process before replying.
-      if (error instanceof DaytonaProcessExecutionTimeoutError) {
+      if (
+        error instanceof DaytonaProcessExecutionTimeoutError ||
+        error instanceof customSdk.DaytonaProcessExecutionTimeoutError
+      ) {
         return {
           exitCode: null,
           output: "",
@@ -261,13 +296,13 @@ export class DaytonaCodingSandboxProvider implements CodingSandboxProvider {
     try {
       sandbox = await this.client.get(sandboxId);
     } catch (error) {
-      if (error instanceof DaytonaNotFoundError) return;
+      if (isMissing(error)) return;
       throw mapError("delete", error);
     }
     try {
       await this.client.delete(sandbox, deleteTimeoutSeconds, true);
     } catch (error) {
-      if (error instanceof DaytonaNotFoundError) return;
+      if (isMissing(error)) return;
       throw mapError("delete", error);
     }
   }
@@ -349,7 +384,7 @@ function mapError(
   error: unknown,
 ): CodingSandboxProviderError {
   if (error instanceof CodingSandboxProviderError) return error;
-  if (error instanceof DaytonaNotFoundError) {
+  if (isMissing(error)) {
     return new CodingSandboxProviderError(
       `Daytona ${operation}: not found`,
       "daytona_not_found",
@@ -358,7 +393,9 @@ function mapError(
   }
   if (
     error instanceof DaytonaTimeoutError ||
-    error instanceof DaytonaConnectionError
+    error instanceof DaytonaConnectionError ||
+    error instanceof customSdk.DaytonaTimeoutError ||
+    error instanceof customSdk.DaytonaConnectionError
   ) {
     return new CodingSandboxProviderError(
       `Daytona ${operation}: outcome unknown`,
@@ -366,7 +403,10 @@ function mapError(
       "ambiguous",
     );
   }
-  if (error instanceof DaytonaError) {
+  if (
+    error instanceof DaytonaError ||
+    error instanceof customSdk.DaytonaError
+  ) {
     const status = error.statusCode ?? 0;
     const ambiguous = status === 0 || status >= 500;
     return new CodingSandboxProviderError(

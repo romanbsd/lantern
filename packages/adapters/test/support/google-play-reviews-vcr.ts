@@ -9,7 +9,7 @@ const fixtureName = "google-play-reviews-empty.json";
 const fixtureDirectory = fileURLToPath(
   new URL("../recordings/", import.meta.url),
 );
-const replayAccountIdentity = "applications/com.example.spore";
+const replayAccountIdentity = "applications/org.example.lantern.replay";
 const replayAccessToken = "vcr-replay-token";
 
 export function googlePlayReviewsVcrAccountIdentity(): string {

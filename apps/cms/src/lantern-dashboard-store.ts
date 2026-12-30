@@ -44,7 +44,10 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
 export function getLanternGrowthStageStore() {
   return new PostgresGrowthStageStore(getDashboardResources().database.sql);
 }
-export function getLanternStageEvidenceStore() {
+export function getLanternStageEvidenceStore(): Pick<
+  PostgresEvidenceStore,
+  "getManyForModel"
+> {
   const store = new PostgresEvidenceStore(getDashboardResources().database.sql);
   return {
     getManyForModel: (applicationId: string, evidenceIds: readonly string[]) =>

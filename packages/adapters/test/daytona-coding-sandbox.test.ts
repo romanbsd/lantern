@@ -5,13 +5,14 @@ import {
   DaytonaNotFoundError,
   DaytonaProcessExecutionTimeoutError,
   DaytonaTimeoutError,
-} from "@daytona/sdk";
+} from "@daytona/sdk/v0";
 import { CodingSandboxProviderError } from "@lantern/contracts";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   DaytonaCodingSandboxProvider,
   daytonaSdkVersion,
+  daytonaCustomSdkVersion,
   type DaytonaClientLike,
 } from "../src/daytona-coding-sandbox.js";
 
@@ -76,6 +77,9 @@ describe("DaytonaCodingSandboxProvider", () => {
       readFileSync(new URL("../package.json", import.meta.url), "utf8"),
     ) as { dependencies: Record<string, string> };
     expect(manifest.dependencies["@daytona/sdk"]).toBe(daytonaSdkVersion);
+    expect(manifest.dependencies["@daytona/sdk-custom"]).toBe(
+      `npm:@daytona/sdk@${daytonaCustomSdkVersion}`,
+    );
   });
 
   it("refuses to construct without a key or with an ambiguous base", () => {
@@ -92,6 +96,29 @@ describe("DaytonaCodingSandboxProvider", () => {
     ).toThrow(/exactly one/);
     expect(() => new DaytonaCodingSandboxProvider({ apiKey: "k" })).toThrow(
       /exactly one/,
+    );
+  });
+
+  it("refuses an unexpected Cloud endpoint override before creating the SDK", () => {
+    vi.stubEnv("DAYTONA_V0_API_URL", "https://unconfigured.invalid/api");
+    try {
+      expect(
+        () =>
+          new DaytonaCodingSandboxProvider({
+            snapshot: "lantern-coding",
+            apiKey: "fixture-key",
+          }),
+      ).toThrow(/LANTERN_DAYTONA_API_URL/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("selects the configured target on each create", async () => {
+    const { client } = fakeClient();
+    await provider(client, { target: "eu" }).create(spec);
+    expect(client.create).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "eu" }),
     );
   });
 

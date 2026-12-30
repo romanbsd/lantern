@@ -8,6 +8,7 @@ const url = databaseUrlForTests();
 describe.skipIf(!url)("Workflow isolation adoption", () => {
   it.each([
     "unowned-state",
+    "unowned-retention",
     "unknown-policy",
     "unknown-role-check",
     "unexpected-role-type",
@@ -24,7 +25,9 @@ describe.skipIf(!url)("Workflow isolation adoption", () => {
       try {
         await prepareEveWorkflow(target.toString());
         const installed =
-          kind === "unknown-role-check" || kind === "unexpected-role-type";
+          kind === "unowned-retention" ||
+          kind === "unknown-role-check" ||
+          kind === "unexpected-role-type";
         if (installed)
           await prepareEveWorkflow(target.toString(), { roleIsolation: true });
         const before =
@@ -34,7 +37,11 @@ describe.skipIf(!url)("Workflow isolation adoption", () => {
           : [];
         if (kind === "unowned-state")
           await sql`insert into workflow.workflow_runs (id, deployment_id, status, name) values ('unowned-legacy-state','legacy','pending','workflow//legacy')`;
-        else if (kind === "unknown-policy")
+        else if (kind === "unowned-retention") {
+          // Simulate a version-1 manifest and a newly upgraded, populated table.
+          await sql`alter table workflow.workflow_swept_runs drop column lantern_role_key cascade`;
+          await sql`insert into workflow.workflow_swept_runs (run_id) values ('unowned-retention')`;
+        } else if (kind === "unknown-policy")
           await sql`create policy foreign_policy on workflow.workflow_runs using (true)`;
         else if (kind === "unknown-role-check")
           await sql`alter table workflow.workflow_runs add constraint foreign_role_check check (lantern_role_key <> 'director')`;
@@ -56,7 +63,16 @@ describe.skipIf(!url)("Workflow isolation adoption", () => {
           expect(await sql`select id from workflow.workflow_runs`).toEqual([
             { id: "unowned-legacy-state" },
           ]);
-        else if (kind === "unknown-policy")
+        else if (kind === "unowned-retention") {
+          expect(
+            await sql`select run_id from workflow.workflow_swept_runs`,
+          ).toEqual([{ run_id: "unowned-retention" }]);
+          expect(
+            await sql`select attname from pg_attribute
+            where attrelid='workflow.workflow_swept_runs'::regclass
+              and attname='lantern_role_key' and not attisdropped`,
+          ).toEqual([]);
+        } else if (kind === "unknown-policy")
           expect(
             await sql`select policyname from pg_policies where schemaname='workflow'`,
           ).toEqual([{ policyname: "foreign_policy" }]);

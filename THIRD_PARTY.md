@@ -20,15 +20,15 @@ Inspected upstreams and current adoption status:
 | Project            | Inspected revision                         | License                          | Current adoption status                                                 |
 | ------------------ | ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------- |
 | OpenSoul           | `32c1d1cbcb84bffbca39068367ef1ec33daa33c2` | MIT                              | Authentication boundary adapted; no OpenSoul runtime                    |
-| Growth OS          | `f059920ec11687d19002cf1893d3fcbc0a0fbb51` | MIT                              | Pinned Python dependency and bounded adapter; no production caller yet  |
-| BrandCrew          | `b64942513f4f4f2b93500fb9f90f561f321e6cb6` | MIT                              | Reviewed workflow concepts adapted into Lantern role packs              |
-| Marketing Agent OS | `adb39acf84ce8920bc6880218eba38f6648aa599` | Apache-2.0 plus upstream notices | Reviewed evidence and quality concepts adapted into Lantern role packs  |
+| Growth OS          | `01dffa035182ecbfae29ae04cd4b760d0d026373` | MIT                              | Pinned Python dependency and bounded adapter; no production caller yet  |
+| BrandCrew          | `aa3f03a30acba59a787f78218592fd182547ffab` | MIT                              | Reviewed workflow concepts adapted into Lantern role packs              |
+| Marketing Agent OS | `bc59a063363f8a1cfbfa8d1d1c11e29f1675fb54` | Apache-2.0 plus upstream notices | Reviewed evidence and quality concepts adapted into Lantern role packs  |
 | Pulse CMO          | `04626391e581f30dd3cfd89b5dab772292ec1d0c` | MIT                              | Reviewed orchestration concepts adapted into Lantern role packs         |
-| ASO Skills         | `4df730f456c21e42b9a2ea2be89fb32caf787728` | MIT                              | Reviewed ASO context and audit concepts adapted into Lantern role packs |
+| ASO Skills         | `ed3ede48e242866a85b9bb88c5bcdb1771cbc655` | MIT                              | Reviewed ASO context and audit concepts adapted into Lantern role packs |
 | AdClaw             | `25bf9601f30f069dc5c24f4845abc9ce120d809b` | Apache-2.0                       | Integration patterns assessed only; no material incorporated            |
 | ASO Connect        | `7ecb8d977694e71e9cbd548415e78cf89307a946` | AGPL-3.0                         | Optional pinned MCP adapter; separate service boundary                  |
 | app-market-mcp     | `1ba0b15b2177228d0c86d1a330653316f2b1b50c` | MIT                              | Optional read-only market-intelligence MCP adapter                      |
-| mcp-factory        | `01bc5f9c49f37f75e1539d6fe5514d38f67b9e45` | First-party (see note)           | Optional provider MCP servers built into the worker image               |
+| mcp-factory        | `0f34222ae85207c95b04c94a6d51dad18fb28cff` | First-party (see note)           | Optional provider MCP servers built into the worker image               |
 
 ### Vendored submodules
 
@@ -41,17 +41,17 @@ license file; the revisions below are the ones this repository pins.
 | --------------------------- | ------------------------------------------ | -------------------------------- | --------------------------------------------------- |
 | `vendor/app-market-mcp`     | `1ba0b15b2177228d0c86d1a330653316f2b1b50c` | MIT                              | `vendor/app-market-mcp/LICENSE`                     |
 | `vendor/aso-connect`        | `7ecb8d977694e71e9cbd548415e78cf89307a946` | AGPL-3.0                         | `vendor/aso-connect/LICENSE`                        |
-| `vendor/aso-skills`         | `4df730f456c21e42b9a2ea2be89fb32caf787728` | MIT                              | `vendor/aso-skills/LICENSE`                         |
-| `vendor/brandcrew`          | `b64942513f4f4f2b93500fb9f90f561f321e6cb6` | MIT                              | `vendor/brandcrew/LICENSE`                          |
-| `vendor/marketing-agent-os` | `adb39acf84ce8920bc6880218eba38f6648aa599` | Apache-2.0 plus upstream notices | `vendor/marketing-agent-os/LICENSE` and `NOTICE.md` |
-| `vendor/mcp-factory`        | `01bc5f9c49f37f75e1539d6fe5514d38f67b9e45` | First-party, no upstream license | `third_party/mcp-factory.NOTICE.md`                 |
+| `vendor/aso-skills`         | `ed3ede48e242866a85b9bb88c5bcdb1771cbc655` | MIT                              | `vendor/aso-skills/LICENSE`                         |
+| `vendor/brandcrew`          | `aa3f03a30acba59a787f78218592fd182547ffab` | MIT                              | `vendor/brandcrew/LICENSE`                          |
+| `vendor/marketing-agent-os` | `bc59a063363f8a1cfbfa8d1d1c11e29f1675fb54` | Apache-2.0 plus upstream notices | `vendor/marketing-agent-os/LICENSE` and `NOTICE.md` |
+| `vendor/mcp-factory`        | `0f34222ae85207c95b04c94a6d51dad18fb28cff` | Workspace MIT, see note          | `third_party/mcp-factory.NOTICE.md`                 |
 | `vendor/opensoul`           | `32c1d1cbcb84bffbca39068367ef1ec33daa33c2` | MIT                              | `vendor/opensoul/LICENSE`                           |
 | `vendor/pulse-cmo`          | `04626391e581f30dd3cfd89b5dab772292ec1d0c` | MIT                              | `vendor/pulse-cmo/LICENSE`                          |
 
-**mcp-factory note:** `vendor/mcp-factory` points at the maintainer's own
-repository, which does not yet declare a license. It is treated as first-party
-Lantern code under `AGPL-3.0-only`; add a matching `LICENSE` to that repository
-before publishing the submodule or distributing its binaries.
+**mcp-factory note:** The upstream workspace declares MIT. Some provider
+manifests omit the license field and the repository has no top-level license
+file. Check [the distribution note](third_party/mcp-factory.NOTICE.md) before
+shipping worker images or binaries.
 
 ### Named first adapters (inspection targets only)
 

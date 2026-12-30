@@ -34,7 +34,7 @@ function fixture() {
   mkdirSync(join(packageRoot, "dist"), { recursive: true });
   writeFileSync(
     join(packageRoot, "package.json"),
-    JSON.stringify({ name: "@workflow/world-postgres", version: "5.0.5" }),
+    JSON.stringify({ name: "@workflow/world-postgres", version: "5.9.0" }),
   );
   const linkRoot = join(root, "packages/eve-world/node_modules/@workflow");
   mkdirSync(linkRoot, { recursive: true });
@@ -82,7 +82,7 @@ describe("bounded dependency source reader", () => {
       provenance: "installed-dependency-context-not-reviewed-Git-source",
       untrusted: true,
       packageName: request.packageName,
-      version: "5.0.5",
+      version: "5.9.0",
       path: request.path,
       sha256: createHash("sha256").update(f.source).digest("hex"),
       startLine: 2,
@@ -94,7 +94,7 @@ describe("bounded dependency source reader", () => {
     expect(readDependencySource(request, f.root).endLine).toBe(3);
     expect(
       readDependencySource({ ...request, path: "package.json" }, f.root).source,
-    ).toContain("5.0.5");
+    ).toContain("5.9.0");
   });
   it.each([
     "../.env",
@@ -132,7 +132,7 @@ describe("bounded dependency source reader", () => {
         join(f.packageRoot, "package.json"),
         JSON.stringify({
           name: request.packageName,
-          version: "5.0.5",
+          version: "5.9.0",
           [field]: "foreign",
         }),
       );
@@ -230,7 +230,7 @@ describe("bounded dependency source reader", () => {
       const text = (result.content as { type: string; text: string }[])[0].text;
       expect(JSON.parse(text)).toMatchObject({
         packageName: request.packageName,
-        version: "5.0.5",
+        version: "5.9.0",
         startLine: 1,
         endLine: 5,
       });

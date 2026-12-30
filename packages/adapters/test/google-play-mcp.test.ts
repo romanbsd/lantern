@@ -305,7 +305,8 @@ describe("GooglePlayMcpListingCollector", () => {
         .filter(([name]) => name === "edits_images_list")
         .every(
           ([, args]) =>
-            args.editId === "edit-1" && args.packageName === "com.example.spore",
+            args.editId === "edit-1" &&
+            args.packageName === "com.example.spore",
         ),
     ).toBe(true);
     expect(calls.at(-1)?.[0]).toBe("edits_delete");
@@ -864,7 +865,11 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
     });
     const result = await new GooglePlayMcpListingCollector(
       transport,
-    ).publishProposal(publicationProposal, "com.example.spore", publicationBase);
+    ).publishProposal(
+      publicationProposal,
+      "com.example.spore",
+      publicationBase,
+    );
     expect(result).toMatchObject({ committed: false, editId: null });
     expect(callTool).toHaveBeenCalledWith("edits_delete", {
       packageName: "com.example.spore",
@@ -979,7 +984,11 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       }),
     });
     const outcome = await new GooglePlayMcpListingCollector(transport)
-      .publishProposal(publicationProposal, "com.example.spore", publicationBase)
+      .publishProposal(
+        publicationProposal,
+        "com.example.spore",
+        publicationBase,
+      )
       .catch((error: unknown) => error);
     expect(outcome).toMatchObject({
       kind: "reconciliation_required",
@@ -1195,7 +1204,11 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
         callTool,
       });
       const error = await new GooglePlayMcpListingCollector(transport)
-        .publishProposal(publicationProposal, "com.example.spore", publicationBase)
+        .publishProposal(
+          publicationProposal,
+          "com.example.spore",
+          publicationBase,
+        )
         .catch((cause: unknown) => cause);
       expect(error).toMatchObject({
         kind: "reconciliation_required",
@@ -1274,7 +1287,11 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
       });
       const execution = new GooglePlayMcpListingCollector(
         transport,
-      ).publishProposal(publicationProposal, "com.example.spore", publicationBase);
+      ).publishProposal(
+        publicationProposal,
+        "com.example.spore",
+        publicationBase,
+      );
       await expect(execution).rejects.toMatchObject({
         kind: "reconciliation_required",
         retryable: false,

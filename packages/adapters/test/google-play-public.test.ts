@@ -58,9 +58,9 @@ describe("public Play adapter", () => {
   });
   it("treats zero reviews as an empty sample, not a failed collection", async () => {
     provider.reviews.mockResolvedValue({ data: [] });
-    expect((await collectPublicPlayApp("com.example.mycologist")).reviews).toEqual(
-      [],
-    );
+    expect(
+      (await collectPublicPlayApp("com.example.mycologist")).reviews,
+    ).toEqual([]);
   });
   it("refuses invalid package targets before external calls", async () => {
     await expect(
@@ -70,9 +70,9 @@ describe("public Play adapter", () => {
   });
   it("propagates collection errors rather than presenting partial data as complete", async () => {
     provider.reviews.mockRejectedValue(new Error("rate limited"));
-    await expect(collectPublicPlayApp("com.example.mycologist")).rejects.toThrow(
-      "rate limited",
-    );
+    await expect(
+      collectPublicPlayApp("com.example.mycologist"),
+    ).rejects.toThrow("rate limited");
     expect(provider.reviews).toHaveBeenCalledTimes(1);
   });
 });

@@ -47,7 +47,7 @@ describe("Google Play reviews recorded contract", { concurrent: false }, () => {
       /authorization|bearer\s|private_key|client_email|assertion|com\.example\.spore|reviewId|authorName|userComment|nextPageToken/i,
     );
     expect(definitions[0]?.path).toContain(
-      "/androidpublisher/v3/applications/com.example.spore/reviews",
+      "/androidpublisher/v3/applications/org.example.lantern.replay/reviews",
     );
     expect(definitions[0]?.response).toEqual({});
     expect(definitions[0]?.reqheaders).toEqual({

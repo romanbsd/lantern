@@ -393,6 +393,7 @@ describe("serialized development validation", () => {
     }
   });
 
+  // These cases launch multiple real Git and CLI processes under coverage.
   it("routes separately authorized delegate proof through all canonical gates", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
@@ -459,7 +460,7 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  });
+  }, 60_000);
 
   it("rechecks the same delegate proof digest after every canonical gate", async () => {
     const f = makeDelegateFixture();
@@ -505,7 +506,7 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  });
+  }, 60_000);
 
   it("requires an intact packet bound to context for new review evidence", () => {
     const f = fixture();
@@ -942,7 +943,7 @@ describe("serialized development validation", () => {
     });
     expect(second.phases).toHaveLength(1);
   });
-  // Git and fake-OCR subprocess startup adds latency, especially under coverage.
+  // Recovery tests repeatedly start Git and the review CLI under coverage.
   it("recovers only final strict review verification without dispatching phases again", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
@@ -1013,7 +1014,7 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  }, 15_000);
+  }, 60_000);
   it("rechecks reused logs after current review verification", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
@@ -1066,7 +1067,7 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  }, 15_000);
+  }, 60_000);
   it("refuses changed recovery inputs and tampered phase evidence before any dispatch", async () => {
     const f = makeDelegateFixture();
     directories.push(f.root);
@@ -1232,5 +1233,5 @@ describe("serialized development validation", () => {
       cleanupDelegateFixture(f);
       directories.splice(directories.indexOf(f.root), 1);
     }
-  }, 60_000);
+  }, 180_000);
 });

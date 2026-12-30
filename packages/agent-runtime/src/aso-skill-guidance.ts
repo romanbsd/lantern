@@ -1,4 +1,4 @@
-const sourceRevision = "4df730f456c21e42b9a2ea2be89fb32caf787728";
+const sourceRevision = "ed3ede48e242866a85b9bb88c5bcdb1771cbc655";
 
 const asoSkillMetadata = Object.freeze({
   ownerRole: "aso-release-manager",
@@ -14,12 +14,12 @@ const asoSkillMetadata = Object.freeze({
     "https://lantern.local/company.schema.json#/$defs/AgentResult",
   sources: Object.freeze([
     Object.freeze({
-      path: "skills/keyword-research/SKILL.md",
+      path: "plugin/skills/keyword-research/SKILL.md",
       sha256:
         "fb938fd60bf6010efd127086fcb4391186c67afa06f34f474a6965850459046b",
     }),
     Object.freeze({
-      path: "skills/competitor-analysis/SKILL.md",
+      path: "plugin/skills/competitor-analysis/SKILL.md",
       sha256:
         "3ae77742405904d712dc0ed675ca61c81f0113f8d16ee2af7f27b7b4de5ca49d",
     }),
