@@ -38,7 +38,7 @@ it("loads the OCR wrapper preflight without a top-level await cycle", () => {
     ],
     { encoding: "utf8", timeout: 5_000 },
   );
-  expect(result.error).toBeUndefined();
+  expect("error" in result ? result.error : undefined).toBeUndefined();
   expect(result.status).not.toBe(13);
   expect(result.stderr).not.toContain("unsettled top-level await");
 });
@@ -102,7 +102,7 @@ const staticRunner = async (
   name: string,
   _command: string,
   _args: string[],
-  options?: { root?: string; directory?: string },
+  options: { root: string; directory: string },
 ) => {
   const log = join(options!.directory!, `${name}.log`);
   writeFileSync(log, "");
@@ -366,7 +366,9 @@ describe("bounded task scope and preflight", () => {
         },
       );
       expect(result.status).toBe("failed");
-      expect(result.error).toMatch(/execute and pass/);
+      expect("error" in result ? result.error : undefined).toMatch(
+        /execute and pass/,
+      );
       expect(
         JSON.parse(readFileSync(result.reportPath, "utf8")).acceptance,
       ).toBe(false);
@@ -415,7 +417,9 @@ describe("bounded task scope and preflight", () => {
       },
     );
     expect(result.status).toBe("failed");
-    expect(result.error).toBe("Source changed during task checks");
+    expect("error" in result ? result.error : undefined).toBe(
+      "Source changed during task checks",
+    );
   });
   it("refuses a missing declared test before invoking a runner", async () => {
     const f = fixture();
@@ -463,14 +467,16 @@ describe("bounded task scope and preflight", () => {
       },
     );
     expect(result.status).toBe("failed");
-    expect(result.error).toMatch(/all declared files/);
+    expect("error" in result ? result.error : undefined).toMatch(
+      /all declared files/,
+    );
   });
   it("executes real Node tests, accepting success and rejecting an actual assertion failure", async () => {
     const f = fixture();
     mkdirSync(join(f.root, "scripts/test"), { recursive: true });
     const test = "scripts/test/example.test.mjs";
     f.manifest.ownedPaths.push(test);
-    f.manifest.tests = [test];
+    Object.assign(f.manifest, { tests: [test] });
     writeFileSync(f.path, JSON.stringify(f.manifest));
     writeFileSync(
       join(f.root, test),
@@ -489,8 +495,10 @@ describe("bounded task scope and preflight", () => {
       },
     );
     expect(result.status).toBe("failed");
-    expect(result.error).toMatch(/Node behavior tests failed/);
-    expect(readFileSync(String(result.phases[0]!.log), "utf8")).toContain(
+    expect("error" in result ? result.error : undefined).toMatch(
+      /Node behavior tests failed/,
+    );
+    expect(readFileSync(result.phases[0]!.log, "utf8")).toContain(
       "AssertionError",
     );
     writeFileSync(
@@ -505,7 +513,7 @@ describe("bounded task scope and preflight", () => {
           name: string,
           command: string,
           args: string[],
-          options?: { root?: string; directory?: string },
+          options: { root: string; directory: string },
         ) =>
           name === "node-tests"
             ? runPhase(name, command, args, options)
@@ -540,7 +548,9 @@ describe("bounded task scope and preflight", () => {
       },
     );
     expect(result.status).toBe("failed");
-    expect(result.error).toBe("missing submodule pin");
+    expect("error" in result ? result.error : undefined).toBe(
+      "missing submodule pin",
+    );
     expect(calls).toBe(0);
   });
   it("cannot turn passing focused checks into reviewed acceptance", async () => {
@@ -642,7 +652,7 @@ describe("bounded task scope and preflight", () => {
         {
           manifest: f.path,
           preflight: result.reportPath,
-          authorization,
+          ...{ authorization },
           backgroundFile: "context.md",
         },
         {

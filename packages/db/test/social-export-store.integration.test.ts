@@ -212,7 +212,7 @@ if (!databaseUrl) {
         VALUES (${appId}, ${randomUUID()}, ${assetKey})
         RETURNING id::text AS id
       `;
-      approvalIds.set(assetKey, approvalIdsInserted[0].id);
+      approvalIds.set(assetKey, approvalIdsInserted[0]!.id);
     }
     for (const [appId, id, marker] of [
       [applicationId, evidenceId, "spore"],
@@ -662,8 +662,8 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${publication.evidenceId}
     `;
     expect(evidence).toHaveLength(1);
-    expect(evidence[0].source).toBe("social:manual_publication");
-    expect(evidence[0].content).toMatchObject({
+    expect(evidence[0]!.source).toBe("social:manual_publication");
+    expect(evidence[0]!.content).toMatchObject({
       kind: "social_manual_publication",
       packageId: created.packageId,
       revision: created.revision,

@@ -232,6 +232,8 @@ function registrationSql(state: {
     }
     throw new Error(`Unexpected release registration query: ${query}`);
   }) as unknown as Sql;
-  sql.begin = async (callback) => callback(sql) as never;
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => callback(sql)) as unknown as typeof sql.begin;
   return sql;
 }

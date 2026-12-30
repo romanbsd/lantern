@@ -1,3 +1,4 @@
+import type { AgentExecutionContext } from "./worker-runtime.js";
 import {
   ExperimentEvaluationInputSchema,
   ExperimentEvaluationOutputSchema,
@@ -63,7 +64,7 @@ const verdictActions: Record<
 /** A schedule chooses a committed look, never statistics, dates or an action. */
 export function createExperimentEvaluationHandler(
   deps: EvaluationDependencies,
-): AgentCapabilityHandler {
+) {
   if (
     !Number.isInteger(deps.maxSnapshotAgeHours) ||
     deps.maxSnapshotAgeHours < 1 ||
@@ -72,7 +73,7 @@ export function createExperimentEvaluationHandler(
     throw new Error(
       "Experiment evaluation maximum age is outside policy bounds",
     );
-  return async (context) => {
+  return async (context: AgentExecutionContext) => {
     const { run, isCancellationRequested } = context;
     const parsed = ExperimentEvaluationInputSchema.safeParse(run.input);
     if (!parsed.success)

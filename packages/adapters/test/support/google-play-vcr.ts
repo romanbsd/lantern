@@ -99,10 +99,10 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
             accept: "application/json",
             "content-type": "application/json",
           },
-    rawHeaders: pickResponseHeaders(definition.rawHeaders),
+    rawHeaders: pickResponseHeaders(definition.rawHeaders) ?? {},
     response:
       packageName === undefined
-        ? definition.response
+        ? definition.response!
         : replaceResponseValue(
             definition.response,
             packageName,
@@ -129,11 +129,11 @@ function replaceResponseValue(
   response: Definition["response"],
   from: string,
   to: string,
-): Definition["response"] {
+): Required<Definition>["response"] {
   if (typeof response === "string") return response.replaceAll(from, to);
   return JSON.parse(
     JSON.stringify(response).replaceAll(from, to),
-  ) as Definition["response"];
+  ) as Required<Definition>["response"];
 }
 
 function pickResponseHeaders(

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  IntegrationConnectionIdSchema,
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryProvider,
@@ -17,7 +18,9 @@ import {
   type LifecycleDeliveryConnectionState,
 } from "../src/lifecycle-delivery.js";
 
-const connectionId = "d1111111-1111-4111-8111-111111111111";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "d1111111-1111-4111-8111-111111111111",
+);
 
 function journey(overrides: Partial<LifecycleJourneyDraft> = {}) {
   return {
@@ -38,7 +41,11 @@ function journey(overrides: Partial<LifecycleJourneyDraft> = {}) {
     },
     localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
     frequencyCap: { max: 3, windowHours: 168 },
-    suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+    suppressionClasses: [
+      "unsubscribed" as const,
+      "complaint" as const,
+      "hard_bounce" as const,
+    ],
     measurement: {
       metricKey: "activation_rate",
       attributionWindowHours: 72,
@@ -62,14 +69,14 @@ function connection(
     grantedScopes: [lifecycleDeliveryScope],
     manifestRevision: dittofeedAdapterRevision,
     secretRef: "DITTOFEED_CREDENTIAL",
-    health: { status: "healthy" },
+    health: { status: "healthy" as const },
     ...overrides,
   };
 }
 
 function applicationState(): LifecycleDeliveryApplicationState {
   return {
-    status: "active",
+    status: "active" as const,
     externalActionsEnabled: true,
     publishingEnabled: true,
   };
@@ -110,7 +117,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: null,
       evaluatedAt,
     });
@@ -123,6 +130,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
   it("fails closed for disabled, unhealthy, under-scoped, or degraded connections", () => {
     const cases: Array<{
+      application: ReturnType<typeof applicationState>;
       connection: LifecycleDeliveryConnectionState;
       code: string;
     }> = [
@@ -143,7 +151,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       },
       {
         application: applicationState(),
-        connection: connection({ health: { status: "degraded" } }),
+        connection: connection({ health: { status: "degraded" as const } }),
         code: "connection.not_healthy",
       },
       {
@@ -169,7 +177,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
         connection: testCase.connection,
         audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
         audience: audience(),
-        command: { kind: "create_journey" },
+        command: { kind: "create_journey" as const },
         latestApprovedRevision: null,
         evaluatedAt,
       });
@@ -188,7 +196,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: missingEvidenceId,
       audience: null,
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: null,
       evaluatedAt,
     });
@@ -205,7 +213,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       code: string;
     }> = [
       {
-        application: { ...applicationState(), status: "paused" },
+        application: { ...applicationState(), status: "paused" as const },
         code: "application.not_active",
       },
       {
@@ -227,7 +235,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
         connection: connection(),
         audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
         audience: audience(),
-        command: { kind: "create_journey" },
+        command: { kind: "create_journey" as const },
         latestApprovedRevision: null,
         evaluatedAt,
       });
@@ -243,14 +251,14 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       journey: journey(),
       application: {
         ...applicationState(),
-        status: "paused",
+        status: "paused" as const,
         externalActionsEnabled: false,
         publishingEnabled: false,
       },
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
-      command: { kind: "pause_journey" },
+      command: { kind: "pause_journey" as const },
       latestApprovedRevision: 1,
       evaluatedAt,
     });
@@ -263,7 +271,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: null,
-      command: { kind: "pause_journey" },
+      command: { kind: "pause_journey" as const },
       latestApprovedRevision: 1,
       evaluatedAt,
     });
@@ -276,7 +284,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
-      command: { kind: "pause_journey" },
+      command: { kind: "pause_journey" as const },
       latestApprovedRevision: 1,
       evaluatedAt,
     });
@@ -292,7 +300,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ selected: 0 }),
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: null,
       evaluatedAt,
     });
@@ -309,7 +317,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: 2,
       evaluatedAt,
     });
@@ -327,7 +335,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audience: audience({
         journey: journey({ frequencyCap: { max: 1, windowHours: 1 } }),
       }),
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: null,
       evaluatedAt,
     });
@@ -344,10 +352,12 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({
         journey: journey({
-          connectionId: "d2222222-2222-4222-8222-222222222222",
+          connectionId: IntegrationConnectionIdSchema.parse(
+            "d2222222-2222-4222-8222-222222222222",
+          ),
         }),
       }),
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: null,
       evaluatedAt,
     });
@@ -361,7 +371,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ observedAt: "2020-01-01T00:00:00.000Z" }),
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: null,
       evaluatedAt,
     });
@@ -372,7 +382,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
   it("validates a small cohort schedule", () => {
     const valid: LifecycleDeliveryCommand = {
-      kind: "schedule_cohort",
+      kind: "schedule_cohort" as const,
       cohortKey: "snapshot-1",
       cohortSize: 5,
       scheduledAt: "2026-09-11T02:00:00.000Z",
@@ -445,7 +455,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
     const createExisting = evaluateLifecycleDeliveryPreview({
       ...base,
-      command: { kind: "create_journey" },
+      command: { kind: "create_journey" as const },
       latestApprovedRevision: 1,
     });
     expect(createExisting.issues.map((issue) => issue.code)).toContain(
@@ -454,7 +464,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
     const updateWithout = evaluateLifecycleDeliveryPreview({
       ...base,
-      command: { kind: "update_journey" },
+      command: { kind: "update_journey" as const },
       latestApprovedRevision: null,
     });
     expect(updateWithout.issues.map((issue) => issue.code)).toContain(
@@ -464,7 +474,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const testWithout = evaluateLifecycleDeliveryPreview({
       ...base,
       command: {
-        kind: "test_send",
+        kind: "test_send" as const,
         templateKey: "welcome",
         testRecipientRef: "a1111111-1111-4111-8111-111111111111",
       },
@@ -482,7 +492,7 @@ describe("buildLifecycleDeliveryActionRequest", () => {
       journey: journey(),
       audience: audience(),
       command: {
-        kind: "test_send",
+        kind: "test_send" as const,
         templateKey: "welcome-email",
         testRecipientRef: "a1111111-1111-4111-8111-111111111111",
       },
@@ -504,7 +514,7 @@ describe("buildLifecycleDeliveryObservationEvidenceContent", () => {
       providerSnapshotId: "b".repeat(64),
       observedAt: "2026-09-11T01:00:00.000Z",
       sourceSha256: "c".repeat(64),
-      status: "observed",
+      status: "observed" as const,
       counts: {
         accepted: 5,
         delivered: 4,

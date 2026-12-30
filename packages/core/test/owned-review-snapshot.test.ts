@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  EvidenceIdSchema,
   OwnedReviewCoverageSchema,
   OwnedReviewRatingObservationEvidenceContentSchema,
   type OwnedReviewCoverage,
@@ -16,8 +17,8 @@ const ids = {
   connection: "20000000-0000-4000-8000-000000000001",
   snapshot: "30000000-0000-4000-8000-000000000001",
   run: "40000000-0000-4000-8000-000000000001",
-  first: "50000000-0000-4000-8000-00000000000a",
-  second: "50000000-0000-4000-8000-00000000000b",
+  first: EvidenceIdSchema.parse("50000000-0000-4000-8000-00000000000a"),
+  second: EvidenceIdSchema.parse("50000000-0000-4000-8000-00000000000b"),
   invalid: "50000000-0000-4000-8000-00000000000c",
   overflow: "50000000-0000-4000-8000-000000000501",
 };

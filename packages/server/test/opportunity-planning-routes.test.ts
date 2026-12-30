@@ -1,3 +1,10 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
+import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  ObservationIdSchema,
+  OpportunityIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type {
@@ -12,8 +19,12 @@ import type { AuditStore } from "@lantern/observability";
 import { createApp } from "../src/app.js";
 
 const trustedOrigin = "https://trusted.example";
-const applicationId = "a1111111-1111-4111-8111-111111111111";
-const opportunityId = "b1111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "a1111111-1111-4111-8111-111111111111",
+);
+const opportunityId = OpportunityIdSchema.parse(
+  "b1111111-1111-4111-8111-111111111111",
+);
 const requestId = "c1111111-1111-4111-8111-111111111111";
 const now = "2026-09-05T10:00:00.000Z";
 const weights = {
@@ -54,8 +65,12 @@ function harness() {
     },
     weights,
     score: 0.75,
-    observationIds: ["e1111111-1111-4111-8111-111111111111"],
-    evidenceIds: ["f1111111-1111-4111-8111-111111111111"],
+    observationIds: [
+      ObservationIdSchema.parse("e1111111-1111-4111-8111-111111111111"),
+    ],
+    evidenceIds: [
+      EvidenceIdSchema.parse("f1111111-1111-4111-8111-111111111111"),
+    ],
     evaluatedAt: now,
     evaluatedBy: operator.user.id,
     requestId,
@@ -74,7 +89,9 @@ function harness() {
     id: opportunityId,
     applicationId,
     observedAt: now,
-    observationIds: ["e1111111-1111-4111-8111-111111111111"],
+    observationIds: [
+      ObservationIdSchema.parse("e1111111-1111-4111-8111-111111111111"),
+    ],
     audience: "New users",
     topic: "Activation",
     whyNow: "Recent evidence changed.",
@@ -94,9 +111,13 @@ function harness() {
     evaluate: vi.fn(async () => evaluation),
     recordDisposition: vi.fn(async () => disposition),
   } satisfies OpportunityPlanningStore;
-  const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
+  const audit = {
+    record: vi.fn(async () => {}),
+    search: vi.fn(),
+    purgeOlderThan: vi.fn(),
+  } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
-  const database = { sql, db: {} as never, close: async () => {} };
+  const database = sqlFixtureDatabase(sql);
   const app = createApp({
     database,
     opportunityPlanningStore: store,

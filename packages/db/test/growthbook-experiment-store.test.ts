@@ -53,7 +53,7 @@ function fakeSql(options?: { beginError?: Error; rows?: unknown[] }) {
   sql.begin = (async (callback: (tx: Sql) => Promise<void>) => {
     if (options?.beginError) throw options.beginError;
     await callback(sql);
-  }) as Sql["begin"];
+  }) as unknown as typeof sql.begin;
   return { sql, statements };
 }
 
@@ -158,7 +158,7 @@ describe("PostgresGrowthBookExperimentStore", () => {
       id: "22222222-2222-4222-8222-222222222222",
       idempotencyKey: "idem-key-001-okay",
       integrationConnectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      operation: "stop_experiment",
+      operation: "stop_experiment" as const,
       previewDigest: "c".repeat(64),
       previewEvidenceId: "33333333-3333-4333-8333-333333333333",
       proposal: { operation: "stop_experiment" },

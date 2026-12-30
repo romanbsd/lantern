@@ -58,14 +58,14 @@ if (!databaseUrl) {
     for (const [id, slug] of [
       [applicationId, "g2-proof"],
       [otherApplicationId, "g2-other"],
-    ]) {
+    ] as const) {
       await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
         VALUES (${id}, ${companyId}, ${slug}, ${slug}, 'active', 1000000)`;
     }
     for (const [id, appId] of [
       [runId, applicationId],
       [otherRunId, otherApplicationId],
-    ]) {
+    ] as const) {
       await sql`INSERT INTO agent_runs (id, company_id, application_id, role, capability, status,
         input, idempotency_key, trace_id, requested_by_kind, requested_by_id, created_at, started_at, completed_at)
         VALUES (${id}, ${companyId}, ${appId}, 'researcher', 'marketing.fixture', 'completed', '{}',

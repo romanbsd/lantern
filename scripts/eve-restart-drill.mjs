@@ -53,6 +53,7 @@ export function requireSessionExecution(execution) {
   return execution;
 }
 
+/** @param {{applicationId: string, sessionId: string, effects: unknown[], events: unknown[], expectedResult?: unknown}} evidence */
 export function assertRestartEvidence({
   applicationId,
   sessionId,

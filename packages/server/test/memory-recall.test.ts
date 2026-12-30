@@ -1,3 +1,4 @@
+import { ApplicationIdSchema } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
@@ -6,7 +7,9 @@ import type { MeasuredMemoryRecall, RecalledMemory } from "@lantern/memory";
 import type { MemoryRecallQualityService } from "../src/memory-recall-quality-service.js";
 import { createMemoryRouter } from "../src/routes/memory.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const runId = "22222222-2222-4222-8222-222222222222";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const memoryId = "66666666-6666-4666-8666-666666666666";

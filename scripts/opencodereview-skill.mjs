@@ -13,7 +13,16 @@ const unsupportedStockRuntime =
   "Stock OCR v1.13.0 and v1.13.1 lack the required reasoning replay repair; follow docs/ocr-local-repair.md before review dispatch";
 
 /**
- * @typedef {NonNullable<Parameters<typeof import("../skills/opencodereview/scripts/review-slice.mjs").reviewSlice>[1]> & {
+ * @typedef {(name: string, command: string, args: string[], options: {
+ *   root: string, directory: string, env: NodeJS.ProcessEnv
+ * }) => Promise<{name: string, exitCode: number, elapsedMs: number, log: string, timedOut?: boolean, aborted?: boolean}>} ReviewRunner
+ * @typedef {{
+ *   root?: string,
+ *   repo?: string,
+ *   runner?: ReviewRunner,
+ *   nativeReviewSlot?: typeof import("../skills/opencodereview/scripts/native-review-slot.mjs").noNativeReviewSlotForAllowanceTests,
+ *   graphProbe?: (input: {root: string}) => Promise<{status: string}>,
+ *   assertGraph?: (phase: {log: string}) => void | Promise<void>,
  *   versionProbe?: (input: {root: string}) => string | Promise<string>
  * }} LanternReviewDependencies
  */

@@ -35,17 +35,26 @@ const connection: IntegrationConnection = {
 function readerDependencies(
   options: { statusCode?: number; html?: string } = {},
 ) {
-  const request = vi.fn(async () => ({
-    statusCode: options.statusCode ?? 200,
-    headers: { "content-type": "text/html; charset=UTF-8" },
-    body: (async function* () {
-      yield Buffer.from(
-        options.html ??
-          '<html><body><a href="/t/123/topic">Mushroom topic</a></body></html>',
-      );
-    })(),
-    close: vi.fn(async () => undefined),
-  }));
+  const request = vi
+    .fn<
+      (input: URL) => Promise<{
+        statusCode: number;
+        headers: Record<string, string>;
+        body: AsyncIterable<Buffer>;
+        close: () => Promise<void>;
+      }>
+    >()
+    .mockResolvedValue({
+      statusCode: options.statusCode ?? 200,
+      headers: { "content-type": "text/html; charset=UTF-8" },
+      body: (async function* () {
+        yield Buffer.from(
+          options.html ??
+            '<html><body><a href="/t/123/topic">Mushroom topic</a></body></html>',
+        );
+      })(),
+      close: vi.fn(async () => undefined),
+    });
   return {
     lookup: vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]),
     request,

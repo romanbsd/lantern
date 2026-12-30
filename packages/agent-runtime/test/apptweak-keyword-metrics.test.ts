@@ -62,6 +62,8 @@ const connection: IntegrationConnection = {
   updatedAt: "2026-09-08T10:00:00Z",
 };
 const run: Run = {
+  type: "run",
+  schemaVersion: "1.0.0",
   id: "22222222-2222-4222-8222-222222222222",
   companyId,
   applicationId,
@@ -77,9 +79,7 @@ const run: Run = {
   input: input as JsonValue,
   output: null,
   error: null,
-  attempt: 1,
   parentRunId: null,
-  deadline: null,
   startedAt: "2026-09-08T10:00:00Z",
   completedAt: null,
 };
@@ -169,7 +169,7 @@ function harness(connectionPatch: Partial<IntegrationConnection> = {}) {
 async function execute(
   handler: ReturnType<typeof createAppTweakKeywordMetricsHandler>,
 ) {
-  const progress: JsonValue[] = [];
+  const progress: unknown[] = [];
   const output = await handler({
     run,
     progress: async (value) => void progress.push(value),

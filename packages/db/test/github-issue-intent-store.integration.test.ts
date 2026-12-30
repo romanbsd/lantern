@@ -1,3 +1,4 @@
+import type { JsonValue } from "@lantern/company-model";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
@@ -399,7 +400,10 @@ if (!databaseUrl) {
       capability: githubIssueCreateCapability,
       riskClass: 3,
       status: "pending_approval",
-      request: context.request,
+      request: JSON.parse(JSON.stringify(context.request)) as Record<
+        string,
+        JsonValue
+      >,
       requestSha256: context.requestSha256,
       idempotencyKey: context.idempotencyKey,
       approvalId: randomUUID(),
@@ -759,7 +763,7 @@ if (!databaseUrl) {
     `).rejects.toThrow(/github_issue_intents_dispatch_digest_check/);
     await expect(sql`
       UPDATE github_issue_intents SET dispatch_started_at = clock_timestamp(),
-             dispatch_action_id = ${prior[0]?.id},
+             dispatch_action_id = ${prior[0]!.id},
              dispatch_lease_id = ${randomUUID()},
              dispatch_request_sha256 = ${action.requestSha256}
        WHERE application_id = ${applicationId} AND binding_id = ${bindingId}

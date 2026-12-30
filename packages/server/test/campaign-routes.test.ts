@@ -1,6 +1,9 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import {
+  ApplicationIdSchema,
+  CampaignIdSchema,
   CampaignSchema,
   ApplicationCampaignTemplateSchema,
   CreateCampaignRequestSchema,
@@ -10,8 +13,12 @@ import type { CampaignStore, DatabaseClient } from "@lantern/db";
 import type { AuditStore } from "@lantern/observability";
 import { createApp } from "../src/app.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const campaignId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const campaignId = CampaignIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const deliverableId = "33333333-3333-4333-8333-333333333333";
 const requestId = "44444444-4444-4444-8444-444444444444";
 const now = "2026-09-06T10:00:00.000Z";
@@ -182,16 +189,20 @@ function harness() {
     create: vi.fn(async () => campaign),
     transition: vi.fn(async () => ({
       ...campaign,
-      status: "active",
+      status: "active" as const,
       version: 2,
     })),
     linkDeliverable: vi.fn(async () => campaign),
     updateCalendar: vi.fn(async () => campaign),
   } satisfies CampaignStore;
-  const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
+  const audit = {
+    record: vi.fn(async () => {}),
+    search: vi.fn(),
+    purgeOlderThan: vi.fn(),
+  } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
   const app = createApp({
-    database: { sql, db: {} as never, close: async () => {} },
+    database: sqlFixtureDatabase(sql),
     campaignStore: store,
     audit,
     sessionResolver: async () => actor,

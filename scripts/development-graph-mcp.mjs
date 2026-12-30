@@ -126,6 +126,9 @@ export function bridgeHandlers(client) {
     },
   };
 }
+/**
+ * @param {{client?: { connect(transport: object, options: {timeout: number}): Promise<void>, close(): Promise<void> }, transport?: object}} [options]
+ */
 export async function connectGraphBackend({
   client = new Client({ name: "lantern-graph-reader", version: "1.0.0" }),
   transport = new StdioClientTransport({

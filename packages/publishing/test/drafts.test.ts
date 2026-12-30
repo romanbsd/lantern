@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  AssetIdSchema,
+  IdempotencyKeySchema,
   PayloadContentDraftSchema,
   type PayloadDraftMutationInput,
 } from "@lantern/contracts";
@@ -15,7 +17,7 @@ import {
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const assetId = "22222222-2222-4222-8222-222222222222";
+const assetId = AssetIdSchema.parse("22222222-2222-4222-8222-222222222222");
 const content = {
   locale: "en-US",
   slug: "private-tracking",
@@ -59,9 +61,9 @@ function currentDraft() {
   });
 }
 
-function mutation(body = content.body): PayloadDraftMutationInput {
+function mutation(body = content.body) {
   return {
-    operation: "update",
+    operation: "update" as const,
     assetId: assetId as PayloadDraftMutationInput["assetId"],
     idempotencyKey:
       "payload-draft-update-0001" as PayloadDraftMutationInput["idempotencyKey"],
@@ -102,7 +104,9 @@ describe("Payload draft planning", () => {
         mutation: {
           operation: "create",
           assetId,
-          idempotencyKey: "payload-draft-create-0001",
+          idempotencyKey: IdempotencyKeySchema.parse(
+            "payload-draft-create-0001",
+          ),
           content,
         },
         current: existing,
@@ -176,7 +180,9 @@ describe("Payload draft planning", () => {
         mutation: {
           operation: "create",
           assetId,
-          idempotencyKey: "payload-draft-create-0002",
+          idempotencyKey: IdempotencyKeySchema.parse(
+            "payload-draft-create-0002",
+          ),
           content,
         },
         actorId: "operator-1",

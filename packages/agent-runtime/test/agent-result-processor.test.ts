@@ -45,8 +45,8 @@ function harness(
   const materializeAgentCandidates = vi.fn(
     async (input: {
       observations: readonly { id: string }[];
-      opportunities: readonly { id: string }[];
-      hypotheses: readonly { id: string }[];
+      opportunities: readonly { id: string; observationIds: string[] }[];
+      hypotheses: readonly { id: string; opportunityIds: string[] }[];
     }) => ({
       observationIds: input.observations.map((value) => value.id),
       opportunityIds: input.opportunities.map((value) => value.id),

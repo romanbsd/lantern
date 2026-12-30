@@ -492,7 +492,7 @@ if (!databaseUrl) {
         >`
       SELECT
         (SELECT count(*)::text FROM applications WHERE company_id = ${companyId}) AS applications,
-        (SELECT count(*)::text FROM account_application_requests WHERE user_id = ${userId}) AS receipts
+        (SELECT count(*)::text FROM account_application_requests WHERE user_id = ${userId!}) AS receipts
     `;
         expect(rollbackCounts[0]).toEqual({ applications: "0", receipts: "0" });
       } finally {

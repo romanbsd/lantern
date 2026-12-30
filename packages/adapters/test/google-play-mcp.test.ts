@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "@lantern/observability";
 import {
+  EvidenceIdSchema,
+  StoreListingProposalIdSchema,
   googlePlayMcpPublicationMethods,
   StoreListingContentSchema,
   StoreListingSnapshotSchema,
@@ -107,7 +109,9 @@ const publicationBase = StoreListingSnapshotSchema.parse({
   createdAt: "2026-09-09T00:00:00.000Z",
 });
 const publicationProposal: StoreListingProposal = {
-  id: "11111111-1111-4111-8111-111111111111",
+  id: StoreListingProposalIdSchema.parse(
+    "11111111-1111-4111-8111-111111111111",
+  ),
   applicationId: publicationBase.applicationId,
   platform: "google_play",
   externalAppId: publicationBase.externalAppId,
@@ -128,7 +132,7 @@ const publicationProposal: StoreListingProposal = {
       value: publicationTarget.localizations[1]!,
     },
   ],
-  evidenceIds: ["44444444-4444-4444-8444-444444444444"],
+  evidenceIds: [EvidenceIdSchema.parse("44444444-4444-4444-8444-444444444444")],
   opportunityIds: [],
   status: "current",
   createdBy: "fixture",
@@ -1046,8 +1050,9 @@ describe("GooglePlayMcpListingCollector.publishProposal", () => {
           const created = {
             language: requiredString(body, "language"),
             title: requiredString(body, "title"),
-            shortDescription: body.shortDescription,
-            fullDescription: body.fullDescription,
+            shortDescription: requiredString(body, "shortDescription"),
+            video: body.video ?? "",
+            fullDescription: requiredString(body, "fullDescription"),
           };
           listings = [...listings, created];
           return created;

@@ -3,7 +3,7 @@ import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 export class ReleaseArtifactMaterializationError extends Error {
@@ -123,7 +123,7 @@ export async function withVerifiedReleaseArtifact<T>(
     });
     try {
       await pipeline(
-        Readable.fromWeb(response.body),
+        response.body,
         verifier,
         createWriteStream(absolutePath, { flags: "wx", mode: 0o600 }),
       );

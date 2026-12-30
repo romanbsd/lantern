@@ -1,3 +1,4 @@
+import { ReleaseArtifactIdSchema } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { GooglePlayMcpError } from "@lantern/adapters";
 import { SecretResolutionError } from "@lantern/config";
@@ -8,6 +9,7 @@ import type {
   JsonValue,
 } from "@lantern/company-model";
 import {
+  IntegrationConnectionIdSchema,
   ApplicationConfigurationSchema,
   CampaignSchema,
   GooglePlayOpenTestingActionRequestSchema,
@@ -28,9 +30,13 @@ import { createGooglePlayOpenTestingActionAdapter } from "../src/google-play-ope
 
 const companyId = "11111111-1111-4111-8111-111111111111";
 const applicationId = "22222222-2222-4222-8222-222222222222";
-const connectionId = "33333333-3333-4333-8333-333333333333";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const campaignId = "44444444-4444-4444-8444-444444444444";
-const artifactId = "55555555-5555-4555-8555-555555555555";
+const artifactId = ReleaseArtifactIdSchema.parse(
+  "55555555-5555-4555-8555-555555555555",
+);
 const sourceActionId = "66666666-6666-4666-8666-666666666666";
 const packageName = "com.example.spore";
 
@@ -49,7 +55,7 @@ const campaign = CampaignSchema.parse({
   id: campaignId,
   applicationId,
   name: "Release 2.4",
-  status: "active",
+  status: "active" as const,
   version: 1,
   brief: {
     objective: "Ship a measured release",
@@ -147,7 +153,7 @@ const artifact = ReleaseArtifactSchema.parse({
 const application = {
   id: applicationId,
   companyId,
-  status: "active" as const,
+  status: "active" as "active" | "paused",
   controls: {
     externalActionsEnabled: true,
     modelActionsEnabled: true,
@@ -267,7 +273,9 @@ const action: ExternalAction = {
 function harness(
   source: ExternalAction = sourceAction,
   overrides: {
-    application?: typeof application | null;
+    application?:
+      | (Omit<typeof application, "status"> & { status: "active" | "paused" })
+      | null;
     connection?: IntegrationConnection | null;
     artifact?: typeof artifact | null;
     campaign?: typeof campaign | null;
@@ -448,7 +456,7 @@ describe("Google Play open-testing external action", () => {
           ...connection,
           health: {
             ...connection.health,
-            status: "unhealthy" as const,
+            status: "unavailable" as const,
           },
         },
       },

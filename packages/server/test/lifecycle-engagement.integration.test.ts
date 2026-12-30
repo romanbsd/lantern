@@ -1,3 +1,5 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
+import { IdempotencyKeySchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -56,14 +58,18 @@ if (!databaseUrl) {
       },
       localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
       frequencyCap: { max: 3, windowHours: 168 },
-      suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+      suppressionClasses: [
+        "unsubscribed" as const,
+        "complaint" as const,
+        "hard_bounce" as const,
+      ],
       measurement: {
         metricKey: "activation_rate",
         attributionWindowHours: 72,
         guardrailKeys: [],
         evidenceCutoffAt: "2026-09-10T00:00:00.000Z",
       },
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
     };
   }
 
@@ -187,7 +193,7 @@ if (!databaseUrl) {
     const result = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "idem-ready-0000001",
+        idempotencyKey: IdempotencyKeySchema.parse("idem-ready-0000001"),
         journey: journey(connectionId),
         dryRun: dryRun(connectionId),
       },
@@ -219,7 +225,7 @@ if (!databaseUrl) {
       capabilities: ["lifecycle.engagement.dry_run"],
     });
     const request = {
-      idempotencyKey: "idem-duplicate-0000001",
+      idempotencyKey: IdempotencyKeySchema.parse("idem-duplicate-0000001"),
       journey: journey(connectionId),
       dryRun: dryRun(connectionId),
     };
@@ -252,7 +258,7 @@ if (!databaseUrl) {
       frequencyCap: { max: 3, windowHours: 1 },
     };
     const request = {
-      idempotencyKey: "idem-stale-retry-0001",
+      idempotencyKey: IdempotencyKeySchema.parse("idem-stale-retry-0001"),
       journey: requestJourney,
       dryRun: {
         ...dryRun(connectionId),
@@ -290,7 +296,7 @@ if (!databaseUrl) {
       enabled: true,
       capabilities: ["lifecycle.engagement.dry_run"],
     });
-    const idempotencyKey = "idem-conflict-0000001";
+    const idempotencyKey = IdempotencyKeySchema.parse("idem-conflict-0000001");
 
     await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
@@ -327,7 +333,7 @@ if (!databaseUrl) {
     const result = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "idem-disabled-0000001",
+        idempotencyKey: IdempotencyKeySchema.parse("idem-disabled-0000001"),
         journey: journey(connectionId),
         dryRun: dryRun(connectionId),
       },
@@ -353,7 +359,7 @@ if (!databaseUrl) {
     const result = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "idem-nocap-00000001",
+        idempotencyKey: IdempotencyKeySchema.parse("idem-nocap-00000001"),
         journey: journey(connectionId),
         dryRun: dryRun(connectionId),
       },
@@ -389,7 +395,7 @@ if (!databaseUrl) {
     const result = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "idem-underscoped-001",
+        idempotencyKey: IdempotencyKeySchema.parse("idem-underscoped-001"),
         journey: journey(connectionId),
         dryRun: dryRun(connectionId),
       },
@@ -431,7 +437,7 @@ if (!databaseUrl) {
       commands.evaluateLifecycleAudienceDryRun(
         applicationId,
         {
-          idempotencyKey: "idem-cross-app-0001",
+          idempotencyKey: IdempotencyKeySchema.parse("idem-cross-app-0001"),
           journey: journey(connection.id),
           dryRun: dryRun(connection.id),
         },

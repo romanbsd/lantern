@@ -1,3 +1,8 @@
+import {
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
+  OpportunityIdSchema,
+} from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -25,9 +30,15 @@ if (!databaseUrl) {
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "91919191-9191-4191-8191-919191919191";
   const otherApplicationId = "92929292-9292-4292-8292-929292929292";
-  const evidenceId = "22222222-2222-4222-8222-222222222222";
-  const otherEvidenceId = "23232323-2323-4232-8232-232323232323";
-  const opportunityId = "33333333-3333-4333-8333-333333333333";
+  const evidenceId = EvidenceIdSchema.parse(
+    "22222222-2222-4222-8222-222222222222",
+  );
+  const otherEvidenceId = EvidenceIdSchema.parse(
+    "23232323-2323-4232-8232-232323232323",
+  );
+  const opportunityId = OpportunityIdSchema.parse(
+    "33333333-3333-4333-8333-333333333333",
+  );
   const screenshotArtifactId = "34343434-3434-4434-8434-343434343434";
   const reviewConnectionId = randomUUID();
   const screenshotBytes = "image-bytes";
@@ -136,7 +147,7 @@ if (!databaseUrl) {
     const proposal = await store.createProposal(
       applicationId,
       {
-        requestId: "proposal-request-001",
+        requestId: IdempotencyKeySchema.parse("proposal-request-001"),
         platform: "google_play",
         externalAppId: "com.example.spore",
         expectedBaseRevisionSha256: first.revisionSha256,
@@ -174,7 +185,7 @@ if (!databaseUrl) {
       store.createProposal(
         applicationId,
         {
-          requestId: "proposal-request-stale",
+          requestId: IdempotencyKeySchema.parse("proposal-request-stale"),
           platform: "google_play",
           externalAppId: "com.example.spore",
           expectedBaseRevisionSha256: first.revisionSha256,
@@ -308,15 +319,17 @@ if (!databaseUrl) {
       "revision-bad-image",
       "Bad image",
     );
-    invalidScreenshot.content.screenshots = [
-      {
-        locale: "en-US",
-        artifactId: screenshotArtifactId,
-        deviceClass: "phone",
-        position: 0,
-        contentSha256: "f".repeat(64),
-      },
-    ];
+    Object.assign(invalidScreenshot.content, {
+      screenshots: [
+        {
+          locale: "en-US",
+          artifactId: screenshotArtifactId,
+          deviceClass: "phone",
+          position: 0,
+          contentSha256: "f".repeat(64),
+        },
+      ],
+    });
     await expect(
       store.recordSnapshot(applicationId, invalidScreenshot, "collector"),
     ).rejects.toThrow(/match application artifact digests/);
@@ -326,15 +339,17 @@ if (!databaseUrl) {
       "revision-image",
       "With image",
     );
-    screenshotSnapshot.content.screenshots = [
-      {
-        locale: "en-US",
-        artifactId: screenshotArtifactId,
-        deviceClass: "phone",
-        position: 0,
-        contentSha256: screenshotSha256,
-      },
-    ];
+    Object.assign(screenshotSnapshot.content, {
+      screenshots: [
+        {
+          locale: "en-US",
+          artifactId: screenshotArtifactId,
+          deviceClass: "phone",
+          position: 0,
+          contentSha256: screenshotSha256,
+        },
+      ],
+    });
     await expect(
       store.recordSnapshot(applicationId, screenshotSnapshot, "collector"),
     ).resolves.toMatchObject({ version: 3 });
@@ -370,7 +385,9 @@ if (!databaseUrl) {
 
   it("atomically records collector evidence with its snapshot", async () => {
     const store = new PostgresStoreListingStore(sql);
-    const collectedEvidenceId = "25252525-2525-4252-8252-252525252525";
+    const collectedEvidenceId = EvidenceIdSchema.parse(
+      "25252525-2525-4252-8252-252525252525",
+    );
     const snapshot = await store.recordCollectedSnapshot(
       applicationId,
       listingEvidence(collectedEvidenceId),
@@ -393,21 +410,25 @@ if (!databaseUrl) {
 
   it("rolls back collector evidence when snapshot validation fails", async () => {
     const store = new PostgresStoreListingStore(sql);
-    const rolledBackEvidenceId = "26262626-2626-4262-8262-262626262626";
+    const rolledBackEvidenceId = EvidenceIdSchema.parse(
+      "26262626-2626-4262-8262-262626262626",
+    );
     const invalid = snapshotInput(
       "snapshot-request-collected-invalid",
       "mcp-invalid",
       "MCP",
     );
-    invalid.content.screenshots = [
-      {
-        locale: "en-US",
-        artifactId: "27272727-2727-4272-8272-272727272727",
-        deviceClass: "phone",
-        position: 0,
-        contentSha256: "f".repeat(64),
-      },
-    ];
+    Object.assign(invalid.content, {
+      screenshots: [
+        {
+          locale: "en-US",
+          artifactId: "27272727-2727-4272-8272-272727272727",
+          deviceClass: "phone",
+          position: 0,
+          contentSha256: "f".repeat(64),
+        },
+      ],
+    });
 
     await expect(
       store.recordCollectedSnapshot(
@@ -490,7 +511,7 @@ if (!databaseUrl) {
         store.createProposal(
           applicationId,
           {
-            requestId: randomUUID(),
+            requestId: IdempotencyKeySchema.parse(randomUUID()),
             platform: base.platform,
             externalAppId: base.externalAppId,
             expectedBaseRevisionSha256: base.revisionSha256,
@@ -537,7 +558,7 @@ if (!databaseUrl) {
       const proposal = await store.createProposal(
         applicationId,
         {
-          requestId: randomUUID(),
+          requestId: IdempotencyKeySchema.parse(randomUUID()),
           platform: base.platform,
           externalAppId: base.externalAppId,
           expectedBaseRevisionSha256: base.revisionSha256,
@@ -568,7 +589,7 @@ if (!databaseUrl) {
           store.createProposal(
             applicationId,
             {
-              requestId: randomUUID(),
+              requestId: IdempotencyKeySchema.parse(randomUUID()),
               platform: base.platform,
               externalAppId: base.externalAppId,
               expectedBaseRevisionSha256: base.revisionSha256,
@@ -606,7 +627,7 @@ if (!databaseUrl) {
       const proposal = await store.createProposal(
         applicationId,
         {
-          requestId: randomUUID(),
+          requestId: IdempotencyKeySchema.parse(randomUUID()),
           platform: base.platform,
           externalAppId: base.externalAppId,
           expectedBaseRevisionSha256: base.revisionSha256,
@@ -680,9 +701,9 @@ if (!databaseUrl) {
     await expect(
       f.store.requireCurrentProposal(applicationId, proposal.id),
     ).rejects.toBeInstanceOf(StoreListingConflictError);
-    await expect(f.create({ requestId: randomUUID() })).rejects.toBeInstanceOf(
-      StoreListingConflictError,
-    );
+    await expect(
+      f.create({ requestId: IdempotencyKeySchema.parse(randomUUID()) }),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
   });
 
   it.each([
@@ -708,9 +729,9 @@ if (!databaseUrl) {
     await expect(
       f.store.requireCurrentProposal(applicationId, proposal.id),
     ).rejects.toBeInstanceOf(StoreListingConflictError);
-    await expect(f.create({ requestId: randomUUID() })).rejects.toBeInstanceOf(
-      StoreListingConflictError,
-    );
+    await expect(
+      f.create({ requestId: IdempotencyKeySchema.parse(randomUUID()) }),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
   });
 
   it("refuses corrected customer evidence but accepts the current replacement without altering old proposals", async () => {
@@ -720,7 +741,9 @@ if (!databaseUrl) {
       "2026-10-01T00:00:00Z",
     );
     await voice.recordItem(original);
-    const f = await readinessFixture(undefined, [original.evidence.id]);
+    const f = await readinessFixture(undefined, [
+      EvidenceIdSchema.parse(original.evidence.id),
+    ]);
     const old = await f.create();
     const replacement = reviewState(
       original.externalKeySha256,
@@ -731,8 +754,8 @@ if (!databaseUrl) {
       f.store.requireCurrentProposal(applicationId, old.id),
     ).rejects.toBeInstanceOf(StoreListingConflictError);
     const current = await f.create({
-      requestId: randomUUID(),
-      evidenceIds: [replacement.evidence.id],
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
+      evidenceIds: [EvidenceIdSchema.parse(replacement.evidence.id)],
     });
     await expect(
       f.store.requireCurrentProposal(applicationId, current.id),
@@ -747,14 +770,16 @@ if (!databaseUrl) {
       "2026-10-01T00:00:00Z",
     );
     await voice.recordItem(original);
-    const f = await readinessFixture(undefined, [original.evidence.id]);
+    const f = await readinessFixture(undefined, [
+      EvidenceIdSchema.parse(original.evidence.id),
+    ]);
     const proposal = await f.create();
     await voice.requestPrivacyAction({
       companyId,
       applicationId,
       requestedBy: "operator",
       request: {
-        requestId: randomUUID(),
+        requestId: IdempotencyKeySchema.parse(randomUUID()),
         evidenceId: original.evidence.id,
         action: "delete",
         reason: "Requested erasure",
@@ -768,14 +793,18 @@ if (!databaseUrl) {
     await expect(
       f.store.requireCurrentProposal(applicationId, proposal.id),
     ).rejects.toBeInstanceOf(StoreListingConflictError);
-    await expect(f.create({ requestId: randomUUID() })).rejects.toBeInstanceOf(
-      StoreListingConflictError,
-    );
+    await expect(
+      f.create({ requestId: IdempotencyKeySchema.parse(randomUUID()) }),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
     expect(await f.store.listProposals(applicationId)).toContainEqual(proposal);
   });
 
-  async function readinessEvidence(count = 1): Promise<string[]> {
-    const ids = Array.from({ length: count }, () => randomUUID());
+  async function readinessEvidence(
+    count = 1,
+  ): Promise<ReturnType<typeof EvidenceIdSchema.parse>[]> {
+    const ids = Array.from({ length: count }, () =>
+      EvidenceIdSchema.parse(randomUUID()),
+    );
     const content = { fixture: "listing-readiness" };
     await sql`INSERT INTO evidence_records
       (application_id, id, company_id, source, observed_at, content, content_sha256, confidence, sensitivity, trace_id, created_by_kind, created_by_id)
@@ -784,7 +813,10 @@ if (!databaseUrl) {
     return ids;
   }
 
-  async function readinessFixture(baseIds?: string[], proposedIds?: string[]) {
+  async function readinessFixture(
+    baseIds?: ReturnType<typeof EvidenceIdSchema.parse>[],
+    proposedIds?: ReturnType<typeof EvidenceIdSchema.parse>[],
+  ) {
     const store = new PostgresStoreListingStore(sql);
     const base = await store.recordSnapshot(
       applicationId,
@@ -796,7 +828,7 @@ if (!databaseUrl) {
       "collector",
     );
     const input = {
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       platform: base.platform,
       externalAppId: base.externalAppId,
       expectedBaseRevisionSha256: base.revisionSha256,
@@ -855,7 +887,7 @@ if (!databaseUrl) {
     subtitle: string,
   ) {
     return {
-      requestId,
+      requestId: IdempotencyKeySchema.parse(requestId),
       platform: "google_play" as const,
       externalAppId: "com.example.spore",
       sourceRevision,

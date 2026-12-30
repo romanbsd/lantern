@@ -1,3 +1,4 @@
+import type { JsonValue } from "@lantern/company-model";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import type { ExternalAction } from "@lantern/company-model";
@@ -280,7 +281,10 @@ if (!databaseUrl) {
             capability: githubIssueCreateCapability,
             riskClass: 3,
             status: "pending_approval",
-            request: context.request,
+            request: JSON.parse(JSON.stringify(context.request)) as Record<
+              string,
+              JsonValue
+            >,
             requestSha256: context.requestSha256,
             idempotencyKey: context.idempotencyKey,
             approvalId: randomUUID(),
@@ -410,7 +414,7 @@ if (!databaseUrl) {
     async function execute(
       actionId: string,
       fetchImpl: typeof fetch,
-      dispatch = intents,
+      dispatch: GitHubIssueDispatchStore = intents,
     ): Promise<{ firstDrain: boolean; secondDrain: boolean }> {
       const adapter = createGitHubIssueCreateActionAdapter({
         bindings,
@@ -738,7 +742,7 @@ if (!databaseUrl) {
         await sql!`SELECT count(*)::int AS count FROM github_issue_receipts WHERE application_id = ${applicationId} AND action_id = ${action.id}`,
       ).toMatchObject([{ count: 1 }]);
       expect(
-        await sql!`SELECT count(*)::int AS count FROM evidence_records WHERE application_id = ${applicationId} AND id = ${receiptRows[0]?.evidence_id}`,
+        await sql!`SELECT count(*)::int AS count FROM evidence_records WHERE application_id = ${applicationId} AND id = ${receiptRows[0]!.evidence_id}`,
       ).toMatchObject([{ count: 1 }]);
     });
 

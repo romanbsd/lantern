@@ -1,3 +1,4 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import type {
   LifecycleAudienceDryRun,
@@ -42,7 +43,9 @@ function journey(
       guardrailKeys: [],
       evidenceCutoffAt: "2026-09-10T00:00:00.000Z",
     },
-    connectionId: "11111111-1111-4111-8111-111111111111",
+    connectionId: IntegrationConnectionIdSchema.parse(
+      "11111111-1111-4111-8111-111111111111",
+    ),
     ...overrides,
   };
 }

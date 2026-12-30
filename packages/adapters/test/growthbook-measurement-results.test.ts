@@ -96,7 +96,7 @@ function response(overrides: Record<string, unknown> = {}) {
       trackingKey: "checkout-v2",
       hashAttribute: "account_id",
       fallbackAttribute: "",
-      hashVersion: 2,
+      hashVersion: 2 as const,
       disableStickyBucketing: false,
       bucketVersion: 1,
       minBucketVersion: 0,
@@ -214,8 +214,8 @@ describe("GrowthBook lifecycle measurement results", () => {
   it("canonicalizes provider assignment configuration before hashing", () => {
     const first = response().experiment;
     const second = response().experiment;
-    first.phases[0]!.namespace = { z: 1, a: 2 };
-    second.phases[0]!.namespace = { a: 2, z: 1 };
+    Object.assign(first.phases[0]!, { namespace: { z: 1, a: 2 } });
+    Object.assign(second.phases[0]!, { namespace: { a: 2, z: 1 } });
 
     expect(growthBookAssignmentConfigurationSha256(first, 0)).toBe(
       growthBookAssignmentConfigurationSha256(second, 0),

@@ -3,11 +3,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  AgentRunIdSchema,
+  ApplicationIdSchema,
+  MoneyMicrosSchema,
   IdempotencyKeySchema,
   CapabilityAutonomyPolicyBodySchema,
   BudgetReservationRequestSchema,
   type BudgetReservationRequest,
-  type EveRunBinding,
 } from "@lantern/contracts";
 import {
   IdempotencyConflictError,
@@ -45,10 +47,10 @@ if (!databaseUrl) {
   });
 } else {
   const schema = `lantern_cost_link_${randomBytes(6).toString("hex")}`;
-  const applicationId = randomUUID();
-  const otherApplicationId = randomUUID();
+  const applicationId = ApplicationIdSchema.parse(randomUUID());
+  const otherApplicationId = ApplicationIdSchema.parse(randomUUID());
   const companyId = randomUUID();
-  const runId = randomUUID();
+  const runId = AgentRunIdSchema.parse(randomUUID());
   const connectionId = randomUUID();
   const capability = "market.research.public_data";
   const toolId = "unifapi.public_data";
@@ -67,10 +69,29 @@ if (!databaseUrl) {
       applicationId,
       runId,
       agentId: "researcher",
-      status: "active",
+      agentRevision: "v1",
+      requestSha256: "a".repeat(64),
+      sessionId: "eve-session-1",
+      turnId: "turn-1",
+      status: "active" as const,
+      modelClass: "default" as const,
       toolGrants: [toolId],
       connectionGrants: [connectionId],
-    } as EveRunBinding,
+      pendingInputRequests: [],
+      completedMessage: null,
+      streamIndex: 1,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costMicros: 0,
+      },
+      output: null,
+      error: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
   };
   const request = (callId: string) => ({
     callId,
@@ -263,16 +284,16 @@ if (!databaseUrl) {
           (SELECT actual_cost_micros::text FROM budget_reservations WHERE application_id = ${applicationId} AND id = ${receipt.reservationId}) AS cost`;
       expect(counts).toEqual({ receipts: 1, links: 1, cost: "450" });
       await expect(
-        sql`DELETE FROM evidence_records WHERE application_id = ${applicationId} AND id = ${first.evidenceIds[0]}`,
+        sql`DELETE FROM evidence_records WHERE application_id = ${applicationId} AND id = ${first.evidenceIds[0]!}`,
       ).rejects.toMatchObject({ code: "23503" });
       await expect(
-        sql`DELETE FROM observations WHERE application_id = ${applicationId} AND id = ${first.observationIds[0]}`,
+        sql`DELETE FROM observations WHERE application_id = ${applicationId} AND id = ${first.observationIds[0]!}`,
       ).rejects.toMatchObject({ code: "23514" });
       const [event] = await sql<
         { run_id: string | null; payload: { causationId: string } }[]
       >`
         SELECT run_id::text, payload FROM company_events
-        WHERE application_id = ${applicationId} AND aggregate_id = ${first.evidenceIds[0]} AND event_type = 'evidence.recorded'`;
+        WHERE application_id = ${applicationId} AND aggregate_id = ${first.evidenceIds[0]!} AND event_type = 'evidence.recorded'`;
       expect(event).toMatchObject({
         run_id: null,
         payload: { causationId: settled.id },
@@ -502,7 +523,7 @@ if (!databaseUrl) {
         impactClass: "external_mutation" as const,
         riskClass: 1 as const,
         reversible: true,
-        proposedSpendMicros: "50",
+        proposedSpendMicros: MoneyMicrosSchema.parse("50"),
         audienceClass: "existing_users" as const,
         // This accounting policy requires no evidence; references must now be canonical UUIDs.
         evidence: [],
@@ -525,7 +546,7 @@ if (!databaseUrl) {
         (
           await autonomy.preview(rollingApplicationId, {
             ...proposal,
-            proposedSpendMicros: "51",
+            proposedSpendMicros: MoneyMicrosSchema.parse("51"),
           })
         ).reasons,
       ).toContain("rolling_spend_ceiling_exceeded");
@@ -535,7 +556,10 @@ if (!databaseUrl) {
           requestId: randomUUID(),
           policy: {
             ...policy,
-            rollingSpendCeiling: { periodDays: 14, ceilingMicros: "649" },
+            rollingSpendCeiling: {
+              periodDays: 14,
+              ceilingMicros: MoneyMicrosSchema.parse("649"),
+            },
           },
           reason: "compare ceiling",
         },
@@ -629,7 +653,7 @@ if (!databaseUrl) {
         SELECT evaluation FROM billed_tool_admissions WHERE application_id = ${rollingApplicationId}
           AND billed_tool_call_id = ${dispatched.id} AND admitted`;
       expect(
-        proof.evaluation.constraints.spendMicros.rollingSpend,
+        proof!.evaluation.constraints.spendMicros.rollingSpend,
       ).toMatchObject({
         projectedMicros: "600",
         snapshot: {
@@ -1094,7 +1118,7 @@ if (!databaseUrl) {
         agentRunId: runId,
         agentId: "researcher",
         toolId,
-        estimatedCostMicros: "600",
+        estimatedCostMicros: MoneyMicrosSchema.parse("600"),
         occurredAt: new Date().toISOString(),
         billedToolAttribution: {
           billedToolCallId: call.id,

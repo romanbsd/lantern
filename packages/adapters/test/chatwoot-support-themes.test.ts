@@ -45,7 +45,7 @@ function sensor(fetchImplementation: typeof fetch) {
 
 describe("ChatwootSupportThemeSensor", () => {
   it("projects only allowlisted support labels and operational state", async () => {
-    const fetchImplementation = vi.fn(async () =>
+    const fetchImplementation = vi.fn<typeof fetch>(async () =>
       response([
         conversation(17),
         conversation(18, {
@@ -103,7 +103,7 @@ describe("ChatwootSupportThemeSensor", () => {
   });
 
   it("uses offset cursors without dropping a provider page", async () => {
-    const fetchImplementation = vi.fn(async () =>
+    const fetchImplementation = vi.fn<typeof fetch>(async () =>
       response([conversation(1), conversation(2), conversation(3)]),
     );
     const adapter = sensor(fetchImplementation);
@@ -133,7 +133,7 @@ describe("ChatwootSupportThemeSensor", () => {
   });
 
   it("ends pagination only after an empty provider page", async () => {
-    const fetchImplementation = vi.fn(async () => response([]));
+    const fetchImplementation = vi.fn<typeof fetch>(async () => response([]));
     const page = await sensor(fetchImplementation).collectPage({
       accountIdentity,
       cursor: "v1:2:0",
@@ -146,7 +146,7 @@ describe("ChatwootSupportThemeSensor", () => {
   });
 
   it("rejects scope, host, label, page, and cursor ambiguity before accepting data", async () => {
-    const fetchImplementation = vi.fn(async () => response([]));
+    const fetchImplementation = vi.fn<typeof fetch>(async () => response([]));
     expect(
       () =>
         new ChatwootSupportThemeSensor(

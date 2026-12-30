@@ -22,7 +22,7 @@ function finding(
   const identity = {
     tool: "semgrep",
     ruleId: "rule-1",
-    severity: "high",
+    severity: "high" as const,
     path: "src/index.ts",
     location: null,
     packageIdentity: null,
@@ -46,7 +46,7 @@ function report(
     commitSha,
     ref: "refs/heads/main",
     ci: {
-      provider: "github",
+      provider: "github" as const,
       runId: "123",
       runUrl: "https://github.com/example/repo/actions/runs/123",
       workflow: "ci",
@@ -54,12 +54,12 @@ function report(
       startedAt: "2026-09-10T00:00:00.000Z",
       completedAt: "2026-09-10T00:05:00.000Z",
     },
-    producer: { kind: "bot", id: "ci-bot" },
+    producer: { kind: "bot" as const, id: "ci-bot" },
     reviewer: null,
     sources: [
       {
-        kind: "tests",
-        status: "passed",
+        kind: "tests" as const,
+        status: "passed" as const,
         passed: 10,
         failed: 0,
         skipped: 0,
@@ -81,7 +81,7 @@ function policy(
     policyKey: "default",
     revision: 1,
     maxReportAgeSeconds: 3_600,
-    requiredSourceKinds: ["tests"],
+    requiredSourceKinds: ["tests" as const],
     requireIndependentReview: false,
     minTestCount: 1,
     minLineCoverageBps: 0,
@@ -95,10 +95,10 @@ function policy(
     },
     alwaysBlockSeverities: [],
     nonPassingSourceHandling: {
-      skipped: "inconclusive",
-      cancelled: "inconclusive",
-      error: "inconclusive",
-      unsupported: "inconclusive",
+      skipped: "inconclusive" as const,
+      cancelled: "inconclusive" as const,
+      error: "inconclusive" as const,
+      unsupported: "inconclusive" as const,
     },
     baselineEvidenceId: null,
     baselineContentSha256: null,
@@ -137,8 +137,8 @@ describe("evaluateDeliveryGate", () => {
       report({
         sources: [
           {
-            kind: "tests",
-            status: "failed",
+            kind: "tests" as const,
+            status: "failed" as const,
             passed: 9,
             failed: 1,
             skipped: 0,
@@ -164,11 +164,11 @@ describe("evaluateDeliveryGate", () => {
         sources: [
           ...report().sources,
           {
-            kind: "static_analysis",
-            status: "passed",
+            kind: "static_analysis" as const,
+            status: "passed" as const,
             tool: "semgrep",
             toolVersion: "1.0.0",
-            findings: [finding({ severity: "critical" })],
+            findings: [finding({ severity: "critical" as const })],
             severityCounts: {
               critical: 1,
               high: 0,
@@ -195,7 +195,7 @@ describe("evaluateDeliveryGate", () => {
         report({
           sources: [
             {
-              kind: "tests",
+              kind: "tests" as const,
               status,
               passed: 0,
               failed: 0,
@@ -231,8 +231,8 @@ describe("evaluateDeliveryGate", () => {
         sources: [
           ...report().sources,
           {
-            kind: "coverage",
-            status: "passed",
+            kind: "coverage" as const,
+            status: "passed" as const,
             lines: { covered: 799, total: 1_000 },
             branches: { covered: 800, total: 1_000 },
             functions: { covered: 800, total: 1_000 },
@@ -262,7 +262,10 @@ describe("evaluateDeliveryGate", () => {
   it("classifies new, resolved, and unchanged findings against a valid baseline reproducibly", () => {
     const unchangedFinding = finding({ ruleId: "unchanged-rule" });
     const resolvedFingerprint = "c".repeat(64);
-    const newFinding = finding({ ruleId: "new-rule", severity: "low" });
+    const newFinding = finding({
+      ruleId: "new-rule",
+      severity: "low" as const,
+    });
     const baseline: DeliveryGateBaseline = {
       evidenceId: EvidenceIdSchema.parse(
         "11111111-1111-4111-8111-111111111112",
@@ -274,8 +277,8 @@ describe("evaluateDeliveryGate", () => {
       sources: [
         ...report().sources,
         {
-          kind: "static_analysis",
-          status: "passed",
+          kind: "static_analysis" as const,
+          status: "passed" as const,
           tool: "semgrep",
           toolVersion: "1.0.0",
           findings: [unchangedFinding, newFinding],
@@ -335,11 +338,11 @@ describe("evaluateDeliveryGate", () => {
         sources: [
           ...report().sources,
           {
-            kind: "static_analysis",
-            status: "passed",
+            kind: "static_analysis" as const,
+            status: "passed" as const,
             tool: "semgrep",
             toolVersion: "1.0.0",
-            findings: [finding({ severity: "high" })],
+            findings: [finding({ severity: "high" as const })],
             severityCounts: {
               critical: 0,
               high: 1,
@@ -375,8 +378,8 @@ describe("evaluateDeliveryGate", () => {
         sources: [
           ...report().sources,
           {
-            kind: "coverage",
-            status: "passed",
+            kind: "coverage" as const,
+            status: "passed" as const,
             lines: { covered: 0, total: 0 },
             branches: { covered: 0, total: 0 },
             functions: { covered: 0, total: 0 },
@@ -411,8 +414,8 @@ describe("evaluateDeliveryGate", () => {
       report({
         sources: [
           {
-            kind: "tests",
-            status: "passed",
+            kind: "tests" as const,
+            status: "passed" as const,
             passed: 5,
             failed: 2,
             skipped: 0,
@@ -462,8 +465,8 @@ describe("evaluateDeliveryGate", () => {
       report({
         sources: [
           {
-            kind: "tests",
-            status: "skipped",
+            kind: "tests" as const,
+            status: "skipped" as const,
             passed: 0,
             failed: 0,
             skipped: 0,
@@ -476,9 +479,9 @@ describe("evaluateDeliveryGate", () => {
       policy({
         nonPassingSourceHandling: {
           skipped: "failed",
-          cancelled: "inconclusive",
-          error: "inconclusive",
-          unsupported: "inconclusive",
+          cancelled: "inconclusive" as const,
+          error: "inconclusive" as const,
+          unsupported: "inconclusive" as const,
         },
       }),
       null,
@@ -496,8 +499,8 @@ describe("evaluateDeliveryGate", () => {
         sources: [
           ...report().sources,
           {
-            kind: "coverage",
-            status: "passed",
+            kind: "coverage" as const,
+            status: "passed" as const,
             lines: { covered: 900, total: 1_000 },
             branches: { covered: 799, total: 1_000 },
             functions: { covered: 900, total: 1_000 },
@@ -528,11 +531,11 @@ describe("evaluateDeliveryGate", () => {
         sources: [
           ...report().sources,
           {
-            kind: "static_analysis",
-            status: "passed",
+            kind: "static_analysis" as const,
+            status: "passed" as const,
             tool: "semgrep",
             toolVersion: "1.0.0",
-            findings: [finding({ severity: "unknown" })],
+            findings: [finding({ severity: "unknown" as const })],
             severityCounts: {
               critical: 0,
               high: 0,
@@ -564,7 +567,7 @@ describe("evaluateDeliveryGate", () => {
 
   it("blocks a policy requiring independent review when the reviewer equals the producer", () => {
     const decision = evaluateDeliveryGate(
-      report({ reviewer: { kind: "bot", id: "ci-bot" } }),
+      report({ reviewer: { kind: "bot" as const, id: "ci-bot" } }),
       policy({ requireIndependentReview: true }),
       null,
       evaluatedAt,
@@ -577,7 +580,7 @@ describe("evaluateDeliveryGate", () => {
 
   it("passes independent review when the reviewer differs from the producer", () => {
     const decision = evaluateDeliveryGate(
-      report({ reviewer: { kind: "human", id: "reviewer-1" } }),
+      report({ reviewer: { kind: "human" as const, id: "reviewer-1" } }),
       policy({ requireIndependentReview: true }),
       null,
       evaluatedAt,
@@ -590,8 +593,8 @@ describe("evaluateDeliveryGate", () => {
       sources: [
         ...report().sources,
         {
-          kind: "static_analysis",
-          status: "passed",
+          kind: "static_analysis" as const,
+          status: "passed" as const,
           tool: "semgrep",
           toolVersion: "0.9.0",
           findings: [],
@@ -604,8 +607,8 @@ describe("evaluateDeliveryGate", () => {
           },
         },
         {
-          kind: "dependencies",
-          status: "passed",
+          kind: "dependencies" as const,
+          status: "passed" as const,
           tool: "osv-scanner",
           toolVersion: "1.0.0",
           findings: [],
@@ -651,8 +654,8 @@ describe("evaluateDeliveryGate", () => {
       sources: [
         ...report().sources,
         {
-          kind: "static_analysis",
-          status: "passed",
+          kind: "static_analysis" as const,
+          status: "passed" as const,
           tool: "semgrep",
           toolVersion: "1.2.0",
           findings: [],

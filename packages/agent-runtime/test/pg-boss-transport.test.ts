@@ -24,10 +24,25 @@ describe("PgBossAgentTransport recovery", () => {
   it("replays a failed job through the caller's transaction", async () => {
     const boss = {
       on: vi.fn(),
-      findJobs: vi.fn(async () => [
-        { state: "failed", data: { runId: "run-1" } },
-      ]),
-      retry: vi.fn(async () => ({ affected: 1 })),
+      findJobs: vi
+        .fn<
+          (
+            queue: string,
+            options: { db: Db },
+          ) => Promise<{ state: string; data: { runId: string } }[]>
+        >()
+        .mockResolvedValue([{ state: "failed", data: { runId: "run-1" } }]),
+      retry: vi
+        .fn<
+          (
+            queue: string,
+            jobId: string,
+            options: { db: Db },
+          ) => Promise<{ affected: number }>
+        >()
+        .mockResolvedValue({
+          affected: 1,
+        }),
     };
     const unsafe = vi.fn(async () => [{ id: "row-1" }]);
     const transport = new PgBossAgentTransport(
@@ -45,7 +60,7 @@ describe("PgBossAgentTransport recovery", () => {
     );
     const call = boss.retry.mock.calls[0];
     if (!call) throw new Error("Expected pg-boss retry call");
-    const db = call[2].db as Db;
+    const db = call[2].db;
     await expect(db.executeSql("SELECT $1", [42])).resolves.toEqual({
       rows: [{ id: "row-1" }],
     });
@@ -55,10 +70,25 @@ describe("PgBossAgentTransport recovery", () => {
   it("does not claim a replay when pg-boss changed no failed job", async () => {
     const boss = {
       on: vi.fn(),
-      findJobs: vi.fn(async () => [
-        { state: "failed", data: { runId: "run-1" } },
-      ]),
-      retry: vi.fn(async () => ({ affected: 0 })),
+      findJobs: vi
+        .fn<
+          (
+            queue: string,
+            options: { db: Db },
+          ) => Promise<{ state: string; data: { runId: string } }[]>
+        >()
+        .mockResolvedValue([{ state: "failed", data: { runId: "run-1" } }]),
+      retry: vi
+        .fn<
+          (
+            queue: string,
+            jobId: string,
+            options: { db: Db },
+          ) => Promise<{ affected: number }>
+        >()
+        .mockResolvedValue({
+          affected: 0,
+        }),
     };
     const transport = new PgBossAgentTransport(
       boss as never,
@@ -73,9 +103,14 @@ describe("PgBossAgentTransport recovery", () => {
   it("replaces a completed envelope transactionally with the same identity", async () => {
     const boss = {
       on: vi.fn(),
-      findJobs: vi.fn(async () => [
-        { state: "completed", data: { runId: "run-1" } },
-      ]),
+      findJobs: vi
+        .fn<
+          (
+            queue: string,
+            options: { db: Db },
+          ) => Promise<{ state: string; data: { runId: string } }[]>
+        >()
+        .mockResolvedValue([{ state: "completed", data: { runId: "run-1" } }]),
       deleteJob: vi.fn(async () => ({ affected: 1 })),
       send: vi.fn(async () => "run-1"),
       retry: vi.fn(),
@@ -88,7 +123,7 @@ describe("PgBossAgentTransport recovery", () => {
       await transport.replayDeadLetter({ unsafe: vi.fn() } as never, "run-1"),
     ).toBe(true);
     expect(boss.retry).not.toHaveBeenCalled();
-    const db = boss.findJobs.mock.calls[0]?.[1].db;
+    const db = boss.findJobs.mock.calls[0]?.[1]!.db;
     expect(boss.deleteJob).toHaveBeenCalledWith(AgentRunQueue, "run-1", { db });
     expect(boss.send).toHaveBeenCalledWith(
       AgentRunQueue,
@@ -102,7 +137,14 @@ describe("PgBossAgentTransport recovery", () => {
     async (state) => {
       const boss = {
         on: vi.fn(),
-        findJobs: vi.fn(async () => [{ state, data: { runId: "run-1" } }]),
+        findJobs: vi
+          .fn<
+            (
+              queue: string,
+              options: { db: Db },
+            ) => Promise<{ state: string; data: { runId: string } }[]>
+          >()
+          .mockResolvedValue([{ state, data: { runId: "run-1" } }]),
         retry: vi.fn(),
         deleteJob: vi.fn(),
         send: vi.fn(),
@@ -123,9 +165,16 @@ describe("PgBossAgentTransport recovery", () => {
   it("refuses an envelope whose payload points at another run", async () => {
     const boss = {
       on: vi.fn(),
-      findJobs: vi.fn(async () => [
-        { state: "completed", data: { runId: "foreign" } },
-      ]),
+      findJobs: vi
+        .fn<
+          (
+            queue: string,
+            options: { db: Db },
+          ) => Promise<{ state: string; data: { runId: string } }[]>
+        >()
+        .mockResolvedValue([
+          { state: "completed", data: { runId: "foreign" } },
+        ]),
       retry: vi.fn(),
       deleteJob: vi.fn(),
     };

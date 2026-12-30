@@ -115,14 +115,14 @@ describe("product analytics policies", () => {
         dose_amount_range: "very-low",
         dose_type: "capsule",
         nested: { untracked: true },
-      }),
+      } as unknown as Parameters<typeof validateSourceEvent>[2]),
     ).toThrowError(/must be a scalar/);
     expect(() =>
       validateSourceEvent(policy, "dose_logged", {
         dose_amount_range: "very-low",
         dose_type: "capsule",
         tags: ["a", "b"],
-      }),
+      } as unknown as Parameters<typeof validateSourceEvent>[2]),
     ).toThrowError(/must be a scalar/);
     expect(() =>
       validateNormalizedEvent(policy, "dose_logged", {

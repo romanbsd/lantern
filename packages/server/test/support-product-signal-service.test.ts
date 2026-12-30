@@ -1,3 +1,4 @@
+import { ApplicationIdSchema } from "@lantern/contracts";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -7,7 +8,9 @@ import type {
 import type { AuditRecorder } from "@lantern/observability";
 import { SupportProductSignalService } from "../src/support-product-signal-service.js";
 
-const applicationId = "51515151-5151-4151-8151-515151515151";
+const applicationId = ApplicationIdSchema.parse(
+  "51515151-5151-4151-8151-515151515151",
+);
 const signalId = "11111111-1111-4111-8111-111111111111";
 const clusterId = "33333333-3333-4333-8333-333333333333";
 const requestId = "22222222-2222-4222-8222-222222222222";
@@ -19,7 +22,7 @@ function serviceWith(store: Partial<PostgresSupportProductSignalStore>) {
   }) as AuditRecorder;
   const applications = {
     companyId: async () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-  } as ApplicationStore;
+  } as unknown as ApplicationStore;
   return {
     audits,
     service: new SupportProductSignalService(
@@ -34,15 +37,28 @@ describe("SupportProductSignalService", () => {
   it("keeps the operator as actor and audits label extraction without source metadata", async () => {
     const proposed = {
       id: signalId,
-      signalKind: "bug",
-      status: "proposed",
+      applicationId,
+      locale: null,
+      appVersion: null,
+      occurredAt: {
+        start: "2026-09-01T00:00:00.000Z",
+        end: "2026-09-02T00:00:00.000Z",
+      },
+      releaseId: null,
+      releaseLinked: false,
+      supersedesSignalId: null,
+      recallBlocked: false,
+      createdAt: "2026-09-02T01:00:00Z",
+      updatedAt: "2026-09-02T01:00:00Z",
+      signalKind: "bug" as const,
+      status: "proposed" as const,
       version: 1,
       canonicalSha256: "b".repeat(64),
       statement: "fixed statement",
       sourceEvidenceIds: ["44444444-4444-4444-8444-444444444444"],
       confidence: 0,
       extractor: {
-        kind: "deterministic",
+        kind: "deterministic" as const,
         id: "support-label",
         revision: "support-label-v1",
       },
@@ -58,7 +74,7 @@ describe("SupportProductSignalService", () => {
       applicationId,
       {
         sourceEvidenceId: "44444444-4444-4444-8444-444444444444",
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -67,7 +83,7 @@ describe("SupportProductSignalService", () => {
     expect(JSON.stringify(audits)).not.toContain("fixed statement");
     expect(audits[0]).toMatchObject({
       signalId,
-      signalKind: "bug",
+      signalKind: "bug" as const,
       extractorId: "support-label",
     });
   });
@@ -76,8 +92,8 @@ describe("SupportProductSignalService", () => {
     const statement = "Calendar export fails after the latest update";
     const signal = {
       id: signalId,
-      signalKind: "bug",
-      status: "validated",
+      signalKind: "bug" as const,
+      status: "validated" as const,
       version: 2,
       canonicalSha256: "b".repeat(64),
       statement,
@@ -85,8 +101,8 @@ describe("SupportProductSignalService", () => {
     };
     const cluster = {
       id: clusterId,
-      signalKind: "bug",
-      status: "validated",
+      signalKind: "bug" as const,
+      status: "validated" as const,
       version: 2,
       canonicalSha256: "c".repeat(64),
       distinctSourceCount: 1,
@@ -100,19 +116,19 @@ describe("SupportProductSignalService", () => {
       category: "bug_report",
     };
     const { audits, service } = serviceWith({
-      proposeSignal: vi.fn(async () => signal),
-      dispositionSignal: vi.fn(async () => signal),
-      supersedeSignal: vi.fn(async () => signal),
-      proposeCluster: vi.fn(async () => cluster),
-      dispositionCluster: vi.fn(async () => cluster),
-      materializeCluster: vi.fn(async () => materialization),
-      listSignals: vi.fn(async () => [signal]),
-      getSignal: vi.fn(async () => signal),
+      proposeSignal: vi.fn().mockResolvedValue(signal),
+      dispositionSignal: vi.fn().mockResolvedValue(signal),
+      supersedeSignal: vi.fn().mockResolvedValue(signal),
+      proposeCluster: vi.fn().mockResolvedValue(cluster),
+      dispositionCluster: vi.fn().mockResolvedValue(cluster),
+      materializeCluster: vi.fn().mockResolvedValue(materialization),
+      listSignals: vi.fn().mockResolvedValue([signal]),
+      getSignal: vi.fn().mockResolvedValue(signal),
       signalHistory: vi.fn(async () => []),
-      listClusters: vi.fn(async () => [cluster]),
-      getCluster: vi.fn(async () => cluster),
+      listClusters: vi.fn().mockResolvedValue([cluster]),
+      getCluster: vi.fn().mockResolvedValue(cluster),
       clusterHistory: vi.fn(async () => []),
-      materialization: vi.fn(async () => materialization),
+      materialization: vi.fn().mockResolvedValue(materialization),
     });
     const proposal = {
       requestId,
@@ -120,6 +136,10 @@ describe("SupportProductSignalService", () => {
       statement,
       sourceEvidenceIds: ["44444444-4444-4444-8444-444444444444"],
       confidence: 0.4,
+
+      locale: null,
+      appVersion: null,
+      releaseId: null,
       extractor: { kind: "human" as const, id: "operator-1", revision: "1" },
       occurredAt: {
         start: "2026-09-01T00:00:00.000Z",
@@ -133,7 +153,7 @@ describe("SupportProductSignalService", () => {
       {
         requestId,
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Confirmed",
       },
       "operator-1",
@@ -145,6 +165,9 @@ describe("SupportProductSignalService", () => {
         requestId,
         expectedVersion: 1,
         replacement: {
+          locale: null,
+          appVersion: null,
+          releaseId: null,
           signalKind: proposal.signalKind,
           statement: proposal.statement,
           sourceEvidenceIds: proposal.sourceEvidenceIds,
@@ -159,9 +182,12 @@ describe("SupportProductSignalService", () => {
       applicationId,
       {
         requestId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Export failure",
         summary: statement,
+
+        locale: null,
+        appVersion: null,
         memberSignalIds: [signalId],
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
@@ -173,7 +199,7 @@ describe("SupportProductSignalService", () => {
       {
         requestId,
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Grouped",
       },
       "operator-1",
@@ -181,7 +207,14 @@ describe("SupportProductSignalService", () => {
     await service.materializeCluster(
       applicationId,
       clusterId,
-      { requestId, expectedVersion: 2 },
+      {
+        requestId,
+        expectedVersion: 2,
+        painCategory: null,
+        languageCategory: null,
+        satisfactionCategory: null,
+        platform: null,
+      },
       "operator-1",
     );
     await service.listSignals(applicationId);
@@ -198,7 +231,9 @@ describe("SupportProductSignalService", () => {
   });
 
   it("refuses a missing application before persistence", async () => {
-    const applications = { companyId: async () => null } as ApplicationStore;
+    const applications = {
+      companyId: async () => null,
+    } as unknown as ApplicationStore;
     const service = new SupportProductSignalService(
       applications,
       {
@@ -210,8 +245,11 @@ describe("SupportProductSignalService", () => {
       service.proposeSignal(
         applicationId,
         {
+          locale: null,
+          appVersion: null,
+          releaseId: null,
           requestId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
           statement: "Calendar export fails after the latest update",
           sourceEvidenceIds: ["44444444-4444-4444-8444-444444444444"],
           confidence: 0.2,

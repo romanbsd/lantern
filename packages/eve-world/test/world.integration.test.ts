@@ -128,7 +128,7 @@ describe.skipIf(!url)(
             (await researcher.world.runs.list()).data.map((run) => run.runId),
           ).toEqual([b]);
           await expect(director.world.runs.get(b)).rejects.toThrow();
-          expect(await director.world.runs.getMany([a, b])).toEqual([
+          expect(await director.world.runs.getMany!([a, b])).toEqual([
             expect.objectContaining({ runId: a }),
             null,
           ]);

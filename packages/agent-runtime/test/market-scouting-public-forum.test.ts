@@ -30,9 +30,9 @@ const source = MarketScoutingSourcePolicySchema.parse({
 function setup(
   options: {
     html?: string;
-    topicStatus?: number;
+    topicStatus?: number | undefined;
     knownLifecycle?: "active" | "deleted" | null;
-    topicTransportFailure?: boolean;
+    topicTransportFailure?: boolean | undefined;
     firepandaCommand?: string;
     isCurrentPolicy?: (input: {
       applicationId: string;
@@ -78,12 +78,14 @@ function setup(
   let currentPolicyActive = true;
   let currentPolicyRevision = 1;
   let currentPolicyDigest = "a".repeat(64);
-  const recordMention = vi.fn(async (rawState: unknown) => {
-    const state = rawState as { lifecycle: "active" | "deleted" };
-    expect(state).toBeDefined();
-    currentLifecycle = state.lifecycle;
-    return "created" as "created" | "unchanged";
-  });
+  const recordMention = vi.fn(
+    async (rawState: Parameters<SocialListeningStore["recordMention"]>[0]) => {
+      const state = rawState;
+      expect(state).toBeDefined();
+      currentLifecycle = state.lifecycle;
+      return "created" as "created" | "unchanged";
+    },
+  );
   const get = vi.fn(async () => connection);
   const lookup = vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]);
   const request = vi.fn(async (url: URL) => {
@@ -664,7 +666,7 @@ describe("public forum scouting intake", () => {
       topicTransportFailure:
         "topicTransportFailure" in failure
           ? failure.topicTransportFailure
-          : undefined,
+          : false,
     });
     const result = await executor.executeSource({
       applicationId,

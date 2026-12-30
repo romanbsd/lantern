@@ -268,6 +268,8 @@ function session(binding: Partial<EveRunBinding> = {}): BilledToolSession {
       modelClass: "default",
       toolGrants: [toolId],
       connectionGrants: [connectionId],
+      pendingInputRequests: [],
+      completedMessage: null,
       streamIndex: 1,
       usage: {
         inputTokens: 0,

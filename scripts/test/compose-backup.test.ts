@@ -75,7 +75,7 @@ cp "$input" "$out"`,
         "age-identity.txt",
       ),
       FAKE_KEYGEN_LOG: keygenLog,
-    },
+    } satisfies NodeJS.ProcessEnv,
   };
 }
 const script = path.resolve(import.meta.dirname, "../compose-backup.sh");
@@ -130,8 +130,8 @@ describe("compose-backup CLI", () => {
       f.env.LANTERN_COMPOSE_BACKUP_DIR,
     );
     const archivePath = result.stdout
-      .split("Backup succeeded: ")[1]
-      .split(" (")[0];
+      .split("Backup succeeded: ")[1]!
+      .split(" (")[0]!;
     const archiveMembers = execFileSync("tar", ["-tf", archivePath], {
       encoding: "utf8",
     });
@@ -141,7 +141,7 @@ describe("compose-backup CLI", () => {
   it("does not publish a partial archive when either database dump fails", async () => {
     const f = await fixture();
     await writeFile(path.join(f.dir, "compose.env"), "x");
-    f.env.FAIL_DUMP = "yes";
+    Object.assign(f.env, { FAIL_DUMP: "yes" });
     const result = run(f, "backup");
     expect(result.status).not.toBe(0);
     expect(result.stdout).not.toContain("Backup succeeded:");
@@ -231,7 +231,7 @@ describe("compose-backup CLI", () => {
     await chmod(identity, 0o600);
     const archive = path.join(f.dir, "input.tar.age");
     await writeFile(archive, "ciphertext");
-    f.env.WRONG_KEY = "yes";
+    Object.assign(f.env, { WRONG_KEY: "yes" });
     const before = await readdir(tmpdir());
     const result = run(f, "rehearse", archive);
     expect(result.status).not.toBe(0);
@@ -350,7 +350,7 @@ describe("compose-backup CLI", () => {
 
     await writeFile(encrypted, await readFile(source));
     await writeFile(path.join(f.dir, "started-projects"), "");
-    f.env.FAIL_OWNERSHIP = "yes";
+    Object.assign(f.env, { FAIL_OWNERSHIP: "yes" });
     const beforeOwnership = await readFile(f.log, "utf8");
     expect(run(f, "rehearse", encrypted).status).not.toBe(0);
     const ownershipCalls = (await readFile(f.log, "utf8")).slice(

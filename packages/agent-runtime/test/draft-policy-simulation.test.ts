@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ApplicationIdSchema,
+  MoneyMicrosSchema,
   CapabilityAutonomyPolicyRevisionSchema,
   DraftPolicySimulationResultSchema,
   type DraftPolicySimulationInput,
@@ -18,7 +20,9 @@ import {
   type CapabilityAutonomyStore,
 } from "../src/capability-autonomy-service.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const now = "2026-06-01T12:00:00.000Z";
 const draft = CapabilityAutonomyPolicyRevisionSchema.parse({
   id: "22222222-2222-4222-8222-222222222222",
@@ -71,7 +75,7 @@ const input: DraftPolicySimulationInput = {
     impactClass: "external_mutation",
     riskClass: 1,
     reversible: true,
-    proposedSpendMicros: "0",
+    proposedSpendMicros: MoneyMicrosSchema.parse("0"),
     audienceClass: "existing_users",
     audienceSize: 10,
     evidence: [{ id: "66666666-6666-4666-8666-666666666666" }],
@@ -201,7 +205,7 @@ describe("saved draft counterfactual simulation", () => {
           reason: "Operator stop",
           actor,
           requestId: input.requestId,
-          requestSha256: "a".repeat(64),
+          createdAt: now,
           updatedAt: now,
         };
       }
@@ -253,7 +257,9 @@ describe("saved draft counterfactual simulation", () => {
   ])("fails closed on a corrupted %s hydration context", async (field) => {
     const snapshot = context.evidenceSnapshot!;
     if (field === "application")
-      snapshot.applicationId = "77777777-7777-4777-8777-777777777777";
+      snapshot.applicationId = ApplicationIdSchema.parse(
+        "77777777-7777-4777-8777-777777777777",
+      );
     if (field === "capability") snapshot.capability = "other.read";
     if (field === "action") snapshot.actionType = "other";
     if (field === "clock") snapshot.asOf = "2026-06-01T12:00:01.000Z";
@@ -298,8 +304,11 @@ describe("saved draft counterfactual simulation", () => {
       policy: {
         ...draft.policy,
         autonomyLevel: "bounded_spend",
-        maxSpendPerActionMicros: "10",
-        rollingSpendCeiling: { ceilingMicros: "100", periodDays: 30 },
+        maxSpendPerActionMicros: MoneyMicrosSchema.parse("10"),
+        rollingSpendCeiling: {
+          ceilingMicros: MoneyMicrosSchema.parse("100"),
+          periodDays: 30,
+        },
       },
     });
     const result = await service.simulateDraft(

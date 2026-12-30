@@ -136,7 +136,7 @@ if (!databaseUrl) {
         }),
       ]),
     );
-    const rows = await sql<Array<{ total: number }>>`
+    const rows = await sql!<Array<{ total: number }>>`
       SELECT count(*)::int AS total FROM schedule_occurrences
        WHERE application_id = ${applicationId} AND schedule_id = ${scheduleId}
     `;
@@ -144,7 +144,7 @@ if (!databaseUrl) {
   });
 
   it("stops claiming work while the application is paused", async () => {
-    await sql`UPDATE applications SET status = 'paused' WHERE id = ${applicationId}`;
+    await sql!`UPDATE applications SET status = 'paused' WHERE id = ${applicationId}`;
     await expect(
       store.claimDue(
         new Date("2026-01-01T00:10:00.000Z"),
@@ -156,9 +156,9 @@ if (!databaseUrl) {
   });
 
   it("does not lease marketing work while model actions are disabled", async () => {
-    await sql`UPDATE applications SET status = 'active' WHERE id = ${applicationId}`;
-    await sql`UPDATE run_schedules
-      SET template = ${sql.json({
+    await sql!`UPDATE applications SET status = 'active' WHERE id = ${applicationId}`;
+    await sql!`UPDATE run_schedules
+      SET template = ${sql!.json({
         role: "marketing-director",
         capability: "marketing.opportunity_review",
         recipient: "worker",
@@ -168,7 +168,7 @@ if (!databaseUrl) {
       })}, next_scheduled_at = '2026-01-01T00:07:00.000Z',
           next_run_at = '2026-01-01T00:07:00.000Z'
       WHERE application_id = ${applicationId} AND id = ${scheduleId}`;
-    await sql`UPDATE application_controls SET model_actions_enabled = false
+    await sql!`UPDATE application_controls SET model_actions_enabled = false
       WHERE application_id = ${applicationId}`;
 
     await expect(
@@ -180,7 +180,7 @@ if (!databaseUrl) {
       ),
     ).resolves.toEqual([]);
 
-    await sql`UPDATE application_controls SET model_actions_enabled = true
+    await sql!`UPDATE application_controls SET model_actions_enabled = true
       WHERE application_id = ${applicationId}`;
     await expect(
       store.claimDue(

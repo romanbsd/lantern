@@ -11,7 +11,10 @@ function invoker(
 ): AppMarketMcpInvoker {
   return {
     listTools: vi.fn(async () =>
-      appMarketMcpToolNames.map((name) => ({ name })),
+      appMarketMcpToolNames.map((name) => ({
+        name,
+        inputSchema: { type: "object" as const },
+      })),
     ),
     callTool: vi.fn(callTool),
   };
@@ -72,7 +75,9 @@ describe("AppMarketMcpClient", () => {
 
   it("refuses a server missing any required production tool", async () => {
     const transport = invoker(async () => ({}));
-    transport.listTools = vi.fn(async () => [{ name: "market_map" }]);
+    transport.listTools = vi.fn(async () => [
+      { name: "market_map", inputSchema: { type: "object" as const } },
+    ]);
     await expect(
       new AppMarketMcpClient(transport).verify(),
     ).rejects.toMatchObject({ kind: "configuration", retryable: false });

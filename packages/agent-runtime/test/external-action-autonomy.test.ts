@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "@lantern/observability";
 import {
+  ApplicationIdSchema,
   PayloadOperatorCommandSchema,
   ExternalActionAutonomyPreviewResultSchema,
 } from "@lantern/contracts";
@@ -150,7 +151,9 @@ describe("action-bound canonical policy profile", () => {
       h.action.requestSha256 = h.input.expectedRequestSha256 = "b".repeat(64);
     if (kind === "request_schema") h.action.request = { forged: true };
     if (kind === "revision_scope")
-      h.request.revision.applicationId = "33333333-3333-4333-8333-333333333333";
+      h.request.revision.applicationId = ApplicationIdSchema.parse(
+        "33333333-3333-4333-8333-333333333333",
+      );
     if (kind === "revision_id")
       h.revision.packageId = "33333333-3333-4333-8333-333333333333";
     if (kind === "revision_number") h.revision.revision = 2;

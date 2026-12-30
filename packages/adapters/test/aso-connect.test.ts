@@ -1,4 +1,8 @@
 import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  StoreListingProposalIdSchema,
+  StoreListingSnapshotIdSchema,
   StoreListingContentSchema,
   StoreListingSnapshotSchema,
   type StoreListingProposal,
@@ -24,11 +28,17 @@ import {
 } from "../src/apple-mcp-publication.js";
 
 const proposal: StoreListingProposal = {
-  id: "11111111-1111-4111-8111-111111111111",
-  applicationId: "22222222-2222-4222-8222-222222222222",
+  id: StoreListingProposalIdSchema.parse(
+    "11111111-1111-4111-8111-111111111111",
+  ),
+  applicationId: ApplicationIdSchema.parse(
+    "22222222-2222-4222-8222-222222222222",
+  ),
   platform: "apple_app_store",
   externalAppId: "123456789",
-  baseSnapshotId: "33333333-3333-4333-8333-333333333333",
+  baseSnapshotId: StoreListingSnapshotIdSchema.parse(
+    "33333333-3333-4333-8333-333333333333",
+  ),
   baseRevisionSha256: "a".repeat(64),
   targetContent: {
     defaultLocale: "en-US",
@@ -57,7 +67,7 @@ const proposal: StoreListingProposal = {
       value: "Mindful microdosing",
     },
   ],
-  evidenceIds: ["44444444-4444-4444-8444-444444444444"],
+  evidenceIds: [EvidenceIdSchema.parse("44444444-4444-4444-8444-444444444444")],
   opportunityIds: [],
   status: "current",
   createdBy: "operator",
@@ -104,7 +114,9 @@ proposal.baseRevisionSha256 = baseSnapshot.revisionSha256;
 proposal.targetContentSha256 = storeListingContentSha256(
   proposal.targetContent,
 );
-proposal.diff = diffStoreListingContent(baseContent, proposal.targetContent);
+proposal.diff = [
+  ...diffStoreListingContent(baseContent, proposal.targetContent),
+];
 
 function invoker(callTool: AsoConnectInvoker["callTool"]): AsoConnectInvoker {
   return {
@@ -424,7 +436,7 @@ describe("AsoConnectClient", () => {
       ...proposal,
       targetContent,
       targetContentSha256: storeListingContentSha256(targetContent),
-      diff: diffStoreListingContent(baseContent, targetContent),
+      diff: [...diffStoreListingContent(baseContent, targetContent)],
     };
     const transport = invoker(async () => {
       throw new Error("must not dispatch");
@@ -452,7 +464,7 @@ describe("AsoConnectClient", () => {
       ...proposal,
       targetContent,
       targetContentSha256: storeListingContentSha256(targetContent),
-      diff: diffStoreListingContent(baseContent, targetContent),
+      diff: [...diffStoreListingContent(baseContent, targetContent)],
     };
     let subtitle = "Journal",
       appInfoCreated = false,
@@ -546,7 +558,7 @@ describe("AsoConnectClient", () => {
       ...proposal,
       targetContent,
       targetContentSha256: storeListingContentSha256(targetContent),
-      diff: diffStoreListingContent(baseContent, targetContent),
+      diff: [...diffStoreListingContent(baseContent, targetContent)],
     };
     let updated = false;
     const transport = invoker(async (name, args) => {
@@ -603,7 +615,7 @@ describe("AsoConnectClient", () => {
       ...proposal,
       targetContent,
       targetContentSha256: storeListingContentSha256(targetContent),
-      diff: diffStoreListingContent(baseContent, targetContent),
+      diff: [...diffStoreListingContent(baseContent, targetContent)],
     };
     const transport = invoker(async (name, args) => {
       if (name === "validate_metadata") return validPublication;
@@ -647,7 +659,7 @@ describe("AsoConnectClient", () => {
       ...proposal,
       targetContent,
       targetContentSha256: storeListingContentSha256(targetContent),
-      diff: diffStoreListingContent(baseContent, targetContent),
+      diff: [...diffStoreListingContent(baseContent, targetContent)],
     };
     const transport = invoker(async () => {
       throw new Error("must not dispatch");
@@ -1294,10 +1306,9 @@ describe("AsoConnectClient", () => {
     versionChange.targetContentSha256 = storeListingContentSha256(
       versionChange.targetContent,
     );
-    versionChange.diff = diffStoreListingContent(
-      baseContent,
-      versionChange.targetContent,
-    );
+    versionChange.diff = [
+      ...diffStoreListingContent(baseContent, versionChange.targetContent),
+    ];
     const noEditable = invoker(async (name) => {
       if (name === "validate_metadata") {
         return {

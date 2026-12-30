@@ -17,7 +17,7 @@ function application(id: string) {
     id,
     slug: `app-${id.slice(0, 8)}`,
     name: "Fixture App",
-    status: "active",
+    status: "active" as const,
     defaultMonthlyBudgetMicros: "1000000",
     timezone: "UTC",
     createdAt: "2026-09-04T00:00:00.000Z",
@@ -39,7 +39,7 @@ function applicationStore(): ApplicationStore {
       application(applicationId),
       application(otherApplicationId),
     ],
-    companyId: async (id) =>
+    companyId: async (id: string) =>
       id === applicationId || id === otherApplicationId ? companyId : null,
   } as unknown as ApplicationStore;
 }
@@ -69,7 +69,7 @@ function report(overrides: Record<string, unknown> = {}) {
     commitSha: "a".repeat(40),
     ref: "refs/heads/main",
     ci: {
-      provider: "github",
+      provider: "github" as const,
       runId: "123",
       runUrl: "https://github.com/example/repo/actions/runs/123",
       workflow: "ci",
@@ -77,12 +77,12 @@ function report(overrides: Record<string, unknown> = {}) {
       startedAt: now,
       completedAt: now,
     },
-    producer: { kind: "bot", id: "ci-bot" },
+    producer: { kind: "bot" as const, id: "ci-bot" },
     reviewer: null,
     sources: [
       {
-        kind: "tests",
-        status: "passed",
+        kind: "tests" as const,
+        status: "passed" as const,
         passed: 10,
         failed: 0,
         skipped: 0,
@@ -102,7 +102,7 @@ function policy(overrides: Record<string, unknown> = {}) {
     policyKey: "default",
     revision: 1,
     maxReportAgeSeconds: 3_600,
-    requiredSourceKinds: ["tests"],
+    requiredSourceKinds: ["tests" as const],
     requireIndependentReview: false,
     minTestCount: 1,
     minLineCoverageBps: 0,
@@ -116,10 +116,10 @@ function policy(overrides: Record<string, unknown> = {}) {
     },
     alwaysBlockSeverities: [],
     nonPassingSourceHandling: {
-      skipped: "inconclusive",
-      cancelled: "inconclusive",
-      error: "inconclusive",
-      unsupported: "inconclusive",
+      skipped: "inconclusive" as const,
+      cancelled: "inconclusive" as const,
+      error: "inconclusive" as const,
+      unsupported: "inconclusive" as const,
     },
     baselineEvidenceId: null,
     baselineContentSha256: null,
@@ -225,8 +225,8 @@ describe("LifecycleOpsCommandService delivery gate evidence", () => {
           sources: [
             ...report().sources,
             {
-              kind: "static_analysis",
-              status: "passed",
+              kind: "static_analysis" as const,
+              status: "passed" as const,
               tool: "semgrep",
               toolVersion: "1.0.0",
               findings: [
@@ -234,7 +234,7 @@ describe("LifecycleOpsCommandService delivery gate evidence", () => {
                   fingerprint: "f".repeat(64),
                   tool: "semgrep",
                   ruleId: "rule-1",
-                  severity: "low",
+                  severity: "low" as const,
                   path: "src/index.ts",
                   packageIdentity: null,
                 },

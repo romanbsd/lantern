@@ -89,7 +89,7 @@ const content = {
   screenshots: [],
   rating: null,
   reviews: [],
-} as const;
+};
 
 describe("App Store listing collection", () => {
   it("persists one evidence-linked canonical snapshot", async () => {

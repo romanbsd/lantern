@@ -55,7 +55,7 @@ function reportingCoverage(
     latestCanonicalDay: null,
     latestCanonicalArtifactId: null,
     latestCanonicalObservationIds: [],
-    nextNeededClosedDay: "2026-10-25",
+    nextNeededClosedDay: "2026-10-25" as string | null,
   };
 }
 
@@ -104,10 +104,10 @@ function harness() {
     const prior = rows.get(request.idempotencyKey);
     if (prior) return prior;
     const child = run({
-      input: request.input,
+      input: (request.input ?? null) as Run["input"],
       role: request.role,
       capability: request.capability,
-      parentRunId: request.parentRunId,
+      parentRunId: request.parentRunId ?? null,
       id: randomUUID(),
       status: "queued",
       createdBy: request.requestedBy,
@@ -146,7 +146,13 @@ function harness() {
       collections: [] as MissionCollectionIntent[],
     })),
     hasActiveStoreConversionPlans: vi.fn(async () => false),
-    trackStoreConversions: vi.fn(async () => []),
+    trackStoreConversions: vi.fn<
+      NonNullable<
+        Parameters<
+          typeof createGrowthMissionHandler
+        >[0]["trackStoreConversions"]
+      >
+    >(async () => []),
     trackListingIntents: vi.fn(async () => 0),
     prepareExperiment: vi.fn(async () => ({
       requests: [] as GrowthMissionRequest[],
@@ -164,7 +170,7 @@ function harness() {
     isCancellationRequested: vi.fn(async () => false),
   };
   const tick = () => createGrowthMissionHandler(dependencies)(context);
-  const finish = (stage: string, output: unknown) => {
+  const finish = (stage: string, output: NonNullable<Run["output"]> | null) => {
     const child = rows.get(`mission:${missionId}:0:${stage}`)!;
     child.status = "completed";
     child.output = output;

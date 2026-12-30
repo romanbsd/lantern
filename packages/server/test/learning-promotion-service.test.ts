@@ -1,3 +1,8 @@
+import {
+  ApplicationIdSchema,
+  ExperimentIdSchema,
+  HypothesisIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { MemoryRecord } from "@lantern/company-model";
 import type {
@@ -14,7 +19,9 @@ import type { CompanyMemory } from "@lantern/memory";
 import type { AuditRecorder } from "@lantern/observability";
 import { LearningPromotionService } from "../src/learning-promotion-service.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const evidenceId = "44444444-4444-4444-8444-444444444444";
 
@@ -218,7 +225,9 @@ class FlakyMemoryCompanyMemory extends MemoryCompanyMemory {
 function request(): LearningPromotionRequest {
   return {
     requestId: "55555555-5555-4555-8555-555555555555",
-    experimentId: "22222222-2222-4222-8222-222222222222",
+    experimentId: ExperimentIdSchema.parse(
+      "22222222-2222-4222-8222-222222222222",
+    ),
     applicability: "New users entering onboarding from organic search",
     validUntil: null,
     supersedesMemoryId: null,
@@ -238,9 +247,11 @@ function candidate(
 
 function experiment(overrides: Partial<Experiment> = {}): Experiment {
   return {
-    id: "22222222-2222-4222-8222-222222222222",
+    id: ExperimentIdSchema.parse("22222222-2222-4222-8222-222222222222"),
     applicationId,
-    hypothesisId: "33333333-3333-4333-8333-333333333333",
+    hypothesisId: HypothesisIdSchema.parse(
+      "33333333-3333-4333-8333-333333333333",
+    ),
     title: "Short onboarding",
     status: "won",
     audience: "New users",

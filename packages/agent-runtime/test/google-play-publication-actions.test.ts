@@ -1,3 +1,4 @@
+import type { StoreListingStore } from "@lantern/db";
 import { GooglePlayMcpError } from "@lantern/adapters";
 import type {
   ExternalAction,
@@ -5,6 +6,10 @@ import type {
   JsonValue,
 } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  StoreListingProposalIdSchema,
+  StoreListingSnapshotIdSchema,
   ApplicationConfigurationSchema,
   GooglePlayPublicationActionRequestSchema,
   StoreListingSnapshotSchema,
@@ -30,10 +35,14 @@ import { describe, expect, it, vi } from "vitest";
 import { ExternalActionExecutionError } from "../src/external-action-runtime.js";
 import { createGooglePlayPublicationActionAdapter } from "../src/google-play-publication-actions.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "22222222-2222-4222-8222-222222222222";
 const connectionId = "33333333-3333-4333-8333-333333333333";
-const proposalId = "44444444-4444-4444-8444-444444444444";
+const proposalId = StoreListingProposalIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
 const packageName = "com.example.spore";
 
 const configuration = ApplicationConfigurationSchema.parse({
@@ -92,7 +101,9 @@ const proposal: StoreListingProposal = {
   applicationId,
   platform: "google_play",
   externalAppId: packageName,
-  baseSnapshotId: "55555555-5555-4555-8555-555555555555",
+  baseSnapshotId: StoreListingSnapshotIdSchema.parse(
+    "55555555-5555-4555-8555-555555555555",
+  ),
   baseRevisionSha256: baseSnapshot.revisionSha256,
   targetContent,
   targetContentSha256: canonicalSha256(targetContent),
@@ -104,7 +115,7 @@ const proposal: StoreListingProposal = {
       value: "A private microdosing journal",
     },
   ],
-  evidenceIds: ["66666666-6666-4666-8666-666666666666"],
+  evidenceIds: [EvidenceIdSchema.parse("66666666-6666-4666-8666-666666666666")],
   opportunityIds: [],
   status: "current",
   createdBy: "operator",
@@ -221,14 +232,19 @@ function harness(
 ) {
   const recorded: Array<{ evidence: unknown; input: unknown }> = [];
   const snapshot: StoreListingSnapshot = {
-    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ownedReviewRatingObservation: null,
+    id: StoreListingSnapshotIdSchema.parse(
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ),
     applicationId,
     platform: "google_play",
     externalAppId: packageName,
     sourceRevision: `${googlePlayMcpAdapterRevision}:digest`,
     sourceUpdatedAt: null,
     collectedAt: publication.observedAt,
-    evidenceIds: ["cccccccc-cccc-4ccc-8ccc-cccccccccccc"],
+    evidenceIds: [
+      EvidenceIdSchema.parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+    ],
     content: proposal.targetContent,
     version: 2,
     revisionSha256: "d".repeat(64),
@@ -254,7 +270,7 @@ function harness(
         async (
           _applicationId: string,
           evidence: unknown,
-          input: typeof snapshot,
+          input: Parameters<StoreListingStore["recordCollectedSnapshot"]>[2],
         ) => {
           recorded.push({ evidence, input });
           if (overrides.snapshotError) throw overrides.snapshotError;

@@ -4,6 +4,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
+  IdempotencyKeySchema,
   AppTweakKeywordMetricsCollectionInputSchema,
   type AppTweakCreditOutcome,
 } from "@lantern/contracts";
@@ -227,7 +228,7 @@ if (!databaseUrl) {
     if (!diagnostic) throw new Error("Missing diagnostic");
     const input = {
       runId: r.id,
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       expectedSha256: diagnostic.expectedSha256,
       actualCredits: "15",
       sourceReference: "billing-statement:fixture",
@@ -273,7 +274,7 @@ if (!databaseUrl) {
     await store.reconcile(
       f.app,
       {
-        requestId: randomUUID(),
+        requestId: IdempotencyKeySchema.parse(randomUUID()),
         runId: r.id,
         expectedSha256: d.expectedSha256,
         actualCredits: "12",
@@ -296,7 +297,7 @@ if (!databaseUrl) {
     const next = summary.unresolvedCalls[0];
     if (!next) throw new Error("Missing conflict");
     const input = {
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       runId: r.id,
       expectedSha256: next.expectedSha256,
       actualCredits: "12",

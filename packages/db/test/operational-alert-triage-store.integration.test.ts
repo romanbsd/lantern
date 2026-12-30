@@ -80,7 +80,7 @@ describe.skipIf(!databaseUrl)(
     ) VALUES (
       ${id}::uuid, ${options.companyId ?? companyId}::uuid, ${options.applicationId ?? applicationId}::uuid,
       ${options.role ?? "researcher"}, ${options.capability ?? "research"},
-      ${status}::agent_run_status, ${sql.json(input)}, ${randomUUID()},
+      ${status}::agent_run_status, ${sql.json(input as Parameters<typeof sql.json>[0])}, ${randomUUID()},
       ${randomUUID()}::uuid, 'human', 'test-operator', ${completedAt}
     )`;
       return id;

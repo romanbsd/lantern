@@ -419,7 +419,14 @@ function memoryRecord(): MemoryRecord {
     traceId: "88888888-8888-4888-8888-888888888888",
     causationId: null,
     correlationId: null,
-    provenance: [{ kind: "source", uri: "https://example.com/evidence" }],
+    provenance: [
+      {
+        kind: "tool",
+        source: "fixture",
+        observedAt: "2026-09-02T10:00:00Z",
+        contentSha256: "a".repeat(64),
+      },
+    ],
     memoryClass: "semantic",
     scope: "application",
     scopeId: applicationId,

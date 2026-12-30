@@ -94,9 +94,9 @@ describe("measured Vitest benchmark", () => {
   it("derives order-independent test identities from passed assertions", () => {
     const report = evidence();
     const before = benchmarkEvidence(report);
-    report.testResults[0].assertionResults.reverse();
+    report.testResults[0]!.assertionResults.reverse();
     expect(benchmarkEvidence(report)).toEqual(before);
-    report.testResults[0].assertionResults[0].fullName = "different";
+    report.testResults[0]!.assertionResults[0]!.fullName = "different";
     expect(benchmarkEvidence(report).testDigest).not.toBe(before.testDigest);
     expect(before.testCount).toBe(2);
   });
@@ -116,13 +116,13 @@ describe("measured Vitest benchmark", () => {
         r.numPendingTests = 1;
       },
       (r: ReturnType<typeof evidence>) => {
-        r.testResults[0].status = "failed";
+        r.testResults[0]!.status = "failed";
       },
       (r: ReturnType<typeof evidence>) => {
-        r.testResults[0].assertionResults[0].status = "pending";
+        r.testResults[0]!.assertionResults[0]!.status = "pending";
       },
       (r: ReturnType<typeof evidence>) => {
-        r.testResults[0].assertionResults[0].fullName = "second";
+        r.testResults[0]!.assertionResults[0]!.fullName = "second";
       },
     ]) {
       const report = evidence();
@@ -135,7 +135,7 @@ describe("measured Vitest benchmark", () => {
     const values = [100, 40, 60, 200];
     const report = await runBenchmark(
       options,
-      async (args: string[]) => {
+      async (args) => {
         calls.push(args);
         return trial(values.shift()!);
       },

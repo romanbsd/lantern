@@ -35,7 +35,7 @@ if (!databaseUrl) {
        idempotency_key, trace_id, requested_by_kind, requested_by_id, completed_at)
       VALUES
       (${runId}, ${companyId}, ${applicationId}, 'researcher', ${capability},
-       ${options.status ?? "completed"}, '{}', ${sql.json(options.output)},
+       ${options.status ?? "completed"}, '{}', ${sql.json(options.output as Parameters<typeof sql.json>[0])},
        ${`posthog-coverage-${runId}`}, ${randomUUID()}, 'human', 'operator-1',
        ${options.completedAt})`;
     return runId;

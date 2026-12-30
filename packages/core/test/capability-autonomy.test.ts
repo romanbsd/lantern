@@ -1,4 +1,6 @@
 import {
+  ApplicationIdSchema,
+  MoneyMicrosSchema,
   AutonomyReasonCodes,
   CapabilityAutonomyPolicyBodySchema,
   AutonomyRollingSpendSnapshotSchema,
@@ -13,8 +15,12 @@ import {
   type CapabilityAutonomyEvaluationInput,
 } from "../src/capability-autonomy.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const otherApplicationId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const otherApplicationId = ApplicationIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const revisionId = "33333333-3333-4333-8333-333333333333";
 const digest = "a".repeat(64);
 
@@ -77,7 +83,7 @@ function proposal(
     impactClass: "external_mutation",
     riskClass: 1,
     reversible: true,
-    proposedSpendMicros: "0",
+    proposedSpendMicros: MoneyMicrosSchema.parse("0"),
     audienceClass: "existing_users",
     audienceSize: 500,
     requestedAt,
@@ -134,7 +140,7 @@ describe("evaluateCapabilityAutonomy", () => {
           revision({
             autonomyLevel: "bounded_spend",
             maxRiskClass: 4,
-            maxSpendPerActionMicros: "999999999",
+            maxSpendPerActionMicros: MoneyMicrosSchema.parse("999999999"),
             permittedAudienceClasses: ["public"],
             maxAudienceSize: null,
             evidence: { minimumCount: 0, maxAgeSeconds: 1 },
@@ -269,7 +275,10 @@ describe("evaluateCapabilityAutonomy", () => {
     const cases: [Partial<CapabilityActionProposal>, string][] = [
       [{ reversible: false }, "irreversible_action"],
       [{ riskClass: 2 }, "risk_class_exceeds_policy"],
-      [{ proposedSpendMicros: "1" }, "spend_not_permitted"],
+      [
+        { proposedSpendMicros: MoneyMicrosSchema.parse("1") },
+        "spend_not_permitted",
+      ],
       [{ proposedSpendMicros: undefined }, "spend_undeclared"],
       [{ audienceClass: "public" }, "audience_class_not_permitted"],
       [{ audienceSize: 1001 }, "audience_size_exceeds_limit"],
@@ -304,8 +313,11 @@ describe("evaluateCapabilityAutonomy", () => {
   describe("bounded_spend", () => {
     const spending = revision({
       autonomyLevel: "bounded_spend",
-      maxSpendPerActionMicros: "5000000",
-      rollingSpendCeiling: { ceilingMicros: "50000000", periodDays: 30 },
+      maxSpendPerActionMicros: MoneyMicrosSchema.parse("5000000"),
+      rollingSpendCeiling: {
+        ceilingMicros: MoneyMicrosSchema.parse("50000000"),
+        periodDays: 30,
+      },
     });
     const snapshot = () =>
       AutonomyRollingSpendSnapshotSchema.parse({
@@ -325,7 +337,12 @@ describe("evaluateCapabilityAutonomy", () => {
     const spend = (proposedSpendMicros: string | undefined) =>
       evaluate({
         activeRevisions: [spending],
-        proposal: proposal({ proposedSpendMicros }),
+        proposal: proposal({
+          proposedSpendMicros:
+            proposedSpendMicros === undefined
+              ? undefined
+              : MoneyMicrosSchema.optional().parse(proposedSpendMicros),
+        }),
         rollingSpendSnapshot: snapshot(),
       });
 
@@ -340,7 +357,9 @@ describe("evaluateCapabilityAutonomy", () => {
       const account = { ...snapshot(), excludedReservationId: id };
       const input = {
         activeRevisions: [spending],
-        proposal: proposal({ proposedSpendMicros: "600" }),
+        proposal: proposal({
+          proposedSpendMicros: MoneyMicrosSchema.parse("600"),
+        }),
         rollingSpendSnapshot: account,
       };
       expect(evaluate(input).reasons).toContain(
@@ -375,12 +394,14 @@ describe("evaluateCapabilityAutonomy", () => {
     it("compares beyond double precision without rounding", () => {
       const huge = revision({
         autonomyLevel: "bounded_spend",
-        maxSpendPerActionMicros: "9007199254740993",
+        maxSpendPerActionMicros: MoneyMicrosSchema.parse("9007199254740993"),
       });
       expect(
         evaluate({
           activeRevisions: [huge],
-          proposal: proposal({ proposedSpendMicros: "9007199254740994" }),
+          proposal: proposal({
+            proposedSpendMicros: MoneyMicrosSchema.parse("9007199254740994"),
+          }),
         }).reasons,
       ).toEqual(["spend_exceeds_per_action_limit"]);
     });
@@ -428,11 +449,13 @@ describe("evaluateCapabilityAutonomy", () => {
       (settledSpendMicros, disposition) => {
         const result = evaluate({
           activeRevisions: [spending],
-          proposal: proposal({ proposedSpendMicros: "5000000" }),
+          proposal: proposal({
+            proposedSpendMicros: MoneyMicrosSchema.parse("5000000"),
+          }),
           rollingSpendSnapshot: {
             ...snapshot(),
-            settledSpendMicros,
-            outstandingReservedMicros: "5000000",
+            settledSpendMicros: MoneyMicrosSchema.parse(settledSpendMicros),
+            outstandingReservedMicros: MoneyMicrosSchema.parse("5000000"),
           },
         });
         expect(result.disposition).toBe(disposition);
@@ -514,28 +537,32 @@ describe("evaluateCapabilityAutonomy", () => {
     it("adds integer-micro amounts beyond double precision exactly", () => {
       const large = revision({
         autonomyLevel: "bounded_spend",
-        maxSpendPerActionMicros: "9007199254740994",
+        maxSpendPerActionMicros: MoneyMicrosSchema.parse("9007199254740994"),
         rollingSpendCeiling: {
-          ceilingMicros: "9007199254740998",
+          ceilingMicros: MoneyMicrosSchema.parse("9007199254740998"),
           periodDays: 30,
         },
       });
       const account = {
         ...snapshot(),
-        settledSpendMicros: "9007199254740993",
-        outstandingReservedMicros: "1",
+        settledSpendMicros: MoneyMicrosSchema.parse("9007199254740993"),
+        outstandingReservedMicros: MoneyMicrosSchema.parse("1"),
       };
       expect(
         evaluate({
           activeRevisions: [large],
           rollingSpendSnapshot: account,
-          proposal: proposal({ proposedSpendMicros: "4" }),
+          proposal: proposal({
+            proposedSpendMicros: MoneyMicrosSchema.parse("4"),
+          }),
         }).disposition,
       ).toBe("authorize_without_approval");
       const refused = evaluate({
         activeRevisions: [large],
         rollingSpendSnapshot: account,
-        proposal: proposal({ proposedSpendMicros: "5" }),
+        proposal: proposal({
+          proposedSpendMicros: MoneyMicrosSchema.parse("5"),
+        }),
       });
       expect(refused.reasons).toEqual(["rolling_spend_ceiling_exceeded"]);
       expect(refused.constraints).toMatchObject({
@@ -677,7 +704,7 @@ describe("evaluateCapabilityAutonomy", () => {
       proposal: proposal({
         evidence: [],
         audienceClass: "public",
-        proposedSpendMicros: "10",
+        proposedSpendMicros: MoneyMicrosSchema.parse("10"),
         reversible: false,
         riskClass: 4,
       }),
@@ -710,7 +737,9 @@ describe("policy body validation", () => {
   });
 
   it("ties spend and reversibility to the autonomy level", () => {
-    expect(() => body({ maxSpendPerActionMicros: "1" })).toThrow();
+    expect(() =>
+      body({ maxSpendPerActionMicros: MoneyMicrosSchema.parse("1") }),
+    ).toThrow();
     expect(() => body({ autonomyLevel: "bounded_spend" })).toThrow();
     expect(() => body({ reversibleOnly: false })).toThrow();
     expect(() =>
@@ -779,7 +808,7 @@ describe("capabilityAutonomyAuthorityIncreases", () => {
       maxRiskClass: 2,
       permittedAudienceClasses: ["public"],
       maxAudienceSize: null,
-      maxSpendPerActionMicros: "1",
+      maxSpendPerActionMicros: MoneyMicrosSchema.parse("1"),
       evidence: { minimumCount: 0, maxAgeSeconds: 3600 },
       effectiveFrom: "2025-12-01T00:00:00.000Z",
       expiresAt: "2027-06-01T00:00:00.000Z",
@@ -822,8 +851,11 @@ describe("capabilityAutonomyAuthorityIncreases", () => {
     const spending = (ceilingMicros: string, periodDays: number) =>
       body({
         autonomyLevel: "bounded_spend",
-        maxSpendPerActionMicros: "10",
-        rollingSpendCeiling: { ceilingMicros, periodDays },
+        maxSpendPerActionMicros: MoneyMicrosSchema.parse("10"),
+        rollingSpendCeiling: {
+          ceilingMicros: MoneyMicrosSchema.parse(ceilingMicros),
+          periodDays,
+        },
       });
     expect(
       capabilityAutonomyAuthorityIncreases(

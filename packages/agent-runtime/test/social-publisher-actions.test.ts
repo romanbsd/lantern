@@ -1,5 +1,6 @@
 import type { JsonValue, Run } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
   MastodonDispatchStartedSchema,
   MastodonDispatchResultSchema,
   MastodonDispatchGapReceiptSchema,
@@ -52,7 +53,7 @@ describe("Social publisher (Mastodon) external action", () => {
         request = SocialPublicationActionRequestSchema.parse(action.request);
       const status = {
         ...(await harness().postStatus(
-          { status: revision.copy },
+          { idempotencyKey: "test-status-probe", status: revision.copy },
           new AbortController().signal,
         )),
         created_at: "2026-10-08T12:00:00.000Z",
@@ -495,7 +496,7 @@ describe("Social publisher (Mastodon) external action", () => {
       t.context.signal = AbortSignal.abort();
       const read = vi.fn<MastodonClientLike["recentStatuses"]>(
         async (_account, _options, signal) => {
-          expect(signal.aborted).toBe(false);
+          expect(signal!.aborted).toBe(false);
           expect(t.store.getUncertainDispatch).toHaveBeenCalledOnce();
           expect(t.store.recordReconciliation).not.toHaveBeenCalled();
           return [t.candidate];
@@ -1109,7 +1110,8 @@ describe("Social publisher (Mastodon) external action", () => {
     // next proposal's frequency-policy check.
     const test = harness();
     const result = await run(test);
-    expect(result.response.publication.observedAt).toBe(
+    expect(result.response).toHaveProperty(
+      "publication.observedAt",
       "2026-09-09T12:05:00.000Z",
     );
     expect(test.recorded[0]).toMatchObject({
@@ -1172,7 +1174,9 @@ describe("Social publisher (Mastodon) external action", () => {
     const test = harness({
       connection: {
         ...connection,
-        applicationId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        applicationId: ApplicationIdSchema.parse(
+          "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        ),
       },
     });
     await expect(run(test)).rejects.toMatchObject({
@@ -1401,7 +1405,7 @@ describe("Social publisher (Mastodon) external action", () => {
   it("refuses when the credential secret cannot be resolved", async () => {
     const test = harness({
       loadSecret: () => {
-        throw new SecretResolutionError("missing secret");
+        throw new SecretResolutionError("fixture", "missing", "missing secret");
       },
     });
     await expect(run(test)).rejects.toMatchObject({
@@ -1677,7 +1681,8 @@ describe("Social publisher (Mastodon) external action", () => {
     ]);
     const test = harness({ postStatus, recentStatuses });
     const result = await run(test);
-    expect(result.response.publication.observedAt).toBe(
+    expect(result.response).toHaveProperty(
+      "publication.observedAt",
       "2026-09-09T12:05:06.000Z",
     );
     expect(test.recorded[0]).toMatchObject({
@@ -1694,21 +1699,23 @@ describe("Social publisher (Mastodon) external action", () => {
       controller.abort();
       throw new DOMException("The operation timed out", "TimeoutError");
     });
-    const recentStatuses = vi.fn(async () => [
-      {
-        id: "status-recovered",
-        url: "https://mastodon.social/@spore/status-recovered",
-        uri: "https://mastodon.social/@spore/status-recovered",
-        content: "<p>Spore makes the first grow calm.</p>",
-        created_at: "2026-09-09T12:05:01.000Z",
-        account: {
-          id: "42",
-          username: "spore",
-          acct: "spore",
-          url: "https://mastodon.social/@spore",
+    const recentStatuses = vi.fn<MastodonClientLike["recentStatuses"]>(
+      async () => [
+        {
+          id: "status-recovered",
+          url: "https://mastodon.social/@spore/status-recovered",
+          uri: "https://mastodon.social/@spore/status-recovered",
+          content: "<p>Spore makes the first grow calm.</p>",
+          created_at: "2026-09-09T12:05:01.000Z",
+          account: {
+            id: "42",
+            username: "spore",
+            acct: "spore",
+            url: "https://mastodon.social/@spore",
+          },
         },
-      },
-    ]);
+      ],
+    );
     const test = harness({ postStatus, recentStatuses });
     const result = await test.adapter.execute({
       action: test.action,
@@ -1924,7 +1931,13 @@ describe("Social publisher (Mastodon) external action", () => {
       destination: {
         url: "https://example.com/x",
         canonicalUrl: "https://example.com/x",
-        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+        utm: {
+          source: "mastodon",
+          medium: "social",
+          campaign: "launch",
+          content: null,
+          term: null,
+        },
       },
     };
     const request = SocialPublicationActionRequestSchema.parse({
@@ -1983,7 +1996,13 @@ describe("Social publisher (Mastodon) external action", () => {
       destination: {
         url: "https://example.com/x",
         canonicalUrl: "https://example.com/x?utm_source=mastodon",
-        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+        utm: {
+          source: "mastodon",
+          medium: "social",
+          campaign: "launch",
+          content: null,
+          term: null,
+        },
       },
     };
     const request = SocialPublicationActionRequestSchema.parse({
@@ -2000,8 +2019,8 @@ describe("Social publisher (Mastodon) external action", () => {
     });
     const test = harness({ action, currentRevision: destinationRevision });
     await run(test);
-    const [[posted]] = test.postStatus.mock.calls;
-    expect((posted as { status: string }).status).toContain(
+    const posted = vi.mocked(test.postStatus).mock.calls[0]?.[0];
+    expect((posted as { status: string } | undefined)?.status).toContain(
       "https://example.com/x?utm_source=mastodon",
     );
   });
@@ -2013,7 +2032,13 @@ describe("Social publisher (Mastodon) external action", () => {
       destination: {
         url: "https://example.com/x",
         canonicalUrl: "https://example.com/x",
-        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+        utm: {
+          source: "mastodon",
+          medium: "social",
+          campaign: "launch",
+          content: null,
+          term: null,
+        },
       },
     };
     const request = SocialPublicationActionRequestSchema.parse({
@@ -2046,7 +2071,13 @@ describe("Social publisher (Mastodon) external action", () => {
       destination: {
         url: "https://a.co/x",
         canonicalUrl: "https://a.co/x",
-        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+        utm: {
+          source: "mastodon",
+          medium: "social",
+          campaign: "launch",
+          content: null,
+          term: null,
+        },
       },
     };
     const request = SocialPublicationActionRequestSchema.parse({
@@ -2401,15 +2432,12 @@ describe("Social publisher (Mastodon) external action", () => {
   it("runs the frequency check and publish under the per-account lock", async () => {
     const test = harness();
     await run(test);
-    expect(
-      test.dependencies.withPublicationLock,
-    ).toHaveBeenCalledExactlyOnceWith(
+    expect(test.lockScope).toHaveBeenCalledExactlyOnceWith(
       companyId,
       accountIdentity,
       expect.any(Function),
     );
-    const lockCall =
-      test.dependencies.withPublicationLock.mock.invocationCallOrder[0]!;
+    const lockCall = test.lockScope.mock.invocationCallOrder[0]!;
     const loadTimestampsCall =
       test.dependencies.loadRecentPublishTimestamps.mock
         .invocationCallOrder[0]!;

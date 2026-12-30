@@ -361,9 +361,16 @@ rl.on('line', line => {
   });
 
   it("preserves null clear semantics and turns ambiguous or malformed results into reconciliation without retry", async () => {
-    const callTool = vi.fn(async () =>
-      result("different-id", "en-US", "appInfoLocalizations"),
-    );
+    const callTool = vi
+      .fn<
+        (
+          name: string,
+          input: Record<string, unknown>,
+        ) => Promise<CallToolResult>
+      >()
+      .mockResolvedValue(
+        result("different-id", "en-US", "appInfoLocalizations"),
+      );
     const warn = vi.fn();
     const logger = { warn, info: vi.fn() } as unknown as LanternLogger;
     const writer = new AppleMcpPublicationWriter({ callTool }, scope(), logger);

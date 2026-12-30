@@ -131,7 +131,7 @@ describe("development batch ledger", () => {
       "--resume-final-check",
       "original.json",
     ]);
-    expect(parsed.resumeFinalCheck).toBe("original.json");
+    expect(parsed).toHaveProperty("resumeFinalCheck", "original.json");
     const reportPath = join(f.root, ".lantern-dev", "failed-recovery.json");
     const blocked = await validateBatch({
       root: f.root,
@@ -186,7 +186,7 @@ describe("development batch ledger", () => {
       ],
       { cwd: f.root, encoding: "utf8" },
     );
-    expect(result.error).toBeUndefined();
+    expect("error" in result ? result.error : undefined).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr.trim()).toBe(
       "Task receipts can only be admitted from a clean checkout",
@@ -457,7 +457,7 @@ describe("development batch ledger", () => {
         ledger.startedAt = "2099-01-01T00:00:00.000Z";
       },
       (ledger: TestLedger) => {
-        ledger.tasks[0].risk = "unknown";
+        ledger.tasks[0]!.risk = "unknown";
       },
       (ledger: TestLedger) => {
         ledger.history.push({ baseline: "bad" });

@@ -444,7 +444,9 @@ describe("summarizeMissionAttention", () => {
     expect(JSON.stringify([failed, invalid])).not.toContain("provider payload");
     const maintenance = deriveAttention(
       sources({
-        applications: [application({ missionAttention: invalid ?? undefined })],
+        applications: [
+          application(invalid ? { missionAttention: invalid } : {}),
+        ],
       }),
     ).find((item) => item.id === `mission-system:${applicationId}:${runId}`);
     expect(maintenance).toMatchObject({
@@ -491,7 +493,7 @@ describe("summarizeMissionAttention", () => {
       deriveAttention(
         sources({
           applications: [
-            application({ missionAttention: safety ?? undefined }),
+            application(safety ? { missionAttention: safety } : {}),
           ],
         }),
       ),

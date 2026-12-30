@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   mkdtempSync,
   mkdirSync,
@@ -58,7 +58,9 @@ const reviewSlice = (
       name: string,
       command: string,
       args: string[],
-      phaseOptions: Parameters<typeof runPhase>[3],
+      phaseOptions: NonNullable<Parameters<typeof runPhase>[3]> & {
+        env: NodeJS.ProcessEnv;
+      },
     ) => {
       const phase = await dependencies.runner!(
         name,
@@ -467,7 +469,9 @@ describe("fail-closed OCR evidence", () => {
       sessionId: "session",
       failureClassifications: ["timeout"],
     });
-    expect(persisted.result.reason).toContain("exit 1");
+    expect(
+      "reason" in persisted.result ? persisted.result.reason : undefined,
+    ).toContain("exit 1");
     const reviewArgs = calls[1]!;
     expect(reviewArgs[reviewArgs.indexOf("--timeout") + 1]).toBe("4");
     expect(reviewArgs[reviewArgs.indexOf("--background") + 1]).toContain(
@@ -476,7 +480,7 @@ describe("fail-closed OCR evidence", () => {
     failed = false;
     const resumed = await reviewSlice(
       {
-        from: options.from,
+        from: "from" in options ? options.from : undefined,
         to: options.to,
         budget: options.budget,
         resume: first.reportPath,
@@ -576,13 +580,13 @@ describe("fail-closed OCR evidence", () => {
       "incomplete",
     );
     const duplicate = evidence();
-    duplicate.manifest.coverage.reused = [item];
+    Object.assign(duplicate.manifest.coverage, { reused: [item] });
     expect(
       classifyReview(duplicate, { base: "base", head: "head" }).status,
     ).toBe("incomplete");
     const resumed = evidence();
     resumed.manifest.coverage.completed = [];
-    resumed.manifest.coverage.reused = [item];
+    Object.assign(resumed.manifest.coverage, { reused: [item] });
     expect(classifyReview(resumed, { base: "base", head: "head" }).status).toBe(
       "clean",
     );
@@ -714,10 +718,24 @@ describe("fail-closed OCR evidence", () => {
       expect(result.result.status).toBe(
         failure === "process" ? "failed" : "incomplete",
       );
-      expect(result.result.inputChanged).toBe(true);
-      expect(result.result.reason).toMatch(/changed during review/);
-      if (failure === "process") expect(result.result.reason).toMatch(/exit 7/);
-      else expect(result.result.toolFailures).toBe(1);
+      expect(
+        "inputChanged" in result.result
+          ? result.result.inputChanged
+          : undefined,
+      ).toBe(true);
+      expect(
+        "reason" in result.result ? result.result.reason : undefined,
+      ).toMatch(/changed during review/);
+      if (failure === "process")
+        expect(
+          "reason" in result.result ? result.result.reason : undefined,
+        ).toMatch(/exit 7/);
+      else
+        expect(
+          "toolFailures" in result.result
+            ? result.result.toolFailures
+            : undefined,
+        ).toBe(1);
       expect(reviewExitCode(result.result.status)).toBe(1);
     },
   );
@@ -742,7 +760,7 @@ describe("measured development checks and context", () => {
       ],
       { cwd: f.root, encoding: "utf8" },
     );
-    expect(result.error).toBeUndefined();
+    expect("error" in result ? result.error : undefined).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(
       "@typescript-eslint/no-unnecessary-condition",
@@ -756,7 +774,7 @@ describe("measured development checks and context", () => {
     const oldCache = typedLintCacheLocation(f.root, [f.pkg]);
     expect(oldCache).toMatch(/^\.lantern-dev\/eslint-[a-f0-9]{64}$/);
     const original = f.lint(oldCache);
-    expect(original.error).toBeUndefined();
+    expect("error" in original ? original.error : undefined).toBeUndefined();
     expect(original.status).toBe(1);
     expect(
       original.messages.filter(
@@ -971,7 +989,7 @@ describe("measured development checks and context", () => {
     });
     const missing = await measurePhase("missing", "unused", [], {
       root: f.root,
-      runner: async () => undefined,
+      runner: vi.fn().mockResolvedValue(undefined),
     });
     expect(missing).toMatchObject({
       status: "failed",
@@ -985,7 +1003,9 @@ describe("measured development checks and context", () => {
       },
     });
     expect(invalidated.status).toBe("failed");
-    expect(invalidated.error).toMatch(/symbolic/);
+    expect("error" in invalidated ? invalidated.error : undefined).toMatch(
+      /symbolic/,
+    );
   });
   it("detects changed/deleted/untracked source while ignored artifacts do not invalidate evidence", () => {
     const f = fixture(),

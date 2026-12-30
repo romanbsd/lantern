@@ -84,7 +84,7 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
       accept: "application/json",
       "content-type": "application/json",
     },
-    rawHeaders: pickResponseHeaders(definition.rawHeaders),
+    rawHeaders: pickResponseHeaders(definition.rawHeaders) ?? {},
   }));
   const serialized = JSON.stringify(sanitized);
   if (property && serialized.includes(property)) {

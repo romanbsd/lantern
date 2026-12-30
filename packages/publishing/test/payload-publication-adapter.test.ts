@@ -3,6 +3,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  AssetIdSchema,
+  IdempotencyKeySchema,
   PayloadContentDraftSchema,
   PayloadPublicationRecordSchema,
   type PayloadPublicationRecord,
@@ -17,8 +20,10 @@ import {
   type RecordPayloadMutationInput,
 } from "../src/index.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const assetId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const assetId = AssetIdSchema.parse("22222222-2222-4222-8222-222222222222");
 const draft = PayloadContentDraftSchema.parse({
   id: "33333333-3333-4333-8333-333333333333",
   applicationId,
@@ -119,21 +124,31 @@ async function publicationAction(
     applicationId,
     applicationSlug: "mycologist",
     actorId: "operator-1",
-    mutation: {
-      operation,
-      assetId,
-      locale: "en",
-      expectedRemoteRevision: "revision-1",
-      idempotencyKey: `payload-publication-${operation}-0001`,
-      scheduledFor: null,
-      compensatesActionId:
-        operation === "unpublish"
-          ? "77777777-7777-4777-8777-777777777777"
-          : null,
-      ...(operation === "unpublish"
-        ? { reason: "Withdraw inaccurate copy" }
-        : {}),
-    },
+    mutation:
+      operation === "publish"
+        ? {
+            operation,
+            assetId,
+            locale: "en",
+            expectedRemoteRevision: "revision-1",
+            idempotencyKey: IdempotencyKeySchema.parse(
+              "payload-publication-publish-0001",
+            ),
+            scheduledFor: null,
+            compensatesActionId: null,
+          }
+        : {
+            operation,
+            assetId,
+            locale: "en",
+            expectedRemoteRevision: "revision-1",
+            idempotencyKey: IdempotencyKeySchema.parse(
+              "payload-publication-unpublish-0001",
+            ),
+            scheduledFor: null,
+            compensatesActionId: "77777777-7777-4777-8777-777777777777",
+            reason: "Withdraw inaccurate copy",
+          },
   });
   if (!action) throw new Error("Publication action was not proposed");
   return action;
@@ -318,9 +333,9 @@ describe("PayloadPublicationAdapter", () => {
             if (publicStatus === "network")
               throw new Error("Public delivery unavailable");
             return new Response(
-              [204, 304].includes(publicStatus) ? null : "Unavailable",
+              [204, 304].includes(Number(publicStatus)) ? null : "Unavailable",
               {
-                status: publicStatus,
+                status: Number(publicStatus),
               },
             );
           }
@@ -777,7 +792,9 @@ describe("PayloadPublicationAdapter", () => {
         assetId,
         locale: "en",
         expectedRemoteRevision: "revision-1",
-        idempotencyKey: "payload-publication-unpublish-0001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "payload-publication-unpublish-0001",
+        ),
         scheduledFor: null,
         compensatesActionId: "77777777-7777-4777-8777-777777777777",
         reason: "Withdraw inaccurate copy",

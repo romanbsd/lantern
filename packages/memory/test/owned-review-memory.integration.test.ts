@@ -1,3 +1,4 @@
+import { EvidenceIdSchema, IdempotencyKeySchema } from "@lantern/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
@@ -740,7 +741,7 @@ if (!databaseUrl) {
       ${sql.json({ connectionId: listingConnectionId, expectedAccountIdentity: identity })},
       ${listingRunId}, ${traceId}, 'human', 'test'
     )`;
-    const listingEvidenceId = randomUUID();
+    const listingEvidenceId = EvidenceIdSchema.parse(randomUUID());
     const listingContent = {
       kind: "store_listing_snapshot",
       platform: "google_play",
@@ -781,7 +782,7 @@ if (!databaseUrl) {
       applicationId,
       listingEvidence,
       {
-        requestId: randomUUID(),
+        requestId: IdempotencyKeySchema.parse(randomUUID()),
         platform: "google_play",
         externalAppId,
         sourceRevision: revision,

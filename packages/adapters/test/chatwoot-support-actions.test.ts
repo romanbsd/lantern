@@ -1,3 +1,11 @@
+import {
+  IntegrationConnectionEndpointIdSchema,
+  IdempotencyKeySchema,
+} from "@lantern/contracts";
+import {
+  IntegrationConnectionIdSchema,
+  ApplicationIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { SupportHumanAssistActionRequest } from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
@@ -31,14 +39,20 @@ function request(
     provider: "chatwoot",
     apiRevision: "4.17.1",
     operation: action.operation,
-    applicationId: "11111111-1111-4111-8111-111111111111",
-    connectionId: "22222222-2222-4222-8222-222222222222",
-    endpointId: "33333333-3333-4333-8333-333333333333",
+    applicationId: ApplicationIdSchema.parse(
+      "11111111-1111-4111-8111-111111111111",
+    ),
+    connectionId: IntegrationConnectionIdSchema.parse(
+      "22222222-2222-4222-8222-222222222222",
+    ),
+    endpointId: IntegrationConnectionEndpointIdSchema.parse(
+      "33333333-3333-4333-8333-333333333333",
+    ),
     accountIdentity,
     externalAccountId: "42",
     externalInboxId: "7",
     externalConversationId: "555",
-    idempotencyKey: "human-assist-key-01",
+    idempotencyKey: IdempotencyKeySchema.parse("human-assist-key-01"),
     evidenceIds: [],
     providerState,
     providerStateSha256: digestSupportActionState(providerState),
@@ -260,7 +274,7 @@ describe("ChatwootSupportActions", () => {
   });
 
   it("fails an inbox mismatch before any mutation", async () => {
-    const fetchImplementation = vi.fn(async () =>
+    const fetchImplementation = vi.fn<typeof fetch>(async () =>
       jsonResponse(conversationBody({ inbox_id: 99 })),
     );
     const client = new ChatwootSupportActions(
@@ -401,7 +415,7 @@ describe("ChatwootSupportActions", () => {
     const original = logger.info.bind(logger);
     logger.info = ((object: unknown, message?: string) => {
       lines.push(JSON.stringify(object), message ?? "");
-      return original(object as never, message);
+      return original({ fields: object }, message);
     }) as typeof logger.info;
     const client = new ChatwootSupportActions(
       accountIdentity,
@@ -425,7 +439,9 @@ describe("ChatwootSupportActions", () => {
   });
 
   it("rejects a malformed provider response before mutation", async () => {
-    const fetchImplementation = vi.fn(async () => jsonResponse({ nope: true }));
+    const fetchImplementation = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ nope: true }),
+    );
     const client = new ChatwootSupportActions(
       accountIdentity,
       token,

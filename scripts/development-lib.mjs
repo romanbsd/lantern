@@ -121,6 +121,12 @@ export function artifactDirectory(root, kind) {
 export function writeReport(path, report) {
   writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
 }
+/**
+ * @param {string} name
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{root: string, directory: string, env?: NodeJS.ProcessEnv, signalProcessGroup?: (child: import("node:child_process").ChildProcess, signal: NodeJS.Signals) => void}} options
+ */
 export async function runPhase(
   name,
   command,

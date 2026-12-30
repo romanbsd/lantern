@@ -68,7 +68,7 @@ if (!databaseUrl) {
          capabilities, secret_ref, granted_scopes, account_identity,
          manifest_revision, created_by)
         VALUES
-        (${id}, ${companyId}, ${appId}, 'application', 'posthog', 'PostHog',
+        (${id!}, ${companyId}, ${appId!}, 'application', 'posthog', 'PostHog',
          ${sql.json(["measurement.collect.posthog"])}, 'LANTERN_POSTHOG_API_KEY_JSON',
          ${sql.json(["query:read", "project:read", "event_definition:read"])},
          '12345', '1', 'operator-1')`;

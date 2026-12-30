@@ -125,12 +125,12 @@ if (!databaseUrl) {
         },
       }),
     });
-    const output = await handler({
+    const output = (await handler({
       run,
       progress: async () => undefined,
       isCancellationRequested: async () => false,
-    });
-    const snapshotId = String(output.snapshotId);
+    })) as { snapshotId: string; evidenceId: string };
+    const snapshotId = output.snapshotId;
     const snapshot = await new PostgresStoreListingStore(sql).requireSnapshot(
       applicationId,
       snapshotId,
@@ -210,12 +210,12 @@ if (!databaseUrl) {
         },
       }),
     });
-    const output = await handler({
+    const output = (await handler({
       run,
       progress: async () => undefined,
       isCancellationRequested: async () => false,
-    });
-    const snapshotId = String(output.snapshotId);
+    })) as { snapshotId: string; evidenceId: string };
+    const snapshotId = output.snapshotId;
     const store = new PostgresStoreListingStore(sql);
     const snapshot = await store.requireSnapshot(applicationId, snapshotId);
     expect(snapshot.ownedReviewRatingObservation).toMatchObject({

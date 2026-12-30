@@ -1,7 +1,13 @@
+import { IdempotencyKeySchema } from "@lantern/contracts";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ApplicationIdSchema,
+  CampaignIdSchema,
+  EvidenceIdSchema,
+  ReleaseArtifactIdSchema,
+  ReleaseTrainIdSchema,
   RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
   type ReleaseTrain,
   type ReleaseTrainCommandResult,
@@ -18,9 +24,15 @@ import { createReleaseTrainsRouter } from "../src/routes/release-trains.js";
 
 type Commands = Parameters<typeof createReleaseTrainsRouter>[0];
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const trainId = "22222222-2222-4222-8222-222222222222";
-const evidenceId = "33333333-3333-4333-8333-333333333333";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const trainId = ReleaseTrainIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
+const evidenceId = EvidenceIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const externalActionId = "44444444-4444-4444-8444-444444444444";
 const observationId = "55555555-5555-4555-8555-555555555555";
 const operator = {
@@ -38,8 +50,12 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
     stageIndex: 0,
     intent: {
       applicationId,
-      campaignId: "66666666-6666-4666-8666-666666666666",
-      artifactId: "77777777-7777-4777-8777-777777777777",
+      campaignId: CampaignIdSchema.parse(
+        "66666666-6666-4666-8666-666666666666",
+      ),
+      artifactId: ReleaseArtifactIdSchema.parse(
+        "77777777-7777-4777-8777-777777777777",
+      ),
       artifactRevision: 2,
       artifactSha256: "b".repeat(64),
       platform: "google_play",
@@ -109,7 +125,7 @@ function observationResult(): ReleaseTrainObservationResult {
 
 function createBody(overrides: Record<string, unknown> = {}) {
   return {
-    requestId: "create-release-train-0001",
+    requestId: IdempotencyKeySchema.parse("create-release-train-0001"),
     campaignId: "66666666-6666-4666-8666-666666666666",
     artifactId: "77777777-7777-4777-8777-777777777777",
     owner: { kind: "agent", id: "aso-release-manager" },
@@ -137,7 +153,7 @@ function createBody(overrides: Record<string, unknown> = {}) {
 
 function observationBody(overrides: Record<string, unknown> = {}) {
   return {
-    requestId: "observe-release-train-01",
+    requestId: IdempotencyKeySchema.parse("observe-release-train-01"),
     expectedRevision: 3,
     observationId,
     observedAt: "2026-09-10T23:59:00.000Z",
@@ -211,7 +227,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "mark-eligible-000001",
+        requestId: IdempotencyKeySchema.parse("mark-eligible-000001"),
         expectedRevision: 1,
         action: "mark_eligible",
       });
@@ -221,7 +237,7 @@ describe("release train routes", () => {
       applicationId,
       trainId,
       {
-        requestId: "mark-eligible-000001",
+        requestId: IdempotencyKeySchema.parse("mark-eligible-000001"),
         expectedRevision: 1,
         action: "mark_eligible",
       },
@@ -238,7 +254,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "start-rollback-000001",
+        requestId: IdempotencyKeySchema.parse("start-rollback-000001"),
         expectedRevision: 5,
         action: "start_rollback",
         reason: "Guardrail breach on the canary track",
@@ -265,7 +281,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "bad-command-0000001",
+        requestId: IdempotencyKeySchema.parse("bad-command-0000001"),
         expectedRevision: 1,
         action: "explode",
       });
@@ -276,7 +292,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "bad-command-0000002",
+        requestId: IdempotencyKeySchema.parse("bad-command-0000002"),
         expectedRevision: 1,
         action: "mark_eligible",
         extra: "nope",
@@ -296,7 +312,7 @@ describe("release train routes", () => {
           `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
         )
         .send({
-          requestId: `no-reason-0000001-${action}`,
+          requestId: IdempotencyKeySchema.parse(`no-reason-0000001-${action}`),
           expectedRevision: 1,
           action,
         });
@@ -325,7 +341,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "complete-command-001",
+        requestId: IdempotencyKeySchema.parse("complete-command-001"),
         expectedRevision: 1,
         action: "complete",
       });
@@ -349,7 +365,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "missing-train-000001",
+        requestId: IdempotencyKeySchema.parse("missing-train-000001"),
         expectedRevision: 1,
         action: "mark_eligible",
       });
@@ -370,7 +386,7 @@ describe("release train routes", () => {
         `/api/applications/${applicationId}/release-trains/${trainId}/commands`,
       )
       .send({
-        requestId: "stale-command-000001",
+        requestId: IdempotencyKeySchema.parse("stale-command-000001"),
         expectedRevision: 1,
         action: "mark_eligible",
       });
@@ -529,7 +545,12 @@ describe("release train routes", () => {
       approvalId: "88888888-8888-4888-8888-888888888888",
       capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       requestSha256: "e".repeat(64),
-      authorization,
+      authorization: {
+        ...authorization,
+        trainRevision: 1,
+        campaignId: CampaignIdSchema.parse(authorization.campaignId),
+        artifactId: ReleaseArtifactIdSchema.parse(authorization.artifactId),
+      },
       replayed: false,
     }));
     const app = releaseTrainApp({ requestReleaseTrainRollbackAuthorization });

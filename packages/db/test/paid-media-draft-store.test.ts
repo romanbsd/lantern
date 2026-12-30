@@ -168,7 +168,7 @@ function harness() {
   };
   const sql = query as unknown as Sql;
   sql.begin = (async (callback: (transaction: Sql) => Promise<unknown>) =>
-    callback(sql)) as Sql["begin"];
+    callback(sql)) as unknown as typeof sql.begin;
   sql.json = ((value: unknown) => value) as Sql["json"];
   return {
     store: new PostgresPaidMediaDraftStore(sql),

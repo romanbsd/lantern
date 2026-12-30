@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { PlayListingObservationPlanSchema } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  PlayListingObservationPlanSchema,
+} from "@lantern/contracts";
 import { planProspectiveListingIntent } from "../src/play-listing-prospective.js";
 
 const applicationId = randomUUID();
@@ -152,7 +155,7 @@ describe("prospective intent preparation", () => {
   });
   it("refuses foreign scope, duplicate days, mixed artifacts and inconsistent ratios", () => {
     for (const override of [
-      { applicationId: randomUUID() },
+      { applicationId: ApplicationIdSchema.parse(randomUUID()) },
       { companyId: randomUUID() },
       { packageName: "org.foreign.app" },
     ]) {

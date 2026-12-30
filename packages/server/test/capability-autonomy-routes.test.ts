@@ -72,6 +72,7 @@ function appFor(target: ReturnType<typeof service>) {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const errors: ErrorRequestHandler = (error, _request, response, _next) => {
     const classified = classifyHttpError(error);
+    if (!classified) throw error;
     response.status(classified.status).json(classified.body);
   };
   app.use(errors);

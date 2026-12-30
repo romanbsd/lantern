@@ -75,10 +75,13 @@ class ScriptedClient implements EveClientPort {
   async start(input: Parameters<EveClientPort["start"]>[0]) {
     this.starts++;
     expect(input.headers["x-lantern-run-id"]).toBeTruthy();
-    expect(input.context.lantern).toMatchObject({
-      runId: input.headers["x-lantern-run-id"],
-      applicationId: input.headers["x-lantern-application-id"],
-    });
+    expect(input.context).toHaveProperty(
+      "lantern",
+      expect.objectContaining({
+        runId: input.headers["x-lantern-run-id"],
+        applicationId: input.headers["x-lantern-application-id"],
+      }),
+    );
     if (this.refuseStart) throw new Error("Session creation response lost");
     return this.stream();
   }

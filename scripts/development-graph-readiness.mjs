@@ -54,6 +54,12 @@ function textResult(result, stage) {
 
 // Probe the *configured OCR bridge*, not an already-connected coding client.
 // All probes are read-only and bounded; none starts a provider/model call.
+/**
+ * @param {{ root?: string, configurationPath?: string, config?: object,
+ *   client?: {connect(transport: StdioClientTransport, options: {signal: AbortSignal, timeout: number}): Promise<void>, close(): Promise<void>, listTools(params: object, options: {signal: AbortSignal, timeout: number}): Promise<{tools: Array<{name: string}>}>, callTool(params: {name: string, arguments?: Record<string, unknown>}): Promise<object>},
+ *   transportFactory?: (server: ConstructorParameters<typeof StdioClientTransport>[0]) => StdioClientTransport
+ * }} [options]
+ */
 export async function graphReadiness({
   root = repositoryRoot,
   configurationPath = ocrConfigurationPath(),

@@ -40,7 +40,9 @@ const safeDnsLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 function checker(
   fetchImplementation: typeof fetch,
-  environment = { LANTERN_MASTODON_CANARY_TOKEN: "secret-token" },
+  environment: NodeJS.ProcessEnv = {
+    LANTERN_MASTODON_CANARY_TOKEN: "secret-token",
+  },
 ) {
   return createMastodonIntegrationHealthChecker({
     environment,

@@ -48,9 +48,9 @@ function fakeSql(
       strings.join("?").replace(/\s+/g, " ").trim().toLowerCase(),
       values,
     )) as unknown as Sql;
-  // postgres.js exposes a deliberately generic transaction callback.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-  sql.begin = async (callback) => callback(sql);
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => callback(sql)) as unknown as typeof sql.begin;
   sql.json = (value: unknown) => value as never;
   return sql;
 }
@@ -198,9 +198,9 @@ describe("PostgresOpenSoulTaskStore", () => {
   it("normalizes unique binding violations without swallowing other errors", async () => {
     const unique = Object.assign(new Error("duplicate"), { code: "23505" });
     const uniqueSql = fakeSql(() => []);
-    uniqueSql.begin = async () => {
+    uniqueSql.begin = (async () => {
       throw unique;
-    };
+    }) as unknown as typeof uniqueSql.begin;
     await expect(
       new PostgresOpenSoulTaskStore(uniqueSql).prepareTask(
         command(),
@@ -209,9 +209,9 @@ describe("PostgresOpenSoulTaskStore", () => {
     ).rejects.toBeInstanceOf(OpenSoulBindingConflictError);
 
     const unavailableSql = fakeSql(() => []);
-    unavailableSql.begin = async () => {
+    unavailableSql.begin = (async () => {
       throw new Error("database unavailable");
-    };
+    }) as unknown as typeof unavailableSql.begin;
     await expect(
       new PostgresOpenSoulTaskStore(unavailableSql).prepareTask(
         command(),

@@ -1,3 +1,4 @@
+import { EveFleetAgentKeySchema } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -28,9 +29,13 @@ describe("renderEveFleetConfig", () => {
   it("sorts services by key and omits disabled workers", () => {
     const rendered = renderEveFleetConfig(
       [
-        agent({ key: "researcher", port: 20201 }),
-        agent({ key: "director", port: 20200 }),
-        agent({ key: "lifecycle-manager", port: 20207, enabled: false }),
+        agent({ key: EveFleetAgentKeySchema.parse("researcher"), port: 20201 }),
+        agent({ key: EveFleetAgentKeySchema.parse("director"), port: 20200 }),
+        agent({
+          key: EveFleetAgentKeySchema.parse("lifecycle-manager"),
+          port: 20207,
+          enabled: false,
+        }),
       ],
       paths,
     );
@@ -56,8 +61,11 @@ describe("renderEveFleetConfig", () => {
     expect(() =>
       renderEveFleetConfig(
         [
-          agent({ key: "director", port: 20200 }),
-          agent({ key: "researcher", port: 20200 }),
+          agent({ key: EveFleetAgentKeySchema.parse("director"), port: 20200 }),
+          agent({
+            key: EveFleetAgentKeySchema.parse("researcher"),
+            port: 20200,
+          }),
         ],
         paths,
       ),
@@ -72,7 +80,7 @@ describe("renderEveFleetConfig", () => {
         mode: 0o700,
       });
       const config = renderEveFleetConfig(
-        [agent({ key: "director", port: 20200 })],
+        [agent({ key: EveFleetAgentKeySchema.parse("director"), port: 20200 })],
         {
           ...paths,
           startWorkerScript: script,
@@ -93,8 +101,8 @@ describe("renderEveFleetConfig", () => {
 
   it("is byte-stable for the same inputs", () => {
     const input = [
-      agent({ key: "b-role", port: 4102 }),
-      agent({ key: "a-role", port: 4101 }),
+      agent({ key: EveFleetAgentKeySchema.parse("b-role"), port: 4102 }),
+      agent({ key: EveFleetAgentKeySchema.parse("a-role"), port: 4101 }),
     ];
     const first = renderEveFleetConfig(input, paths);
     const second = renderEveFleetConfig(input, paths);
@@ -107,7 +115,11 @@ describe("renderEveFleetConfig", () => {
 describe("validateEveFleetAgents", () => {
   it("reports relative worker paths", () => {
     const errors = validateEveFleetAgents([
-      agent({ key: "director", port: 20200, workerPath: "relative/path" }),
+      agent({
+        key: EveFleetAgentKeySchema.parse("director"),
+        port: 20200,
+        workerPath: "relative/path",
+      }),
     ]);
     expect(errors.some((error) => error.includes("absolute"))).toBe(true);
   });

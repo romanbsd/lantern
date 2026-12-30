@@ -275,7 +275,7 @@ if (!databaseUrl) {
       }
       const [after] =
         await sql`SELECT count(*)::int AS count FROM raw_artifacts WHERE application_id=${applicationId}`;
-      expect(after.count).toBe(before.count);
+      expect(after!.count).toBe(before!.count);
       expect(
         (
           await sql`SELECT id FROM audit_events WHERE request_id=${input.requestId}`

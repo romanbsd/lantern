@@ -1,3 +1,4 @@
+import { IntegrationConnectionEndpointIdSchema } from "@lantern/contracts";
 import type { ErrorRequestHandler } from "express";
 import express from "express";
 import request from "supertest";
@@ -17,7 +18,9 @@ const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const connectionId = "22222222-2222-4222-8222-222222222222";
 const otherConnectionId = "23222222-2222-4222-8222-222222222222";
-const endpointId = "33333333-3333-4333-8333-333333333333";
+const endpointId = IntegrationConnectionEndpointIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const operator = {
   id: "operator-1",
   email: "operator@example.com",
@@ -50,8 +53,12 @@ class FakeStore implements SupportInvestigationStore {
     if (appId !== applicationId) return null;
     return id === this.endpoint?.id ? this.endpoint : null;
   });
-  findConversationReceipt = vi.fn(async () => null);
-  findMessageReceipt = vi.fn(async () => null);
+  findConversationReceipt = vi.fn<
+    SupportInvestigationStore["findConversationReceipt"]
+  >(async () => null);
+  findMessageReceipt = vi.fn<SupportInvestigationStore["findMessageReceipt"]>(
+    async () => null,
+  );
   recordConversationRead = vi.fn(
     async (input: ConversationInvestigationInput) => {
       if (this.stateFail)

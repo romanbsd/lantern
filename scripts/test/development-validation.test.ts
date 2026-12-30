@@ -127,25 +127,7 @@ function cleanReview(f: ReturnType<typeof fixture>) {
   );
   return path;
 }
-type ValidationPhaseReceipt = {
-  name: string;
-  execution: string;
-  elapsedMs: number;
-  exitCode: number;
-  log: string;
-  logSha256: string;
-  testCounts: Array<{ passed: number; failed: number; skipped: number }>;
-  testFileCounts: number[];
-};
-type ValidationSuiteReceipt = {
-  reportPath: string;
-  status: string;
-  acceptance: boolean;
-  failureStage?: string;
-  error?: string;
-  phases: ValidationPhaseReceipt[];
-  resumedFrom?: { reportPath: string; reportSha256: string };
-};
+type ValidationSuiteReceipt = Awaited<ReturnType<typeof validateDevelopment>>;
 type FailedReviewFixture = {
   report: ValidationSuiteReceipt;
   aggregate: { reportPath: string };
@@ -182,7 +164,7 @@ async function failedFinalReview(
   const groupPath = join(result.artifactRoot, "group-1.json");
   let report: ValidationSuiteReceipt;
   try {
-    report = (await validateDevelopment(
+    report = await validateDevelopment(
       parseValidationOptions([
         "--reason",
         "final-review-recovery",
@@ -201,10 +183,10 @@ async function failedFinalReview(
           if (name === "quality") {
             rmSync(ocrPath);
           }
-          return phase(String(name), String(context.directory));
+          return phase(name, context.directory);
         },
       },
-    )) as ValidationSuiteReceipt;
+    );
   } finally {
     process.env.PATH = previousPath;
     if (!existsSync(ocrPath)) symlinkSync(f.ocrBinary, ocrPath);
@@ -347,7 +329,7 @@ describe("serialized development validation", () => {
         databaseLock,
         runner: async (name, _command, _args, context) => {
           phaseRuns += 1;
-          return phase(String(name), String(context.directory));
+          return phase(name, context.directory);
         },
       });
     try {
@@ -383,7 +365,9 @@ describe("serialized development validation", () => {
       for (const testCase of cases) {
         const output = await run(...testCase.args);
         expect(output.status).toBe("failed");
-        expect(output.error).toMatch(testCase.expected);
+        expect("error" in output ? output.error : undefined).toMatch(
+          testCase.expected,
+        );
         expect(output.phases).toHaveLength(0);
       }
       expect(phaseRuns).toBe(0);
@@ -420,14 +404,18 @@ describe("serialized development validation", () => {
           env,
           databaseLock,
           runner: async (name, _command, _args, context) =>
-            phase(String(name), String(context.directory)),
+            phase(name, context.directory),
         },
       );
       expect(output.status).toBe("passed");
       expect(output.acceptance).toBe(true);
-      expect(output.review.lane).toBe("ocr-delegate-luna");
-      expect(output.review.nativeAcceptance).toBe(false);
-      expect(output.review.evidenceSha256).toMatch(/^[a-f0-9]{64}$/);
+
+      expect(output).toHaveProperty("review.lane", "ocr-delegate-luna");
+      expect(output).toHaveProperty("review.nativeAcceptance", false);
+      expect(output).toHaveProperty(
+        "review.evidenceSha256",
+        expect.stringMatching(/^[a-f0-9]{64}$/),
+      );
       expect(
         reviewEvidence(
           f.root,
@@ -443,7 +431,7 @@ describe("serialized development validation", () => {
         ".lantern-dev/native/report.json",
       );
       mkdirSync(dirname(acceptedNativePath), { recursive: true });
-      writeFileSync(acceptedNativePath, readFileSync(nativeReport.path), {
+      writeFileSync(acceptedNativePath, readFileSync(nativeReport!.path), {
         mode: 0o600,
       });
       expect(() =>
@@ -494,13 +482,15 @@ describe("serialized development validation", () => {
               group.agentId = "changed-after-validation-start";
               writeFileSync(path, JSON.stringify(group), { mode: 0o600 });
             }
-            return phase(String(name), String(context.directory));
+            return phase(name, context.directory);
           },
         },
       );
       expect(output.status).toBe("failed");
       expect(output.acceptance).toBe(false);
-      expect(output.error).toMatch(/Delegate group artifact hash changed/);
+      expect("error" in output ? output.error : undefined).toMatch(
+        /Delegate group artifact hash changed/,
+      );
     } finally {
       process.env.PATH = previousPath;
       cleanupDelegateFixture(f);
@@ -620,8 +610,10 @@ describe("serialized development validation", () => {
       );
       expect(result.status).toBe(outcome === "stale" ? "stale" : "failed");
       expect(result.acceptance).toBe(false);
-      expect(result.cleanupError).toBe("lock cleanup failed");
-      expect(result.error).toBe(
+      expect("cleanupError" in result ? result.cleanupError : undefined).toBe(
+        "lock cleanup failed",
+      );
+      expect("error" in result ? result.error : undefined).toBe(
         outcome === "failed"
           ? "primary validation fault"
           : "lock cleanup failed",
@@ -629,8 +621,9 @@ describe("serialized development validation", () => {
       expect(JSON.parse(readFileSync(result.reportPath, "utf8"))).toMatchObject(
         {
           status: result.status,
-          error: result.error,
-          cleanupError: result.cleanupError,
+          error: "error" in result ? result.error : undefined,
+          cleanupError:
+            "cleanupError" in result ? result.cleanupError : undefined,
         },
       );
       expect(
@@ -869,7 +862,7 @@ describe("serialized development validation", () => {
       acceptance: false,
       phases: [],
     });
-    expect(result.error).toMatch(/Raw OCR/);
+    expect("error" in result ? result.error : undefined).toMatch(/Raw OCR/);
   });
   it("refuses overlapping runners without removing the owner's lock", async () => {
     const f = fixture();
@@ -937,7 +930,7 @@ describe("serialized development validation", () => {
       ]),
       { root: f.root, env: {}, runner },
     );
-    expect(second.previous).toMatchObject({
+    expect("previous" in second ? second.previous : undefined).toMatchObject({
       reason: "initial",
       status: "passed",
     });
@@ -966,7 +959,7 @@ describe("serialized development validation", () => {
       const originalBytes = readFileSync(original.reportPath);
       let runnerCalls = 0;
       let lockCalls = 0;
-      const recovered = (await validateDevelopment(
+      const recovered = await validateDevelopment(
         options(
           f.base,
           "--review-report",
@@ -988,7 +981,7 @@ describe("serialized development validation", () => {
             throw new Error("must not dispatch phases");
           },
         },
-      )) as ValidationSuiteReceipt;
+      );
       expect(runnerCalls).toBe(0);
       expect(lockCalls).toBe(0);
       expect(readFileSync(original.reportPath)).toEqual(originalBytes);
@@ -1029,11 +1022,11 @@ describe("serialized development validation", () => {
         markerPath,
       } = await failedFinalReview(f, true);
       process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
-      writeFileSync(markerPath, original.phases[0].log);
+      writeFileSync(markerPath, original.phases[0]!.log!);
       const originalBytes = readFileSync(original.reportPath);
       let runnerCalls = 0;
       let lockCalls = 0;
-      const recovered = (await validateDevelopment(
+      const recovered = await validateDevelopment(
         options(
           f.base,
           "--review-report",
@@ -1055,7 +1048,7 @@ describe("serialized development validation", () => {
             throw new Error("must not dispatch phases");
           },
         },
-      )) as ValidationSuiteReceipt;
+      );
       expect(recovered.status).toBe("failed");
       expect(recovered.acceptance).toBe(false);
       expect(recovered.error).toMatch(/phase log changed/);
@@ -1084,7 +1077,7 @@ describe("serialized development validation", () => {
       process.env.PATH = `${dirname(f.ocrBinary)}:${previousPath ?? ""}`;
       const sourcePath = join(f.root, "src/app.mjs");
       const sourceBytes = readFileSync(sourcePath);
-      const logPath = original.phases[0].log;
+      const logPath = original.phases[0]!.log!;
       const logBytes = readFileSync(logPath);
       const reportBytes = readFileSync(original.reportPath);
       const baseArgs: string[] = [
@@ -1100,7 +1093,7 @@ describe("serialized development validation", () => {
         from: string = f.base,
       ): Promise<ValidationSuiteReceipt> => {
         let calls = 0;
-        const result = (await validateDevelopment(options(from, ...baseArgs), {
+        const result = await validateDevelopment(options(from, ...baseArgs), {
           root: f.root,
           env: extraEnv,
           databaseLock: async () => {
@@ -1111,7 +1104,7 @@ describe("serialized development validation", () => {
             calls++;
             throw new Error("must not run phases");
           },
-        })) as ValidationSuiteReceipt;
+        });
         expect(result.status).toBe("failed");
         expect(result.acceptance).toBe(false);
         expect(calls).toBe(0);
@@ -1121,7 +1114,9 @@ describe("serialized development validation", () => {
         (await attempt({ ...reviewEnv, RECOVERY_CANARY: "changed" })).error,
       ).toMatch(/not eligible/);
       await attempt(reviewEnv, f.head).then((result) =>
-        expect(result.error).toMatch(/review|range|eligible/i),
+        expect("error" in result ? result.error : undefined).toMatch(
+          /review|range|eligible/i,
+        ),
       );
       writeFileSync(sourcePath, "changed source");
       expect((await attempt()).error).toMatch(/eligible|clean committed/);
@@ -1145,7 +1140,7 @@ describe("serialized development validation", () => {
       expect((await attempt()).error).toMatch(/hash|changed|artifact/i);
       writeFileSync(groupPath, groupBytes);
       const altered = JSON.parse(reportBytes.toString("utf8"));
-      altered.phases[0].partial = true;
+      altered.phases[0]!.partial = true;
       writeFileSync(original.reportPath, JSON.stringify(altered));
       expect((await attempt()).error).toMatch(/eligible/);
       writeFileSync(original.reportPath, reportBytes);
@@ -1193,19 +1188,19 @@ describe("serialized development validation", () => {
           value.integrity.sourceFingerprint = "0".repeat(64);
         },
         (value: MutableReceipt) => {
-          value.phases[1].testCounts[0].failed = 1;
+          value.phases[1]!.testCounts[0]!.failed = 1;
         },
         (value: MutableReceipt) => {
-          value.phases[1].testCounts[0].skipped = 1;
+          value.phases[1]!.testCounts[0]!.skipped = 1;
         },
         (value: MutableReceipt) => {
-          value.phases[0].range.base = f.head;
+          value.phases[0]!.range.base = f.head;
         },
         (value: MutableReceipt) => {
-          value.phases[1].range.head = f.base;
+          value.phases[1]!.range.head = f.base;
         },
         (value: MutableReceipt) => {
-          value.phases[2].inputSha256 = "0".repeat(64);
+          value.phases[2]!.inputSha256 = "0".repeat(64);
         },
       ]) {
         const value = JSON.parse(

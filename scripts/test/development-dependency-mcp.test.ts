@@ -187,11 +187,11 @@ describe("bounded dependency source reader", () => {
     });
     expect(refusal.isError).toBe(true);
     expect(JSON.stringify(refusal)).not.toContain(f.root);
-    expect(JSON.parse(String(diagnostics.mock.calls[0][0]))).toMatchObject({
+    expect(JSON.parse(String(diagnostics.mock.calls[0]![0]))).toMatchObject({
       eventType: "development.dependency_source.refused",
       reasonCode: "ENOENT",
     });
-    expect(String(diagnostics.mock.calls[0][0])).not.toContain(f.root);
+    expect(String(diagnostics.mock.calls[0]![0])).not.toContain(f.root);
     expect(
       await handlers.call({ name: "file_read", arguments: request }),
     ).toEqual(refusal);
@@ -227,7 +227,8 @@ describe("bounded dependency source reader", () => {
         arguments: { ...request, path: "package.json", endLine: 5 },
       });
       expect(result.isError).not.toBe(true);
-      const text = (result.content as { type: string; text: string }[])[0].text;
+      const text = (result.content as { type: string; text: string }[])[0]!
+        .text;
       expect(JSON.parse(text)).toMatchObject({
         packageName: request.packageName,
         version: "5.9.0",

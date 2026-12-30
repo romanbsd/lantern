@@ -2,7 +2,10 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { searchWithFirepanda } from "../src/firepanda.js";
+import {
+  type FirepandaSearchError,
+  searchWithFirepanda,
+} from "../src/firepanda.js";
 
 const successfulPayload = {
   success: true,

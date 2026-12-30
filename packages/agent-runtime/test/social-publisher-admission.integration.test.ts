@@ -1,5 +1,9 @@
+import { EvidenceIdSchema } from "@lantern/contracts";
 import type { Evidence, JsonValue } from "@lantern/company-model";
 import {
+  CampaignDeliverableIdSchema,
+  ApplicationIdSchema,
+  MoneyMicrosSchema,
   ExternalActionAdmissionHistorySchema,
   ExternalActionAdmissionSchema,
   ExternalActionTriageSchema,
@@ -94,9 +98,9 @@ if (!admissionDatabaseUrl) {
   });
 } else {
   describe("Mastodon dispatch admission PostgreSQL", () => {
-    const applicationId = randomUUID();
+    const applicationId = ApplicationIdSchema.parse(randomUUID());
     const schema = `lantern_mastodon_admission_${randomBytes(6).toString("hex")}`;
-    const otherApplicationId = randomUUID();
+    const otherApplicationId = ApplicationIdSchema.parse(randomUUID());
     const logger = createLogger({
       service: "mastodon-admission-test",
       level: "silent",
@@ -143,7 +147,7 @@ if (!admissionDatabaseUrl) {
             permittedAudienceClasses: ["public"],
             maxAudienceSize: null,
             timeWindows: null,
-            maxSpendPerActionMicros: "0",
+            maxSpendPerActionMicros: MoneyMicrosSchema.parse("0"),
             rollingSpendCeiling: null,
             evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
             effectiveFrom: new Date(Date.now() - 86400000).toISOString(),
@@ -297,9 +301,9 @@ if (!admissionDatabaseUrl) {
       const saved = {
         ...revision,
         applicationId,
-        deliverableId: randomUUID(),
+        deliverableId: CampaignDeliverableIdSchema.parse(randomUUID()),
         packageId: randomUUID(),
-        sourceEvidenceIds: [randomUUID()],
+        sourceEvidenceIds: [EvidenceIdSchema.parse(randomUUID())],
       };
       saved.sha256 = socialExportPackageSha256(saved);
       await sql`INSERT INTO campaign_deliverables(application_id,id,campaign_id,name,channel,format,brief,risk,distribution,target_metric)
@@ -497,7 +501,7 @@ if (!admissionDatabaseUrl) {
       await expect(
         dispatches.recordInvocationSettlement({
           ...parsedStart,
-          applicationId: randomUUID(),
+          applicationId: ApplicationIdSchema.parse(randomUUID()),
         }),
       ).rejects.toThrow("intent unavailable");
       await expect(
@@ -534,7 +538,8 @@ if (!admissionDatabaseUrl) {
       expect(await t.checkpoints()).toEqual(checkpoints);
       // A later confirmed result is additive; it never rewrites local history
       // or materializes the action/publication by itself.
-      const providerResponse = await t.postStatus.mock.results[0]!.value;
+      const providerResponse = await vi.mocked(t.postStatus).mock.results[0]!
+        .value;
       await dispatches.finish({
         applicationId: parsedStart.applicationId,
         startedId: parsedStart.id,
@@ -637,7 +642,7 @@ if (!admissionDatabaseUrl) {
         recentStatuses: vi.fn(async () => [
           {
             ...(await harness().postStatus(
-              { status: revision.copy },
+              { idempotencyKey: "test-status-probe", status: revision.copy },
               new AbortController().signal,
             )),
             id: "recovered-api",
@@ -1081,7 +1086,12 @@ if (!admissionDatabaseUrl) {
               await sql`UPDATE external_actions SET execution_lease_expires_at=clock_timestamp()-interval '1 second' WHERE application_id=${applicationId} AND id=${id}`;
             if (kind === "approval")
               await sql`UPDATE external_action_approvals SET request_sha256=${"f".repeat(64)} WHERE application_id=${applicationId} AND external_action_id=${id}`;
-            return { id: "42" };
+            return {
+              id: "42",
+              username: "fixture",
+              acct: "fixture",
+              url: "https://mastodon.social/@fixture",
+            };
           },
         });
         const id = t.action.id;
@@ -1117,8 +1127,11 @@ if (!admissionDatabaseUrl) {
       });
       await installPolicy({
         autonomyLevel: "bounded_spend",
-        maxSpendPerActionMicros: "1",
-        rollingSpendCeiling: { periodDays: 1, ceilingMicros: "100" },
+        maxSpendPerActionMicros: MoneyMicrosSchema.parse("1"),
+        rollingSpendCeiling: {
+          periodDays: 1,
+          ceilingMicros: MoneyMicrosSchema.parse("100"),
+        },
       });
       const rolling = await prepared();
       await rolling.runtime.drainOnce();
@@ -1761,7 +1774,7 @@ if (!admissionDatabaseUrl) {
         recentStatuses: vi.fn(async () => [
           {
             ...(await harness().postStatus(
-              { status: revision.copy },
+              { idempotencyKey: "test-status-probe", status: revision.copy },
               new AbortController().signal,
             )),
             id: "recovered-pg",
@@ -1804,7 +1817,7 @@ if (!admissionDatabaseUrl) {
       const recentStatuses = vi.fn(async () => {
         const candidate = {
           ...(await harness().postStatus(
-            { status: revision.copy },
+            { idempotencyKey: "test-status-probe", status: revision.copy },
             new AbortController().signal,
           )),
           created_at: new Date().toISOString(),
@@ -1940,7 +1953,7 @@ if (!admissionDatabaseUrl) {
         recentStatuses: vi.fn(async () => {
           candidate = {
             ...(await harness().postStatus(
-              { status: revision.copy },
+              { idempotencyKey: "test-status-probe", status: revision.copy },
               new AbortController().signal,
             )),
             id: "accepted-candidate",
@@ -2238,7 +2251,7 @@ if (!admissionDatabaseUrl) {
         recentStatuses: vi.fn(async () => [
           {
             ...(await harness().postStatus(
-              { status: revision.copy },
+              { idempotencyKey: "test-status-probe", status: revision.copy },
               new AbortController().signal,
             )),
             id: "attribution-candidate",
@@ -2377,7 +2390,7 @@ if (!admissionDatabaseUrl) {
       await expect(
         sql`TRUNCATE evidence_records CASCADE`,
       ).rejects.toMatchObject({ code: "23514" });
-      const forgedId = randomUUID();
+      const forgedId = EvidenceIdSchema.parse(randomUUID());
       const forgedContent = {
         ...a,
         evidenceId: forgedId,
@@ -2387,7 +2400,9 @@ if (!admissionDatabaseUrl) {
         new PostgresEvidenceStore(sql).record({
           ...evidence!,
           id: forgedId,
-          content: forgedContent,
+          content: JSON.parse(
+            JSON.stringify(forgedContent),
+          ) as Evidence["content"],
           contentSha256: canonicalSha256(forgedContent),
         }),
       ).rejects.toMatchObject({ code: "23514" });
@@ -2638,7 +2653,9 @@ if (!admissionDatabaseUrl) {
           recentStatuses: vi.fn(async () => []),
           close: vi.fn(async () => {}),
         };
-        client.recentStatuses.mockImplementation(async () => {
+        vi.mocked<MastodonClientLike["recentStatuses"]>(
+          client.recentStatuses,
+        ).mockImplementation(async () => {
           if (source.endsWith("_late"))
             await store.finish({
               applicationId,
@@ -3154,7 +3171,7 @@ if (!admissionDatabaseUrl) {
       ).rejects.toMatchObject({ code: "23514" });
       expect(await t.receipts()).toHaveLength(1);
       expect(t.postStatus).not.toHaveBeenCalled();
-      const forgedId = randomUUID();
+      const forgedId = EvidenceIdSchema.parse(randomUUID());
       const forgedLease = randomUUID();
       const forged = {
         ...pair[0]!.admission,

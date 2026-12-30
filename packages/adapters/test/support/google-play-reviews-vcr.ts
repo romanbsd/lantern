@@ -79,7 +79,7 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
         ? definition.path
         : String(definition.path).replaceAll(packageName, replayPackageName),
     reqheaders: { "accept-encoding": "identity" },
-    rawHeaders: pickResponseHeaders(definition.rawHeaders),
+    rawHeaders: pickResponseHeaders(definition.rawHeaders) ?? {},
     // Never retain review text, author data, external IDs, or page tokens.
     response: {},
     responseIsBinary: false,

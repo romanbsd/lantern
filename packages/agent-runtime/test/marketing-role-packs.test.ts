@@ -248,7 +248,7 @@ function parentRun(input: unknown = { objective: "Plan growth" }): Run {
     roleRevision: marketingRolePackRegistry.requireRole("director").revision,
     capability: "marketing.strategy",
     status: "running",
-    input,
+    input: input as Run["input"],
     output: null,
     error: null,
     parentRunId: null,
@@ -289,6 +289,22 @@ describe("bounded recalled memory", () => {
     const records = [
       {
         id: "66666666-6666-4666-8666-666666666666",
+        type: "memory_record",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        createdAt: "2026-09-05T10:00:00.000Z",
+        createdBy: { kind: "human", id: "operator" },
+        traceId: parentId,
+        causationId: null,
+        correlationId: parentId,
+        provenance: [],
+        scope: "application",
+        sensitivity: "internal",
+        validFrom: "2026-09-05T10:00:00.000Z",
+        validUntil: null,
+        supersedesId: null,
+        invalidatedAt: null,
         memoryClass: "semantic",
         content: "Activation dropped after the longer onboarding.",
         confidence: 0.8,
@@ -300,7 +316,7 @@ describe("bounded recalled memory", () => {
           signals: { keyword: 0.2, entity: 0.1, similarity: 0.8, graph: 0.4 },
         },
       },
-    ] as RecalledMemory[];
+    ] satisfies RecalledMemory[];
     expect(boundedRecalledMemory(records)).toEqual([
       {
         id: "66666666-6666-4666-8666-666666666666",
@@ -320,7 +336,7 @@ describe("bounded recalled memory", () => {
 
 function childRun(request: CreateRunRequest): Run {
   return {
-    ...parentRun(request.input),
+    ...parentRun(request.input as Run["input"]),
     id: "44444444-4444-4444-8444-444444444444",
     role: request.role,
     roleRevision: request.roleRevision ?? null,

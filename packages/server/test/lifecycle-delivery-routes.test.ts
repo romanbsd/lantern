@@ -1,3 +1,4 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +9,9 @@ import { LifecycleDeliveryNotReadyError } from "../src/operator-command-service.
 import { createLifecycleDeliveryRouter } from "../src/routes/lifecycle-delivery.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
-const connectionId = "22222222-2222-4222-8222-222222222222";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const operator = {
   id: "operator-1",
   email: "operator@example.com",
@@ -51,7 +54,7 @@ function requestBody(overrides: Record<string, unknown> = {}) {
     journey: journey(),
     audienceEvidenceId: "33333333-3333-4333-8333-333333333333",
     idempotencyKey: "lifecycle-create-000001",
-    command: { kind: "create_journey" },
+    command: { kind: "create_journey" as const },
     ...overrides,
   };
 }
@@ -107,7 +110,7 @@ describe("lifecycle delivery routes", () => {
       async () =>
         ({
           id: "44444444-4444-4444-8444-444444444444",
-          status: "pending_approval",
+          status: "pending_approval" as const,
           capability: "lifecycle.delivery",
         }) as unknown as ExternalAction,
     );
@@ -119,7 +122,7 @@ describe("lifecycle delivery routes", () => {
 
     expect(response.status).toBe(201);
     expect(response.body).toMatchObject({
-      status: "pending_approval",
+      status: "pending_approval" as const,
       capability: "lifecycle.delivery",
     });
   });
@@ -156,7 +159,7 @@ describe("lifecycle delivery routes", () => {
       .send(
         requestBody({
           command: {
-            kind: "test_send",
+            kind: "test_send" as const,
             templateKey: "welcome",
             testRecipientRef: "person@example.com",
           },
@@ -188,7 +191,7 @@ describe("lifecycle delivery routes", () => {
 });
 
 function lifecycleApp(
-  commands: Parameters<typeof createLifecycleDeliveryRouter>[0],
+  commands: Partial<Parameters<typeof createLifecycleDeliveryRouter>[0]>,
 ) {
   const app = express();
   app.use(express.json({ limit: "100kb" }));
@@ -198,7 +201,9 @@ function lifecycleApp(
   });
   app.use(
     "/applications/:applicationId/lifecycle",
-    createLifecycleDeliveryRouter(commands),
+    createLifecycleDeliveryRouter(
+      commands as Parameters<typeof createLifecycleDeliveryRouter>[0],
+    ),
   );
   const errors: ErrorRequestHandler = (
     error,

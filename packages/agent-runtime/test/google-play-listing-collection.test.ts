@@ -33,7 +33,7 @@ const connection: IntegrationConnection = {
   causationId: null,
   correlationId: null,
   provenance: [],
-  scope: "application",
+  scope: "application" as const,
   provider: googlePlayMcpProvider,
   displayName: "Spore Google Play MCP",
   capabilities: [googlePlayListingCollectionCapability],
@@ -188,7 +188,7 @@ describe("Google Play listing collection", () => {
     ],
     ["unpinned manifest", { manifestRevision: "different" }, configuration()],
     ["wrong provider", { provider: "google-play-console" }, configuration()],
-    ["portfolio scope", { scope: "portfolio" }, configuration()],
+    ["portfolio scope", { scope: "portfolio" as const }, configuration()],
     ["missing capability", { capabilities: [] }, configuration()],
     ["missing OAuth grant", { grantedScopes: [] }, configuration()],
     [

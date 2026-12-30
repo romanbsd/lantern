@@ -99,14 +99,16 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
   const replacements: Array<[string, string]> = [
     [bucket, replayBucket],
     [packageName, replayPackageName],
-    ...(generation ? ([[generation, replayGeneration]] as const) : []),
+    ...(generation
+      ? ([[generation, replayGeneration]] as [string, string][])
+      : []),
   ];
 
   const sanitized = definitions.map((definition) => ({
     ...definition,
     path: replaceStrings(String(definition.path), replacements),
     reqheaders: { "accept-encoding": "identity" },
-    rawHeaders: pickResponseHeaders(definition.rawHeaders),
+    rawHeaders: pickResponseHeaders(definition.rawHeaders) ?? {},
     response: definition.responseIsBinary
       ? sanitizeCsvResponse(definition.response, packageName)
       : replaceResponseValue(definition.response, replacements),
@@ -128,7 +130,7 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
 function sanitizeCsvResponse(
   response: Definition["response"],
   packageName: string,
-): Definition["response"] {
+): NonNullable<Definition["response"]> {
   const encoded =
     typeof response === "string"
       ? response
@@ -167,12 +169,12 @@ function sanitizeCsvResponse(
 function replaceResponseValue(
   response: Definition["response"],
   replacements: ReadonlyArray<readonly [string, string]>,
-): Definition["response"] {
+): NonNullable<Definition["response"]> {
   if (typeof response === "string")
     return replaceStrings(response, replacements);
   return JSON.parse(
     replaceStrings(JSON.stringify(response), replacements),
-  ) as Definition["response"];
+  ) as NonNullable<Definition["response"]>;
 }
 
 function replaceStrings(

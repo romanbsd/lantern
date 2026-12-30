@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { ExternalAction } from "@lantern/company-model";
@@ -124,10 +125,14 @@ function harness() {
       { id: applicationId, companyId, slug: "third-app", name: "Third App" },
     ]),
   } as unknown as ApplicationStore;
-  const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
+  const audit = {
+    record: vi.fn(async () => {}),
+    search: vi.fn(),
+    purgeOlderThan: vi.fn(),
+  } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
   const app = createApp({
-    database: { sql, db: {} as never, close: async () => {} },
+    database: sqlFixtureDatabase(sql),
     applicationStore,
     payloadDraftService,
     payloadPublicationService,

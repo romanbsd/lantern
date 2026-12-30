@@ -92,6 +92,20 @@ function fixture() {
   };
   const context = {
     run: {
+      type: "run",
+      schemaVersion: "1.0.0",
+      createdAt: "2026-09-09T00:00:00.000Z",
+      createdBy: { kind: "service", id: "scheduler" },
+      traceId: app,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      role: "analyst",
+      capability: "experiment.evaluate",
+      status: "running",
+      parentRunId: null,
+      startedAt: null,
+      completedAt: null,
       id: app,
       companyId: app,
       applicationId: app,
@@ -103,8 +117,17 @@ function fixture() {
           planRevision: 1,
           lookIndex: 1,
         },
+      } as {
+        experimentId: string;
+        collection: {
+          connectionId: string;
+          planKey: string;
+          planRevision: number;
+          lookIndex: number;
+        };
+        action?: string;
       },
-    } as Run,
+    } satisfies Run,
     progress: vi.fn(async () => {}),
     isCancellationRequested: vi.fn(async () => false),
   };
@@ -167,7 +190,7 @@ describe("scheduled precommitted experiment evaluation", () => {
         expect.objectContaining({
           run: expect.objectContaining({
             applicationId: app,
-            input: f.context.run.input.collection,
+            input: f.context.run.input!.collection,
           }),
         }),
       );
@@ -192,7 +215,7 @@ describe("scheduled precommitted experiment evaluation", () => {
     if (change === "foreign plan") f.plan.applicationId = experiment;
     if (change === "foreign connection") f.plan.connectionId = experiment;
     if (change === "uncommitted look")
-      f.context.run.input.collection.lookIndex = 2;
+      f.context.run.input!.collection.lookIndex = 2;
     await expect(f.execute()).rejects.toThrow();
     expect(f.collect).not.toHaveBeenCalled();
     expect(f.decide).not.toHaveBeenCalled();
@@ -203,7 +226,7 @@ describe("scheduled precommitted experiment evaluation", () => {
     await expect(f.execute()).rejects.toThrow();
     f.deps.plans.getPlanRevision.mockResolvedValueOnce(null);
     await expect(f.execute()).rejects.toThrow();
-    f.context.run.input.action = "scale";
+    f.context.run.input!.action = "scale";
     await expect(f.execute()).rejects.toThrow();
     expect(f.collect).not.toHaveBeenCalled();
   });

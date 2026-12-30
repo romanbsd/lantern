@@ -157,7 +157,7 @@ export class UnifapiSeoSerpClient {
   }
 
   async search(
-    rawRequest: UnifapiSeoSerpRequest,
+    rawRequest: z.input<typeof UnifapiSeoSerpRequestSchema>,
     idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<UnifapiSeoSerpResult> {

@@ -182,7 +182,7 @@ describePostgres(
       JOIN metric_series series ON series.application_id = observation.application_id
         AND series.id = observation.series_id
       WHERE observation.application_id = ${primary.applicationId}
-        AND observation.raw_artifact_id = ${String(collected.artifactId)}
+        AND observation.raw_artifact_id = ${collected.artifactId}
       ORDER BY series.metric, series.dimensions::text
     `;
       const aggregate = measurements.filter(
@@ -227,7 +227,7 @@ describePostgres(
         { content_sha256: string; causation_id: string; content: string }[]
       >`
       SELECT content_sha256, causation_id, content FROM raw_artifacts
-      WHERE application_id = ${primary.applicationId} AND id = ${String(collected.artifactId)}
+      WHERE application_id = ${primary.applicationId} AND id = ${collected.artifactId}
     `;
       expect(artifact?.causation_id).toBe(collected.runId);
       expect(artifact?.content_sha256).toBe(
@@ -247,7 +247,7 @@ describePostgres(
       // The data is real collected data; making its freshness expire exercises the
       // same fail-closed baseline selector without inserting a synthetic baseline.
       await sql`UPDATE metric_observations SET fresh_until = normalized_at + interval '1 microsecond'
-      WHERE application_id = ${primary.applicationId} AND raw_artifact_id = ${String(collected.artifactId)}`;
+      WHERE application_id = ${primary.applicationId} AND raw_artifact_id = ${collected.artifactId}`;
       const primaryMission = await missionHarness(
         primary,
         collected.evidenceId,
@@ -297,7 +297,7 @@ describePostgres(
       expect(isolatedMission.enqueue).not.toHaveBeenCalled();
 
       await sql`UPDATE metric_observations SET fresh_until = now() + interval '2 days'
-      WHERE application_id = ${primary.applicationId} AND raw_artifact_id = ${String(collected.artifactId)}`;
+      WHERE application_id = ${primary.applicationId} AND raw_artifact_id = ${collected.artifactId}`;
       const ready = GrowthMissionStatusSchema.parse(
         await primaryMission.tick(),
       );
@@ -656,7 +656,11 @@ describePostgres(
           isCancellationRequested: async () => false,
         });
         return {
-          ...(output as Record<string, unknown>),
+          ...(output as {
+            artifactId: string;
+            noData: boolean;
+            observationCount: number;
+          }),
           runId: run.id,
           evidenceId: fixture.evidenceId,
         };

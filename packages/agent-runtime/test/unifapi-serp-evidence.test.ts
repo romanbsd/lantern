@@ -1,3 +1,13 @@
+import {
+  IntegrationConnectionIdSchema,
+  EveToolCallIdSchema,
+  MoneyMicrosSchema,
+} from "@lantern/contracts";
+import { AgentRunIdSchema } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  BilledToolCallIdSchema,
+} from "@lantern/contracts";
 import type { Evidence, Run } from "@lantern/company-model";
 import type {
   BilledToolCall,
@@ -9,9 +19,13 @@ import { createLogger } from "@lantern/observability";
 import { describe, expect, it, vi } from "vitest";
 import { UnifapiSerpEvidenceProjector } from "../src/unifapi-serp-evidence.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const runId = "22222222-2222-4222-8222-222222222222";
-const callId = "33333333-3333-4333-8333-333333333333";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const runId = AgentRunIdSchema.parse("22222222-2222-4222-8222-222222222222");
+const callId = BilledToolCallIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 
 describe("UnifapiSerpEvidenceProjector", () => {
   it("materializes only safe source claims and replays idempotently", async () => {
@@ -36,7 +50,12 @@ describe("UnifapiSerpEvidenceProjector", () => {
       {
         snapshot: vi.fn(
           async () =>
-            ({ observations: [...observations.values()] }) as LifecycleSnapshot,
+            ({
+              opportunities: [],
+              hypotheses: [],
+              experiments: [],
+              observations: [...observations.values()],
+            }) as LifecycleSnapshot,
         ),
         createObservation,
       },
@@ -205,6 +224,7 @@ function run(): Run {
     traceId: "44444444-4444-4444-8444-444444444444",
     causationId: null,
     correlationId: null,
+    provenance: [],
     parentRunId: null,
     role: "researcher",
     roleRevision: "revision-1",
@@ -224,17 +244,19 @@ function billedCall(): BilledToolCall {
     applicationId,
     runId,
     sessionId: "session-1",
-    callId: "eve-tool-call-1",
+    callId: EveToolCallIdSchema.parse("eve-tool-call-1"),
     toolId: "unifapi.public_data",
-    connectionId: "55555555-5555-4555-8555-555555555555",
+    connectionId: IntegrationConnectionIdSchema.parse(
+      "55555555-5555-4555-8555-555555555555",
+    ),
     requestSha256: "a".repeat(64),
-    estimatedCostMicros: "20000",
+    estimatedCostMicros: MoneyMicrosSchema.parse("20000"),
     budgetReservationId: "66666666-6666-4666-8666-666666666666",
     state: "succeeded",
     outcomeSha256: "b".repeat(64),
     outcome: {
       kind: "success",
-      actualCostMicros: "10000",
+      actualCostMicros: MoneyMicrosSchema.parse("10000"),
       providerRequestId: "provider-request-1",
       result: {
         provider: "unifapi",
@@ -276,7 +298,7 @@ function billedCall(): BilledToolCall {
     ambiguityReason: null,
     createdAt: "2026-09-08T08:00:00.000Z",
     updatedAt: "2026-09-08T08:00:03.000Z",
-  } as BilledToolCall;
+  } satisfies BilledToolCall;
 }
 
 function session() {
@@ -285,6 +307,26 @@ function session() {
     binding: {
       applicationId,
       runId,
+      agentRevision: "v1",
+      requestSha256: "a".repeat(64),
+      sessionId: "session-1",
+      turnId: null,
+      modelClass: "default",
+      connectionGrants: [],
+      streamIndex: 0,
+      pendingInputRequests: [],
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costMicros: 0,
+      },
+      output: null,
+      completedMessage: null,
+      error: null,
+      createdAt: "2026-09-08T08:00:00Z",
+      updatedAt: "2026-09-08T08:00:00Z",
       agentId: "researcher",
       status: "active",
       toolGrants: ["unifapi.public_data"],

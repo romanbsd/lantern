@@ -1,3 +1,4 @@
+import type { AgentExecutionContext } from "./worker-runtime.js";
 import {
   CompanySchemaId,
   companySchemaDocument,
@@ -42,10 +43,7 @@ import {
   loadGrowthMissionConversionBaseline,
   type MissionPreparation,
 } from "./growth-mission-experiment.js";
-import type {
-  AgentCapabilityHandler,
-  AgentWorkerRuntime,
-} from "./worker-runtime.js";
+import type { AgentWorkerRuntime } from "./worker-runtime.js";
 
 type MissionRuns = Pick<
   PostgresRunStore,
@@ -158,8 +156,8 @@ export function createGrowthMissionHandler(deps: {
   isStopped: () => Promise<boolean>;
   logger: LanternLogger;
   now?: () => Date;
-}): AgentCapabilityHandler {
-  return async ({ run, isCancellationRequested }) => {
+}) {
+  return async ({ run, isCancellationRequested }: AgentExecutionContext) => {
     const input = GrowthMissionInputSchema.parse(run.input);
     const now = (deps.now ?? (() => new Date()))();
     const interval = input.intervalDays * dayMs;

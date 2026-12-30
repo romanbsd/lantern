@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  AssetIdSchema,
+  IdempotencyKeySchema,
   PayloadContentDraftSchema,
   type PayloadPublicationMutationInput,
 } from "@lantern/contracts";
@@ -11,7 +13,7 @@ import {
 } from "../src/index.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
-const assetId = "22222222-2222-4222-8222-222222222222";
+const assetId = AssetIdSchema.parse("22222222-2222-4222-8222-222222222222");
 const draft = PayloadContentDraftSchema.parse({
   id: "33333333-3333-4333-8333-333333333333",
   applicationId,
@@ -97,7 +99,9 @@ describe("PayloadPublicationService", () => {
         assetId,
         locale: "en",
         expectedRemoteRevision: "revision-1",
-        idempotencyKey: "payload-publication-restore-0001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "payload-publication-restore-0001",
+        ),
         scheduledFor: "2026-09-07T09:00:00.000Z",
         compensatesActionId: "55555555-5555-4555-8555-555555555555",
         reason: "Restore after correction",
@@ -128,7 +132,9 @@ describe("PayloadPublicationService", () => {
       assetId,
       locale: "en",
       expectedRemoteRevision: "revision-1",
-      idempotencyKey: "payload-publication-publish-0001",
+      idempotencyKey: IdempotencyKeySchema.parse(
+        "payload-publication-publish-0001",
+      ),
       scheduledFor: null,
       compensatesActionId: null,
     };
@@ -169,7 +175,9 @@ describe("PayloadPublicationService", () => {
       assetId,
       locale: "en",
       expectedRemoteRevision: "revision-1",
-      idempotencyKey: "payload-publication-publish-0002",
+      idempotencyKey: IdempotencyKeySchema.parse(
+        "payload-publication-publish-0002",
+      ),
       scheduledFor: null,
       compensatesActionId: null,
     };
@@ -225,7 +233,9 @@ describe("PayloadPublicationService", () => {
       assetId,
       locale: "en",
       expectedRemoteRevision: "revision-1",
-      idempotencyKey: "payload-publication-localized-0001",
+      idempotencyKey: IdempotencyKeySchema.parse(
+        "payload-publication-localized-0001",
+      ),
       scheduledFor: null,
       compensatesActionId: null,
     };

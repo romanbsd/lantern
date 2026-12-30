@@ -720,8 +720,8 @@ describe("bounded group execution", () => {
     },
   );
   it.each(
-    ["preview-group", "graph"].flatMap((stage) =>
-      ["dirty", "head"].map((mutation) => ({ stage, mutation })),
+    (["preview-group", "graph"] as const).flatMap((stage) =>
+      (["dirty", "head"] as const).map((mutation) => ({ stage, mutation })),
     ),
   )(
     "retains failed group evidence and skips paid dispatch after %s %s changes",
@@ -778,10 +778,16 @@ describe("bounded group execution", () => {
         attempts: [],
         result: {
           status: "failed",
-          groupReport: result.result.groupReport,
+          groupReport:
+            "groupReport" in result.result
+              ? result.result.groupReport
+              : undefined,
         },
       });
-      const group = readGroupArtifact(f.root, result.result.groupReport);
+      const group = readGroupArtifact(
+        f.root,
+        "groupReport" in result.result ? result.result.groupReport : undefined,
+      );
       expect(group).toMatchObject({
         range: f.range,
         inputSha256: f.hash,
@@ -837,10 +843,15 @@ describe("bounded group execution", () => {
       attempts: first.attempts,
       result: {
         status: "failed",
-        groupReport: refused.result.groupReport,
+        groupReport:
+          "groupReport" in refused.result
+            ? refused.result.groupReport
+            : undefined,
       },
     });
-    expect(refused.result.groupReport).not.toBe(first.attempts.at(-1));
+    expect(
+      "groupReport" in refused.result ? refused.result.groupReport : undefined,
+    ).not.toBe(first.attempts.at(-1));
     writeFileSync(sourcePath, originalSource);
     expect(
       execFileSync("git", ["status", "--porcelain"], {
@@ -1013,7 +1024,7 @@ describe("bounded group execution", () => {
       artifact.reviewContext = kind.endsWith("digest")
         ? { ...artifact.reviewContext, sha256: "tampered" }
         : createReviewContext("different requirements");
-      writeFileSync(target, JSON.stringify(artifact));
+      writeFileSync(target!, JSON.stringify(artifact));
     }
     calls.length = 0;
     await expect(
@@ -1064,7 +1075,12 @@ describe("bounded group execution", () => {
       await expect(
         reviewGroupStep(
           { seed: "missing", groupSize },
-          { runner: async () => calls.push([]) },
+          {
+            runner: async () => {
+              calls.push([]);
+              throw new Error("Unexpected review call");
+            },
+          },
         ),
       ).rejects.toThrow();
       expect(calls).toEqual([]);

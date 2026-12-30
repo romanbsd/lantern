@@ -54,7 +54,7 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
       `$1${pageSpeedVcrApiKeyPlaceholder}`,
     ),
     reqheaders: { accept: "application/json" },
-    rawHeaders: pickResponseHeaders(definition.rawHeaders),
+    rawHeaders: pickResponseHeaders(definition.rawHeaders) ?? {},
   }));
   const serialized = JSON.stringify(sanitized);
   if (apiKey && serialized.includes(apiKey)) {

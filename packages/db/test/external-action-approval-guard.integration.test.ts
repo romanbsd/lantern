@@ -87,7 +87,7 @@ if (!databaseUrl) {
       title: "Approval guard integration fixture",
       body: "A valid issue request for the PostgreSQL approval guard.",
     });
-    return buildGitHubIssueCreateActionRequest({
+    const built = buildGitHubIssueCreateActionRequest({
       schemaVersion: "1.0.0",
       kind: "github_issue_create",
       provider: "github",
@@ -116,6 +116,12 @@ if (!databaseUrl) {
         accountIdentity: "github://installations/1/repositories/2",
       },
     });
+    return {
+      ...built,
+      previewDiff: JSON.parse(
+        JSON.stringify(built.previewDiff),
+      ) as ExternalAction["request"],
+    };
   }
 
   function actionFor(

@@ -1,9 +1,12 @@
+import type { JsonValue } from "@lantern/company-model";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  IntegrationConnectionIdSchema,
+  IdempotencyKeySchema,
   LIFECYCLE_MEASUREMENT_ADAPTER_REVISION,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
@@ -156,31 +159,35 @@ if (!databaseUrl) {
       },
       localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
       frequencyCap: { max: 3, windowHours: 168 },
-      suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+      suppressionClasses: [
+        "unsubscribed" as const,
+        "complaint" as const,
+        "hard_bounce" as const,
+      ],
       measurement: {
         metricKey: "activation_rate",
         attributionWindowHours: 72,
         guardrailKeys: [],
         evidenceCutoffAt: "2030-01-01T00:00:00.000Z",
       },
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
     };
   }
 
   function planDraft(
     connectionId: string,
-    overrides: Record<string, unknown> = {},
+    overrides: Record<string, unknown> & { experimentSha256?: string } = {},
   ) {
     return {
       planKey: "onboarding-holdout",
       revision: 1,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "onboarding-day-1",
       journeyRevision: 1,
       eligiblePopulationSha256: "a".repeat(64),
-      assignedUnit: "account",
+      assignedUnit: "account" as const,
       allocation: { treatmentPercent: 90, holdoutPercent: 10 },
-      assignmentMethod: "deterministic_hash",
+      assignmentMethod: "deterministic_hash" as const,
       assignmentConfigurationSha256: ASSIGNMENT_CONFIGURATION_SHA256,
       // The plan declares the instant its timeline opens before the result is
       // seen; the snapshot that reads it takes its windows from the plan, so
@@ -188,7 +195,10 @@ if (!databaseUrl) {
       firstExposureWindowStart: planTimelineOrigin(),
       exposureWindowHours: PLAN_EXPOSURE_WINDOW_HOURS,
       conversionWindowHours: PLAN_CONVERSION_WINDOW_HOURS,
-      primaryMetric: { metricKey: "activation_rate", direction: "increase" },
+      primaryMetric: {
+        metricKey: "activation_rate",
+        direction: "increase" as const,
+      },
       guardrails: [],
       minimumSamplePerArm: 500,
       minimumExposureCoveragePercent: 95,
@@ -200,7 +210,7 @@ if (!databaseUrl) {
       // The horizon the fixtures observe: the 168h exposure window plus the
       // 72h conversion window, so their snapshot is a planned readout.
       stopRule: {
-        kind: "fixed_horizon",
+        kind: "fixed_horizon" as const,
         horizonHours: PLAN_EXPOSURE_WINDOW_HOURS + PLAN_CONVERSION_WINDOW_HOURS,
       },
       ...overrides,
@@ -389,7 +399,7 @@ if (!databaseUrl) {
         providerFor(plan.planKey),
       ),
       providerSnapshotId: randomBytes(32).toString("hex"),
-      status: "complete",
+      status: "complete" as const,
       planKey: plan.planKey,
       planRevision: plan.revision,
       journeyKey: plan.journeyKey,
@@ -417,7 +427,7 @@ if (!databaseUrl) {
         calculationVersion: "1.4.2",
         computedAt,
         significance: {
-          method: "two_proportion_z_test",
+          method: "two_proportion_z_test" as const,
           confidenceLevel: 0.95,
           significant: true,
           pValue: 0.008,
@@ -517,7 +527,9 @@ if (!databaseUrl) {
       patches.exportedConfiguration = options.exportedConfiguration;
     }
     return {
-      idempotencyKey: options.key ?? `lifecycle-holdout-${randomUUID()}`,
+      idempotencyKey: IdempotencyKeySchema.parse(
+        options.key ?? `lifecycle-holdout-${randomUUID()}`,
+      ),
       snapshot: snapshot(plan, applicationId, patches),
     };
   }
@@ -633,7 +645,7 @@ if (!databaseUrl) {
     connectionId: string,
     overrides: Record<string, unknown> = {},
     options: { declaredAtMs?: number } = {},
-  ): Promise<ReturnType<typeof planDraft>> {
+  ): Promise<ReturnType<typeof planDraft> & { experimentSha256: string }> {
     const [connection] = await sql<{ account_identity: string }[]>`
       SELECT account_identity FROM integration_connections
       WHERE application_id = ${applicationId} AND id = ${connectionId}
@@ -642,14 +654,14 @@ if (!databaseUrl) {
     // predicts about: the digest of the identity the connection names. A seeded
     // revision has to carry it for the same reason a recorded one does — the
     // readout admission reads the stored plan back under the draft it wrote.
-    const plan = planDraft(connectionId, {
-      ...overrides,
+    const plan = {
+      ...planDraft(connectionId, overrides),
       experimentSha256: lifecycleMeasurementExperimentSha256(
         LifecycleMeasurementExperimentReferenceSchema.parse(
           connection?.account_identity,
         ),
       ),
-    });
+    };
     await sql`
       INSERT INTO lifecycle_measurement_plans (
         application_id, id, connection_id, plan_key, revision, journey_key,
@@ -747,7 +759,7 @@ if (!databaseUrl) {
   async function createConnection(
     applicationId: string,
     planKey = "onboarding-holdout",
-  ): Promise<string> {
+  ) {
     const connection = await connections.create(
       applicationId,
       {
@@ -770,12 +782,12 @@ if (!databaseUrl) {
       operator.id,
     );
     await connections.recordHealth(applicationId, connection.id, {
-      status: "healthy",
+      status: "healthy" as const,
       code: null,
       message: null,
       retryAt: null,
     });
-    return connection.id;
+    return IntegrationConnectionIdSchema.parse(connection.id);
   }
 
   /**
@@ -805,7 +817,7 @@ if (!databaseUrl) {
       },
       operator.id,
     );
-    return connection.id;
+    return IntegrationConnectionIdSchema.parse(connection.id);
   }
 
   async function recordEvidence(
@@ -817,7 +829,7 @@ if (!databaseUrl) {
     observedAt = new Date().toISOString(),
   ): Promise<Evidence> {
     const id = randomUUID();
-    const content = { kind: "lifecycle-measurement-test", id };
+    const content = { kind: "lifecycle-measurement-test" as const, id };
     return evidence.record({
       id,
       type: "evidence",
@@ -825,7 +837,7 @@ if (!databaseUrl) {
       companyId,
       applicationId,
       createdAt: new Date().toISOString(),
-      createdBy: { kind: "service", id: "test" },
+      createdBy: { kind: "service" as const, id: "test" },
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
@@ -876,7 +888,7 @@ if (!databaseUrl) {
       companyId,
       applicationId,
       createdAt: observedAt,
-      createdBy: { kind: "service", id: "statsig-adapter" },
+      createdBy: { kind: "service" as const, id: "statsig-adapter" },
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
@@ -894,7 +906,7 @@ if (!databaseUrl) {
       ],
       source: LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
       observedAt,
-      content,
+      content: JSON.parse(JSON.stringify(content)) as JsonValue,
       contentSha256: canonicalSha256(content),
       confidence: 1,
       sensitivity: "internal",
@@ -944,13 +956,13 @@ if (!databaseUrl) {
         createdAt: observedAt,
         // A service writes it; an operator-authored record cannot attest a
         // readout at all.
-        createdBy: { kind: "service", id: "statsig-adapter" },
+        createdBy: { kind: "service" as const, id: "statsig-adapter" },
         traceId: randomUUID(),
         causationId: null,
         correlationId: null,
         provenance: [
           {
-            kind: "evidence",
+            kind: "evidence" as const,
             source: exportRecord.id,
             observedAt: exportRecord.observedAt,
             contentSha256: exportRecord.contentSha256,
@@ -1096,14 +1108,16 @@ if (!databaseUrl) {
     };
     await new PostgresLifecycleDeliveryStore(sql).recordRevision({
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: draft.journeyKey,
       revision,
       // The audience selection a plan's eligible population has to name.
       selectionPolicySha256: options.selectionPolicySha256 ?? "a".repeat(64),
       audienceEvidenceId: audienceEvidence.id,
       journey: draft,
-      requestId: `journey-revision-${String(revision)}-${randomUUID()}`,
+      requestId: IdempotencyKeySchema.parse(
+        `journey-revision-${String(revision)}-${randomUUID()}`,
+      ),
       requestSha256: canonicalSha256(draft),
       createdBy: operator.id,
     });
@@ -1438,7 +1452,7 @@ if (!databaseUrl) {
     return {
       providerSnapshotId: input.providerSnapshotId,
       observedAt: input.observedAt,
-      status: "complete",
+      status: "complete" as const,
       arms: {
         treatment: {
           assigned: 9000,
@@ -1458,7 +1472,7 @@ if (!databaseUrl) {
         calculationVersion: "1.4.2",
         computedAt: input.computedAt,
         significance: {
-          method: "two_proportion_z_test",
+          method: "two_proportion_z_test" as const,
           confidenceLevel: 0.95,
           significant: true,
           pValue: 0.008,
@@ -1522,8 +1536,10 @@ if (!databaseUrl) {
                 planRevisionSha256: port.request.planRevisionSha256,
                 primaryMetricKey: port.request.primaryMetricKey,
                 eligiblePopulationSha256: port.request.eligiblePopulationSha256,
-                assignedUnit: port.request.assignedUnit,
-                assignmentMethod: port.request.assignmentMethod,
+                assignedUnit: port.request
+                  .assignedUnit as LifecycleMeasurementSnapshot["assignedUnit"],
+                assignmentMethod: port.request
+                  .assignmentMethod as LifecycleMeasurementSnapshot["assignmentMethod"],
                 assignmentConfigurationSha256: answeredAssignment,
                 ...input.answer?.configuration,
               },
@@ -1541,7 +1557,6 @@ if (!databaseUrl) {
           { measurements },
           {
             applicationId: admission.applicationId,
-            companyId: admission.companyId,
             request: {
               idempotencyKey: admission.idempotencyKey,
               snapshot: admission.snapshot,
@@ -1576,16 +1591,16 @@ if (!databaseUrl) {
       companyId,
       applicationId: input.applicationId,
       createdAt: new Date().toISOString(),
-      createdBy: { kind: "human", id: operator.id },
+      createdBy: { kind: "human" as const, id: operator.id },
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
       provenance: [],
-      role: "lifecycle-measurement-collector",
+      role: "lifecycle-measurement-collector" as const,
       capability: lifecycleMeasurementCollectionCapability,
-      status: "running",
+      status: "running" as const,
       input: {
-        connectionId: input.connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(input.connectionId),
         planKey: input.plan.planKey,
         planRevision: input.plan.revision,
         lookIndex: input.lookIndex,
@@ -1684,7 +1699,7 @@ if (!databaseUrl) {
       revisions: await knownAdapterRevisions({ applicationId }),
       metrics: await knownMetricKeys({
         applicationId,
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journeyKey: "onboarding-day-1",
         journeyRevision: 1,
       }),
@@ -1852,7 +1867,7 @@ if (!databaseUrl) {
     expect(rows).toHaveLength(1);
     await assertNoRecipientData(rows[0]?.content, "evidence content", {
       applicationId,
-      connectionId: plan.connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(plan.connectionId),
       journeyKey: plan.journeyKey,
       journeyRevision: plan.journeyRevision,
     });
@@ -1870,7 +1885,9 @@ if (!databaseUrl) {
     // opens in the future, because a plan declared after its own window opened
     // is refused rather than recorded. Revision 2 is the design that preceded
     // the measured period, and the result is admitted against it.
-    const requestKey = `lifecycle-holdout-plan-${randomUUID()}`;
+    const requestKey = IdempotencyKeySchema.parse(
+      `lifecycle-holdout-plan-${randomUUID()}`,
+    );
     const recorded = await commands.recordLifecycleMeasurementPlan(
       applicationId,
       {
@@ -1911,7 +1928,7 @@ if (!databaseUrl) {
     for (const row of auditRows) {
       await assertNoRecipientData(row.metadata, `audit ${row.event_type}`, {
         applicationId,
-        connectionId: plan.connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(plan.connectionId),
         journeyKey: plan.journeyKey,
         journeyRevision: plan.journeyRevision,
       });
@@ -1929,7 +1946,7 @@ if (!databaseUrl) {
     expect(evidenceRows).toHaveLength(1);
     await assertNoRecipientData(evidenceRows[0]?.content, "evidence content", {
       applicationId,
-      connectionId: plan.connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(plan.connectionId),
       journeyKey: plan.journeyKey,
       journeyRevision: plan.journeyRevision,
     });
@@ -2026,7 +2043,7 @@ if (!databaseUrl) {
       // A metric key is the one identity a catalogue resolves, so a canary here
       // is refused by the journey revision's declaration rather than by the
       // field's own contract.
-      { primaryMetric: { metricKey: canary, direction: "increase" } },
+      { primaryMetric: { metricKey: canary, direction: "increase" as const } },
     ];
     const snapshotPatches = (canary: string): Record<string, unknown>[] => [
       { provider: canary },
@@ -2084,7 +2101,9 @@ if (!databaseUrl) {
           commands.recordLifecycleMeasurementPlan(
             applicationId,
             {
-              idempotencyKey: `canary-plan-${randomUUID()}`,
+              idempotencyKey: IdempotencyKeySchema.parse(
+                `canary-plan-${randomUUID()}`,
+              ),
               plan: planDraft(connectionId, { planKey, ...patch }),
             },
             operator.id,
@@ -2145,17 +2164,19 @@ if (!databaseUrl) {
     const recorded = await commands.recordLifecycleMeasurementPlan(
       applicationId,
       {
-        idempotencyKey: `lifecycle-catalogue-plan-${randomUUID()}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `lifecycle-catalogue-plan-${randomUUID()}`,
+        ),
         plan: planDraft(connectionId, {
           planKey,
           firstExposureWindowStart: new Date(
             Date.now() + 24 * HOUR_MS,
           ).toISOString(),
-          primaryMetric: { metricKey, direction: "increase" },
+          primaryMetric: { metricKey, direction: "increase" as const },
           guardrails: [
             {
               metricKey: guardrailKey,
-              direction: "decrease",
+              direction: "decrease" as const,
               maxDegradationPercent: 10,
             },
           ],
@@ -2173,13 +2194,18 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `lifecycle-uncatalogued-plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-uncatalogued-plan-${randomUUID()}`,
+          ),
           plan: planDraft(connectionId, {
             planKey: "uncatalogued-plan",
             firstExposureWindowStart: new Date(
               Date.now() + 24 * HOUR_MS,
             ).toISOString(),
-            primaryMetric: { metricKey: uncatalogued, direction: "increase" },
+            primaryMetric: {
+              metricKey: uncatalogued,
+              direction: "increase" as const,
+            },
           }),
         },
         operator.id,
@@ -2192,11 +2218,11 @@ if (!databaseUrl) {
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
       revision: 2,
-      primaryMetric: { metricKey, direction: "increase" },
+      primaryMetric: { metricKey, direction: "increase" as const },
       guardrails: [
         {
           metricKey: guardrailKey,
-          direction: "decrease",
+          direction: "decrease" as const,
           maxDegradationPercent: 10,
         },
       ],
@@ -2276,7 +2302,7 @@ if (!databaseUrl) {
     for (const row of records) {
       await assertNoRecipientData(row.record, "measurement record", {
         applicationId,
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journeyKey: plan.journeyKey,
         journeyRevision: plan.journeyRevision,
       });
@@ -2302,7 +2328,9 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `lifecycle-omitted-guardrail-plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-omitted-guardrail-plan-${randomUUID()}`,
+          ),
           plan: planDraft(connectionId, {
             planKey,
             firstExposureWindowStart: new Date(
@@ -2317,7 +2345,9 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `lifecycle-underpowered-plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-underpowered-plan-${randomUUID()}`,
+          ),
           plan: planDraft(connectionId, {
             planKey,
             firstExposureWindowStart: new Date(
@@ -2326,7 +2356,7 @@ if (!databaseUrl) {
             guardrails: [
               {
                 metricKey: guardrailKey,
-                direction: "decrease",
+                direction: "decrease" as const,
                 maxDegradationPercent: 10,
               },
             ],
@@ -2359,7 +2389,7 @@ if (!databaseUrl) {
         ).toISOString(),
       });
     const request = (key: string) => ({
-      idempotencyKey: key,
+      idempotencyKey: IdempotencyKeySchema.parse(key),
       plan: plan(),
     });
 
@@ -2414,7 +2444,9 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `lifecycle-portfolio-connection-plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-portfolio-connection-plan-${randomUUID()}`,
+          ),
           plan: planDraft(connectionId, {
             planKey,
             firstExposureWindowStart: new Date(
@@ -2455,7 +2487,9 @@ if (!databaseUrl) {
         commands.recordLifecycleMeasurementPlan(
           applicationId,
           {
-            idempotencyKey: `lifecycle-${planKey}-${randomUUID()}`,
+            idempotencyKey: IdempotencyKeySchema.parse(
+              `lifecycle-${planKey}-${randomUUID()}`,
+            ),
             plan: planDraft(connectionId, {
               planKey,
               firstExposureWindowStart: new Date(
@@ -2534,7 +2568,7 @@ if (!databaseUrl) {
           provider,
           providerSnapshotId,
           sourceSha256,
-          status: "complete",
+          status: "complete" as const,
           planKey,
           planRevision: plan.revision,
           journeyKey: plan.journeyKey,
@@ -2639,7 +2673,9 @@ if (!databaseUrl) {
 
     // The identical payload admitted under a second key is answered by the
     // provider snapshot, so that key must still be spent on this payload.
-    const recycledKey = `lifecycle-holdout-recycled-${randomUUID()}`;
+    const recycledKey = IdempotencyKeySchema.parse(
+      `lifecycle-holdout-recycled-${randomUUID()}`,
+    );
     const replayed = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       { ...request, idempotencyKey: recycledKey },
@@ -2671,9 +2707,8 @@ if (!databaseUrl) {
     const applicationId = applications.main;
 
     const authoredPlanKey = "authored-source-plan";
-    const authoredConnectionId = await createConnection(
-      applicationId,
-      authoredPlanKey,
+    const authoredConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(applicationId, authoredPlanKey),
     );
     await seedJourneyRevision(applicationId, authoredConnectionId);
     const authoredPlan = await seedPlanRevision(
@@ -2700,9 +2735,8 @@ if (!databaseUrl) {
     );
 
     const foreignPlanKey = "foreign-provider-source-plan";
-    const foreignConnectionId = await createConnection(
-      applicationId,
-      foreignPlanKey,
+    const foreignConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(applicationId, foreignPlanKey),
     );
     await seedJourneyRevision(applicationId, foreignConnectionId);
     const foreignPlan = await seedPlanRevision(
@@ -2945,7 +2979,7 @@ if (!databaseUrl) {
     // declared.
     const fromOtherJourney = await knownMetricKeys({
       applicationId,
-      connectionId: unrelated,
+      connectionId: IntegrationConnectionIdSchema.parse(unrelated),
       journeyKey: "onboarding-day-1",
       journeyRevision: 1,
     });
@@ -2953,7 +2987,7 @@ if (!databaseUrl) {
     expect(
       await knownMetricKeys({
         applicationId,
-        connectionId: declaring,
+        connectionId: IntegrationConnectionIdSchema.parse(declaring),
         journeyKey: "onboarding-day-1",
         journeyRevision: 1,
       }),
@@ -2993,7 +3027,9 @@ if (!databaseUrl) {
       const recording = commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `lifecycle-locked-plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-locked-plan-${randomUUID()}`,
+          ),
           plan: planDraft(connectionId, {
             planKey,
             firstExposureWindowStart: new Date(windowStart).toISOString(),
@@ -3037,7 +3073,7 @@ if (!databaseUrl) {
       guardrails: [
         {
           metricKey: guardrailKey,
-          direction: "decrease",
+          direction: "decrease" as const,
           maxDegradationPercent: 10,
         },
       ],
@@ -3141,7 +3177,7 @@ if (!databaseUrl) {
       // The plan commits to 90% across both looks, which is 95% for each.
       minimumConfidenceLevel: 0.9,
       stopRule: {
-        kind: "sequential",
+        kind: "sequential" as const,
         analysisIntervalHours: 48,
         plannedLooks: 2,
       },
@@ -3158,7 +3194,7 @@ if (!databaseUrl) {
           result: {
             computedAt: firstPeriod.computedAt,
             significance: {
-              method: "two_proportion_z_test",
+              method: "two_proportion_z_test" as const,
               confidenceLevel: 0.95,
               significant: false,
               pValue: 0.42,
@@ -3263,7 +3299,7 @@ if (!databaseUrl) {
       // The plan commits to 90% across both looks, which is 95% for each.
       minimumConfidenceLevel: 0.9,
       stopRule: {
-        kind: "sequential",
+        kind: "sequential" as const,
         analysisIntervalHours: 48,
         plannedLooks: 2,
       },
@@ -3277,7 +3313,7 @@ if (!databaseUrl) {
           result: {
             computedAt: firstPeriod.computedAt,
             significance: {
-              method: "two_proportion_z_test",
+              method: "two_proportion_z_test" as const,
               confidenceLevel: 0.95,
               significant: false,
               pValue: 0.42,
@@ -3327,7 +3363,7 @@ if (!databaseUrl) {
       // is the 95% each analysis reports.
       minimumConfidenceLevel: 0.9,
       stopRule: {
-        kind: "sequential",
+        kind: "sequential" as const,
         analysisIntervalHours: 240,
         plannedLooks: 2,
       },
@@ -3340,7 +3376,7 @@ if (!databaseUrl) {
           observedAt: new Date(observedAt).toISOString(),
           result: {
             significance: {
-              method: "two_proportion_z_test",
+              method: "two_proportion_z_test" as const,
               confidenceLevel: 0.95,
               significant: false,
               pValue: 0.42,
@@ -3386,23 +3422,25 @@ if (!databaseUrl) {
 
     const tampered = {
       ...request,
-      idempotencyKey: `lifecycle-holdout-${randomUUID()}`,
+      idempotencyKey: IdempotencyKeySchema.parse(
+        `lifecycle-holdout-${randomUUID()}`,
+      ),
       snapshot: {
         ...request.snapshot,
         result: {
           ...request.snapshot.result,
           significance: {
-            ...request.snapshot.result.significance,
+            ...request.snapshot.result!.significance,
             pValue: 0.02,
           },
-          effect: { ...request.snapshot.result.effect, absoluteEffect: 0.01 },
+          effect: { ...request.snapshot.result!.effect, absoluteEffect: 0.01 },
         },
       },
     };
     await expect(
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        tampered,
+        tampered as typeof request,
         operator.id,
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotConflictError);
@@ -3605,9 +3643,8 @@ if (!databaseUrl) {
     // one plan while claiming another's revision. The plan identity is one
     // row's, and this is the case that says so.
     const otherPlanKey = "cross-link-plan";
-    const otherConnectionId = await createConnection(
-      applicationId,
-      otherPlanKey,
+    const otherConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(applicationId, otherPlanKey),
     );
     await seedJourneyRevision(applicationId, otherConnectionId);
     await seedPlanRevision(applicationId, otherConnectionId, {
@@ -3775,9 +3812,8 @@ if (!databaseUrl) {
   it("rejects a connection from another application and degrades a foreign citation", async () => {
     const applicationId = applications.main;
     const foreignApplicationId = applications.other;
-    const foreignConnectionId = await createConnection(
-      foreignApplicationId,
-      "foreign-conn",
+    const foreignConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(foreignApplicationId, "foreign-conn"),
     );
     const connectionId = await createConnection(
       applicationId,
@@ -3791,7 +3827,7 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
           plan: planDraft(foreignConnectionId, { planKey: "foreign-conn" }),
         },
         operator.id,
@@ -3848,7 +3884,7 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
           plan: planDraft(connectionId, { planKey }),
         },
         operator.id,
@@ -3869,7 +3905,7 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
           plan: planDraft(connectionId, {
             planKey: "post-hoc-grace-plan",
             firstExposureWindowStart: new Date(
@@ -3885,7 +3921,7 @@ if (!databaseUrl) {
     // that request replays the revision it admitted: the prediction was made in
     // time, and the replay is not re-judged against a clock that has since
     // passed the window.
-    const replayKey = `plan-replay-${randomUUID()}`;
+    const replayKey = IdempotencyKeySchema.parse(`plan-replay-${randomUUID()}`);
     // One draft, reused: a replay has to name the same bytes, and a window
     // recomputed per call would differ by milliseconds and conflict instead.
     const declaredAheadPlan = planDraft(connectionId, {
@@ -3941,7 +3977,10 @@ if (!databaseUrl) {
     });
     await commands.recordLifecycleMeasurementPlan(
       applicationId,
-      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      {
+        idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
+        plan,
+      },
       operator.id,
     );
 
@@ -3953,7 +3992,7 @@ if (!databaseUrl) {
       commands.recordLifecycleMeasurementPlan(
         applicationId,
         {
-          idempotencyKey: `plan-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
           plan: planDraft(connectionId, {
             planKey,
             firstExposureWindowStart: declaredAhead,
@@ -3967,7 +4006,10 @@ if (!databaseUrl) {
     // A fresh key carrying the same bytes replays the revision it names.
     const replay = await commands.recordLifecycleMeasurementPlan(
       applicationId,
-      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      {
+        idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
+        plan,
+      },
       operator.id,
     );
     expect(replay.replayed).toBe(true);
@@ -3985,7 +4027,10 @@ if (!databaseUrl) {
     });
     const first = await commands.recordLifecycleMeasurementPlan(
       applicationId,
-      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      {
+        idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
+        plan,
+      },
       operator.id,
     );
     expect(first.replayed).toBe(false);
@@ -4004,7 +4049,10 @@ if (!databaseUrl) {
 
     const replay = await commands.recordLifecycleMeasurementPlan(
       applicationId,
-      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      {
+        idempotencyKey: IdempotencyKeySchema.parse(`plan-${randomUUID()}`),
+        plan,
+      },
       operator.id,
     );
     expect(replay.replayed).toBe(true);
@@ -4059,7 +4107,7 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
-    const requestKey = `plan-${randomUUID()}`;
+    const requestKey = IdempotencyKeySchema.parse(`plan-${randomUUID()}`);
     const declaredAhead = new Date(Date.now() + 24 * HOUR_MS).toISOString();
     const first = await commands.recordLifecycleMeasurementPlan(
       applicationId,
@@ -4109,7 +4157,7 @@ if (!databaseUrl) {
     await seedJourneyRevision(applicationId, firstConnection);
     await seedJourneyRevision(applicationId, secondConnection);
 
-    const requestKey = `plan-race-${randomUUID()}`;
+    const requestKey = IdempotencyKeySchema.parse(`plan-race-${randomUUID()}`);
     // Both plans declare a window that has not opened, so the race reaches the
     // insert rather than being refused as a post-hoc prediction.
     const declaredAhead = new Date(Date.now() + 24 * HOUR_MS).toISOString();
@@ -4200,7 +4248,7 @@ if (!databaseUrl) {
     `;
     expect(derivedRow?.provenance).toEqual(
       citedIds.map((id) => ({
-        kind: "evidence",
+        kind: "evidence" as const,
         source: id,
         observedAt: expect.any(String),
         contentSha256: digestById.get(id),
@@ -4268,7 +4316,9 @@ if (!databaseUrl) {
       commands.ingestLifecycleMeasurementResult(
         applicationId,
         {
-          idempotencyKey: `lifecycle-holdout-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-holdout-${randomUUID()}`,
+          ),
           snapshot: request.snapshot,
         },
         operator.id,
@@ -4421,7 +4471,9 @@ if (!databaseUrl) {
       commands.ingestLifecycleMeasurementResult(
         applicationId,
         {
-          idempotencyKey: `lifecycle-holdout-${randomUUID()}`,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            `lifecycle-holdout-${randomUUID()}`,
+          ),
           snapshot: request.snapshot,
         },
         operator.id,
@@ -4450,7 +4502,7 @@ if (!databaseUrl) {
       // level each look is graded at is half of the interval's total.
       minimumConfidenceLevel: 0.9,
       stopRule: {
-        kind: "sequential",
+        kind: "sequential" as const,
         analysisIntervalHours: 48,
         plannedLooks: 2,
       },
@@ -4465,7 +4517,7 @@ if (!databaseUrl) {
           result: {
             computedAt: openPeriod.computedAt,
             significance: {
-              method: "two_proportion_z_test",
+              method: "two_proportion_z_test" as const,
               confidenceLevel: 0.95,
               significant: false,
               pValue: 0.42,
@@ -4888,9 +4940,9 @@ if (!databaseUrl) {
         applicationId,
         hypothesisId,
         title: "Scheduled holdout",
-        status: "running",
+        status: "running" as const,
         audience: "eligible",
-        channel: "lifecycle",
+        channel: "lifecycle" as const,
         message: "Activation",
         mechanism: "Holdout",
         assetIds: [],
@@ -4928,7 +4980,10 @@ if (!databaseUrl) {
       await service.bind(
         applicationId,
         experimentId,
-        { requestId: randomUUID(), measurementPlanId: revision.id },
+        {
+          requestId: IdempotencyKeySchema.parse(randomUUID()),
+          measurementPlanId: revision.id,
+        },
         operator.id,
       );
       const window = lifecycleMeasurementLookWindow(plan, 1)!;
@@ -5244,7 +5299,7 @@ if (!databaseUrl) {
     for (const row of retained) {
       await assertNoRecipientData(row.content, `retained ${row.source}`, {
         applicationId,
-        connectionId: plan.connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(plan.connectionId),
         journeyKey: plan.journeyKey,
         journeyRevision: plan.journeyRevision,
       });
@@ -5362,7 +5417,6 @@ if (!databaseUrl) {
           { measurements },
           {
             applicationId: admission.applicationId,
-            companyId: admission.companyId,
             request: {
               idempotencyKey: admission.idempotencyKey,
               snapshot: admission.snapshot,
@@ -5425,7 +5479,9 @@ if (!databaseUrl) {
     });
     // The provider was asked, and nothing was written from the answer it never
     // gave: no readout for a period the run stopped measuring, and no verdict.
-    expect(requested?.pathname).toContain("measurement-aggregates");
+    expect((requested as URL | null)?.pathname).toContain(
+      "measurement-aggregates",
+    );
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(0);
   });
 
@@ -5519,9 +5575,13 @@ if (!databaseUrl) {
     const applicationId = applications.main;
     const firstKey = "dual-provider-first";
     const secondKey = "dual-provider-second";
-    const firstConnectionId = await createConnection(applicationId, firstKey);
+    const firstConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(applicationId, firstKey),
+    );
     await seedJourneyRevision(applicationId, firstConnectionId);
-    const secondConnectionId = await createConnection(applicationId, secondKey);
+    const secondConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(applicationId, secondKey),
+    );
     await seedJourneyRevision(applicationId, secondConnectionId);
 
     // One timeline for both plans, so the two measure the same period and their
@@ -5555,7 +5615,7 @@ if (!databaseUrl) {
       handler,
       await seedMeasurementRun({
         applicationId,
-        connectionId: firstConnectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(firstConnectionId),
         plan: firstPlan,
         lookIndex: 1,
       }),
@@ -5564,7 +5624,7 @@ if (!databaseUrl) {
       handler,
       await seedMeasurementRun({
         applicationId,
-        connectionId: secondConnectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(secondConnectionId),
         plan: secondPlan,
         lookIndex: 1,
       }),

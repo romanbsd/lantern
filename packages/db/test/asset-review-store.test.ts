@@ -125,14 +125,15 @@ function database(options: {
   };
   const sql = (async (strings: TemplateStringsArray) =>
     dispatch(strings)) as unknown as Sql;
-  sql.begin = async (callback) => {
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     const transaction = (async (strings: TemplateStringsArray) =>
       dispatch(strings)) as unknown as Sql;
     transaction.json = (value: unknown) => value as never;
-    // postgres.js exposes a highly generic callback result at this fake boundary.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
     return callback(transaction);
-  };
+  }) as unknown as typeof sql.begin;
   return sql;
 }
 

@@ -1,3 +1,4 @@
+import { EveFleetAgentKeySchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -56,8 +57,8 @@ if (!databaseUrl) {
       error: null,
       applied: true,
       agents: [
-        { key: "director", desiredRevision: 5 },
-        { key: "researcher", desiredRevision: 2 },
+        { key: EveFleetAgentKeySchema.parse("director"), desiredRevision: 5 },
+        { key: EveFleetAgentKeySchema.parse("researcher"), desiredRevision: 2 },
       ],
     });
 
@@ -86,7 +87,9 @@ if (!databaseUrl) {
       status: "applied",
       error: null,
       applied: true,
-      agents: [{ key: "director", desiredRevision: 5 }],
+      agents: [
+        { key: EveFleetAgentKeySchema.parse("director"), desiredRevision: 5 },
+      ],
     });
 
     await expect(store.get("director")).resolves.toMatchObject({

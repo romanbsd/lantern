@@ -75,6 +75,7 @@ function policyBody(
 }
 
 const binding: RepositoryBinding = {
+  companyId,
   id: bindingId,
   applicationId,
   provider: githubProvider,
@@ -116,8 +117,8 @@ const connection: IntegrationConnection = {
   accountIdentity: repositoryIdentity,
   manifestRevision: "github@1.0.0",
   enabled: true,
-  healthStatus: "healthy",
-  healthDetail: null,
+  health: { status: "healthy", code: null, message: null, retryAt: null },
+  updatedAt: "2026-09-04T05:00:00Z",
   lastCheckedAt: "2026-09-04T05:00:00Z",
 };
 
@@ -134,6 +135,7 @@ class MemoryStore implements CodingSandboxRuntimeStore {
   killSwitch = false;
   readonly policy: {
     id: string;
+    companyId: string;
     applicationId: string;
     repositoryBindingId: string;
     revision: number;
@@ -153,6 +155,7 @@ class MemoryStore implements CodingSandboxRuntimeStore {
       policy: body,
     });
     this.policy = {
+      companyId,
       id: "77777777-7777-4777-8777-777777777777",
       applicationId,
       repositoryBindingId: bindingId,

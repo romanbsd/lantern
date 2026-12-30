@@ -130,7 +130,7 @@ describePostgres(
           "Unexpected Eve resume in customer research integration",
         );
       }
-      async continue(): Promise<never> {
+      continue(): never {
         throw new Error(
           "Unexpected Eve continuation in customer research integration",
         );

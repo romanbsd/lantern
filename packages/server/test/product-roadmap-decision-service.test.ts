@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { GoalCommitmentIdSchema } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  RoadmapDecisionIdSchema,
+  RoadmapItemIdSchema,
+  EvidenceIdSchema,
+  GoalCommitmentIdSchema,
+} from "@lantern/contracts";
 import type {
   RoadmapDecision,
   RoadmapDecisionRequest,
@@ -16,7 +22,9 @@ import { ProductRoadmapDecisionService } from "../src/product-roadmap-decision-s
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const roadmapItemId = "22222222-2222-4222-8222-222222222222";
-const evidenceId = "33333333-3333-4333-8333-333333333333";
+const evidenceId = EvidenceIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const now = () => new Date("2026-09-20T12:00:00.000Z");
 
 class MemoryRoadmapStore implements ProductRoadmapDecisionStore {
@@ -48,14 +56,16 @@ class MemoryRoadmapStore implements ProductRoadmapDecisionStore {
     createdAt: string;
   }) {
     const decision: RoadmapDecision = {
-      id: input.id,
-      applicationId: input.applicationId,
-      roadmapItemId: input.roadmapItemId,
+      id: RoadmapDecisionIdSchema.parse(input.id),
+      applicationId: ApplicationIdSchema.parse(input.applicationId),
+      roadmapItemId: RoadmapItemIdSchema.parse(input.roadmapItemId),
       requestId: input.requestId,
       requestSha256: input.requestSha256,
       action: input.action,
-      citedEvidenceId: input.citedEvidenceId,
-      supersedesDecisionId: input.supersedesDecisionId,
+      citedEvidenceId: EvidenceIdSchema.parse(input.citedEvidenceId),
+      supersedesDecisionId: input.supersedesDecisionId
+        ? RoadmapDecisionIdSchema.parse(input.supersedesDecisionId)
+        : null,
       rationale: input.rationale,
       verdict: "accepted",
       reasonCodes: [],

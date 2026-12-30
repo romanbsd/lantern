@@ -31,6 +31,12 @@ function fixture() {
       await callback?.({} as never);
       artifacts.set(input.artifact.id, input.artifact);
       cursor = input.cursor;
+      return {
+        artifact: input.artifact,
+        series: input.series,
+        observations: input.observations,
+        cursor: input.cursor,
+      };
     },
   );
   const service = new PlayListingMetricsService({

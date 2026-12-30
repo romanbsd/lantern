@@ -296,7 +296,7 @@ describe("AppleAppStoreConnectCollector", () => {
       (async () =>
         new Response("failure", {
           status,
-          headers: status === 429 ? { "retry-after": "2" } : undefined,
+          headers: status === 429 ? { "retry-after": "2" } : {},
         })) as typeof fetch,
     );
     const error = await collector

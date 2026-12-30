@@ -1,3 +1,4 @@
+import { ApplicationIdSchema, MoneyMicrosSchema } from "@lantern/contracts";
 import { randomUUID } from "node:crypto";
 import type {
   CapabilityActionPreview,
@@ -14,7 +15,9 @@ import {
   type CapabilityAutonomyStore,
 } from "../src/capability-autonomy-service.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const now = () => new Date("2026-06-01T12:00:00.000Z");
 const human = { kind: "human", id: "operator-1" } as const;
 
@@ -27,7 +30,7 @@ const policy: CapabilityAutonomyPolicyBody = {
   permittedAudienceClasses: ["existing_users"],
   maxAudienceSize: null,
   timeWindows: null,
-  maxSpendPerActionMicros: "0",
+  maxSpendPerActionMicros: MoneyMicrosSchema.parse("0"),
   rollingSpendCeiling: null,
   evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
   effectiveFrom: "2026-01-01T00:00:00.000Z",
@@ -61,7 +64,7 @@ const proposal: CapabilityActionPreview = {
   impactClass: "external_mutation",
   riskClass: 1,
   reversible: true,
-  proposedSpendMicros: "0",
+  proposedSpendMicros: MoneyMicrosSchema.parse("0"),
   audienceClass: "existing_users",
   evidence: [{ id: "66666666-6666-4666-8666-666666666666" }],
 };
@@ -218,7 +221,8 @@ describe("CapabilityAutonomyService", () => {
     const { store, service } = harness();
     const evaluation = await service.preview(applicationId, proposal);
     expect(evaluation.disposition).toBe("authorize_without_approval");
-    expect(evaluation.constraints.effective?.requestedAt).toBe(
+    expect(evaluation.constraints.effective).toHaveProperty(
+      "requestedAt",
       "2026-06-01T12:00:00.000Z",
     );
     await expect(
@@ -236,7 +240,7 @@ describe("CapabilityAutonomyService", () => {
     const log = vi.spyOn(logger, "info");
     const audit = vi.fn(async () => {});
     const service = new CapabilityAutonomyService(
-      store as CapabilityAutonomyStore,
+      store as unknown as CapabilityAutonomyStore,
       audit,
       async () => false,
       now,

@@ -3,11 +3,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  RepositoryBindingIdSchema,
   CodingSandboxManifestSchema,
   CodingSandboxPolicyBodySchema,
   codingSandboxJobCapability,
   githubRepositoryIdentity,
-  type CodingSandboxJobRequestInput,
 } from "@lantern/contracts";
 import { CodingSandboxRuntime } from "@lantern/agent-runtime";
 import {
@@ -53,7 +53,7 @@ if (!databaseUrl) {
   let sql: ReturnType<typeof postgres>;
   let store: PostgresCodingSandboxStore;
   let service: CodingSandboxJobService;
-  let bindingId: string;
+  let bindingId: ReturnType<typeof RepositoryBindingIdSchema.parse>;
   const audits: string[] = [];
 
   const policy = CodingSandboxPolicyBodySchema.parse({
@@ -100,7 +100,9 @@ if (!databaseUrl) {
     return { runtime: instance, artifacts, alerts, logLines };
   }
 
-  async function submit(overrides: Partial<CodingSandboxJobRequestInput> = {}) {
+  async function submit(
+    overrides: Partial<Parameters<typeof service.createJob>[1]> = {},
+  ) {
     const policies = await store.listPolicies(applicationId);
     return service.createJob(
       applicationId,
@@ -183,7 +185,7 @@ if (!databaseUrl) {
       issueProject: null,
       capabilities: ["evidence.collect.repository_ci.github"],
     });
-    bindingId = binding.id;
+    bindingId = RepositoryBindingIdSchema.parse(binding.id);
     store = new PostgresCodingSandboxStore(sql);
     const applications = new PostgresApplicationStore(sql);
     service = new CodingSandboxJobService(
@@ -196,7 +198,11 @@ if (!databaseUrl) {
     );
     await service.createPolicy(
       applicationId,
-      { repositoryBindingId: bindingId, revision: 1, policy },
+      {
+        repositoryBindingId: bindingId,
+        revision: 1,
+        policy,
+      },
       actor,
     );
   });

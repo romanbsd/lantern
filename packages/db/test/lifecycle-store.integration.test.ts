@@ -4,6 +4,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  HypothesisIdSchema,
   ExperimentSchema,
   HypothesisSchema,
   ObservationSchema,
@@ -28,8 +31,12 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "15151515-1515-4515-8515-151515151515";
-  const otherApplicationId = "16161616-1616-4616-8616-161616161616";
-  const evidenceId = "33333333-3333-4333-8333-333333333333";
+  const otherApplicationId = ApplicationIdSchema.parse(
+    "16161616-1616-4616-8616-161616161616",
+  );
+  const evidenceId = EvidenceIdSchema.parse(
+    "33333333-3333-4333-8333-333333333333",
+  );
   const memoryId = "27272727-2727-4727-8727-272727272727";
   const otherEvidenceId = "44444444-4444-4444-8444-444444444444";
   const agentRunId = "20202020-2020-4020-8020-202020202020";
@@ -393,7 +400,7 @@ if (!databaseUrl) {
     )!;
     const hypothesis = await new PostgresLifecycleStore(sql).createHypothesis({
       ...originalHypothesis,
-      id: "90909090-9090-4090-8090-909090909090",
+      id: HypothesisIdSchema.parse("90909090-9090-4090-8090-909090909090"),
     });
     value.hypothesisId = hypothesis.id;
     const pool = postgres(databaseUrl, {

@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it } from "vitest";
 import request from "supertest";
 
@@ -139,11 +140,7 @@ function buildDatabase(state: FakeDatabase) {
     return [];
   }) as unknown as DatabaseClient["sql"];
 
-  return {
-    sql,
-    db: {} as never,
-    close: async () => {},
-  } as DatabaseClient;
+  return sqlFixtureDatabase(sql);
 }
 
 describe("createApp", () => {

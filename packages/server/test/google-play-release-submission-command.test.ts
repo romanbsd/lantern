@@ -4,6 +4,11 @@ import type {
   IntegrationConnection,
 } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  CampaignIdSchema,
+  IdempotencyKeySchema,
+  IntegrationConnectionIdSchema,
+  ReleaseArtifactIdSchema,
   ApplicationConfigurationSchema,
   CampaignSchema,
   ReleaseArtifactSchema,
@@ -30,10 +35,18 @@ import { GooglePlayReleaseLifecycleCommandService } from "../src/google-play-rel
 import type { RunControl } from "../src/routes/runs.js";
 
 const companyId = "11111111-1111-4111-8111-111111111111";
-const applicationId = "22222222-2222-4222-8222-222222222222";
-const connectionId = "33333333-3333-4333-8333-333333333333";
-const campaignId = "44444444-4444-4444-8444-444444444444";
-const artifactId = "55555555-5555-4555-8555-555555555555";
+const applicationId = ApplicationIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
+const campaignId = CampaignIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
+const artifactId = ReleaseArtifactIdSchema.parse(
+  "55555555-5555-4555-8555-555555555555",
+);
 const packageName = "com.example.spore";
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "Private journal",
@@ -264,7 +277,7 @@ describe("Google Play release submission command", () => {
           campaignId,
           artifactId,
           track: "internal",
-          requestId: "release-submission-1",
+          requestId: IdempotencyKeySchema.parse("release-submission-1"),
         },
         "operator",
       ),
@@ -296,7 +309,7 @@ describe("Google Play release submission command", () => {
         campaignId,
         artifactId,
         track: "internal",
-        requestId: "release-submission-retry",
+        requestId: IdempotencyKeySchema.parse("release-submission-retry"),
       },
       "operator",
     );
@@ -310,7 +323,7 @@ describe("Google Play release submission command", () => {
           campaignId,
           artifactId,
           track: "internal",
-          requestId: "release-submission-retry",
+          requestId: IdempotencyKeySchema.parse("release-submission-retry"),
         },
         "operator",
       ),
@@ -328,7 +341,7 @@ describe("Google Play release submission command", () => {
           campaignId,
           artifactId,
           track: "internal",
-          requestId: "release-submission-2",
+          requestId: IdempotencyKeySchema.parse("release-submission-2"),
         },
         "operator",
       ),
@@ -347,7 +360,9 @@ describe("Google Play open-testing promotion command", () => {
         campaignId,
         artifactId,
         track: "internal",
-        requestId: "release-submission-for-open-testing",
+        requestId: IdempotencyKeySchema.parse(
+          "release-submission-for-open-testing",
+        ),
       },
       "operator",
     );
@@ -367,11 +382,12 @@ describe("Google Play open-testing promotion command", () => {
     ]).commands.proposeGooglePlayOpenTesting(
       applicationId,
       {
+        allowInReviewReplacement: false,
         connectionId,
         campaignId,
         artifactId,
         releaseNotes: [{ language: "en-US", text: "Release notes" }],
-        requestId,
+        requestId: IdempotencyKeySchema.parse(requestId),
       },
       "operator",
     );
@@ -400,7 +416,7 @@ describe("Google Play open-testing promotion command", () => {
             },
           ],
           allowInReviewReplacement: false,
-          requestId: "open-testing-promotion-1",
+          requestId: IdempotencyKeySchema.parse("open-testing-promotion-1"),
         },
         "operator",
       ),
@@ -428,11 +444,12 @@ describe("Google Play open-testing promotion command", () => {
       test.commands.proposeGooglePlayOpenTesting(
         applicationId,
         {
+          allowInReviewReplacement: false,
           connectionId,
           campaignId,
           artifactId,
           releaseNotes: [{ language: "en-US", text: "Release notes" }],
-          requestId: "open-testing-promotion-2",
+          requestId: IdempotencyKeySchema.parse("open-testing-promotion-2"),
         },
         "operator",
       ),
@@ -451,7 +468,9 @@ describe("Google Play open-testing promotion command", () => {
         artifactId,
         releaseNotes: [{ language: "en-US", text: "Release notes" }],
         allowInReviewReplacement: true,
-        requestId: "open-testing-promotion-replace-review",
+        requestId: IdempotencyKeySchema.parse(
+          "open-testing-promotion-replace-review",
+        ),
       },
       "operator",
     );
@@ -467,11 +486,12 @@ describe("Google Play open-testing promotion command", () => {
     ]).commands.proposeGooglePlayOpenTesting(
       applicationId,
       {
+        allowInReviewReplacement: false,
         connectionId,
         campaignId,
         artifactId,
         releaseNotes: [{ language: "en-US", text: "Release notes" }],
-        requestId: "open-testing-for-lifecycle",
+        requestId: IdempotencyKeySchema.parse("open-testing-for-lifecycle"),
       },
       "operator",
     );
@@ -498,7 +518,7 @@ describe("Google Play open-testing promotion command", () => {
           connectionId,
           promotionActionId: promotion.id,
           promotionRequestSha256: promotion.requestSha256,
-          requestId: "observe-lifecycle-240",
+          requestId: IdempotencyKeySchema.parse("observe-lifecycle-240"),
         },
         "operator",
       ),
@@ -530,11 +550,12 @@ describe("Google Play open-testing promotion command", () => {
     ]).commands.proposeGooglePlayOpenTesting(
       applicationId,
       {
+        allowInReviewReplacement: false,
         connectionId,
         campaignId,
         artifactId,
         releaseNotes: [{ language: "en-US", text: "Release notes" }],
-        requestId: "open-testing-stale-lifecycle",
+        requestId: IdempotencyKeySchema.parse("open-testing-stale-lifecycle"),
       },
       "operator",
     );
@@ -559,7 +580,7 @@ describe("Google Play open-testing promotion command", () => {
           connectionId,
           promotionActionId: promotion.id,
           promotionRequestSha256: promotion.requestSha256,
-          requestId: "observe-stale-lifecycle",
+          requestId: IdempotencyKeySchema.parse("observe-stale-lifecycle"),
         },
         "operator",
       ),
@@ -577,7 +598,7 @@ describe("Google Play open-testing promotion command", () => {
           connectionId,
           promotionActionId: promotion.id,
           promotionRequestSha256: promotion.requestSha256,
-          requestId: "observe-no-run-control",
+          requestId: IdempotencyKeySchema.parse("observe-no-run-control"),
         },
         "operator",
       ),
@@ -599,7 +620,7 @@ describe("Google Play open-testing promotion command", () => {
           connectionId,
           promotionActionId: "edededed-eded-4ded-8ded-edededededed",
           promotionRequestSha256: "a".repeat(64),
-          requestId: "observe-missing-promotion",
+          requestId: IdempotencyKeySchema.parse("observe-missing-promotion"),
         },
         "operator",
       ),
@@ -634,7 +655,9 @@ describe("Google Play open-testing promotion command", () => {
             connectionId,
             promotionActionId: promotion.id,
             promotionRequestSha256: promotion.requestSha256,
-            requestId: `observe-invalid-${reason.replaceAll(" ", "-")}`,
+            requestId: IdempotencyKeySchema.parse(
+              `observe-invalid-${reason.replaceAll(" ", "-")}`,
+            ),
           },
           "operator",
         ),
@@ -656,10 +679,12 @@ describe("Google Play open-testing promotion command", () => {
       test.commands.observeGooglePlayReleaseLifecycle(
         applicationId,
         {
-          connectionId: "fefefefe-fefe-4efe-8efe-fefefefefefe",
+          connectionId: IntegrationConnectionIdSchema.parse(
+            "fefefefe-fefe-4efe-8efe-fefefefefefe",
+          ),
           promotionActionId: promotion.id,
           promotionRequestSha256: promotion.requestSha256,
-          requestId: "observe-connection-mismatch",
+          requestId: IdempotencyKeySchema.parse("observe-connection-mismatch"),
         },
         "operator",
       ),

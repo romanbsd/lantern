@@ -169,7 +169,7 @@ function storeHarness(initialDecision: ExperimentDecisionRecord | null) {
   };
   const sql = query as unknown as Sql;
   sql.begin = (async (callback: (transaction: Sql) => Promise<unknown>) =>
-    callback(sql)) as Sql["begin"];
+    callback(sql)) as unknown as typeof sql.begin;
   sql.json = ((value: unknown) => value) as Sql["json"];
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
   return {

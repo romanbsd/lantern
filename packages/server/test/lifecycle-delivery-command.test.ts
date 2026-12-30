@@ -1,6 +1,8 @@
 import type { ExternalActionCommandStore } from "../src/operator-command-types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  IdempotencyKeySchema,
+  IntegrationConnectionIdSchema,
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryProvider,
@@ -24,7 +26,9 @@ import {
 
 const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "a1111111-1111-4111-8111-111111111111";
-const connectionId = "d1111111-1111-4111-8111-111111111111";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "d1111111-1111-4111-8111-111111111111",
+);
 const audienceEvidenceId = "e1111111-1111-4111-8111-111111111111";
 
 function journey(): LifecycleJourneyDraft {
@@ -90,7 +94,7 @@ function proposal(
     connectionId,
     journey: journey(),
     audienceEvidenceId,
-    idempotencyKey: "lifecycle-create-000001",
+    idempotencyKey: IdempotencyKeySchema.parse("lifecycle-create-000001"),
     command: { kind: "create_journey" },
     ...overrides,
   };
@@ -360,7 +364,9 @@ describe("ExternalActionProposalService lifecycle delivery", () => {
     await expect(
       second.service.proposeLifecycleDelivery(
         applicationId,
-        proposal({ idempotencyKey: "lifecycle-create-000002" }),
+        proposal({
+          idempotencyKey: IdempotencyKeySchema.parse("lifecycle-create-000002"),
+        }),
         "operator-1",
       ),
     ).rejects.toThrow(/already has an active or completed action/);

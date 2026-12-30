@@ -28,3 +28,6 @@ node packages/company-model/scripts/generate.mjs --check
 for project in $typescript_projects; do
   ./node_modules/.bin/tsc --noEmit -p "$project"
 done
+
+# Package builds omit test fixtures and development scripts.
+./node_modules/.bin/tsc --noEmit -p tsconfig.lint.json

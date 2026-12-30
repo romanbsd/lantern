@@ -4,6 +4,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
   ApplicationConfigurationSchema,
   customerVoiceCollectionCapability,
   googlePlayConsoleProvider,
@@ -501,12 +503,15 @@ if (!databaseUrl) {
           },
         }),
       });
-      const output = await handler({
+      const output = (await handler({
         run,
         progress: async () => undefined,
         isCancellationRequested: async () => false,
-      });
-      const listingSnapshotId = String(output.snapshotId);
+      })) as {
+        snapshotId: string;
+        evidenceId: ReturnType<typeof EvidenceIdSchema.parse>;
+      };
+      const listingSnapshotId = output.snapshotId;
       const listingEvidenceId = String(output.evidenceId);
       const result = await new PostgresStoreListingStore(sql).requireSnapshot(
         f.applicationId,
@@ -721,7 +726,7 @@ if (!databaseUrl) {
       );
       if (!validListingEvidence)
         throw new Error("Missing trusted listing Evidence fixture");
-      const wrongRunEvidenceId = randomUUID();
+      const wrongRunEvidenceId = EvidenceIdSchema.parse(randomUUID());
       await expect(
         listingStore.recordCollectedSnapshot(
           f.applicationId,
@@ -731,7 +736,7 @@ if (!databaseUrl) {
             causationId: foreignRunId,
           },
           {
-            requestId: `foreign-run:${runId}`,
+            requestId: IdempotencyKeySchema.parse(`foreign-run:${runId}`),
             platform: result.platform,
             externalAppId: result.externalAppId,
             sourceRevision: result.sourceRevision,
@@ -975,17 +980,17 @@ if (!databaseUrl) {
       if (!listingEvidence)
         throw new Error("Missing captured listing Evidence");
       const originalInput = {
-        requestId: `google-play-listing:${runId}`,
+        requestId: IdempotencyKeySchema.parse(`google-play-listing:${runId}`),
         platform: result.platform,
         externalAppId: result.externalAppId,
         sourceRevision: result.sourceRevision,
         sourceUpdatedAt: result.sourceUpdatedAt,
         collectedAt: result.collectedAt,
-        evidenceIds: [output.evidenceId],
+        evidenceIds: [EvidenceIdSchema.parse(output.evidenceId)],
         content: result.content,
       };
       const contentWithoutSourceRevision = Object.fromEntries(
-        Object.entries(listingEvidence.content).filter(
+        Object.entries(listingEvidence.content ?? {}).filter(
           ([key]) => key !== "sourceRevision",
         ),
       );
@@ -995,7 +1000,7 @@ if (!databaseUrl) {
         ["array", []],
         ["missing-source-revision", contentWithoutSourceRevision],
       ] as const) {
-        const malformedEvidenceId = randomUUID();
+        const malformedEvidenceId = EvidenceIdSchema.parse(randomUUID());
         await expect(
           listingStore.recordCollectedSnapshot(
             f.applicationId,
@@ -1007,7 +1012,9 @@ if (!databaseUrl) {
             },
             {
               ...originalInput,
-              requestId: `malformed-evidence-${label}:${runId}`,
+              requestId: IdempotencyKeySchema.parse(
+                `malformed-evidence-${label}:${runId}`,
+              ),
               evidenceIds: [malformedEvidenceId],
             },
             "google-play-mcp-collector",
@@ -1019,7 +1026,7 @@ if (!databaseUrl) {
         `;
         expect(malformedEvidence?.count).toBe(0);
       }
-      const wrongCorrelationEvidenceId = randomUUID();
+      const wrongCorrelationEvidenceId = EvidenceIdSchema.parse(randomUUID());
       await expect(
         listingStore.recordCollectedSnapshot(
           f.applicationId,
@@ -1030,7 +1037,7 @@ if (!databaseUrl) {
           },
           {
             ...originalInput,
-            requestId: `wrong-correlation:${runId}`,
+            requestId: IdempotencyKeySchema.parse(`wrong-correlation:${runId}`),
             evidenceIds: [wrongCorrelationEvidenceId],
           },
           "google-play-mcp-collector",
@@ -1041,7 +1048,7 @@ if (!databaseUrl) {
         WHERE application_id = ${f.applicationId} AND id = ${wrongCorrelationEvidenceId}
       `;
       expect(wrongCorrelationEvidence?.count).toBe(0);
-      const wrongCompanyEvidenceId = randomUUID();
+      const wrongCompanyEvidenceId = EvidenceIdSchema.parse(randomUUID());
       await expect(
         listingStore.recordCollectedSnapshot(
           f.applicationId,
@@ -1052,7 +1059,7 @@ if (!databaseUrl) {
           },
           {
             ...originalInput,
-            requestId: `wrong-company:${runId}`,
+            requestId: IdempotencyKeySchema.parse(`wrong-company:${runId}`),
             evidenceIds: [wrongCompanyEvidenceId],
           },
           "google-play-mcp-collector",
@@ -1091,7 +1098,10 @@ if (!databaseUrl) {
       const resampled = await listingStore.recordCollectedSnapshot(
         f.applicationId,
         listingEvidence,
-        { ...originalInput, requestId: `new-review-sample:${runId}` },
+        {
+          ...originalInput,
+          requestId: IdempotencyKeySchema.parse(`new-review-sample:${runId}`),
+        },
         "google-play-mcp-collector",
       );
       expect(resampled.id).not.toBe(result.id);
@@ -1132,7 +1142,7 @@ if (!databaseUrl) {
       const proposal = await listingStore.createProposal(
         f.applicationId,
         {
-          requestId: `proposal-${runId}`,
+          requestId: IdempotencyKeySchema.parse(`proposal-${runId}`),
           platform: "google_play",
           externalAppId: "com.example.reviews",
           expectedBaseRevisionSha256: result.revisionSha256,
@@ -1282,7 +1292,12 @@ if (!databaseUrl) {
           ).recordCollectedSnapshot(
             f.applicationId,
             listingEvidence,
-            { ...originalInput, requestId: `privacy-blocked-writer:${runId}` },
+            {
+              ...originalInput,
+              requestId: IdempotencyKeySchema.parse(
+                `privacy-blocked-writer:${runId}`,
+              ),
+            },
             "google-play-mcp-collector",
           );
           const writerWait = await waitForDatabaseBlocker(
@@ -1363,7 +1378,12 @@ if (!databaseUrl) {
           ).recordCollectedSnapshot(
             f.applicationId,
             listingEvidence,
-            { ...originalInput, requestId: `privacy-serialization:${runId}` },
+            {
+              ...originalInput,
+              requestId: IdempotencyKeySchema.parse(
+                `privacy-serialization:${runId}`,
+              ),
+            },
             "google-play-mcp-collector",
           );
           const appWait = await waitForDatabaseBlocker(
@@ -1496,26 +1516,28 @@ if (!databaseUrl) {
             run: concurrentRun,
             progress: async () => undefined,
             isCancellationRequested: async () => false,
-          });
+          }) as Promise<{
+            snapshotId: string;
+            version: number;
+            evidenceId: string;
+          }>;
         const samePayloadRun = await createRun();
         const samePayloadHandler = createHandler("Same concurrent payload");
         const samePayloadResults = await Promise.all([
           invoke(samePayloadHandler, samePayloadRun),
           invoke(samePayloadHandler, samePayloadRun),
         ]);
-        expect(samePayloadResults[0]?.snapshotId).toBe(
-          samePayloadResults[1]?.snapshotId,
+        expect(samePayloadResults[0].snapshotId).toBe(
+          samePayloadResults[1].snapshotId,
         );
-        expect(samePayloadResults[0]?.version).toBe(
-          samePayloadResults[1]?.version,
+        expect(samePayloadResults[0].version).toBe(
+          samePayloadResults[1].version,
         );
-        expect(samePayloadResults[0]?.evidenceId).toBe(
-          samePayloadResults[1]?.evidenceId,
+        expect(samePayloadResults[0].evidenceId).toBe(
+          samePayloadResults[1].evidenceId,
         );
         const samePayloadRequestId = `google-play-listing:${samePayloadRun.id}`;
-        const sameRequestListingEvidenceId = String(
-          samePayloadResults[0]?.evidenceId,
-        );
+        const sameRequestListingEvidenceId = samePayloadResults[0].evidenceId;
         expect(sameRequestListingEvidenceId).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
         );

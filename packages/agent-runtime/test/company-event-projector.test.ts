@@ -7,8 +7,8 @@ describe("CompanyEventProjector", () => {
   it("does not poll until at least one handler is registered", async () => {
     const store = {
       claimPending: vi.fn(async () => []),
-      acknowledge: vi.fn(async () => undefined),
-      reject: vi.fn(async () => undefined),
+      acknowledge: vi.fn<() => Promise<void>>(async () => undefined),
+      reject: vi.fn<() => Promise<void>>(async () => undefined),
     };
     const projector = createProjector(store);
 
@@ -20,8 +20,8 @@ describe("CompanyEventProjector", () => {
     const event = companyEvent();
     const store = {
       claimPending: vi.fn(async () => [event]),
-      acknowledge: vi.fn(async () => undefined),
-      reject: vi.fn(async () => undefined),
+      acknowledge: vi.fn<() => Promise<void>>(async () => undefined),
+      reject: vi.fn<() => Promise<void>>(async () => undefined),
     };
     const handler = vi.fn(async () => undefined);
     const projector = new CompanyEventProjector(
@@ -53,8 +53,8 @@ describe("CompanyEventProjector", () => {
     const event = companyEvent();
     const store = {
       claimPending: vi.fn(async () => [event]),
-      acknowledge: vi.fn(async () => undefined),
-      reject: vi.fn(async () => undefined),
+      acknowledge: vi.fn<() => Promise<void>>(async () => undefined),
+      reject: vi.fn<() => Promise<void>>(async () => undefined),
     };
     const projector = new CompanyEventProjector(
       store,
@@ -87,8 +87,8 @@ describe("CompanyEventProjector", () => {
     const event = companyEvent();
     const store = {
       claimPending: vi.fn(async () => [event]),
-      acknowledge: vi.fn(async () => undefined),
-      reject: vi.fn(async () => undefined),
+      acknowledge: vi.fn<() => Promise<void>>(async () => undefined),
+      reject: vi.fn<() => Promise<void>>(async () => undefined),
     };
     const first = vi.fn(async () => undefined);
     const second = vi.fn(async () => undefined);
@@ -111,9 +111,9 @@ describe("CompanyEventProjector", () => {
 });
 
 function createProjector(store: {
-  claimPending: ReturnType<typeof vi.fn>;
-  acknowledge: ReturnType<typeof vi.fn>;
-  reject: ReturnType<typeof vi.fn>;
+  claimPending: ReturnType<typeof vi.fn<() => Promise<CompanyEvent[]>>>;
+  acknowledge: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  reject: ReturnType<typeof vi.fn<() => Promise<void>>>;
 }) {
   return new CompanyEventProjector(
     store,

@@ -260,7 +260,8 @@ export async function checkTask(options, dependencies = {}) {
     startedAt,
     status: "failed",
     acceptance: false,
-    phases: [],
+    phases:
+      /** @type {Array<{name: string, exitCode: number, elapsedMs: number, log: string}>} */ ([]),
     reportPath,
   };
   const lock = join(root, ".lantern-dev/task-check.lock");
@@ -339,7 +340,7 @@ export async function checkTask(options, dependencies = {}) {
       throw new Error("Source changed during task checks");
     report.status = "passed";
   } catch (error) {
-    report.error = errorMessage(error);
+    Object.assign(report, { error: errorMessage(error) });
   }
   try {
     report.completedAt = new Date().toISOString();
@@ -523,6 +524,10 @@ export function verifyTask(options, { root = repositoryRoot } = {}) {
 }
 
 /** One task-scoped paid dispatch boundary; primary Luna preparation never calls a model. */
+/**
+ * @param {{manifest: string, preflight: string, backgroundFile?: string, command?: string, prepare?: boolean, from?: string, reviewMode?: string}} options
+ * @param {{root?: string, nativeReview?: object, prepareReview?: (options: object, context: object) => object}} [dependencies]
+ */
 export async function prepareTaskReview(
   options,
   { root = repositoryRoot, nativeReview, prepareReview } = {},

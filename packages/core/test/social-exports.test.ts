@@ -58,7 +58,7 @@ const mediaReference = {
   key: "cover",
   assetId,
   assetRevisionId,
-  role: "primary",
+  role: "primary" as const,
   kind: "image" as const,
   mimeType: "image/jpeg",
   checksumSha256: checksum,
@@ -245,7 +245,9 @@ describe("golden fixtures", () => {
         term: null,
       },
     };
-    input.sourceEvidenceIds = ["99999999-9999-4999-8999-999999999999"];
+    input.sourceEvidenceIds = [
+      EvidenceIdSchema.parse("99999999-9999-4999-8999-999999999999"),
+    ];
     const validation = validateSocialExportPackage(input, packFor("x_post"));
     expect(validation.valid).toBe(false);
     const issueCodes = codes(validation.issues);
@@ -560,7 +562,9 @@ describe("media, checklist, schedule, and evidence validation", () => {
               ...contextFor(),
               campaign: {
                 ...campaign,
-                id: "99999999-9999-4999-8999-999999999999",
+                id: CampaignIdSchema.parse(
+                  "99999999-9999-4999-8999-999999999999",
+                ),
               },
             },
           },
@@ -591,7 +595,9 @@ describe("media, checklist, schedule, and evidence validation", () => {
               ...contextFor(),
               deliverable: {
                 ...deliverable,
-                id: "99999999-9999-4999-8999-999999999999",
+                id: CampaignDeliverableIdSchema.parse(
+                  "99999999-9999-4999-8999-999999999999",
+                ),
               },
             },
           },
@@ -620,7 +626,10 @@ describe("media, checklist, schedule, and evidence validation", () => {
             ...fixture("generic_post"),
             context: {
               ...contextFor(),
-              deliverable: { ...deliverable, channel: "product" },
+              deliverable: {
+                ...deliverable,
+                channel: "product" as typeof deliverable.channel,
+              },
             },
           },
           pack,

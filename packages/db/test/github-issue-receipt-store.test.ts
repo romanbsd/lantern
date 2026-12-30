@@ -47,11 +47,11 @@ function controlledSql(responses: unknown[]) {
   sql.json = ((value: unknown) => value) as Sql["json"];
   transaction.savepoint = (async () =>
     undefined) as TransactionSql["savepoint"];
-  sql.begin = (async (callback) => {
+  sql.begin = (async (callback: (tx: TransactionSql) => Promise<unknown>) => {
     beginCount += 1;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
     return callback(transaction);
-  }) as Sql["begin"];
+  }) as unknown as typeof sql.begin;
   return {
     sql,
     statements,

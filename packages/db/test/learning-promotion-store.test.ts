@@ -1,4 +1,5 @@
 import {
+  EvidenceIdSchema,
   ExperimentSchema,
   LearningPromotionSchema,
   type LearningPromotion,
@@ -60,7 +61,7 @@ function queuedSql(...responses: unknown[]) {
   const sql = query as unknown as Sql;
   sql.json = ((value: unknown) => value) as typeof sql.json;
   sql.begin = (async (callback: (transaction: Sql) => Promise<unknown>) =>
-    callback(sql)) as typeof sql.begin;
+    callback(sql)) as unknown as typeof sql.begin;
   return { sql, statements, queries };
 }
 
@@ -190,7 +191,9 @@ describe("PostgresLearningPromotionStore", () => {
   it("rechecks stored pending citations but returns terminal replay before admission", async () => {
     const stored = promotion();
     const incoming = promotion({
-      evidenceIds: ["50000000-0000-4000-8000-000000000099"],
+      evidenceIds: [
+        EvidenceIdSchema.parse("50000000-0000-4000-8000-000000000099"),
+      ],
     });
     const completed = promotion({ status: "promoted" });
     const fake = queuedSql(

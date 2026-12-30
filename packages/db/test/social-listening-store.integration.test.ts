@@ -517,11 +517,11 @@ VALUES (${publicForumConnectionId}, ${companyId}, ${applicationId}, 'application
     }
 
     const [evidence] = await sql<{ content: unknown }[]>`
-      SELECT content FROM evidence_records WHERE id = ${rows[0]?.evidenceId}
+      SELECT content FROM evidence_records WHERE id = ${rows[0]!.evidenceId}
     `;
     if (!evidence) throw new Error("Expected projected evidence fixture");
     await sql`UPDATE evidence_records SET content_sha256 = ${"0".repeat(64)}
-      WHERE id = ${rows[0]?.evidenceId}`;
+      WHERE id = ${rows[0]!.evidenceId}`;
     const digestFailure = await store
       .listOperatorMentions(projectionApplicationId)
       .then(
@@ -535,7 +535,7 @@ VALUES (${publicForumConnectionId}, ${companyId}, ${applicationId}, 'application
       expect(digestFailure.message).not.toContain("Eligible public mention");
     }
     await sql`UPDATE evidence_records SET content_sha256 = ${canonicalSha256(evidence.content)}
-      WHERE id = ${rows[0]?.evidenceId}`;
+      WHERE id = ${rows[0]!.evidenceId}`;
 
     await store.recordMention(
       mention({

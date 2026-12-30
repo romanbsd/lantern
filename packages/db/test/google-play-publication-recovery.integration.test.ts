@@ -59,7 +59,9 @@ else
         connectionId: review.connectionId!,
         packageName: review.proposal.externalAppId,
         proposal: review.proposal,
-        previewDiff: review.proposal.diff,
+        previewDiff: JSON.parse(
+          JSON.stringify(review.proposal.diff),
+        ) as ExternalAction["request"],
       };
       // Claims use PostgreSQL now(), not the host clock. Make setup work due
       // in that clock domain instead of racing a newly generated JS timestamp.
@@ -82,7 +84,9 @@ else
         capability,
         riskClass: 2,
         status: "pending_approval",
-        request,
+        request: JSON.parse(
+          JSON.stringify(request),
+        ) as ExternalAction["request"],
         requestSha256: canonicalSha256(request),
         idempotencyKey: randomUUID(),
         approvalId: randomUUID(),

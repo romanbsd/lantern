@@ -30,15 +30,28 @@ function setup() {
     proposal: review.proposal,
     previewDiff: review.proposal!.diff,
   });
-  const action = {
+  const action: ExternalAction = {
+    type: "external_action",
+    schemaVersion: "1.0.0",
+    createdAt: "2026-09-15T00:00:00Z",
+    createdBy: { kind: "human", id: "operator" },
+    traceId: randomUUID(),
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    runId: null,
+    riskClass: 2,
+    idempotencyKey: "listing-publication-approval",
+    approvalId: randomUUID(),
+    providerReference: null,
     id: randomUUID(),
     applicationId: review.applicationId,
     companyId: review.companyId,
     capability: googlePlayListingPublicationCapability,
     status: "pending_approval",
-    request,
+    request: JSON.parse(JSON.stringify(request)) as ExternalAction["request"],
     requestSha256: canonicalSha256(request),
-  } as ExternalAction;
+  };
   const sql = vi.fn().mockResolvedValue([]);
   const load = vi
     .spyOn(PostgresGrowthStageStore.prototype, "review")

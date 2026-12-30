@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -165,7 +166,9 @@ function database(inserted: unknown[][]): DatabaseClient {
     }
     return [];
   }) as unknown as DatabaseClient["sql"];
-  sql.begin = async (callback) => {
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     const transaction = (async (
       strings: TemplateStringsArray,
       ...values: unknown[]
@@ -214,14 +217,13 @@ function database(inserted: unknown[][]): DatabaseClient {
           created_at: new Date(String(values[17])),
         },
       ];
-    }) as typeof sql;
+    }) as unknown as typeof sql & { savepoint: typeof sql.begin };
     transaction.json = (value: unknown) => value as never;
     // The callback receives a transaction in flight, which the write path
     // detects by the savepoint a pool handle cannot open.
     transaction.savepoint = (() => Promise.resolve()) as never;
-    // postgres.js exposes a highly generic callback result at this fake boundary.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
     return callback(transaction);
-  };
-  return { sql, db: {} as never, close: async () => undefined };
+  }) as unknown as typeof sql.begin;
+  return sqlFixtureDatabase(sql);
 }

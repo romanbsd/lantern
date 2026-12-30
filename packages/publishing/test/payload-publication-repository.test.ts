@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  IdempotencyKeySchema,
   PayloadContentDraftSchema,
   type PayloadPublicationActionRequest,
 } from "@lantern/contracts";
 import type { Sql, TransactionSql } from "postgres";
 import { PostgresPayloadPublicationRepository } from "../src/index.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const actionId = "22222222-2222-4222-8222-222222222222";
 const draft = PayloadContentDraftSchema.parse({
   id: "33333333-3333-4333-8333-333333333333",
@@ -178,7 +182,9 @@ function requestValue(): PayloadPublicationActionRequest {
       assetId: draft.assetId,
       locale: "en",
       expectedRemoteRevision: "revision-1",
-      idempotencyKey: "payload-publication-publish-0001",
+      idempotencyKey: IdempotencyKeySchema.parse(
+        "payload-publication-publish-0001",
+      ),
       scheduledFor: null,
       compensatesActionId: null,
     },
@@ -213,7 +219,7 @@ function actionValue(request: PayloadPublicationActionRequest): ExternalAction {
     capability: "payload_content_publication",
     riskClass: 2,
     status: "executing",
-    request,
+    request: JSON.parse(JSON.stringify(request)) as ExternalAction["request"],
     requestSha256: "c".repeat(64),
     idempotencyKey: request.mutation.idempotencyKey,
     approvalId: null,
@@ -251,18 +257,18 @@ function queryFake(
       ...values: unknown[]
     ) => respond(strings.join("?"), values)) as unknown as Sql;
     handle.json = ((value: unknown) => value) as Sql["json"];
-    handle.unsafe = ((source: string) => source) as Sql["unsafe"];
+    handle.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
     return handle;
   };
   const pool = makeHandle();
-  pool.begin = (async (callback: (transaction: Sql) => unknown) => {
+  pool.begin = (async (callback: (transaction: TransactionSql) => unknown) => {
     // A pool handle opens a new transaction with `begin`; the handle it hands
     // the callback is a transaction in flight, which is what `savepoint`
     // signals to the write path.
-    const transaction = makeHandle();
+    const transaction = makeHandle() as unknown as TransactionSql;
     transaction.savepoint = (() =>
       Promise.resolve()) as TransactionSql["savepoint"];
     return callback(transaction);
-  }) as Sql["begin"];
+  }) as unknown as typeof pool.begin;
   return pool;
 }

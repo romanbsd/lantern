@@ -2,6 +2,9 @@ import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ApplicationIdSchema,
+  IntegrationConnectionEndpointIdSchema,
+  IntegrationConnectionIdSchema,
   chatwootWebhookSignatureScheme,
   type IntegrationConnectionEndpointView,
 } from "@lantern/contracts";
@@ -13,9 +16,15 @@ import { createIntegrationConnectionsRouter } from "../src/routes/integration-co
 
 type Commands = Parameters<typeof createIntegrationConnectionsRouter>[1];
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const connectionId = "22222222-2222-4222-8222-222222222222";
-const endpointId = "33333333-3333-4333-8333-333333333333";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
+const endpointId = IntegrationConnectionEndpointIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const operator = { id: "operator-1", email: "operator@example.com", name: "O" };
 
 function endpointView(

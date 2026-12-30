@@ -57,7 +57,9 @@ function fixture(
     creates.push(input);
     return run;
   });
-  const audit = vi.fn(async () => undefined);
+  const audit = vi
+    .fn<(input: Record<string, unknown>) => Promise<void>>()
+    .mockResolvedValue(undefined);
   let liveConnection = options.live === undefined ? connection : options.live;
   const applications = {
     list: async () => [{ id: applicationId, companyId }],
@@ -160,7 +162,7 @@ describe("support label extraction queue", () => {
       await expect(
         current.service.queueSupportProductSignalExtraction(
           applicationId,
-          { endpointId },
+          { endpointId, limit: 25 },
           "payload-user:9",
           requestId,
         ),
@@ -174,7 +176,7 @@ describe("support label extraction queue", () => {
     const current = fixture();
     await current.service.queueSupportProductSignalExtraction(
       applicationId,
-      { endpointId },
+      { endpointId, limit: 25 },
       "payload-user:9",
       requestId,
     );
@@ -185,7 +187,7 @@ describe("support label extraction queue", () => {
     await expect(
       current.service.queueSupportProductSignalExtraction(
         applicationId,
-        { endpointId },
+        { endpointId, limit: 25 },
         "payload-user:9",
         requestId,
       ),
@@ -197,7 +199,7 @@ describe("support label extraction queue", () => {
     await expect(
       current.service.queueSupportProductSignalExtraction(
         applicationId,
-        { endpointId },
+        { endpointId, limit: 25 },
         "payload-user:9",
         requestId,
       ),
@@ -220,7 +222,7 @@ describe("support label extraction queue", () => {
     await expect(
       missing.queueSupportProductSignalExtraction(
         applicationId,
-        { endpointId },
+        { endpointId, limit: 25 },
         "payload-user:9",
         requestId,
       ),

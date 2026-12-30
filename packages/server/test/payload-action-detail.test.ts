@@ -1,3 +1,4 @@
+import { ApplicationIdSchema } from "@lantern/contracts";
 import express from "express";
 import request from "supertest";
 import { describe, it, expect, vi } from "vitest";
@@ -88,7 +89,7 @@ describe("scoped Payload action read API", () => {
     f.get.mockResolvedValueOnce({
       ...f.detail,
       receipt: null,
-      applicationId: f.detail.actionId,
+      applicationId: ApplicationIdSchema.parse(f.detail.actionId),
     });
     expect((await request(f.app).get(f.path)).status).toBe(500);
     f.get.mockResolvedValueOnce({ ...f.detail, companyId: f.detail.actionId });

@@ -437,7 +437,7 @@ describe("Google Play release lifecycle capability", () => {
       {
         connection: {
           ...connection,
-          health: { ...connection.health, status: "unhealthy" as const },
+          health: { ...connection.health, status: "unavailable" as const },
         },
       },
     ],
@@ -511,7 +511,7 @@ describe("Google Play release lifecycle capability", () => {
   it("preserves retryable provider failures", async () => {
     const failure = new GooglePlayMcpError(
       "temporarily unavailable",
-      "http",
+      "provider",
       true,
     );
     const test = harness({

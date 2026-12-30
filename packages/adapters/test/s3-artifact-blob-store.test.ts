@@ -16,7 +16,9 @@ describe("S3ArtifactBlobStore", () => {
       bucket: "lantern-artifacts",
       prefix: "prod/raw",
     });
-    const send = vi.fn(async () => ({}));
+    const send = vi
+      .fn<(command: PutObjectCommand) => Promise<Record<string, never>>>()
+      .mockResolvedValue({});
     const store = new S3ArtifactBlobStore({
       uri: "s3://lantern-artifacts/prod/raw",
       client: { send } as never,
@@ -32,7 +34,7 @@ describe("S3ArtifactBlobStore", () => {
     });
     const command = send.mock.calls[0]?.[0];
     expect(command).toBeInstanceOf(PutObjectCommand);
-    expect((command as PutObjectCommand).input).toMatchObject({
+    expect(command!.input).toMatchObject({
       Bucket: "lantern-artifacts",
       Key: `prod/raw/${key}`,
       ContentLength: 7,

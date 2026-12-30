@@ -1,6 +1,8 @@
+import type { Evidence } from "@lantern/company-model";
 import { describe, expect, it } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  EvidenceIdSchema,
   GrowthBookExperimentActionRequestSchema,
   GrowthBookFeatureExperimentSnapshotSchema,
   growthBookExperimentActionCapability,
@@ -85,7 +87,9 @@ function snapshot(
 
 function safety(current: GrowthBookFeatureExperimentSnapshot) {
   return {
-    beforeSnapshotEvidenceId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    beforeSnapshotEvidenceId: EvidenceIdSchema.parse(
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    ),
     expectedAssignmentDigest: current.identity.assignmentConfigurationSha256,
     expectedProviderRevision: current.identity.providerRevision,
     guardrailMetrics: ["refund_rate"],
@@ -191,7 +195,7 @@ function adapter(options?: {
   }> = [];
   const evidence: unknown[] = [];
   const results: unknown[] = [];
-  const createSteps: unknown[] = [];
+  const createSteps: { providerResponseDigest: string | null }[] = [];
   const bindings: unknown[] = [];
   const execute = createGrowthBookExperimentActionAdapter({
     allowedHosts: ["api.growthbook.io"],
@@ -201,6 +205,7 @@ function adapter(options?: {
     evidence: {
       record: async (value: unknown) => {
         evidence.push(value);
+        return value as Evidence;
       },
     },
     fetchImplementation:
@@ -250,13 +255,15 @@ function adapter(options?: {
         apiKey: "secret-key-value",
         baseUrl: "https://api.growthbook.io",
       }),
-    logger: createLogger({ level: "silent", name: "test" }),
+    logger: createLogger({ level: "silent", service: "test" }),
     readSnapshot: options?.readSnapshot as never,
     results: {
       insertResult: async (value: unknown) => {
         results.push(value);
       },
-      recordCreateStep: async (value: unknown) => {
+      recordCreateStep: async (value: {
+        providerResponseDigest: string | null;
+      }) => {
         createSteps.push(value);
       },
       insertBinding: async (value: unknown) => {
@@ -277,7 +284,7 @@ describe("GrowthBook experiment action runtime", () => {
       { sql } as DatabaseClient,
       {},
       { allowedHosts: ["api.growthbook.io"], timeoutMs: 15_000 },
-      createLogger({ level: "silent", name: "test" }),
+      createLogger({ level: "silent", service: "test" }),
     );
     expect(registry.capabilities()).toContain(
       growthBookExperimentActionCapability,

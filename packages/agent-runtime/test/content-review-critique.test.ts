@@ -1,4 +1,7 @@
+import { ExperimentIdSchema } from "@lantern/contracts";
 import {
+  ApplicationIdSchema,
+  AssetIdSchema,
   ApplicationConfigurationSchema,
   AssetReviewSchema,
   type ContentReviewCritique,
@@ -8,9 +11,11 @@ import type { AgentResult, JsonValue, Run } from "@lantern/company-model";
 import { describe, expect, it, vi } from "vitest";
 import { ContentReviewCritiqueProcessor } from "../src/content-review-critique.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "22222222-2222-4222-8222-222222222222";
-const assetId = "33333333-3333-4333-8333-333333333333";
+const assetId = AssetIdSchema.parse("33333333-3333-4333-8333-333333333333");
 const runId = "44444444-4444-4444-8444-444444444444";
 const requestId = "55555555-5555-4555-8555-555555555555";
 const evidenceId = "66666666-6666-4666-8666-666666666666";
@@ -24,7 +29,9 @@ const policyRevision = canonicalSha256(configuration.contentReviewPolicy);
 const asset = {
   id: assetId,
   applicationId,
-  experimentId: "77777777-7777-4777-8777-777777777777",
+  experimentId: ExperimentIdSchema.parse(
+    "77777777-7777-4777-8777-777777777777",
+  ),
   status: "pending_approval" as const,
   channel: "store",
   format: "description",

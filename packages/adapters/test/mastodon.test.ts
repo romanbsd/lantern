@@ -638,7 +638,7 @@ describe("MastodonClient", () => {
 
   it("pins every request to its own connect-time-validated dispatcher", async () => {
     const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
-      expect(init.dispatcher).toBeDefined();
+      expect(init).toHaveProperty("dispatcher");
       return jsonResponse(account);
     });
     const client = new MastodonClient("mastodon.social", "secret-token", {

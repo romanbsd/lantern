@@ -52,6 +52,11 @@ const run = {
   traceId: "44444444-4444-4444-8444-444444444444",
   causationId: null,
   correlationId: null,
+  provenance: [],
+  status: "running",
+  parentRunId: null,
+  startedAt: null,
+  completedAt: null,
   role: "analytics-collector",
   capability: "measurement.collect.posthog",
   input: {

@@ -1,3 +1,4 @@
+import { IdempotencyKeySchema } from "@lantern/contracts";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -269,7 +270,7 @@ if (!databaseUrl) {
     const proposal = await h.store.createProposal(
       applicationId,
       {
-        requestId: randomUUID(),
+        requestId: IdempotencyKeySchema.parse(randomUUID()),
         platform: first.platform,
         externalAppId: first.externalAppId,
         expectedBaseRevisionSha256: first.revisionSha256,

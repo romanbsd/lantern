@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { Run } from "@lantern/company-model";
 import type { AgentRunCoordinator } from "../src/coordinator.js";
@@ -28,6 +29,17 @@ const occurrence = {
 } as const;
 
 const run = {
+  type: "run",
+  schemaVersion: "1.0.0",
+  traceId: randomUUID(),
+  createdAt: "2026-09-01T00:00:00Z",
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+  status: "running",
+  startedAt: null,
+  completedAt: null,
+  createdBy: { kind: "service", id: "scheduler" },
   id: "22222222-2222-4222-8222-222222222222",
   companyId: occurrence.companyId,
   applicationId: occurrence.applicationId,

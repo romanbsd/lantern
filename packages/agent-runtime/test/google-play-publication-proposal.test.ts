@@ -4,6 +4,12 @@ import type {
   IntegrationConnection,
 } from "@lantern/company-model";
 import {
+  IdempotencyKeySchema,
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  IntegrationConnectionIdSchema,
+  StoreListingProposalIdSchema,
+  StoreListingSnapshotIdSchema,
   ApplicationConfigurationSchema,
   googlePlayEditCommitScope,
   googlePlayListingPublicationCapability,
@@ -17,10 +23,16 @@ import {
 import { IntegrationConnectionStateError, canonicalSha256 } from "@lantern/db";
 import { proposeGooglePlayPublication } from "../src/google-play-publication-proposal.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "22222222-2222-4222-8222-222222222222";
-const connectionId = "33333333-3333-4333-8333-333333333333";
-const proposalId = "44444444-4444-4444-8444-444444444444";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
+const proposalId = StoreListingProposalIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
 const packageName = "com.example.spore";
 
 const targetContent: StoreListingProposal["targetContent"] = {
@@ -47,7 +59,9 @@ const proposal: StoreListingProposal = {
   applicationId,
   platform: "google_play",
   externalAppId: packageName,
-  baseSnapshotId: "55555555-5555-4555-8555-555555555555",
+  baseSnapshotId: StoreListingSnapshotIdSchema.parse(
+    "55555555-5555-4555-8555-555555555555",
+  ),
   baseRevisionSha256: "a".repeat(64),
   targetContent,
   targetContentSha256: canonicalSha256(targetContent),
@@ -59,7 +73,7 @@ const proposal: StoreListingProposal = {
       value: "A private journal",
     },
   ],
-  evidenceIds: ["66666666-6666-4666-8666-666666666666"],
+  evidenceIds: [EvidenceIdSchema.parse("66666666-6666-4666-8666-666666666666")],
   opportunityIds: [],
   status: "current",
   createdBy: "operator",
@@ -120,7 +134,7 @@ const connection: IntegrationConnection = {
 const input = {
   connectionId,
   proposalId,
-  requestId: "google-play-publication-2026-09-09",
+  requestId: IdempotencyKeySchema.parse("google-play-publication-2026-09-09"),
 };
 
 function setup(
@@ -251,13 +265,15 @@ describe("proposeGooglePlayPublication", () => {
       {
         connected: {
           ...connection,
-          applicationId: "99999999-9999-4999-8999-999999999999",
+          applicationId: ApplicationIdSchema.parse(
+            "99999999-9999-4999-8999-999999999999",
+          ),
         },
       },
     ],
     [
       "invalid connection scope",
-      { connected: { ...connection, scope: "company" as const } },
+      { connected: { ...connection, scope: "portfolio" as const } },
     ],
     [
       "invalid proposal hash",

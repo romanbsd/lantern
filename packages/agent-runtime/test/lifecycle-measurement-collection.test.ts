@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import {
+  IntegrationConnectionIdSchema,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
   LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
   LifecycleMeasurementReadoutAttestationSchema,
@@ -41,7 +42,9 @@ import { isNonRetryableAgentError } from "../src/execution-error.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const connectionId = "55555555-5555-4555-8555-555555555555";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "55555555-5555-4555-8555-555555555555",
+);
 const runId = "22222222-2222-4222-8222-222222222222";
 const resultEvidenceId = "88888888-8888-4888-8888-888888888888";
 const provider = "statsig";
@@ -61,21 +64,28 @@ const plan: LifecycleMeasurementPlanDraft = {
   // place, so a plan that named only the connection could be measured against
   // an experiment it never predicted about.
   experimentSha256: lifecycleMeasurementExperimentSha256(experimentReference),
-  assignedUnit: "account",
+  assignedUnit: "account" as const,
   allocation: { treatmentPercent: 90, holdoutPercent: 10 },
-  assignmentMethod: "deterministic_hash",
+  assignmentMethod: "deterministic_hash" as const,
   assignmentConfigurationSha256: "c3".repeat(32),
   firstExposureWindowStart: "2026-09-01T00:00:00.000Z",
   exposureWindowHours: 168,
   conversionWindowHours: 72,
-  primaryMetric: { metricKey: "activation_rate", direction: "increase" },
+  primaryMetric: {
+    metricKey: "activation_rate",
+    direction: "increase" as const,
+  },
   guardrails: [],
   minimumSamplePerArm: 500,
   minimumExposureCoveragePercent: 95,
   sampleRatioTolerancePercent: 5,
   dataLatencyAllowanceHours: 48,
   minimumConfidenceLevel: 0.95,
-  stopRule: { kind: "sequential", analysisIntervalHours: 240, plannedLooks: 2 },
+  stopRule: {
+    kind: "sequential" as const,
+    analysisIntervalHours: 240,
+    plannedLooks: 2,
+  },
 };
 
 const planRevision: LifecycleMeasurementPlanRevision = {
@@ -101,7 +111,7 @@ const connection: IntegrationConnection = {
   companyId,
   applicationId,
   createdAt: "2026-09-01T00:00:00.000Z",
-  createdBy: { kind: "human", id: "operator-1" },
+  createdBy: { kind: "human" as const, id: "operator-1" },
   traceId: "44444444-4444-4444-8444-444444444444",
   causationId: null,
   correlationId: null,
@@ -115,7 +125,12 @@ const connection: IntegrationConnection = {
   accountIdentity: experimentReference,
   manifestRevision: lifecycleMeasurementAdapterRevision(provider),
   enabled: true,
-  health: { status: "healthy", code: null, message: null, retryAt: null },
+  health: {
+    status: "healthy" as const,
+    code: null,
+    message: null,
+    retryAt: null,
+  },
   lastCheckedAt: "2026-09-11T00:00:00.000Z",
   updatedAt: "2026-09-11T00:00:00.000Z",
 };
@@ -123,7 +138,7 @@ const connection: IntegrationConnection = {
 const aggregate: LifecycleMeasurementProviderAggregate = {
   providerSnapshotId: "c".repeat(64),
   observedAt,
-  status: "complete",
+  status: "complete" as const,
   arms: {
     treatment: {
       assigned: 900,
@@ -143,7 +158,7 @@ const aggregate: LifecycleMeasurementProviderAggregate = {
     calculationVersion: "1.2.0",
     computedAt: observedAt,
     significance: {
-      method: "two_proportion_z_test",
+      method: "two_proportion_z_test" as const,
       confidenceLevel: 0.99,
       significant: true,
       pValue: 0.004,
@@ -183,8 +198,8 @@ function envelopeFor(
       planRevisionSha256: request.planRevisionSha256,
       primaryMetricKey: request.primaryMetricKey,
       eligiblePopulationSha256: request.eligiblePopulationSha256,
-      assignedUnit: request.assignedUnit,
-      assignmentMethod: request.assignmentMethod,
+      assignedUnit: plan.assignedUnit,
+      assignmentMethod: plan.assignmentMethod,
       assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
       ...(answer.configuration ?? {}),
     },
@@ -203,14 +218,14 @@ function runFor(lookIndex: number, overrides: Partial<Run> = {}): Run {
     companyId,
     applicationId,
     createdAt: "2026-09-12T04:00:00.000Z",
-    createdBy: { kind: "human", id: "operator-1" },
+    createdBy: { kind: "human" as const, id: "operator-1" },
     traceId: "44444444-4444-4444-8444-444444444444",
     causationId: null,
     correlationId: null,
     provenance: [],
-    role: "lifecycle-measurement-collector",
+    role: "lifecycle-measurement-collector" as const,
     capability: lifecycleMeasurementCollectionCapability,
-    status: "running",
+    status: "running" as const,
     input: { connectionId, planKey, planRevision: plan.revision, lookIndex },
     parentRunId: null,
     startedAt: "2026-09-12T04:00:00.000Z",
@@ -384,7 +399,11 @@ function setup(overrides: Overrides = {}) {
       }
       ingests.push(input);
       return {
-        result: { evidenceId: resultEvidenceId, decision },
+        result: {
+          evidenceId: resultEvidenceId,
+          decision,
+          replayed: Boolean(overrides.replay),
+        },
         admitted: overrides.replay ? null : admittedRecord(input.snapshot),
       };
     },
@@ -526,7 +545,7 @@ describe("lifecycle measurement collection capability", () => {
     expect(exportRecord?.observedAt).toBe(observedAt);
     expect(exportRecord?.provenance).toEqual([
       {
-        kind: "upstream",
+        kind: "upstream" as const,
         source: provider,
         observedAt,
         contentSha256: providerResponseSha256,
@@ -540,12 +559,12 @@ describe("lifecycle measurement collection capability", () => {
     // provider observation of a readout digest the provider never saw.
     expect(attestation?.source).toBe(LIFECYCLE_MEASUREMENT_READOUT_SOURCE);
     expect(attestation?.createdBy).toEqual({
-      kind: "service",
+      kind: "service" as const,
       id: "lifecycle-measurement-reader",
     });
     expect(attestation?.provenance).toEqual([
       {
-        kind: "evidence",
+        kind: "evidence" as const,
         source: exportRecord?.id,
         observedAt: exportRecord?.observedAt,
         contentSha256: exportRecord?.contentSha256,
@@ -570,7 +589,7 @@ describe("lifecycle measurement collection capability", () => {
     // The company is not submitted: the admission derives it from the
     // application inside its own transaction.
     expect(submitted).not.toHaveProperty("companyId");
-    expect(submitted?.actor).toEqual({ kind: "agent", id: runId });
+    expect(submitted?.actor).toEqual({ kind: "agent" as const, id: runId });
     expect(submitted?.traceId).toBe(runFor(1).traceId);
     expect(submitted?.causationId).toBe(runId);
     const snapshot = submitted?.snapshot;
@@ -580,7 +599,7 @@ describe("lifecycle measurement collection capability", () => {
       providerSnapshotId: aggregate.providerSnapshotId,
       sourceSha256: canonicalSha256(exportRecord?.content),
       observedAt,
-      status: "complete",
+      status: "complete" as const,
       planKey,
       planRevision: plan.revision,
       journeyKey: plan.journeyKey,
@@ -806,7 +825,9 @@ describe("lifecycle measurement collection capability", () => {
   });
 
   it("refuses a reader that hands back something other than an aggregate", async () => {
-    const harness = setup({ returnedAggregate: { status: "complete" } });
+    const harness = setup({
+      returnedAggregate: { status: "complete" as const },
+    });
 
     const error = await refusal(harness);
     expect(isNonRetryableAgentError(error)).toBe(true);

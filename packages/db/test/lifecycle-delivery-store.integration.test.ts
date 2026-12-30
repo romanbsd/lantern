@@ -12,7 +12,10 @@ import {
   canonicalSha256,
 } from "@lantern/db";
 import type { Evidence, ExternalAction } from "@lantern/company-model";
-import { lifecycleDeliveryProvider } from "@lantern/contracts";
+import {
+  IntegrationConnectionIdSchema,
+  lifecycleDeliveryProvider,
+} from "@lantern/contracts";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -27,7 +30,9 @@ if (!databaseUrl) {
   const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "83333333-3333-4333-8333-333333333333";
   const otherApplicationId = "84444444-4444-4444-8444-444444444444";
-  const connectionId = "d3333333-3333-4333-8333-333333333333";
+  const connectionId = IntegrationConnectionIdSchema.parse(
+    "d3333333-3333-4333-8333-333333333333",
+  );
   let sql: ReturnType<typeof postgres>;
   let store: PostgresLifecycleDeliveryStore;
   let evidence: PostgresEvidenceStore;
@@ -52,7 +57,11 @@ if (!databaseUrl) {
       },
       localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
       frequencyCap: { max: 3, windowHours: 168 },
-      suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+      suppressionClasses: [
+        "unsubscribed" as const,
+        "complaint" as const,
+        "hard_bounce" as const,
+      ],
       measurement: {
         metricKey: "activation_rate",
         attributionWindowHours: 72,
@@ -64,7 +73,7 @@ if (!databaseUrl) {
   }
 
   async function recordEvidence(id: string): Promise<Evidence> {
-    const content = { kind: "lifecycle-delivery-test", id };
+    const content = { kind: "lifecycle-delivery-test" as const, id };
     return evidence.record({
       id,
       type: "evidence",
@@ -72,7 +81,7 @@ if (!databaseUrl) {
       companyId,
       applicationId,
       createdAt: "2026-09-10T00:00:00.000Z",
-      createdBy: { kind: "service", id: "test" },
+      createdBy: { kind: "service" as const, id: "test" },
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
@@ -89,7 +98,7 @@ if (!databaseUrl) {
   }
 
   async function recordAction(): Promise<ExternalAction> {
-    const request = { kind: "create_journey" };
+    const request = { kind: "create_journey" as const };
     return actions.propose({
       id: randomUUID(),
       type: "external_action",
@@ -97,7 +106,7 @@ if (!databaseUrl) {
       companyId,
       applicationId,
       createdAt: "2026-09-10T00:00:00.000Z",
-      createdBy: { kind: "human", id: "operator-1" },
+      createdBy: { kind: "human" as const, id: "operator-1" },
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
@@ -105,7 +114,7 @@ if (!databaseUrl) {
       runId: null,
       capability: lifecycleDeliveryProvider,
       riskClass: 3,
-      status: "pending_approval",
+      status: "pending_approval" as const,
       request,
       requestSha256: canonicalSha256(request),
       idempotencyKey: `lifecycle-delivery:${randomUUID()}`,
@@ -177,7 +186,7 @@ if (!databaseUrl) {
     const audienceEvidence = await recordEvidence(randomUUID());
     const input = {
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "onboarding-day-1",
       revision: 1,
       selectionPolicySha256: "a".repeat(64),
@@ -203,7 +212,7 @@ if (!databaseUrl) {
     const audienceEvidence = await recordEvidence(randomUUID());
     await store.recordRevision({
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "retention-week-1",
       revision: 1,
       selectionPolicySha256: "a".repeat(64),
@@ -216,7 +225,7 @@ if (!databaseUrl) {
     await expect(
       store.recordRevision({
         applicationId,
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journeyKey: "retention-week-1",
         revision: 1,
         selectionPolicySha256: "c".repeat(64),
@@ -233,7 +242,7 @@ if (!databaseUrl) {
     const audienceEvidence = await recordEvidence(randomUUID());
     await store.recordRevision({
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "activation-day-3",
       revision: 1,
       selectionPolicySha256: "a".repeat(64),
@@ -245,7 +254,7 @@ if (!databaseUrl) {
     });
     await store.recordRevision({
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "activation-day-3",
       revision: 2,
       selectionPolicySha256: "c".repeat(64),
@@ -281,7 +290,7 @@ if (!databaseUrl) {
       commandKind: "schedule_cohort" as const,
       evidenceId: observationEvidence.id,
       observation: {
-        provider: lifecycleDeliveryProvider,
+        provider: lifecycleDeliveryProvider as typeof lifecycleDeliveryProvider,
         providerReference: "onboarding-day-1",
         providerSnapshotId: "e".repeat(64),
         observedAt: "2026-09-10T02:00:00.000Z",
@@ -319,7 +328,7 @@ if (!databaseUrl) {
   it("claims a command atomically and attaches the proposed action", async () => {
     const claimInput = {
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "onboarding-day-1",
       revision: 1,
       commandKind: "create_journey" as const,
@@ -337,7 +346,7 @@ if (!databaseUrl) {
     // A different command kind for the same revision is a separate claim.
     const otherKind = await store.claimCommand({
       ...claimInput,
-      commandKind: "pause_journey",
+      commandKind: "pause_journey" as const,
       operationKey: "pause_journey",
       idempotencyKey: "lifecycle-delivery:claim-0002",
     });

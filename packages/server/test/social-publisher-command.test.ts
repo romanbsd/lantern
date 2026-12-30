@@ -4,6 +4,9 @@ import type {
   IntegrationConnection,
 } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  IdempotencyKeySchema,
+  IntegrationConnectionIdSchema,
   ApplicationConfigurationSchema,
   SocialExportPackageRevisionSchema,
   mastodonAccountIdentity,
@@ -29,8 +32,12 @@ import type { ExternalActionCommandStore } from "../src/operator-command-service
 import { ExternalActionProposalService } from "../src/external-action-proposal-service.js";
 
 const companyId = "11111111-1111-4111-8111-111111111111";
-const applicationId = "22222222-2222-4222-8222-222222222222";
-const connectionId = "33333333-3333-4333-8333-333333333333";
+const applicationId = ApplicationIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const packageId = "44444444-4444-4444-8444-444444444444";
 const campaignId = "55555555-5555-4555-8555-555555555555";
 const deliverableId = "66666666-6666-4666-8666-666666666666";
@@ -169,7 +176,9 @@ function service(
   const campaignSnapshot = options.campaignSnapshot ?? defaultCampaignSnapshot;
 
   const propose = vi.fn(async (action: ExternalAction) => action);
-  const findByIdempotencyKey = vi.fn(async () => null);
+  const findByIdempotencyKey = vi.fn(
+    async (): Promise<ExternalAction | null> => null,
+  );
   const externalActions = {
     propose,
     findByIdempotencyKey,
@@ -237,10 +246,11 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "propose-request-1",
+          requestId: IdempotencyKeySchema.parse("propose-request-1"),
         },
         "operator",
       ),
@@ -273,7 +283,7 @@ describe("Social publication propose command", () => {
         packageId,
         revision: 1,
         scheduledAt: "2026-10-01T09:00:00.000Z",
-        requestId: "scheduled-request-1",
+        requestId: IdempotencyKeySchema.parse("scheduled-request-1"),
       },
       "operator",
     );
@@ -304,7 +314,7 @@ describe("Social publication propose command", () => {
           packageId,
           revision: 1,
           scheduledAt: "2026-11-15T09:00:00.000Z",
-          requestId: "unscheduled-window-request-1",
+          requestId: IdempotencyKeySchema.parse("unscheduled-window-request-1"),
         },
         "operator",
       ),
@@ -337,7 +347,7 @@ describe("Social publication propose command", () => {
           packageId,
           revision: 1,
           scheduledAt: "2026-10-15T09:00:00.000Z",
-          requestId: "unscheduled-due-request-1",
+          requestId: IdempotencyKeySchema.parse("unscheduled-due-request-1"),
         },
         "operator",
       ),
@@ -357,10 +367,11 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "scheduled-request-2",
+          requestId: IdempotencyKeySchema.parse("scheduled-request-2"),
         },
         "operator",
       ),
@@ -383,7 +394,13 @@ describe("Social publication propose command", () => {
       destination: {
         url: "https://example.com/x",
         canonicalUrl: "https://example.com/x",
-        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+        utm: {
+          source: "mastodon",
+          medium: "social",
+          campaign: "launch",
+          content: null,
+          term: null,
+        },
       },
     };
     const test = service({ revision: overLongRevision });
@@ -391,10 +408,13 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "over-length-rendered-status-request",
+          requestId: IdempotencyKeySchema.parse(
+            "over-length-rendered-status-request",
+          ),
         },
         "operator",
       ),
@@ -407,10 +427,11 @@ describe("Social publication propose command", () => {
     await test.commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "unscheduled-request-1",
+        requestId: IdempotencyKeySchema.parse("unscheduled-request-1"),
       },
       "operator",
     );
@@ -423,12 +444,24 @@ describe("Social publication propose command", () => {
   it("generates a stable idempotency key for a repeated requestId", async () => {
     const first = await service().commands.proposeSocialPublication(
       applicationId,
-      { connectionId, packageId, revision: 1, requestId: "stable-request-1" },
+      {
+        scheduledAt: null,
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: IdempotencyKeySchema.parse("stable-request-1"),
+      },
       "operator",
     );
     const second = await service().commands.proposeSocialPublication(
       applicationId,
-      { connectionId, packageId, revision: 1, requestId: "stable-request-1" },
+      {
+        scheduledAt: null,
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: IdempotencyKeySchema.parse("stable-request-1"),
+      },
       "operator",
     );
     expect(first.idempotencyKey).toBe(second.idempotencyKey);
@@ -439,10 +472,11 @@ describe("Social publication propose command", () => {
     const first = await service().commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "retry-after-state-change-1",
+        requestId: IdempotencyKeySchema.parse("retry-after-state-change-1"),
       },
       "operator",
     );
@@ -465,10 +499,11 @@ describe("Social publication propose command", () => {
     const retried = await test.commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "retry-after-state-change-1",
+        requestId: IdempotencyKeySchema.parse("retry-after-state-change-1"),
       },
       "operator",
     );
@@ -481,10 +516,13 @@ describe("Social publication propose command", () => {
     const first = await service().commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "retry-after-account-identity-change-1",
+        requestId: IdempotencyKeySchema.parse(
+          "retry-after-account-identity-change-1",
+        ),
       },
       "operator",
     );
@@ -502,10 +540,13 @@ describe("Social publication propose command", () => {
     const retried = await test.commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "retry-after-account-identity-change-1",
+        requestId: IdempotencyKeySchema.parse(
+          "retry-after-account-identity-change-1",
+        ),
       },
       "operator",
     );
@@ -518,10 +559,11 @@ describe("Social publication propose command", () => {
     const first = await service().commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "race-request-1-stable",
+        requestId: IdempotencyKeySchema.parse("race-request-1-stable"),
       },
       "operator",
     );
@@ -541,10 +583,11 @@ describe("Social publication propose command", () => {
     const loser = await test.commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "race-request-1-stable",
+        requestId: IdempotencyKeySchema.parse("race-request-1-stable"),
       },
       "operator",
     );
@@ -559,10 +602,11 @@ describe("Social publication propose command", () => {
     const first = await winner.commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "race-audit-request-1-stable",
+        requestId: IdempotencyKeySchema.parse("race-audit-request-1-stable"),
       },
       "operator",
     );
@@ -579,10 +623,11 @@ describe("Social publication propose command", () => {
     await loser.commands.proposeSocialPublication(
       applicationId,
       {
+        scheduledAt: null,
         connectionId,
         packageId,
         revision: 1,
-        requestId: "race-audit-request-1-stable",
+        requestId: IdempotencyKeySchema.parse("race-audit-request-1-stable"),
       },
       "operator",
     );
@@ -596,10 +641,11 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "missing-connection-1",
+          requestId: IdempotencyKeySchema.parse("missing-connection-1"),
         },
         "operator",
       ),
@@ -612,7 +658,11 @@ describe("Social publication propose command", () => {
     ["portfolio-scoped connection", { scope: "portfolio" as const }],
     [
       "connection bound to a different application",
-      { applicationId: "99999999-9999-4999-8999-999999999999" },
+      {
+        applicationId: ApplicationIdSchema.parse(
+          "99999999-9999-4999-8999-999999999999",
+        ),
+      },
     ],
     [
       "connection owned by a different company",
@@ -646,10 +696,11 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "refused-request-1",
+          requestId: IdempotencyKeySchema.parse("refused-request-1"),
         },
         "operator",
       ),
@@ -678,10 +729,11 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "kill-switch-request",
+          requestId: IdempotencyKeySchema.parse("kill-switch-request"),
         },
         "operator",
       ),
@@ -716,7 +768,9 @@ describe("Social publication propose command", () => {
         scheduledAt: null,
       },
       requestSha256: "b".repeat(64),
-      idempotencyKey: `social-publication:${connectionId}:already-published`,
+      idempotencyKey: IdempotencyKeySchema.parse(
+        `social-publication:${connectionId}:already-published`,
+      ),
       approvalId: null,
       providerReference: "mastodon.social:status-1",
     } satisfies ExternalAction;
@@ -725,10 +779,11 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "rate-limited-request",
+          requestId: IdempotencyKeySchema.parse("rate-limited-request"),
         },
         "operator",
       ),
@@ -770,7 +825,9 @@ describe("Social publication propose command", () => {
         scheduledAt: null,
       },
       requestSha256: "b".repeat(64),
-      idempotencyKey: `social-publication:${connectionId}:completed-late`,
+      idempotencyKey: IdempotencyKeySchema.parse(
+        `social-publication:${connectionId}:completed-late`,
+      ),
       approvalId: null,
       providerReference: "mastodon.social:status-1",
       completedAt: justPublished,
@@ -780,10 +837,13 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "rate-limited-by-completion-time-request",
+          requestId: IdempotencyKeySchema.parse(
+            "rate-limited-by-completion-time-request",
+          ),
         },
         "operator",
       ),
@@ -823,7 +883,9 @@ describe("Social publication propose command", () => {
         scheduledAt: null,
       },
       requestSha256: "b".repeat(64),
-      idempotencyKey: `social-publication:${connectionId}:not-yet-executed`,
+      idempotencyKey: IdempotencyKeySchema.parse(
+        `social-publication:${connectionId}:not-yet-executed`,
+      ),
       approvalId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
       providerReference: null,
     } satisfies ExternalAction;
@@ -832,10 +894,13 @@ describe("Social publication propose command", () => {
       test.commands.proposeSocialPublication(
         applicationId,
         {
+          scheduledAt: null,
           connectionId,
           packageId,
           revision: 1,
-          requestId: "second-request-while-first-pending",
+          requestId: IdempotencyKeySchema.parse(
+            "second-request-while-first-pending",
+          ),
         },
         "operator",
       ),

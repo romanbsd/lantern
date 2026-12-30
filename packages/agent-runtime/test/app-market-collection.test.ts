@@ -65,6 +65,8 @@ const connection: IntegrationConnection = {
   updatedAt: "2026-09-08T10:00:00Z",
 };
 const run: Run = {
+  type: "run",
+  schemaVersion: "1.0.0",
   id: "22222222-2222-4222-8222-222222222222",
   companyId,
   applicationId,
@@ -80,9 +82,7 @@ const run: Run = {
   input: input as JsonValue,
   output: null,
   error: null,
-  attempt: 1,
   parentRunId: null,
-  deadline: null,
   startedAt: "2026-09-08T10:00:00Z",
   completedAt: null,
 };
@@ -207,7 +207,7 @@ async function execute(
   handler: ReturnType<typeof createAppMarketCollectionHandler>,
   requestInput: JsonValue = input as JsonValue,
 ) {
-  const progress: JsonValue[] = [];
+  const progress: unknown[] = [];
   const output = await handler({
     run: { ...run, input: requestInput },
     progress: async (value) => void progress.push(value),
@@ -734,10 +734,10 @@ describe("app-market collection capability", () => {
   ])("does not persist a matrix result with %s", async (_name, rows) => {
     const stores = listingStores();
     const operation = {
-      kind: "keyword_matrix",
+      kind: "keyword_matrix" as const,
       keywords: ["mushroom growing"],
       appIds: ["123", "456"],
-    } as const;
+    };
     const state = harness({}, undefined, stores.bundle, {
       ...result,
       kind: "app_store_keyword_matrix",
@@ -915,7 +915,7 @@ describe("app-market collection capability", () => {
           ],
         },
       },
-      evidenceId: observation.evidenceIds[0],
+      evidenceId: observation.evidenceIds[0]!,
       companyId,
       applicationId,
       runId: run.id,

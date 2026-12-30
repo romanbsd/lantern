@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  StoreListingSnapshotIdSchema,
+  EvidenceIdSchema,
   ApplicationConfigurationSchema,
   StoreListingSnapshotSchema,
 } from "@lantern/contracts";
@@ -132,8 +134,8 @@ describe("automatic mission experiment preparation", () => {
         targetContentSha256: canonicalSha256(targetContent),
       },
     ] as never);
-    h.snapshot.id = randomUUID();
-    h.snapshot.evidenceIds = [randomUUID()];
+    h.snapshot.id = StoreListingSnapshotIdSchema.parse(randomUUID());
+    h.snapshot.evidenceIds = [EvidenceIdSchema.parse(randomUUID())];
     h.proposal.mockClear();
     h.create.mockClear();
     const second = await h.tick();
@@ -147,8 +149,8 @@ describe("automatic mission experiment preparation", () => {
     h.sql.mockResolvedValue([]);
     await h.tick();
     const firstKey = h.proposal.mock.calls[0]![1].requestId;
-    h.snapshot.id = randomUUID();
-    h.snapshot.evidenceIds = [randomUUID()];
+    h.snapshot.id = StoreListingSnapshotIdSchema.parse(randomUUID());
+    h.snapshot.evidenceIds = [EvidenceIdSchema.parse(randomUUID())];
     await h.tick();
     expect(h.proposal.mock.calls[1]![1].requestId).not.toBe(firstKey);
   });

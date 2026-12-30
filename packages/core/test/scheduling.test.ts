@@ -1,3 +1,4 @@
+import { RunScheduleIdSchema } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import type { RunScheduleInput } from "@lantern/contracts";
 import {
@@ -6,7 +7,9 @@ import {
   validateScheduleInput,
 } from "../src/scheduling.js";
 
-const scheduleId = "77777777-7777-4777-8777-777777777777";
+const scheduleId = RunScheduleIdSchema.parse(
+  "77777777-7777-4777-8777-777777777777",
+);
 const template = {
   role: "analyst",
   capability: "evidence.collect.pagespeed",

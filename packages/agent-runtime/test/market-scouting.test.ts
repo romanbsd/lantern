@@ -732,7 +732,9 @@ describe("market scouting worker handler", () => {
   it.each(["pause", "revision", "platform stop", "cancellation"] as const)(
     "rechecks dispatch authority after async source resolution when %s changes",
     async (change) => {
-      let activePolicy = policy;
+      let activePolicy: Omit<typeof policy, "lifecycle"> & {
+        lifecycle: "active" | "paused";
+      } = policy;
       let stopped = false;
       let cancelled = false;
       let resolveAuthority!: (value: {
@@ -795,7 +797,9 @@ describe("market scouting worker handler", () => {
   it.each(["pause", "revision", "platform stop", "cancellation"] as const)(
     "rechecks dispatch authority after executing progress persistence when %s changes",
     async (change) => {
-      let activePolicy = policy;
+      let activePolicy: Omit<typeof policy, "lifecycle"> & {
+        lifecycle: "active" | "paused";
+      } = policy;
       let stopped = false;
       let cancelled = false;
       let finishProgress!: (persisted: boolean) => void;

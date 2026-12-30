@@ -8,20 +8,55 @@ import {
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const connectionId = "22222222-2222-4222-8222-222222222222";
 
-const run = {
+const context = {
+  schemaVersion: "1.0.0" as const,
+  companyId: "44444444-4444-4444-8444-444444444444",
+  createdAt: "2026-10-03T08:00:00.000Z",
+  createdBy: { kind: "human" as const, id: "operator" },
+  traceId: applicationId,
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+};
+const run: Run = {
+  ...context,
+  type: "run",
+  role: "researcher",
+  status: "running",
+  input: {},
+  parentRunId: null,
+  startedAt: context.createdAt,
+  completedAt: null,
   id: "33333333-3333-4333-8333-333333333333",
   applicationId,
   capability: "marketing.research",
-} as Run;
+};
 
-const researcher = {
+const researcher: EveAgentRegistration = {
+  capability: run.capability,
+  agentId: "researcher",
+  agentRevision: "v1",
+  model: "fixture",
+  modelClass: "default",
+  estimatedCostMicros: 0,
+  inputMicrosPerMillionTokens: 0,
+  outputMicrosPerMillionTokens: 0,
+  connectionGrants: [],
   toolGrants: ["unifapi.public_data"],
-} as EveAgentRegistration;
+};
 
 function connection(
   overrides: Partial<IntegrationConnection> = {},
 ): IntegrationConnection {
   return {
+    ...context,
+    type: "integration_connection",
+    displayName: "Public market research",
+    accountIdentity: "public-data",
+    manifestRevision: "1.0.0",
+    lastCheckedAt: null,
+    updatedAt: context.createdAt,
+    health: { status: "unchecked", code: null, message: null, retryAt: null },
     id: connectionId,
     applicationId,
     scope: "application",
@@ -31,7 +66,7 @@ function connection(
     secretRef: "UNIFAPI_API_KEY",
     enabled: true,
     ...overrides,
-  } as IntegrationConnection;
+  };
 }
 
 describe("createMarketingConnectionGrantResolver", () => {

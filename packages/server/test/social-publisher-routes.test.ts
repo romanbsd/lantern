@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type {
@@ -5,6 +6,7 @@ import type {
   IntegrationConnection,
 } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
   ApplicationConfigurationSchema,
   SocialExportPackageRevisionSchema,
   mastodonAccountIdentity,
@@ -18,15 +20,17 @@ import {
 import type {
   ApplicationStore,
   DatabaseClient,
-  ExternalActionCommandStore,
   IntegrationConnectionStore,
   SocialExportStore,
   SocialPublisherReservationStore,
 } from "@lantern/db";
 import type { AuditStore } from "@lantern/observability";
+import type { ExternalActionCommandStore } from "../src/operator-command-types.js";
 import { createApp } from "../src/app.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "22222222-2222-4222-8222-222222222222";
 const connectionId = "33333333-3333-4333-8333-333333333333";
 const packageId = "44444444-4444-4444-8444-444444444444";
@@ -199,14 +203,18 @@ function harness(existing: readonly ExternalAction[] = []) {
       ) => fn(),
     ),
   } as unknown as SocialPublisherReservationStore;
-  const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
+  const audit = {
+    record: vi.fn(async () => {}),
+    search: vi.fn(),
+    purgeOlderThan: vi.fn(),
+  } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
 
   return {
     propose,
     externalActionStore,
     app: createApp({
-      database: { sql, db: {} as never, close: async () => {} },
+      database: sqlFixtureDatabase(sql),
       applicationStore,
       externalActionStore,
       integrationConnectionStore,

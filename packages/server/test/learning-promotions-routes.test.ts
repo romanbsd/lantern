@@ -1,3 +1,8 @@
+import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  ExperimentIdSchema,
+} from "@lantern/contracts";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -7,10 +12,16 @@ import { classifyHttpError } from "../src/http-errors.js";
 import type { LearningPromotionService } from "../src/learning-promotion-service.js";
 import { createLearningPromotionsRouter } from "../src/routes/learning-promotions.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const experimentId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const experimentId = ExperimentIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const requestId = "55555555-5555-4555-8555-555555555555";
-const evidenceId = "44444444-4444-4444-8444-444444444444";
+const evidenceId = EvidenceIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
 
 function appWith(service: Partial<LearningPromotionService>) {
   const app = express();
@@ -110,6 +121,9 @@ describe("learning promotion routes", () => {
 
 function record(): LearningPromotion {
   return {
+    invalidationReasonCodes: [],
+    invalidationStartedAt: null,
+    invalidatedAt: null,
     id: "60000000-0000-4000-8000-000000000001",
     applicationId,
     experimentId,

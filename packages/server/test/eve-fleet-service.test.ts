@@ -1,3 +1,4 @@
+import { EveFleetAgentKeySchema } from "@lantern/contracts";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EveFleetAgent } from "@lantern/contracts";
@@ -23,7 +24,7 @@ afterEach(async () => {
 
 function agent(key: string, port: number): EveFleetAgent {
   return eveFleetAgentFixture({
-    key,
+    key: EveFleetAgentKeySchema.parse(key),
     port,
     workerPath: `/tmp/${key}`,
     desiredRevision: 2,

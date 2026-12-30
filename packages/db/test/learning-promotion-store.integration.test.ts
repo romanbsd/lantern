@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
+  EvidenceIdSchema,
+  ExperimentIdSchema,
   ExperimentSchema,
   LearningPromotionSchema,
   SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
@@ -28,9 +30,13 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "10000000-0000-4000-8000-000000000001";
   const applicationId = "20000000-0000-4000-8000-000000000001";
-  const experimentId = "30000000-0000-4000-8000-000000000001";
+  const experimentId = ExperimentIdSchema.parse(
+    "30000000-0000-4000-8000-000000000001",
+  );
   const hypothesisId = "40000000-0000-4000-8000-000000000001";
-  const evidenceId = "50000000-0000-4000-8000-000000000001";
+  const evidenceId = EvidenceIdSchema.parse(
+    "50000000-0000-4000-8000-000000000001",
+  );
   const connectionId = "51000000-0000-4000-8000-000000000001";
   const otherApplicationId = "20000000-0000-4000-8000-000000000002";
   const otherConnectionId = "51000000-0000-4000-8000-000000000002";
@@ -270,7 +276,9 @@ if (!databaseUrl) {
       `;
       return uniqueExperimentId;
     };
-    const attempt = (evidenceIds: string[]) =>
+    const attempt = (
+      evidenceIds: Array<ReturnType<typeof EvidenceIdSchema.parse>>,
+    ) =>
       store.begin(
         promotion({
           id: randomUUID(),
@@ -279,21 +287,35 @@ if (!databaseUrl) {
           evidenceIds,
         }),
       );
-    const publicId = await evidence({ sensitivity: "public" });
-    const internalId = await evidence({ sensitivity: "internal" });
-    const confidentialId = await evidence({ sensitivity: "confidential" });
-    const restrictedId = await evidence({ sensitivity: "restricted" });
-    const expiredId = await evidence({ expiresAt: "2000-01-01T00:00:00Z" });
-    const foreignId = await evidence({ appId: otherApplicationId });
-    const staleSocialId = await evidence({
-      source: SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
-    });
+    const publicId = EvidenceIdSchema.parse(
+      await evidence({ sensitivity: "public" }),
+    );
+    const internalId = EvidenceIdSchema.parse(
+      await evidence({ sensitivity: "internal" }),
+    );
+    const confidentialId = EvidenceIdSchema.parse(
+      await evidence({ sensitivity: "confidential" }),
+    );
+    const restrictedId = EvidenceIdSchema.parse(
+      await evidence({ sensitivity: "restricted" }),
+    );
+    const expiredId = EvidenceIdSchema.parse(
+      await evidence({ expiresAt: "2000-01-01T00:00:00Z" }),
+    );
+    const foreignId = EvidenceIdSchema.parse(
+      await evidence({ appId: otherApplicationId }),
+    );
+    const staleSocialId = EvidenceIdSchema.parse(
+      await evidence({
+        source: SOCIAL_LISTENING_MASTODON_MENTION_SOURCE,
+      }),
+    );
 
     for (const ids of [
       [confidentialId],
       [restrictedId],
       [publicId, confidentialId],
-      ["50000000-0000-4000-8000-000000000099"],
+      [EvidenceIdSchema.parse("50000000-0000-4000-8000-000000000099")],
       [expiredId],
       [staleSocialId],
       [foreignId],
@@ -311,14 +333,14 @@ if (!databaseUrl) {
     `;
     expect(refusedRows[0]?.count).toBe(0);
 
-    const eligibleExperimentId = await insertExperiment(
-      "Eligible admission fixture",
+    const eligibleExperimentId = ExperimentIdSchema.parse(
+      await insertExperiment("Eligible admission fixture"),
     );
     const eligible = promotion({
       id: randomUUID(),
       requestId: randomUUID(),
       memoryId: randomUUID(),
-      experimentId: eligibleExperimentId,
+      experimentId: ExperimentIdSchema.parse(eligibleExperimentId),
       evidenceIds: [publicId, internalId],
     });
     await expect(store.begin(eligible)).resolves.toMatchObject({
@@ -330,13 +352,13 @@ if (!databaseUrl) {
       WHERE application_id = ${applicationId} AND id = ${eligible.id}
     `;
 
-    const ineligibleExperimentId = await insertExperiment(
-      "Ineligible bookkeeping fixture",
+    const ineligibleExperimentId = ExperimentIdSchema.parse(
+      await insertExperiment("Ineligible bookkeeping fixture"),
     );
     const ineligible = promotion({
       id: randomUUID(),
       requestId: randomUUID(),
-      experimentId: ineligibleExperimentId,
+      experimentId: ExperimentIdSchema.parse(ineligibleExperimentId),
       memoryId: null,
       evidenceIds: [],
       reasonCodes: ["evidence_missing"],
@@ -361,7 +383,7 @@ if (!databaseUrl) {
     const unavailableCompletion = promotion({
       id: randomUUID(),
       requestId: randomUUID(),
-      experimentId: unavailableCompletionExperiment,
+      experimentId: ExperimentIdSchema.parse(unavailableCompletionExperiment),
       evidenceIds: [confidentialId],
     });
     await sql`
@@ -400,7 +422,7 @@ if (!databaseUrl) {
     const ineligibleCompletion = promotion({
       id: randomUUID(),
       requestId: randomUUID(),
-      experimentId: ineligibleCompletionExperiment,
+      experimentId: ExperimentIdSchema.parse(ineligibleCompletionExperiment),
       evidenceIds: [],
       reasonCodes: ["evidence_missing"],
     });
@@ -451,7 +473,7 @@ if (!databaseUrl) {
 
   it("checks evidence expiry after waiting for the request advisory lock", async () => {
     const requestId = randomUUID();
-    const evidenceIdForWait = randomUUID();
+    const evidenceIdForWait = EvidenceIdSchema.parse(randomUUID());
     const appName = `learning-promotion-wait-${randomUUID()}`;
     const connectionOptions = {
       max: 1,
@@ -613,7 +635,7 @@ if (!databaseUrl) {
       invalidationReasonCodes: ["supporting_evidence_unavailable"],
       invalidatedAt: "2026-09-20T00:04:00.000Z",
     });
-    const retryEvidenceId = randomUUID();
+    const retryEvidenceId = EvidenceIdSchema.parse(randomUUID());
     await sql`
       INSERT INTO evidence_records (
         application_id, id, company_id, source, observed_at, content,
@@ -640,12 +662,12 @@ if (!databaseUrl) {
 
   it("treats social-listening citations as current only at their active same-application pointer", async () => {
     const store = new PostgresLearningPromotionStore(sql);
-    const socialActiveId = randomUUID();
-    const socialOldId = randomUUID();
-    const socialReplacementId = randomUUID();
-    const socialDeletedId = randomUUID();
-    const socialForeignId = randomUUID();
-    const socialExperimentId = randomUUID();
+    const socialActiveId = EvidenceIdSchema.parse(randomUUID());
+    const socialOldId = EvidenceIdSchema.parse(randomUUID());
+    const socialReplacementId = EvidenceIdSchema.parse(randomUUID());
+    const socialDeletedId = EvidenceIdSchema.parse(randomUUID());
+    const socialForeignId = EvidenceIdSchema.parse(randomUUID());
+    const socialExperimentId = ExperimentIdSchema.parse(randomUUID());
     const socialHypothesisId = randomUUID();
     const observedAt = "2026-10-01T00:00:00.000Z";
     const evaluatedAt = new Date("2026-10-02T00:00:00.000Z");

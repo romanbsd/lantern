@@ -487,7 +487,7 @@ if (!databaseUrl) {
     expect(first.current).toBe(true);
     expect(second.current).toBe(true);
     expect(second.citedEvidenceId).not.toBe(first.citedEvidenceId);
-    const receipts = await sql`
+    const receipts = await sql<{ is_correction: boolean }[]>`
       SELECT is_correction FROM support_investigation_receipts
        WHERE application_id = ${sporeId}
          AND provider_message_id = ${providerReference("message", "90211")}

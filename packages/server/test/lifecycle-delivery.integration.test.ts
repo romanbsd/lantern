@@ -1,9 +1,13 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { dittofeedAdapterRevision } from "@lantern/contracts";
+import {
+  IdempotencyKeySchema,
+  dittofeedAdapterRevision,
+} from "@lantern/contracts";
 import { lifecycleSelectionPolicySha256 } from "@lantern/core";
 import {
   IntegrationConnectionStateError,
@@ -71,14 +75,18 @@ if (!databaseUrl) {
       },
       localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
       frequencyCap: { max: 3, windowHours: 168 },
-      suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+      suppressionClasses: [
+        "unsubscribed" as const,
+        "complaint" as const,
+        "hard_bounce" as const,
+      ],
       measurement: {
         metricKey: "activation_rate",
         attributionWindowHours: 72,
         guardrailKeys: [],
         evidenceCutoffAt: "2030-09-10T00:00:00.000Z",
       },
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
     };
   }
 
@@ -104,12 +112,12 @@ if (!databaseUrl) {
   async function createConnection(
     applicationId: string,
     options: { enabled?: boolean; health?: "healthy" | "unavailable" } = {},
-  ): Promise<string> {
+  ) {
     const connection = await connections.create(
       applicationId,
       {
         scope: "application",
-        provider: "dittofeed",
+        provider: "dittofeed" as const,
         displayName: "Dittofeed",
         capabilities: ["lifecycle.engagement.dry_run", "lifecycle.delivery"],
         secretRef: "DITTOFEED_CREDENTIAL",
@@ -130,7 +138,7 @@ if (!databaseUrl) {
     if (options.enabled === false) {
       await connections.setEnabled(applicationId, connection.id, false);
     }
-    return connection.id;
+    return IntegrationConnectionIdSchema.parse(connection.id);
   }
 
   async function approvedAudience(
@@ -142,7 +150,9 @@ if (!databaseUrl) {
     const result = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: `lifecycle-audience-${randomBytes(4).toString("hex")}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `lifecycle-audience-${randomBytes(4).toString("hex")}`,
+        ),
         journey: journeyDraft,
         dryRun: dryRun(journeyDraft, options.selected ?? 60),
       },
@@ -260,10 +270,10 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId);
     const evidenceId = await approvedAudience(applicationId, connectionId);
     const request = {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journey(connectionId),
       audienceEvidenceId: evidenceId,
-      idempotencyKey: "lifecycle-cmd-idem-000001",
+      idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-idem-000001"),
       command: { kind: "create_journey" as const },
     };
 
@@ -287,7 +297,7 @@ if (!databaseUrl) {
     await commands.resolveExternalAction(
       applicationId,
       first.id,
-      { status: "approved" },
+      { status: "approved" as const },
       "operator-1",
     );
     const revisions = await sql`
@@ -308,24 +318,26 @@ if (!databaseUrl) {
     const create = await commands.proposeLifecycleDelivery(
       applicationId,
       {
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journey: journeyDraft,
         audienceEvidenceId: evidenceId,
-        idempotencyKey: "lifecycle-cmd-conflict-0001",
-        command: { kind: "create_journey" },
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-cmd-conflict-0001",
+        ),
+        command: { kind: "create_journey" as const },
       },
       "operator-1",
     );
     await commands.resolveExternalAction(
       applicationId,
       create.id,
-      { status: "approved" },
+      { status: "approved" as const },
       "operator-1",
     );
     // Simulate the successful provider create that establishes the revision.
     await new PostgresLifecycleDeliveryStore(sql).recordRevision({
       applicationId,
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journeyKey: "retention-week-1",
       revision: 1,
       selectionPolicySha256: "c".repeat(64),
@@ -337,7 +349,7 @@ if (!databaseUrl) {
     });
 
     const testSend = {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journeyDraft,
       audienceEvidenceId: evidenceId,
       command: {
@@ -348,7 +360,12 @@ if (!databaseUrl) {
     };
     await commands.proposeLifecycleDelivery(
       applicationId,
-      { ...testSend, idempotencyKey: "lifecycle-cmd-conflict-0002" },
+      {
+        ...testSend,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-cmd-conflict-0002",
+        ),
+      },
       "operator-1",
     );
 
@@ -356,7 +373,12 @@ if (!databaseUrl) {
     await expect(
       commands.proposeLifecycleDelivery(
         applicationId,
-        { ...testSend, idempotencyKey: "lifecycle-cmd-conflict-0003" },
+        {
+          ...testSend,
+          idempotencyKey: IdempotencyKeySchema.parse(
+            "lifecycle-cmd-conflict-0003",
+          ),
+        },
         "operator-1",
       ),
     ).rejects.toThrow(IntegrationConnectionStateError);
@@ -367,9 +389,11 @@ if (!databaseUrl) {
         applicationId,
         {
           ...testSend,
-          idempotencyKey: "lifecycle-cmd-conflict-0002",
+          idempotencyKey: IdempotencyKeySchema.parse(
+            "lifecycle-cmd-conflict-0002",
+          ),
           command: {
-            kind: "schedule_cohort",
+            kind: "schedule_cohort" as const,
             cohortKey: "d".repeat(64),
             cohortSize: 5,
             scheduledAt: new Date(
@@ -389,25 +413,35 @@ if (!databaseUrl) {
       key: "rejection-day-1",
     });
     const base = {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journey(connectionId, 1, "rejection-day-1"),
       audienceEvidenceId: evidenceId,
       command: { kind: "create_journey" as const },
     };
     const first = await commands.proposeLifecycleDelivery(
       applicationId,
-      { ...base, idempotencyKey: "lifecycle-cmd-reject-00001" },
+      {
+        ...base,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-cmd-reject-00001",
+        ),
+      },
       "operator-1",
     );
     await commands.resolveExternalAction(
       applicationId,
       first.id,
-      { status: "rejected", reason: "not now" },
+      { status: "rejected" as const, reason: "not now" },
       "operator-1",
     );
     const second = await commands.proposeLifecycleDelivery(
       applicationId,
-      { ...base, idempotencyKey: "lifecycle-cmd-reject-00002" },
+      {
+        ...base,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-cmd-reject-00002",
+        ),
+      },
       "operator-1",
     );
     expect(second.status).toBe("pending_approval");
@@ -421,10 +455,10 @@ if (!databaseUrl) {
       key: "activation-day-2",
     });
     const request = {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journey(connectionId, 1, "activation-day-2"),
       audienceEvidenceId: evidenceId,
-      idempotencyKey: "lifecycle-cmd-state-000001",
+      idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-state-000001"),
       command: { kind: "create_journey" as const },
     };
 
@@ -440,7 +474,7 @@ if (!databaseUrl) {
 
     await connections.setEnabled(applicationId, connectionId, true);
     await connections.recordHealth(applicationId, connectionId, {
-      status: "unavailable",
+      status: "unavailable" as const,
       code: "degraded",
       message: "Provider degraded",
       retryAt: null,
@@ -463,7 +497,9 @@ if (!databaseUrl) {
     const empty = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "lifecycle-audience-empty-0001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-audience-empty-0001",
+        ),
         journey: journey(connectionId, 1, key),
         dryRun: {
           ...dryRun(journey(connectionId, 1, key), 0),
@@ -483,11 +519,11 @@ if (!databaseUrl) {
     expect(empty.evidenceId).not.toBeNull();
 
     const noData = await commands.previewLifecycleDelivery(applicationId, {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journey(connectionId, 1, key),
       audienceEvidenceId: empty.evidenceId!,
-      idempotencyKey: "lifecycle-cmd-nodata-0001",
-      command: { kind: "create_journey" },
+      idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-nodata-0001"),
+      command: { kind: "create_journey" as const },
     });
     expect(noData.ready).toBe(false);
     expect(noData.issues.map((issue) => issue.code)).toEqual(
@@ -500,7 +536,9 @@ if (!databaseUrl) {
     const revision1Evidence = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "lifecycle-audience-rev1-00001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-audience-rev1-00001",
+        ),
         journey: journey(connectionId, 1, key),
         dryRun: dryRun(journey(connectionId, 1, key)),
       },
@@ -509,11 +547,11 @@ if (!databaseUrl) {
     await commands.proposeLifecycleDelivery(
       applicationId,
       {
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journey: journey(connectionId, 1, key),
         audienceEvidenceId: revision1Evidence.evidenceId!,
-        idempotencyKey: "lifecycle-cmd-rev1-000001",
-        command: { kind: "create_journey" },
+        idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-rev1-000001"),
+        command: { kind: "create_journey" as const },
       },
       "operator-1",
     );
@@ -521,7 +559,9 @@ if (!databaseUrl) {
     const revision2Evidence = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
-        idempotencyKey: "lifecycle-audience-rev2-00001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-audience-rev2-00001",
+        ),
         journey: journey(connectionId, 2, key),
         dryRun: dryRun(journey(connectionId, 2, key)),
       },
@@ -530,11 +570,11 @@ if (!databaseUrl) {
     const revision2Action = await commands.proposeLifecycleDelivery(
       applicationId,
       {
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journey: journey(connectionId, 2, key),
         audienceEvidenceId: revision2Evidence.evidenceId!,
-        idempotencyKey: "lifecycle-cmd-rev2-000001",
-        command: { kind: "create_journey" },
+        idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-rev2-000001"),
+        command: { kind: "create_journey" as const },
       },
       "operator-1",
     );
@@ -542,17 +582,17 @@ if (!databaseUrl) {
     await commands.resolveExternalAction(
       applicationId,
       revision2Action.id,
-      { status: "approved" },
+      { status: "approved" as const },
       "operator-1",
     );
 
     const stale = await commands.previewLifecycleDelivery(applicationId, {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journey(connectionId, 1, key),
       audienceEvidenceId: revision1Evidence.evidenceId!,
-      idempotencyKey: "lifecycle-cmd-stale-00001",
+      idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-stale-00001"),
       command: {
-        kind: "pause_journey",
+        kind: "pause_journey" as const,
       },
     });
     expect(stale.ready).toBe(false);
@@ -565,18 +605,20 @@ if (!databaseUrl) {
     const applicationId = applications.cross;
     const otherApplicationId = applications.other;
     const connectionId = await createConnection(applicationId);
-    const otherConnectionId = await createConnection(otherApplicationId);
+    const otherConnectionId = IntegrationConnectionIdSchema.parse(
+      await createConnection(otherApplicationId),
+    );
     const audienceEvidence = await approvedAudience(
       otherApplicationId,
       otherConnectionId,
     );
 
     const preview = await commands.previewLifecycleDelivery(applicationId, {
-      connectionId,
+      connectionId: IntegrationConnectionIdSchema.parse(connectionId),
       journey: journey(connectionId),
       audienceEvidenceId: audienceEvidence,
-      idempotencyKey: "lifecycle-cmd-cross-000001",
-      command: { kind: "create_journey" },
+      idempotencyKey: IdempotencyKeySchema.parse("lifecycle-cmd-cross-000001"),
+      command: { kind: "create_journey" as const },
     });
     expect(preview.ready).toBe(false);
     expect(preview.issues.map((issue) => issue.code)).toContain(

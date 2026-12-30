@@ -578,7 +578,7 @@ if (!databaseUrl) {
       SELECT evidence_id::text FROM support_product_signal_evidence
        WHERE application_id = ${applicationId} AND signal_id = ${signals[0]!.id}
     `;
-    await runtime.stop();
+    await runtime!.stop();
     const secondRun = await coordinator.create({
       companyId,
       applicationId,
@@ -815,8 +815,8 @@ if (!databaseUrl) {
     );
     expect(successfulMutation.extractor.kind).toBe("deterministic");
     expect(await signalEventCount()).toEqual({
-      signals: beforeMutationStops.signals + 1,
-      events: beforeMutationStops.events + 1,
+      signals: beforeMutationStops!.signals + 1,
+      events: beforeMutationStops!.events + 1,
     });
   }, 30_000);
 }

@@ -243,7 +243,8 @@ if (!databaseUrl) {
         throw new Error("Missing winning grant");
       const winner = accepted[0].value.action;
       const loser =
-        winner.request.conversationId === fixture.candidate.conversationId
+        (winner.request as { conversationId: string }).conversationId ===
+        fixture.candidate.conversationId
           ? another
           : fixture;
       await sql`UPDATE external_actions SET status = 'failed' WHERE application_id = ${fixture.applicationId} AND id = ${winner.id}`;

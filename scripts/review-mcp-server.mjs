@@ -135,6 +135,10 @@ export function reviewRepository(cwd) {
 export const canonicalReviewRoot = (root) =>
   dirname(reviewRepository(root).common);
 
+/**
+ * @param {{close(): Promise<void>}} server
+ * @param {Pick<import("node:events").EventEmitter, "once">} [input]
+ */
 export function closeServerOnInputEnd(server, input = process.stdin) {
   input.once("end", () => {
     void server

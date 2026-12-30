@@ -491,6 +491,16 @@ export async function withValidationDatabaseLock(url, operation) {
     }
   }
 }
+/**
+ * @typedef {{name:string, execution:string, range:ReturnType<typeof resolveRange>,inputSha256:string,
+ * elapsedMs?:number,exitCode?:number,log?:string,logSha256?:string,
+ * testCounts?:ReturnType<typeof testCounts>,testFileCounts?:ReturnType<typeof testFileCounts>,
+ * sourceElapsedMs?:number,executionElapsedMs?:number}} ValidationPhase
+ */
+/**
+ * @param {ReturnType<typeof parseValidationOptions>} options
+ * @param {{root?: string, env?: NodeJS.ProcessEnv, runner?: import("./opencodereview-skill.mjs").ReviewRunner, databaseLock?: (url: string, operation: () => Promise<void>) => Promise<void>, removeLock?: typeof rmSync}} [dependencies]
+ */
 export async function validateDevelopment(
   options,
   {
@@ -506,7 +516,7 @@ export async function validateDevelopment(
     reportPath = join(directory, "report.json");
   const range = resolveRange(root, options.from),
     inputSha256 = fingerprint(root);
-  const report = {
+  const initialReport = {
     schemaVersion: 2,
     kind: "validation-suite",
     eventType: "development.validation.completed",
@@ -525,10 +535,12 @@ export async function validateDevelopment(
       reviewToolFingerprint: reviewToolFingerprint(process.env),
     },
     reason: options.reason,
-    phases: [],
+    phases: /** @type {ValidationPhase[]} */ ([]),
     status: "failed",
     acceptance: false,
   };
+  /** @type {typeof initialReport & { error?:string, cleanupError?:string, failureStage?:string, resumedFrom?: {reportPath:string,reportSha256:string} }} */
+  const report = initialReport;
   const lockPath = join(root, ".lantern-dev", "validation.lock");
   let ownLock = false;
   let failureStage = "preflight";

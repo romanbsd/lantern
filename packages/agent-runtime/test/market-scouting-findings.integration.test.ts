@@ -1,3 +1,4 @@
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { publicForumSourceProfile } from "@lantern/adapters/public-forum-source-profile";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
+  EvidenceIdSchema,
   MarketScoutingPolicyConfigSchema,
   PublicDiscussionEvidenceContentSchema,
   publicDiscussionEvidenceSource,
@@ -86,11 +88,15 @@ if (!databaseUrl) {
     cadenceHours: 12,
   });
   const changedPolicyDigest = canonicalSha256(changedPolicy);
-  const configuration = {
-    verifiedProductClaims: ["grow journal helps with cultivation planning"],
+  const verifiedProductClaims = [
+    "grow journal helps with cultivation planning",
+  ];
+  const configuration = ApplicationConfigurationSchema.parse({
+    productSummary: "A journal for cultivation planning.",
+    verifiedProductClaims,
     contentPolicy: { allowedTopics: ["cultivation"], forbiddenTopics: [] },
     contentReviewPolicy: { claimSensitivePhrases: [] },
-  };
+  });
   const application = {
     id: applicationId,
     companyId,
@@ -101,7 +107,7 @@ if (!databaseUrl) {
       publishingEnabled: false,
     },
     configuration,
-  } as ApplicationExecutionState;
+  } satisfies ApplicationExecutionState;
 
   let setup: ReturnType<typeof postgres> | undefined;
   let sql: ReturnType<typeof postgres> | undefined;
@@ -360,7 +366,7 @@ rl.on("line", (line) => {
     for (const [id, slug, name] of [
       [applicationId, "findings-app", "Findings App"],
       [otherApplicationId, "findings-other", "Findings Other"],
-    ]) {
+    ] as const) {
       await setup`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
         VALUES (${id}, ${companyId}, ${slug}, ${name}, 'active', 1000000)`;
     }
@@ -371,7 +377,7 @@ rl.on("line", (line) => {
     for (const [id, appId] of [
       [connectionId, applicationId],
       [otherConnectionId, otherApplicationId],
-    ]) {
+    ] as const) {
       await setup`INSERT INTO integration_connections
         (id, company_id, application_id, scope, provider, display_name,
          capabilities, granted_scopes, account_identity, manifest_revision,
@@ -517,7 +523,7 @@ rl.on("line", (line) => {
     ).toHaveLength(0);
     expect(
       await scoutingStore.listCurrentFindings(applicationId, {
-        currentVerifiedClaims: configuration.verifiedProductClaims,
+        currentVerifiedClaims: verifiedProductClaims,
       }),
     ).toHaveLength(1);
 
@@ -546,7 +552,7 @@ rl.on("line", (line) => {
     });
     expect(
       await scoutingStore.listCurrentFindings(applicationId, {
-        currentVerifiedClaims: configuration.verifiedProductClaims,
+        currentVerifiedClaims: verifiedProductClaims,
       }),
     ).toHaveLength(0);
     snapshot = await lifecycle.snapshot(applicationId);
@@ -607,7 +613,7 @@ rl.on("line", (line) => {
       authority: {
         connections: new PostgresIntegrationConnectionStore(sql),
         applicationCompanyId: async (id) => {
-          const rows = await sql<Array<{ company_id: string }>>`
+          const rows = await sql!<Array<{ company_id: string }>>`
             SELECT company_id::text FROM applications WHERE id = ${id}
           `;
           const resolvedCompanyId: unknown = rows[0]?.company_id;
@@ -714,7 +720,7 @@ rl.on("line", (line) => {
     await projector.runPending();
     const snapshot = await lifecycle.snapshot(applicationId);
     const observation = snapshot.observations.find((item) =>
-      item.evidenceIds.includes(collectedEvidenceId!),
+      item.evidenceIds.includes(EvidenceIdSchema.parse(collectedEvidenceId)!),
     );
     expect(observation).toBeDefined();
     const opportunity = snapshot.opportunities.find((item) =>
@@ -725,7 +731,7 @@ rl.on("line", (line) => {
       item.opportunityIds.includes(opportunity!.id),
     );
     expect(hypothesis).toBeDefined();
-    const currentClaim = configuration.verifiedProductClaims[0]!;
+    const currentClaim = verifiedProductClaims[0]!;
     const withdrawnClaim = "journal cultivation";
     const withdrawnCycleId = randomUUID();
     const withdrawnCycleKey = "2026-11-08T10:10:00.000Z";
@@ -782,7 +788,7 @@ rl.on("line", (line) => {
 
     await sql`
       UPDATE evidence_records SET expires_at = clock_timestamp() - interval '1 second'
-      WHERE application_id = ${applicationId} AND id = ${collectedEvidenceId}
+      WHERE application_id = ${applicationId} AND id = ${collectedEvidenceId!}
     `;
     expect(
       (
@@ -851,7 +857,7 @@ rl.on("line", (line) => {
   });
 
   it("defers persisted findings while paused, stopped, or on changed product claims", async () => {
-    const guardedEvidenceId = randomUUID();
+    const guardedEvidenceId = EvidenceIdSchema.parse(randomUUID());
     const guardedKey = "e".repeat(64);
     const guardedCapturedAt = "2026-11-08T10:07:00.000Z";
     await socialListening.recordMention(
@@ -938,7 +944,7 @@ rl.on("line", (line) => {
 
   it("stops when content policy changes after an opportunity and safely rejects it on resume", async () => {
     if (!sql) throw new Error("PostgreSQL fixture was not initialized");
-    const guardedEvidenceId = randomUUID();
+    const guardedEvidenceId = EvidenceIdSchema.parse(randomUUID());
     const guardedCycleId = randomUUID();
     const guardedCycleKey = "2026-11-08T10:08:00.000Z";
     await socialListening.recordMention(
@@ -1055,7 +1061,7 @@ rl.on("line", (line) => {
     expect(
       await scoutingStore.listPendingFindingsProjections(applicationId),
     ).toHaveLength(0);
-    const checkpoint = await sql<Array<{ findings_projection: unknown }>>`
+    const checkpoint = await sql!<Array<{ findings_projection: unknown }>>`
       SELECT findings_projection
         FROM market_scouting_cycle_state
        WHERE id = ${resumeCycleId} AND application_id = ${applicationId}
@@ -1092,14 +1098,14 @@ rl.on("line", (line) => {
       });
     }
 
-    await setup`INSERT INTO market_scouting_policy_revisions
+    await setup!`INSERT INTO market_scouting_policy_revisions
       (application_id, company_id, revision, config, policy_digest, created_by)
       VALUES (${applicationId}, ${companyId}, 3, ${setup!.json(changedPolicy)}, ${changedPolicyDigest}, 'test')`;
-    await setup`UPDATE market_scouting_policy_heads
+    await setup!`UPDATE market_scouting_policy_heads
       SET revision = 3, preview_digest = ${"f".repeat(64)}, updated_at = now()
       WHERE application_id = ${applicationId}`;
 
-    const latestEvidenceId = randomUUID();
+    const latestEvidenceId = EvidenceIdSchema.parse(randomUUID());
     const latestKey = "f".repeat(64);
     await socialListening.recordMention(
       publicMention({

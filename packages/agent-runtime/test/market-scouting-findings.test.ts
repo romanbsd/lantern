@@ -237,7 +237,9 @@ function setupProjector(
       createdAt: capturedAt,
     })),
     getPolicy: vi.fn(async () => currentPolicy),
-    markFindingsProjectionComplete: vi.fn(async () => true),
+    markFindingsProjectionComplete: vi
+      .fn<(input: { projection: unknown }) => Promise<boolean>>()
+      .mockResolvedValue(true),
   };
   const hydratedEvidence = {
     getManyForModel: vi.fn(async () => [evidence]),
@@ -540,7 +542,7 @@ describe("market scouting findings projector", () => {
     await harness.projector.projectCycle(harness.cycle);
 
     const projection = vi.mocked(harness.store.markFindingsProjectionComplete)
-      .mock.calls[0]?.[0].projection;
+      .mock.calls[0]![0].projection;
     expect(projection).toMatchObject({
       disposition: "projected",
       authorizingPolicyRevision: 1,

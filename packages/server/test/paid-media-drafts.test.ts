@@ -3,7 +3,7 @@ import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Evidence } from "@lantern/company-model";
-import type { PaidMediaDraftSpecInput } from "@lantern/contracts";
+import type { PaidMediaDraftSpec } from "@lantern/contracts";
 import {
   PaidMediaDraftConflictError,
   PaidMediaDraftNotFoundError,
@@ -55,10 +55,11 @@ const binding: PaidMediaBinding = {
   createdBy: "operator-1",
 };
 
-function spec(
-  overrides: Partial<PaidMediaDraftSpecInput> = {},
-): PaidMediaDraftSpecInput {
+function spec(overrides: Partial<PaidMediaDraftSpec> = {}): PaidMediaDraftSpec {
   return {
+    experimentId: null,
+    lifetimeBudgetMicros: null,
+    bidCeilingMicros: null,
     bindingId,
     campaignId,
     objective: "app_install",
@@ -74,6 +75,8 @@ function spec(
     creatives: [{ assetId, contentSha256: digest }],
     landingUrl: "https://example.com/start",
     tracking: {
+      utmContent: null,
+      utmTerm: null,
       utmSource: "google",
       utmMedium: "cpc",
       utmCampaign: "launch-2026",
@@ -360,8 +363,9 @@ function memoryDrafts() {
           endsAt: revision.spec.endsAt,
           maxAuthorizedSpendMicros: revision.spec.maxAuthorizedSpendMicros,
           effectiveWorstCaseSpendMicros:
-            revision.simulation.effectiveWorstCaseSpendMicros,
-          scheduledDays: revision.simulation.scheduledDays,
+            revision.simulation.effectiveWorstCaseSpendMicros ??
+            revision.spec.maxAuthorizedSpendMicros,
+          scheduledDays: revision.simulation.scheduledDays ?? 0,
           createdAt: revision.createdAt,
         })),
     ),
@@ -424,7 +428,9 @@ function fixture(
     listPaidMediaProviderPreviews: vi.fn(
       async (applicationId: string, draftId: string) =>
         (previewEvidence.get(applicationId) ?? [])
-          .filter((item) => item.content.draftId === draftId)
+          .filter(
+            (item) => (item.content as { draftId: string }).draftId === draftId,
+          )
           .reverse(),
     ),
   };
@@ -501,7 +507,7 @@ const base = (applicationId: string) =>
 
 async function reasonsFor(
   options: Parameters<typeof fixture>[0],
-  overrides: Partial<PaidMediaDraftSpecInput> = {},
+  overrides: Partial<PaidMediaDraftSpec> = {},
 ) {
   const { service } = fixture(options);
   const preview = await service.preview(applicationA, {
@@ -1481,6 +1487,8 @@ describe("paid-media draft routes", () => {
       { ...spec(), deviceIds: ["idfa"] },
       spec({
         tracking: {
+          utmContent: null,
+          utmTerm: null,
           utmSource: "google",
           utmMedium: "cpc",
           utmCampaign: "session-token",

@@ -1,3 +1,9 @@
+import { IdempotencyKeySchema } from "@lantern/contracts";
+import {
+  IntegrationConnectionEndpointIdSchema,
+  IntegrationConnectionIdSchema,
+  ApplicationIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   ChatwootSupportActions,
@@ -10,7 +16,7 @@ describe("Chatwoot website acknowledgement adapter", () => {
   it("normalizes the pinned 4.17.1 presenter shape and sends only the fixed public acknowledgement", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImplementation = vi.fn(
-      async (url: string | URL, init?: RequestInit) => {
+      async (url: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ url: String(url), init: init ?? {} });
         if (String(url).endsWith("/conversations/555")) {
           return Response.json({
@@ -88,9 +94,15 @@ describe("Chatwoot website acknowledgement adapter", () => {
     ).toBe(true);
     expect(context.latestMessageType).not.toBe("outgoing");
     const request = {
-      applicationId: "11111111-1111-4111-8111-111111111111",
-      connectionId: "22222222-2222-4222-8222-222222222222",
-      endpointId: "33333333-3333-4333-8333-333333333333",
+      applicationId: ApplicationIdSchema.parse(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+      connectionId: IntegrationConnectionIdSchema.parse(
+        "22222222-2222-4222-8222-222222222222",
+      ),
+      endpointId: IntegrationConnectionEndpointIdSchema.parse(
+        "33333333-3333-4333-8333-333333333333",
+      ),
       externalAccountId: "42",
       receiptId: "44444444-4444-4444-8444-444444444444",
       evidenceId: "55555555-5555-4555-8555-555555555555",
@@ -98,7 +110,7 @@ describe("Chatwoot website acknowledgement adapter", () => {
       inboxId: "7",
       conversationId: "555",
       messageId: "900",
-      idempotencyKey: "website-ack-key-01",
+      idempotencyKey: IdempotencyKeySchema.parse("website-ack-key-01"),
       context,
       provider: "chatwoot" as const,
       apiRevision: "4.17.1" as const,
@@ -137,7 +149,7 @@ describe("Chatwoot website acknowledgement adapter", () => {
   ])(
     "retains the actual %s state instead of searching backward",
     async (_name, latest, expectedType, expectedPrivate) => {
-      const fetchImplementation = vi.fn(async (url: string | URL) => {
+      const fetchImplementation = vi.fn(async (url: RequestInfo | URL) => {
         if (String(url).endsWith("/conversations/555")) {
           return Response.json({
             id: 555,
@@ -175,7 +187,7 @@ describe("Chatwoot website acknowledgement adapter", () => {
   );
 
   it("rejects an unexpected multi-message projection rather than choosing an older message", async () => {
-    const fetchImplementation = vi.fn(async (url: string | URL) =>
+    const fetchImplementation = vi.fn(async (url: RequestInfo | URL) =>
       String(url).endsWith("/conversations/555")
         ? Response.json({
             id: 555,

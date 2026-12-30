@@ -405,7 +405,7 @@ if (!databaseUrl) {
         [applicationId, ownEvidence, "2026-05-01T00:00:00Z"],
         [otherApplicationId, foreignEvidence, "2026-05-01T00:00:00Z"],
         [applicationId, futureEvidence, "2026-06-02T00:00:00Z"],
-      ]) {
+      ] as const) {
         await sql`
           INSERT INTO evidence_records (
             application_id, id, company_id, source, observed_at, content,

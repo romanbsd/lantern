@@ -1,3 +1,4 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   unifapiVcrApiKey,
@@ -9,7 +10,9 @@ import { runUnifapiPublicDataTool } from "../src/unifapi-public-data.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const runId = "22222222-2222-4222-8222-222222222222";
-const connectionId = "33333333-3333-4333-8333-333333333333";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 
 describe("UnifAPI recorded tool integration", { concurrent: false }, () => {
   it("settles recorded provider cost before projecting evidence", async () => {

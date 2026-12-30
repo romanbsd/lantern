@@ -1,3 +1,4 @@
+import type { LifecycleJourneyRevision } from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
 import {
   DittofeedApiError,
@@ -5,6 +6,7 @@ import {
   type LifecycleDeliveryProviderOutcome,
 } from "@lantern/adapters";
 import {
+  IntegrationConnectionIdSchema,
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryObserveCapability,
@@ -27,7 +29,9 @@ import {
 
 const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "a1111111-1111-4111-8111-111111111111";
-const connectionId = "d1111111-1111-4111-8111-111111111111";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "d1111111-1111-4111-8111-111111111111",
+);
 const actionId = "c1111111-1111-4111-8111-111111111111";
 const audienceEvidenceId = "e1111111-1111-4111-8111-111111111111";
 
@@ -91,7 +95,7 @@ function audienceContent() {
 }
 
 function actionRequest(
-  command: LifecycleDeliveryCommand = { kind: "create_journey" },
+  command: LifecycleDeliveryCommand = { kind: "create_journey" as const },
 ): LifecycleDeliveryActionRequest {
   return {
     kind: command.kind,
@@ -116,7 +120,7 @@ function externalAction(
     companyId,
     applicationId,
     createdAt: "2026-09-11T00:00:00.000Z",
-    createdBy: { kind: "human", id: "operator-1" },
+    createdBy: { kind: "human" as const, id: "operator-1" },
     traceId: "b1111111-1111-4111-8111-111111111111",
     causationId: null,
     correlationId: null,
@@ -127,7 +131,7 @@ function externalAction(
         ? lifecycleDeliveryPauseCapability
         : lifecycleDeliveryCapability,
     riskClass: 3,
-    status: "approved",
+    status: "approved" as const,
     request,
     requestSha256: canonicalSha256(request),
     idempotencyKey: "lifecycle-delivery:idem-1",
@@ -138,7 +142,7 @@ function externalAction(
 
 function observation() {
   return {
-    provider: lifecycleDeliveryProvider,
+    provider: lifecycleDeliveryProvider as typeof lifecycleDeliveryProvider,
     providerReference: "onboarding-day-1",
     providerSnapshotId: "9".repeat(64),
     observedAt: "2026-09-11T01:00:00.000Z",
@@ -217,13 +221,14 @@ function harness(
           companyId,
           applicationId,
           createdAt: "2026-09-01T00:00:00.000Z",
-          createdBy: { kind: "human", id: "operator-1" },
+          createdBy: { kind: "human" as const, id: "operator-1" },
           traceId: "b1111111-1111-4111-8111-111111111111",
           causationId: null,
           correlationId: null,
           provenance: [],
           scope: "application",
-          provider: lifecycleDeliveryProvider,
+          provider:
+            lifecycleDeliveryProvider as typeof lifecycleDeliveryProvider,
           displayName: "Dittofeed",
           capabilities: [lifecycleDeliveryCapability],
           secretRef: "DITTOFEED_CREDENTIAL",
@@ -232,7 +237,7 @@ function harness(
           manifestRevision: dittofeedAdapterRevision,
           enabled: true,
           health: {
-            status: "healthy",
+            status: "healthy" as const,
             code: null,
             message: null,
             retryAt: null,
@@ -281,21 +286,21 @@ function harness(
       } as never,
     })),
     evidence: {
-      get: vi.fn(async () => ({
+      get: vi.fn(async (): Promise<Evidence> => ({
         id: audienceEvidenceId,
         type: "evidence",
         schemaVersion: "1.0.0",
         companyId,
         applicationId,
         createdAt: "2026-09-10T00:00:00.000Z",
-        createdBy: { kind: "human", id: "operator-1" },
+        createdBy: { kind: "human" as const, id: "operator-1" },
         traceId: "b1111111-1111-4111-8111-111111111111",
         causationId: null,
         correlationId: null,
         provenance: [],
         source: "lifecycle:audience_dry_run",
         observedAt: "2026-09-10T00:00:00.000Z",
-        content: evidenceContent,
+        content: evidenceContent as Evidence["content"],
         contentSha256: canonicalSha256(evidenceContent),
         confidence: 1,
         sensitivity: "internal",
@@ -313,7 +318,7 @@ function harness(
         recordedObservations.push(input);
         return {} as LifecycleDeliveryObservationRecord;
       }),
-      recordRevision: vi.fn(async (input: unknown) => {
+      recordRevision: vi.fn(async (input: LifecycleJourneyRevision) => {
         recordedRevisions.push(input);
         return input;
       }),
@@ -364,7 +369,7 @@ describe("lifecycle delivery action adapter", () => {
 
   it("fails closed when the journey revision changed after approval", async () => {
     const { adapter, action, recordedObservations } = harness({
-      command: { kind: "pause_journey" },
+      command: { kind: "pause_journey" as const },
       latestRevision: {
         id: "r1111111-1111-4111-8111-111111111112",
         applicationId,
@@ -445,9 +450,9 @@ describe("lifecycle delivery action adapter", () => {
         applicationId: "a2222222-2222-4222-8222-222222222222",
         companyId,
         scope: "application",
-        provider: lifecycleDeliveryProvider,
+        provider: lifecycleDeliveryProvider as typeof lifecycleDeliveryProvider,
         enabled: true,
-        health: { status: "healthy" },
+        health: { status: "healthy" as const },
         capabilities: [lifecycleDeliveryCapability],
         grantedScopes: ["lifecycle.delivery.write"],
         manifestRevision: dittofeedAdapterRevision,
@@ -512,7 +517,7 @@ describe("lifecycle delivery action adapter", () => {
   it("refuses to dispatch a schedule whose start time has passed", async () => {
     const { adapter, action } = harness({
       command: {
-        kind: "schedule_cohort",
+        kind: "schedule_cohort" as const,
         cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-11T00:00:00.000Z",
@@ -544,7 +549,7 @@ describe("lifecycle delivery action adapter", () => {
       ) as unknown as LifecycleDeliveryPort["scheduleCohort"];
     const { adapter, action } = harness({
       command: {
-        kind: "schedule_cohort",
+        kind: "schedule_cohort" as const,
         cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
@@ -566,7 +571,7 @@ describe("lifecycle delivery action adapter", () => {
   it("proposes a deferred observation action after scheduling a cohort", async () => {
     const { adapter, action, proposedObservations } = harness({
       command: {
-        kind: "schedule_cohort",
+        kind: "schedule_cohort" as const,
         cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
@@ -590,7 +595,7 @@ describe("lifecycle delivery action adapter", () => {
   it("retries the idempotent schedule when the observation outbox fails", async () => {
     const { adapter, action } = harness({
       command: {
-        kind: "schedule_cohort",
+        kind: "schedule_cohort" as const,
         cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
@@ -613,7 +618,7 @@ describe("lifecycle delivery action adapter", () => {
   it("refuses to send a cohort after the approved snapshot expires", async () => {
     const { adapter, action } = harness({
       command: {
-        kind: "schedule_cohort",
+        kind: "schedule_cohort" as const,
         cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-10-01T00:00:00.000Z",
@@ -633,7 +638,7 @@ describe("lifecycle delivery action adapter", () => {
 
   it("allows a pause even when the application is paused", async () => {
     const { adapter, action } = harness({
-      command: { kind: "pause_journey" },
+      command: { kind: "pause_journey" as const },
       applicationActive: false,
       externalActionsEnabled: false,
       publishingEnabled: false,
@@ -675,7 +680,7 @@ describe("lifecycle delivery observation adapter", () => {
       companyId,
       applicationId,
       createdAt: "2026-09-11T12:00:00.000Z",
-      createdBy: { kind: "service", id: "lifecycle-delivery" },
+      createdBy: { kind: "service" as const, id: "lifecycle-delivery" },
       traceId: "b1111111-1111-4111-8111-111111111111",
       causationId: actionId,
       correlationId: actionId,
@@ -683,7 +688,7 @@ describe("lifecycle delivery observation adapter", () => {
       runId: null,
       capability: lifecycleDeliveryObserveCapability,
       riskClass: 0,
-      status: "approved",
+      status: "approved" as const,
       request,
       requestSha256: canonicalSha256(request),
       idempotencyKey: "lifecycle-delivery:idem-1:observe",
@@ -702,9 +707,10 @@ describe("lifecycle delivery observation adapter", () => {
           companyId,
           applicationId,
           scope: "application",
-          provider: lifecycleDeliveryProvider,
+          provider:
+            lifecycleDeliveryProvider as typeof lifecycleDeliveryProvider,
           enabled: true,
-          health: { status: "healthy" },
+          health: { status: "healthy" as const },
           capabilities: [lifecycleDeliveryCapability],
           grantedScopes: ["lifecycle.delivery.write"],
           manifestRevision: dittofeedAdapterRevision,
@@ -778,9 +784,10 @@ describe("lifecycle delivery observation adapter", () => {
           companyId,
           applicationId,
           scope: "application",
-          provider: lifecycleDeliveryProvider,
+          provider:
+            lifecycleDeliveryProvider as typeof lifecycleDeliveryProvider,
           enabled: true,
-          health: { status: "healthy" },
+          health: { status: "healthy" as const },
           capabilities: [lifecycleDeliveryCapability],
           grantedScopes: ["lifecycle.delivery.write"],
           manifestRevision: dittofeedAdapterRevision,

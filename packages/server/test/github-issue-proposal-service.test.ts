@@ -1,3 +1,17 @@
+import {
+  ApplicationIdSchema,
+  RepositoryBindingIdSchema,
+  EvidenceIdSchema,
+  RoadmapDecisionIdSchema,
+} from "@lantern/contracts";
+import {
+  buildGitHubIssueContent,
+  buildGitHubIssueCreateActionRequest,
+} from "@lantern/core";
+import {
+  RoadmapItemIdSchema,
+  IntegrationConnectionIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { GitHubIssueIntentStore } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
@@ -7,8 +21,12 @@ const applicationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const input = {
   requestId: "issue-create-request-001",
   bindingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-  roadmapItemId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-  writeConnectionId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+  roadmapItemId: RoadmapItemIdSchema.parse(
+    "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  ),
+  writeConnectionId: IntegrationConnectionIdSchema.parse(
+    "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+  ),
   baseBranch: "release/next",
   title: "Create a focused issue",
   body: "Describe the requested change and its acceptance criteria.",
@@ -21,6 +39,47 @@ describe("GitHubIssueProposalService", () => {
       bindingId: input.bindingId.toUpperCase(),
       roadmapItemId: input.roadmapItemId.toUpperCase(),
     };
+    const trustedRequest = buildGitHubIssueCreateActionRequest({
+      schemaVersion: "1.0.0",
+      kind: "github_issue_create",
+      provider: "github",
+      adapterRevision: "github-issue-create.v1",
+      applicationId: ApplicationIdSchema.parse(applicationId),
+      content: buildGitHubIssueContent({
+        applicationId,
+        bindingId: input.bindingId,
+        roadmapItemId: input.roadmapItemId,
+        title: "Store-approved title",
+        body: input.body,
+      }),
+      repository: {
+        bindingId: RepositoryBindingIdSchema.parse(input.bindingId),
+        version: 1,
+        readConnectionId: IntegrationConnectionIdSchema.parse(
+          "11111111-1111-4111-8111-111111111111",
+        ),
+        repositoryIdentity: "github://installations/920/repositories/1801",
+        owner: "lantern-test",
+        name: "issue-server",
+        baseBranch: input.baseBranch,
+      },
+      decision: {
+        id: RoadmapDecisionIdSchema.parse(
+          "22222222-2222-4222-8222-222222222222",
+        ),
+        requestSha256: "1".repeat(64),
+        citedEvidenceId: EvidenceIdSchema.parse(
+          "33333333-3333-4333-8333-333333333333",
+        ),
+        policyVersion: "1.0.0",
+      },
+      writeConnection: {
+        id: input.writeConnectionId,
+        version: 1,
+        manifestRevision: "github-issue-write.v1",
+        accountIdentity: "github://installations/920/repositories/1801",
+      },
+    });
     const auditEvents: Array<Record<string, unknown>> = [];
     const audit: AuditRecorder = async (event) => {
       auditEvents.push(event);
@@ -30,7 +89,7 @@ describe("GitHubIssueProposalService", () => {
         buildAction({
           companyId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
           idempotencyKey: `github-issue:${"e".repeat(64)}`,
-          request: { trusted: "store request" },
+          request: trustedRequest,
           requestSha256: "f".repeat(64),
           createdAt: "2026-10-20T00:00:00.000Z",
         }),
@@ -65,7 +124,7 @@ describe("GitHubIssueProposalService", () => {
           source: "operator-api",
         },
       ],
-      request: { trusted: "store request" },
+      request: trustedRequest,
       requestSha256: "f".repeat(64),
       riskClass: 3,
       runId: null,

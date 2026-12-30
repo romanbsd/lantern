@@ -378,6 +378,9 @@ export async function readBatchStatus({
   };
 }
 
+/**
+ * @param {{root?: string, receiptPath?: string, state?: string, verifyTaskReceipt?: (root: string, receipt: string) => Promise<object>, clock?: () => Date, taskLimit?: number, maxAgeMs?: number}} [options]
+ */
 export async function admitTaskReceipt({
   root = repositoryRoot,
   receiptPath,
@@ -454,6 +457,9 @@ export async function admitTaskReceipt({
   });
 }
 
+/**
+ * @param {{root?: string, from?: string, reviewReport?: string, delegateAuthorization?: string, resumeFinalCheck?: string, reason?: string, state?: string, runner?: (options: {resumeFinalCheck?: string}, context: {root: string}) => Promise<{status: string, acceptance: boolean}>, clock?: () => Date}} [options]
+ */
 export async function validateBatch({
   root = repositoryRoot,
   from,

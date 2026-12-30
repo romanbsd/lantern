@@ -179,7 +179,7 @@ describe("GooglePlayCollector", () => {
       async () =>
         new Response("failure", {
           status,
-          headers: status === 429 ? { "retry-after": "2" } : undefined,
+          headers: status === 429 ? { "retry-after": "2" } : {},
         }),
     );
     const error = await collector

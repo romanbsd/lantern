@@ -57,13 +57,13 @@ describe("MoneyMicros schema", () => {
   it("rejects decimals and negative values", () => {
     const decimal = MoneyMicrosSchema.safeParse("12.34");
     expect(decimal.success).toBe(false);
-    expect(decimal.error.issues[0]?.path).toEqual([]);
-    expect(decimal.error.issues[0]?.code).toBe("invalid_format");
+    expect(decimal.error!.issues[0]?.path).toEqual([]);
+    expect(decimal.error!.issues[0]?.code).toBe("invalid_format");
 
     const negative = MoneyMicrosSchema.safeParse("-5");
     expect(negative.success).toBe(false);
-    expect(negative.error.issues[0]?.path).toEqual([]);
-    expect(negative.error.issues[0]?.code).toBe("invalid_format");
+    expect(negative.error!.issues[0]?.path).toEqual([]);
+    expect(negative.error!.issues[0]?.code).toBe("invalid_format");
   });
 
   it("rejects values outside PostgreSQL bigint range", () => {

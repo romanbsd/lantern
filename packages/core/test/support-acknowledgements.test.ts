@@ -1,8 +1,8 @@
+import type { WebsiteAcknowledgementContext } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import {
   evaluateWebsiteAcknowledgement,
   websiteAcknowledgementIdempotencyKey,
-  type WebsiteAcknowledgementContext,
 } from "../src/support-acknowledgements.js";
 
 const context: WebsiteAcknowledgementContext = {
@@ -15,7 +15,7 @@ const context: WebsiteAcknowledgementContext = {
   latestMessagePrivate: false,
   latestMessageType: "incoming",
   firstReplyCreatedAt: null,
-  priority: "none",
+  priority: "none" as const,
   status: "open",
   labels: [],
   assigneeId: null,
@@ -81,7 +81,7 @@ describe("website acknowledgement policy", () => {
     ["bot", { assigneeType: "bot" }],
     ["team", { teamId: "9" }],
     ["replied", { firstReplyCreatedAt: "2026-10-20T09:59:00.000Z" }],
-    ["urgent", { priority: "urgent" }],
+    ["urgent", { priority: "urgent" as const }],
     ["human label", { labels: ["lantern:needs-human"] }],
     ["email continuation", { continuityViaEmail: true }],
     ["native greeting", { greetingEnabled: true }],

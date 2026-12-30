@@ -135,8 +135,9 @@ describe("GitHubClient", () => {
     expect(first.nextPageUrl).toBe(
       "https://api.github.com/repositories/222/issues?page=2",
     );
+    if (!first.nextPageUrl) throw new Error("Missing next page");
     const second = await client.listIssues("acme", "widgets", {
-      pageUrl: first.nextPageUrl ?? undefined,
+      pageUrl: first.nextPageUrl,
     });
     expect(second.issues).toHaveLength(1);
     expect(second.nextPageUrl).toBeNull();

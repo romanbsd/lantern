@@ -1,7 +1,19 @@
+import type { AuditRecorder } from "@lantern/observability";
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
+import { AssetIdSchema, ObservationIdSchema } from "@lantern/contracts";
+import {
+  RoadmapDecisionIdSchema,
+  RoadmapItemIdSchema,
+  IdempotencyKeySchema,
+} from "@lantern/contracts";
 import type { PlayListingMetricsService } from "../src/play-listing-metrics-service.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import {
+  ApprovalIdSchema,
+  EvidenceIdSchema,
+  StoreListingProposalIdSchema,
+  StoreListingSnapshotIdSchema,
   ApplicationConfigurationSchema,
   ApplicationIdSchema,
   MoneyMicrosSchema,
@@ -39,7 +51,9 @@ const serviceId = "payload-cms";
 const applicationId = ApplicationIdSchema.parse(
   "a1111111-1111-4111-8111-111111111111",
 );
-const approvalId = "b1111111-1111-4111-8111-111111111111";
+const approvalId = ApprovalIdSchema.parse(
+  "b1111111-1111-4111-8111-111111111111",
+);
 const actionId = "c1111111-1111-4111-8111-111111111111";
 const integrationConnectionId = "e1111111-1111-4111-8111-111111111111";
 const opportunityId = "f1111111-1111-4111-8111-111111111111";
@@ -73,7 +87,7 @@ function operatorApplication(): OperatorApplication {
 
 function database(): DatabaseClient {
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
-  return { sql, db: {} as never, close: async () => {} };
+  return sqlFixtureDatabase(sql);
 }
 
 function stores() {
@@ -107,7 +121,7 @@ function stores() {
     ) => ({
       id: approvalId,
       applicationId,
-      assetId: "d1111111-1111-4111-8111-111111111111",
+      assetId: AssetIdSchema.parse("d1111111-1111-4111-8111-111111111111"),
       status,
       requestedAt: "2026-09-02T00:00:00.000Z",
       resolvedAt: "2026-09-02T00:01:00.000Z",
@@ -123,6 +137,7 @@ function stores() {
     async (action: ExternalAction): Promise<ExternalAction> => action,
   );
   const externalActions: ExternalActionCommandStore = {
+    findByIdempotencyKey: async () => null,
     propose: proposeExternalAction,
     list: async () => [],
     pendingApprovals: async () => [],
@@ -176,12 +191,28 @@ function stores() {
     recordHealth: async () => integrationConnection,
   };
   const queuedRun = {
+    type: "run" as const,
+    schemaVersion: "1.0.0" as const,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    createdBy: { kind: "human" as const, id: "test" },
+    traceId: crypto.randomUUID(),
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    role: "analyst",
+    input: {},
+    status: "queued" as const,
+    parentRunId: null,
+    startedAt: null,
+    completedAt: null,
     id: "12121212-1212-4212-8212-121212121212",
     companyId: integrationConnection.companyId,
     applicationId,
     capability: "integration.health.check",
   } as Run;
-  const createRun = vi.fn(async () => queuedRun);
+  const createRun = vi
+    .fn<(input: Record<string, unknown>) => Promise<typeof queuedRun>>()
+    .mockResolvedValue(queuedRun);
   const listingTargetContent: StoreListingProposal["targetContent"] = {
     defaultLocale: "en-US",
     localizations: [
@@ -201,11 +232,15 @@ function stores() {
     reviews: [],
   };
   const listingProposal: StoreListingProposal = {
-    id: "44444444-4444-4444-8444-444444444444",
+    id: StoreListingProposalIdSchema.parse(
+      "44444444-4444-4444-8444-444444444444",
+    ),
     applicationId,
     platform: "apple_app_store",
     externalAppId: "123456789",
-    baseSnapshotId: "45454545-4545-4454-8454-454545454545",
+    baseSnapshotId: StoreListingSnapshotIdSchema.parse(
+      "45454545-4545-4454-8454-454545454545",
+    ),
     baseRevisionSha256: "a".repeat(64),
     targetContent: listingTargetContent,
     targetContentSha256: canonicalSha256(listingTargetContent),
@@ -217,7 +252,9 @@ function stores() {
         value: "Mindful microdosing",
       },
     ],
-    evidenceIds: ["46464646-4646-4464-8464-464646464646"],
+    evidenceIds: [
+      EvidenceIdSchema.parse("46464646-4646-4464-8464-464646464646"),
+    ],
     opportunityIds: [],
     status: "current",
     createdBy: "operator",
@@ -276,8 +313,12 @@ function stores() {
         freshness: 1,
       },
       score: 0.77,
-      observationIds: ["b2222222-2222-4222-8222-222222222222"],
-      evidenceIds: ["c2222222-2222-4222-8222-222222222222"],
+      observationIds: [
+        ObservationIdSchema.parse("b2222222-2222-4222-8222-222222222222"),
+      ],
+      evidenceIds: [
+        EvidenceIdSchema.parse("c2222222-2222-4222-8222-222222222222"),
+      ],
       evaluatedAt: "2026-09-05T10:01:00.000Z",
       evaluatedBy: actor.id,
       requestId: actor.requestId,
@@ -334,8 +375,8 @@ function stores() {
   const triageProductFeedback: ProductFeedbackStore["triage"] = vi.fn(
     async () => ({
       ...feedback,
-      status: "planned",
-      priority: "high",
+      status: "planned" as const,
+      priority: "high" as const,
       version: 2,
       triageReason: "Validated need",
     }),
@@ -346,9 +387,11 @@ function stores() {
     triage: triageProductFeedback,
   };
   const roadmapItem = {
-    id: "95959595-9595-4595-8595-959595959595",
+    id: RoadmapItemIdSchema.parse("95959595-9595-4595-8595-959595959595"),
     applicationId,
-    requestId: "96969696-9696-4696-8696-969696969696",
+    requestId: IdempotencyKeySchema.parse(
+      "96969696-9696-4696-8696-969696969696",
+    ),
     requestSha256:
       "0000000000000000000000000000000000000000000000000000000000000000".slice(
         0,
@@ -356,7 +399,9 @@ function stores() {
       ),
     title: "Reduce onboarding drop-off",
     problem: "Users abandon onboarding before activation",
-    originEvidenceId: "97979797-9797-4797-8797-979797979797",
+    originEvidenceId: EvidenceIdSchema.parse(
+      "97979797-9797-4797-8797-979797979797",
+    ),
     originOpportunityId: null,
     createdBy: "payload-user:7",
     createdAt: "2026-09-06T10:00:00.000Z",
@@ -367,7 +412,9 @@ function stores() {
   const createRoadmapDecision: ProductRoadmapDecisionStore["createDecision"] =
     vi.fn(async (input) => ({
       decision: {
-        id: "98989898-9898-4898-8898-989898989898",
+        id: RoadmapDecisionIdSchema.parse(
+          "98989898-9898-4898-8898-989898989898",
+        ),
         applicationId: input.applicationId,
         roadmapItemId: input.roadmapItemId,
         requestId: input.requestId,
@@ -424,9 +471,9 @@ function stores() {
 
 function application(options: {
   stores: ReturnType<typeof stores>;
-  record?: ReturnType<typeof vi.fn>;
+  record?: AuditRecorder;
 }) {
-  const record = options.record ?? vi.fn(async () => undefined);
+  const record = vi.fn(options.record ?? (async () => undefined));
   const audit: AuditStore = {
     record,
     search: async () => ({ events: [], nextCursor: null }),
@@ -479,7 +526,9 @@ describe("Payload command boundary", () => {
           type: "customer_voice.privacy_request",
           applicationId,
           input: {
-            requestId: "86868686-8686-4686-8686-868686868686",
+            requestId: IdempotencyKeySchema.parse(
+              "86868686-8686-4686-8686-868686868686",
+            ),
             evidenceId: "87878787-8787-4787-8787-878787878787",
             action: "redact",
             reason: "Customer requested suppression",
@@ -716,7 +765,9 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "ga4_collection.queue",
-          requestId: "20202020-2020-4020-8020-202020202020",
+          requestId: IdempotencyKeySchema.parse(
+            "20202020-2020-4020-8020-202020202020",
+          ),
           applicationId,
           input,
         },
@@ -759,7 +810,9 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "ga4_collection.queue",
-          requestId: "20202020-2020-4020-8020-202020202020",
+          requestId: IdempotencyKeySchema.parse(
+            "20202020-2020-4020-8020-202020202020",
+          ),
           applicationId,
           input,
         },
@@ -809,7 +862,9 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "search_console_collection.queue",
-          requestId: "30303030-3030-4030-8030-303030303030",
+          requestId: IdempotencyKeySchema.parse(
+            "30303030-3030-4030-8030-303030303030",
+          ),
           applicationId,
           input,
         },
@@ -844,7 +899,9 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "search_console_collection.queue",
-          requestId: "30303030-3030-4030-8030-303030303030",
+          requestId: IdempotencyKeySchema.parse(
+            "30303030-3030-4030-8030-303030303030",
+          ),
           applicationId,
           input: { ...input, expectedSiteUrl: "https://other.example/" },
         },
@@ -1051,7 +1108,9 @@ describe("Payload command boundary", () => {
         command: {
           type: "google_play_listing_collection.queue",
           applicationId,
-          requestId: "30303030-3030-4030-8030-303030303030",
+          requestId: IdempotencyKeySchema.parse(
+            "30303030-3030-4030-8030-303030303030",
+          ),
           input,
         },
       });
@@ -1070,7 +1129,9 @@ describe("Payload command boundary", () => {
         eventType: "store_listing.google_play.queued",
         applicationId,
         metadata: expect.objectContaining({
-          requestId: "30303030-3030-4030-8030-303030303030",
+          requestId: IdempotencyKeySchema.parse(
+            "30303030-3030-4030-8030-303030303030",
+          ),
         }),
       }),
     );
@@ -1097,7 +1158,9 @@ describe("Payload command boundary", () => {
       { ...connection, scope: "portfolio" },
       {
         ...connection,
-        applicationId: "99999999-9999-4999-8999-999999999999",
+        applicationId: ApplicationIdSchema.parse(
+          "99999999-9999-4999-8999-999999999999",
+        ),
       },
       { ...connection, enabled: false },
       { ...connection, capabilities: [] },
@@ -1119,7 +1182,9 @@ describe("Payload command boundary", () => {
           command: {
             type: "google_play_listing_collection.queue",
             applicationId,
-            requestId: "30303030-3030-4030-8030-303030303030",
+            requestId: IdempotencyKeySchema.parse(
+              "30303030-3030-4030-8030-303030303030",
+            ),
             input,
           },
         });
@@ -1172,7 +1237,9 @@ describe("Payload command boundary", () => {
           command: {
             type: "apple_store_listing_collection.queue",
             applicationId,
-            requestId: "40404040-4040-4040-8040-404040404040",
+            requestId: IdempotencyKeySchema.parse(
+              "40404040-4040-4040-8040-404040404040",
+            ),
             input,
           },
         });
@@ -1206,7 +1273,9 @@ describe("Payload command boundary", () => {
           command: {
             type: "apple_store_listing_collection.queue",
             applicationId,
-            requestId: "40404040-4040-4040-8040-404040404040",
+            requestId: IdempotencyKeySchema.parse(
+              "40404040-4040-4040-8040-404040404040",
+            ),
             input,
           },
         });
@@ -1234,7 +1303,9 @@ describe("Payload command boundary", () => {
     const { app, record } = application({ stores: state });
     const input = {
       connectionId: integrationConnectionId,
-      idempotencyKey: "apptweak-keywords-2026-09-08",
+      idempotencyKey: IdempotencyKeySchema.parse(
+        "apptweak-keywords-2026-09-08",
+      ),
       accountIdentity: "accounts/lantern",
       keywords: ["microdosing", "mushroom growing"],
       country: "us",
@@ -1263,7 +1334,9 @@ describe("Payload command boundary", () => {
         applicationId,
         role: "aso-release-manager",
         capability: "aso.keyword_metrics.collect.apptweak",
-        idempotencyKey: `apptweak-keyword-metrics:${applicationId}:${input.idempotencyKey}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `apptweak-keyword-metrics:${applicationId}:${input.idempotencyKey}`,
+        ),
         input: expect.objectContaining({ maxCreditCost: 100 }),
       }),
     );
@@ -1318,7 +1391,7 @@ describe("Payload command boundary", () => {
     const { app, record } = application({ stores: state });
     const input = {
       connectionId: integrationConnectionId,
-      idempotencyKey: "market-map-2026-09-08",
+      idempotencyKey: IdempotencyKeySchema.parse("market-map-2026-09-08"),
       country: "US",
       freshnessDays: 7,
       operation: { kind: "market_map", keyword: "mushroom growing" },
@@ -1342,7 +1415,9 @@ describe("Payload command boundary", () => {
       expect.objectContaining({
         role: "growth-analyst",
         capability: "aso.market.collect.app_market",
-        idempotencyKey: `app-market:${applicationId}:${input.idempotencyKey}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `app-market:${applicationId}:${input.idempotencyKey}`,
+        ),
         input,
       }),
     );
@@ -1399,7 +1474,9 @@ describe("Payload command boundary", () => {
     const { app } = application({ stores: state });
     const input = {
       connectionId: integrationConnectionId,
-      idempotencyKey: "aso-connect-validation-2026-09-09",
+      idempotencyKey: IdempotencyKeySchema.parse(
+        "aso-connect-validation-2026-09-09",
+      ),
       operation: {
         kind: "validate_proposal",
         proposalId: "44444444-4444-4444-8444-444444444444",
@@ -1419,7 +1496,9 @@ describe("Payload command boundary", () => {
       expect.objectContaining({
         role: "aso-release-manager",
         capability: "aso.listing.inspect.aso_connect",
-        idempotencyKey: `aso-connect:${applicationId}:${input.idempotencyKey}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `aso-connect:${applicationId}:${input.idempotencyKey}`,
+        ),
         input: expect.objectContaining(input),
       }),
     );
@@ -1479,7 +1558,9 @@ describe("Payload command boundary", () => {
     const input = {
       connectionId: integrationConnectionId,
       proposalId: state.listingProposal.id,
-      requestId: "aso-connect-publication-2026-09-09",
+      requestId: IdempotencyKeySchema.parse(
+        "aso-connect-publication-2026-09-09",
+      ),
     };
     const response = await request(app)
       .post("/internal/payload/commands")
@@ -1502,7 +1583,9 @@ describe("Payload command boundary", () => {
         riskClass: 2,
         status: "pending_approval",
         approvalId: expect.any(String),
-        idempotencyKey: `aso-connect-publication:${connection.id}:${input.requestId}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `aso-connect-publication:${connection.id}:${input.requestId}`,
+        ),
         request: expect.objectContaining({
           connectionId: integrationConnectionId,
           bundleId: "com.example.spore",
@@ -1618,7 +1701,9 @@ describe("Payload command boundary", () => {
     const input = {
       connectionId: integrationConnectionId,
       proposalId: googleProposal.id,
-      requestId: "google-play-publication-2026-09-09",
+      requestId: IdempotencyKeySchema.parse(
+        "google-play-publication-2026-09-09",
+      ),
     };
     const response = await request(app)
       .post("/internal/payload/commands")
@@ -1640,7 +1725,9 @@ describe("Payload command boundary", () => {
         riskClass: 2,
         status: "pending_approval",
         approvalId: expect.any(String),
-        idempotencyKey: `google-play-publication:${connection.id}:${input.requestId}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `google-play-publication:${connection.id}:${input.requestId}`,
+        ),
         request: expect.objectContaining({
           connectionId: integrationConnectionId,
           packageName,
@@ -1734,7 +1821,9 @@ describe("Payload command boundary", () => {
 
     state.integrationConnections.get = async () => ({
       ...connection,
-      applicationId: "f1111111-1111-4111-8111-111111111111",
+      applicationId: ApplicationIdSchema.parse(
+        "f1111111-1111-4111-8111-111111111111",
+      ),
     });
     const rejected = await request(app)
       .post("/internal/payload/commands")
@@ -1900,7 +1989,9 @@ describe("Payload command boundary", () => {
     const state = stores();
     const { app, record } = application({ stores: state });
     const input = {
-      requestId: "81818181-8181-4181-8181-818181818181",
+      requestId: IdempotencyKeySchema.parse(
+        "81818181-8181-4181-8181-818181818181",
+      ),
       evidenceId: "82828282-8282-4282-8282-828282828282",
       action: "delete",
       reason: "Customer supplied private details in their request",
@@ -1951,7 +2042,9 @@ describe("Payload command boundary", () => {
           type: "customer_voice.privacy_request",
           applicationId,
           input: {
-            requestId: "83838383-8383-4383-8383-838383838383",
+            requestId: IdempotencyKeySchema.parse(
+              "83838383-8383-4383-8383-838383838383",
+            ),
             evidenceId: "84848484-8484-4484-8484-848484848484",
             action: "redact",
             reason: "Requested by customer",
@@ -1976,7 +2069,9 @@ describe("Payload command boundary", () => {
           type: "product_feedback.submit",
           applicationId,
           input: {
-            requestId: "93939393-9393-4393-8393-939393939393",
+            requestId: IdempotencyKeySchema.parse(
+              "93939393-9393-4393-8393-939393939393",
+            ),
             text,
             category: "feature_request",
             platform: "ios",
@@ -2015,10 +2110,12 @@ describe("Payload command boundary", () => {
           applicationId,
           feedbackId: "91919191-9191-4191-8191-919191919191",
           input: {
-            requestId: "94949494-9494-4494-8494-949494949494",
+            requestId: IdempotencyKeySchema.parse(
+              "94949494-9494-4494-8494-949494949494",
+            ),
             expectedVersion: 1,
             status: "planned",
-            priority: "high",
+            priority: "high" as const,
             reason,
           },
         },
@@ -2046,7 +2143,9 @@ describe("Payload command boundary", () => {
           type: "product_roadmap_item.create",
           applicationId,
           input: {
-            requestId: "96969696-9696-4696-8696-969696969696",
+            requestId: IdempotencyKeySchema.parse(
+              "96969696-9696-4696-8696-969696969696",
+            ),
             title: "Reduce onboarding drop-off",
             problem: "Users abandon onboarding before activation",
             originEvidenceId: "97979797-9797-4797-8797-979797979797",
@@ -2066,7 +2165,9 @@ describe("Payload command boundary", () => {
         eventType: "product.roadmap_item_created",
         companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         metadata: expect.objectContaining({
-          roadmapItemId: "95959595-9595-4595-8595-959595959595",
+          roadmapItemId: RoadmapItemIdSchema.parse(
+            "95959595-9595-4595-8595-959595959595",
+          ),
           replayed: false,
         }),
       }),
@@ -2081,9 +2182,13 @@ describe("Payload command boundary", () => {
         command: {
           type: "product_roadmap_decision.decide",
           applicationId,
-          roadmapItemId: "95959595-9595-4595-8595-959595959595",
+          roadmapItemId: RoadmapItemIdSchema.parse(
+            "95959595-9595-4595-8595-959595959595",
+          ),
           input: {
-            requestId: "99999999-9999-4999-8999-999999999999",
+            requestId: IdempotencyKeySchema.parse(
+              "99999999-9999-4999-8999-999999999999",
+            ),
             action: "propose",
             citedEvidenceId: "97979797-9797-4797-8797-979797979797",
             supersedesDecisionId: null,
@@ -2095,7 +2200,9 @@ describe("Payload command boundary", () => {
     expect(state.createRoadmapDecision).toHaveBeenCalledWith(
       expect.objectContaining({
         applicationId,
-        roadmapItemId: "95959595-9595-4595-8595-959595959595",
+        roadmapItemId: RoadmapItemIdSchema.parse(
+          "95959595-9595-4595-8595-959595959595",
+        ),
         action: "propose",
       }),
     );
@@ -2104,7 +2211,9 @@ describe("Payload command boundary", () => {
         eventType: "product.roadmap_decision_recorded",
         companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         metadata: expect.objectContaining({
-          decisionId: "98989898-9898-4898-8898-989898989898",
+          decisionId: RoadmapDecisionIdSchema.parse(
+            "98989898-9898-4898-8898-989898989898",
+          ),
           verdict: "accepted",
         }),
       }),
@@ -2122,9 +2231,13 @@ describe("Payload command boundary", () => {
         actor: { id: "payload-user:7" },
         command: {
           type: "product_roadmap_item.create",
-          applicationId: "b2222222-2222-4222-8222-222222222222",
+          applicationId: ApplicationIdSchema.parse(
+            "b2222222-2222-4222-8222-222222222222",
+          ),
           input: {
-            requestId: "96969696-9696-4696-8696-969696969696",
+            requestId: IdempotencyKeySchema.parse(
+              "96969696-9696-4696-8696-969696969696",
+            ),
             title: "Reduce onboarding drop-off",
             problem: "Users abandon onboarding before activation",
             originEvidenceId: "97979797-9797-4797-8797-979797979797",
@@ -2149,10 +2262,14 @@ describe("Payload command boundary", () => {
           type: "product_roadmap_item.create",
           applicationId,
           input: {
-            requestId: "96969696-9696-4696-8696-969696969696",
+            requestId: IdempotencyKeySchema.parse(
+              "96969696-9696-4696-8696-969696969696",
+            ),
             title: "Reduce onboarding drop-off",
             problem: "Users abandon onboarding before activation",
-            originEvidenceId: "97979797-9797-4797-8797-979797979797",
+            originEvidenceId: EvidenceIdSchema.parse(
+              "97979797-9797-4797-8797-979797979797",
+            ),
             originOpportunityId: null,
           },
         },
@@ -2447,8 +2564,7 @@ describe("Play listing CSV authenticated command boundary", () => {
     const { default: express } = await import("express");
     const { createPayloadCommandsRouter } =
       await import("../src/routes/payload-commands.js");
-    const { OperatorCommandService } =
-      await import("../src/operator-command-service.js");
+
     const { createLogger } = await import("@lantern/observability");
     const preview = vi.fn(async () => ({ preview: true }));
     const status = vi.fn(async (requestedApplicationId: string) => ({
@@ -2456,7 +2572,7 @@ describe("Play listing CSV authenticated command boundary", () => {
       state: "read_only",
     }));
     const ingest = vi.fn(async () => ({ imported: true }));
-    const commands = new OperatorCommandService({
+    const commands = testOperatorCommands({
       marketScouting: { status } as never,
       playListingMetrics: {
         preview,
@@ -2476,7 +2592,9 @@ describe("Play listing CSV authenticated command boundary", () => {
     );
     const input = {
       csv: "Date\n",
-      requestId: "33333333-3333-4333-8333-333333333333",
+      requestId: IdempotencyKeySchema.parse(
+        "33333333-3333-4333-8333-333333333333",
+      ),
       expectedPackageName: "org.example.app",
       previewSha256: "a".repeat(64),
       scopeConfirmed: true,

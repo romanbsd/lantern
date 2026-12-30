@@ -571,7 +571,6 @@ function context(overrides: { pageLimit?: number; itemLimit?: number } = {}) {
     },
     output: null,
     error: null,
-    requestedBy: { kind: "service", id: "scheduler" },
     startedAt: "2026-09-04T06:00:00Z",
     completedAt: null,
   };
@@ -615,7 +614,7 @@ const connection: IntegrationConnection = {
   accountIdentity,
   manifestRevision: "v1",
   enabled: true,
-  healthStatus: "healthy",
-  healthDetail: null,
+  health: { status: "healthy", code: null, message: null, retryAt: null },
+  updatedAt: "2026-09-04T05:00:00Z",
   lastCheckedAt: "2026-09-04T05:00:00Z",
 };

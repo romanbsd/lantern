@@ -1,10 +1,13 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { runUnifapiPublicDataTool } from "../src/unifapi-public-data.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const runId = "22222222-2222-4222-8222-222222222222";
 const billedCallId = "33333333-3333-4333-8333-333333333333";
-const connectionId = "44444444-4444-4444-8444-444444444444";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
 
 const result = {
   provider: "unifapi" as const,
@@ -72,7 +75,15 @@ function providerResponse() {
 }
 
 function request() {
-  return { connectionId, query: result.query };
+  return {
+    connectionId,
+    query: result.query,
+    location: "us",
+    language: "en",
+    device: "mobile" as const,
+    page: 1,
+    limit: 10,
+  };
 }
 
 describe("runUnifapiPublicDataTool", () => {

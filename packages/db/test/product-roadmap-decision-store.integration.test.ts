@@ -1,7 +1,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { RoadmapItemSchema, type RoadmapItem } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  OpportunityIdSchema,
+  RoadmapItemIdSchema,
+  RoadmapItemSchema,
+  type RoadmapItem,
+} from "@lantern/contracts";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -26,9 +33,13 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "10000000-0000-4000-8000-000000000001";
   const applicationId = "20000000-0000-4000-8000-000000000001";
-  const otherApplicationId = "20000000-0000-4000-8000-000000000002";
+  const otherApplicationId = ApplicationIdSchema.parse(
+    "20000000-0000-4000-8000-000000000002",
+  );
   const evidenceId = "30000000-0000-4000-8000-000000000001";
-  const otherApplicationEvidenceId = "30000000-0000-4000-8000-000000000002";
+  const otherApplicationEvidenceId = EvidenceIdSchema.parse(
+    "30000000-0000-4000-8000-000000000002",
+  );
   const opportunityId = "40000000-0000-4000-8000-000000000001";
   let setup: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
@@ -119,7 +130,7 @@ if (!databaseUrl) {
     await expect(
       store.createItem(
         roadmapItem({
-          id: randomUUID(),
+          id: RoadmapItemIdSchema.parse(randomUUID()),
           requestId: randomUUID(),
           originEvidenceId: otherApplicationEvidenceId,
         }),
@@ -128,9 +139,9 @@ if (!databaseUrl) {
     await expect(
       store.createItem(
         roadmapItem({
-          id: randomUUID(),
+          id: RoadmapItemIdSchema.parse(randomUUID()),
           requestId: randomUUID(),
-          originOpportunityId: randomUUID(),
+          originOpportunityId: OpportunityIdSchema.parse(randomUUID()),
         }),
       ),
     ).rejects.toBeInstanceOf(RoadmapOpportunityNotFoundError);
@@ -145,7 +156,10 @@ if (!databaseUrl) {
     const store = new PostgresProductRoadmapDecisionStore(sql);
     const item = (
       await store.createItem(
-        roadmapItem({ id: randomUUID(), requestId: randomUUID() }),
+        roadmapItem({
+          id: RoadmapItemIdSchema.parse(randomUUID()),
+          requestId: randomUUID(),
+        }),
       )
     ).item;
 
@@ -264,7 +278,7 @@ if (!databaseUrl) {
     const withDecision = (
       await store.createItem(
         roadmapItem({
-          id: randomUUID(),
+          id: RoadmapItemIdSchema.parse(randomUUID()),
           requestId: randomUUID(),
           title: "Has an accepted decision",
         }),
@@ -273,7 +287,7 @@ if (!databaseUrl) {
     const withoutDecision = (
       await store.createItem(
         roadmapItem({
-          id: randomUUID(),
+          id: RoadmapItemIdSchema.parse(randomUUID()),
           requestId: randomUUID(),
           title: "No decision yet",
         }),
@@ -281,7 +295,7 @@ if (!databaseUrl) {
     ).item;
     await store.createItem(
       roadmapItem({
-        id: randomUUID(),
+        id: RoadmapItemIdSchema.parse(randomUUID()),
         requestId: randomUUID(),
         applicationId: otherApplicationId,
         originEvidenceId: otherApplicationEvidenceId,

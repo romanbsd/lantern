@@ -59,7 +59,9 @@ function database(options: {
     }
     return [];
   }) as unknown as Sql;
-  sql.begin = async (callback) => {
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     const transaction = (async (
       strings: TemplateStringsArray,
       ...values: unknown[]
@@ -88,9 +90,9 @@ function database(options: {
     }) as unknown as Sql;
     // postgres.js uses a generic transactional callback; the fake preserves
     // the behavior exercised by this repository without emulating the client.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
     return callback(transaction);
-  };
+  }) as unknown as typeof sql.begin;
   return sql;
 }
 

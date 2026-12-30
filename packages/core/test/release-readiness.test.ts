@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CampaignIdSchema,
   CampaignSchema,
   ReleaseArtifactSchema,
   type Campaign,
@@ -214,7 +215,9 @@ describe("evaluateReleaseCampaignReadiness", () => {
       },
       artifact: {
         ...artifact(),
-        campaignId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        campaignId: CampaignIdSchema.parse(
+          "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        ),
       },
     });
 

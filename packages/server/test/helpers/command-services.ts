@@ -127,6 +127,12 @@ export function testOperatorServices(
     ...(overrides.posthogContractSchedules
       ? { posthogContractSchedules: overrides.posthogContractSchedules }
       : {}),
+    ...(overrides.marketScouting
+      ? { marketScouting: overrides.marketScouting }
+      : {}),
+    ...(overrides.playListingMetrics
+      ? { playListingMetrics: overrides.playListingMetrics }
+      : {}),
     ...(overrides.repositoryBindings
       ? { repositoryBindings: overrides.repositoryBindings }
       : {}),

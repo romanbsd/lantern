@@ -257,7 +257,7 @@ describe("bounded public forum reader", () => {
   it("times out slow DNS and slow bodies", async () => {
     const slowDns = dependencies("<main>unused</main>");
     slowDns.timeoutMs = 10;
-    slowDns.lookup = vi.fn(() => new Promise(() => undefined));
+    slowDns.lookup = vi.fn(() => new Promise<never>(() => undefined));
     await expect(
       discoverForumThreads({
         source: eligible,

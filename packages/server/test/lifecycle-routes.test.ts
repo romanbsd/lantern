@@ -1,7 +1,14 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { InvalidExperimentTransitionError } from "@lantern/core";
 import {
+  OpportunityIdSchema,
+  AssetIdSchema,
+  EvidenceIdSchema,
+  ExperimentIdSchema,
+  HypothesisIdSchema,
+  ObservationIdSchema,
   ApplicationIdSchema,
   type Hypothesis,
   type Observation,
@@ -33,26 +40,26 @@ const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function database(): DatabaseClient {
-  const sql = (async () => []) as DatabaseClient["sql"];
-  sql.begin = async <T>(
+  const sql = (async () => []) as unknown as DatabaseClient["sql"];
+  sql.begin = (async <T>(
     callback: (tx: DatabaseClient["sql"]) => Promise<T>,
   ) => {
     return callback(sql);
-  };
-  return { sql, db: {} as never, close: async () => {} };
+  }) as unknown as typeof sql.begin;
+  return sqlFixtureDatabase(sql);
 }
 
 function app({
   lifecycle,
   audit,
 }: {
-  lifecycle: LifecycleStore;
+  lifecycle: Partial<LifecycleStore>;
   audit?: AuditStore;
 }) {
   return createApp({
     database: database(),
-    lifecycleStore: lifecycle,
-    audit,
+    lifecycleStore: lifecycle as LifecycleStore,
+    ...(audit ? { audit } : {}),
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
@@ -63,12 +70,14 @@ describe("lifecycle routes", () => {
     const snapshot = {
       observations: [
         {
-          id: "11111111-1111-4111-8111-111111111111",
+          id: ObservationIdSchema.parse("11111111-1111-4111-8111-111111111111"),
           applicationId,
           observedAt: "2026-09-01T09:00:00.000Z",
           sourceType: "operator",
           statement: "Baseline observed.",
-          evidenceIds: ["11111111-1111-4111-8111-111111111111"],
+          evidenceIds: [
+            EvidenceIdSchema.parse("11111111-1111-4111-8111-111111111111"),
+          ],
           confidence: 0.9,
         } satisfies Observation,
       ],
@@ -89,6 +98,7 @@ describe("lifecycle routes", () => {
       createOpportunity: vi.fn(),
       createHypothesis: vi.fn(),
       createExperiment: vi.fn(),
+      materializeAgentCandidates: vi.fn(),
       transitionExperiment: vi.fn(),
     } as LifecycleStore;
     const response = await request(app({ lifecycle })).get(
@@ -105,25 +115,25 @@ describe("lifecycle routes", () => {
       .fn<LifecycleStore["createObservation"]>()
       .mockImplementation(async (value) => ({
         ...value,
-        id: "11111111-1111-4111-8111-111111111111",
+        id: ObservationIdSchema.parse("11111111-1111-4111-8111-111111111111"),
       }));
     const createOpportunity = vi
       .fn<LifecycleStore["createOpportunity"]>()
       .mockImplementation(async (value) => ({
         ...value,
-        id: "11111111-1111-4111-8111-111111111111",
+        id: OpportunityIdSchema.parse("11111111-1111-4111-8111-111111111111"),
       }));
     const createHypothesis = vi
       .fn<LifecycleStore["createHypothesis"]>()
       .mockImplementation(async (value) => ({
         ...value,
-        id: "11111111-1111-4111-8111-111111111111",
+        id: HypothesisIdSchema.parse("11111111-1111-4111-8111-111111111111"),
       }));
     const createExperiment = vi
       .fn<LifecycleStore["createExperiment"]>()
       .mockImplementation(async (value) => ({
         ...value,
-        status: "draft",
+        status: "draft" as const,
         autonomyLevel: "L1",
         result: null,
         confidence: null,
@@ -139,6 +149,7 @@ describe("lifecycle routes", () => {
       createOpportunity,
       createHypothesis,
       createExperiment,
+      materializeAgentCandidates: vi.fn(),
       transitionExperiment: vi.fn(),
     } as LifecycleStore;
     const server = app({ lifecycle });
@@ -146,7 +157,9 @@ describe("lifecycle routes", () => {
       observedAt: "2026-09-01T00:00:00.000Z",
       sourceType: "operator",
       statement: "Organic conversions fell 5%.",
-      evidenceIds: ["11111111-1111-4111-8111-111111111112"],
+      evidenceIds: [
+        EvidenceIdSchema.parse("11111111-1111-4111-8111-111111111112"),
+      ],
       confidence: 0.74,
       expiresAt: "2026-10-01T00:00:00.000Z",
     } satisfies Partial<Observation>;
@@ -216,10 +229,10 @@ describe("lifecycle routes", () => {
       hypothesisId: hypothesis.body.id,
       title: "Rebalance first-purchase messaging",
       audience: "new users",
-      channel: "email",
+      channel: "email" as const,
       message: "Try step 2 with 30% discount.",
       mechanism: "Shortened onboarding prompt.",
-      assetIds: ["a2222222-2222-4222-8222-222222222222"],
+      assetIds: [AssetIdSchema.parse("a2222222-2222-4222-8222-222222222222")],
       primaryMetric: "conversion_rate",
       guardrails: ["support_ticket_volume"],
       baseline: null,
@@ -230,9 +243,9 @@ describe("lifecycle routes", () => {
     };
     const createdExperiment = {
       ...experimentPayload,
-      id: "a2222222-2222-4222-8222-222222222221",
+      id: ExperimentIdSchema.parse("a2222222-2222-4222-8222-222222222221"),
       applicationId,
-      status: "draft",
+      status: "draft" as const,
       autonomyLevel: "L1" as const,
       result: null,
       confidence: null,
@@ -255,7 +268,7 @@ describe("lifecycle routes", () => {
       applicationId,
       id: expect.stringMatching(uuidPattern),
       ...experimentPayload,
-      status: "draft",
+      status: "draft" as const,
       autonomyLevel: "L1",
       result: null,
       confidence: null,
@@ -279,6 +292,7 @@ describe("lifecycle routes", () => {
       createOpportunity,
       createHypothesis: vi.fn(),
       createExperiment: vi.fn(),
+      materializeAgentCandidates: vi.fn(),
       transitionExperiment: vi.fn(),
     } as LifecycleStore;
     const response = await request(app({ lifecycle }))
@@ -296,7 +310,7 @@ describe("lifecycle routes", () => {
         confidence: 0.73,
         risk: "low",
         derivation: {
-          method: "deterministic",
+          method: "deterministic" as const,
           ruleId: "operator.supplied",
           ruleVersion: "1.0.0",
           deduplicationKey: "operator-controlled",
@@ -313,16 +327,18 @@ describe("lifecycle routes", () => {
     const transitionExperiment = vi
       .fn<LifecycleStore["transitionExperiment"]>()
       .mockResolvedValue({
-        id: "11111111-1111-4111-8111-111111111111",
+        id: ExperimentIdSchema.parse("11111111-1111-4111-8111-111111111111"),
         applicationId,
-        hypothesisId: "11111111-1111-4111-8111-111111111111",
+        hypothesisId: HypothesisIdSchema.parse(
+          "11111111-1111-4111-8111-111111111111",
+        ),
         title: "Rebalance first-purchase messaging",
-        status: "running",
+        status: "running" as const,
         audience: "new users",
-        channel: "email",
+        channel: "email" as const,
         message: "Try step 2 with 30% discount.",
         mechanism: "Shortened onboarding prompt.",
-        assetIds: ["a2222222-2222-4222-8222-222222222222"],
+        assetIds: [AssetIdSchema.parse("a2222222-2222-4222-8222-222222222222")],
         primaryMetric: "conversion_rate",
         guardrails: ["support_ticket_volume"],
         baseline: null,
@@ -344,6 +360,7 @@ describe("lifecycle routes", () => {
       createOpportunity: vi.fn(),
       createHypothesis: vi.fn(),
       createExperiment: vi.fn(),
+      materializeAgentCandidates: vi.fn(),
       transitionExperiment,
     } as LifecycleStore;
     const response = await request(app({ lifecycle }))
@@ -359,12 +376,12 @@ describe("lifecycle routes", () => {
       applicationId,
       hypothesisId: "11111111-1111-4111-8111-111111111111",
       title: "Rebalance first-purchase messaging",
-      status: "running",
+      status: "running" as const,
       audience: "new users",
-      channel: "email",
+      channel: "email" as const,
       message: "Try step 2 with 30% discount.",
       mechanism: "Shortened onboarding prompt.",
-      assetIds: ["a2222222-2222-4222-8222-222222222222"],
+      assetIds: [AssetIdSchema.parse("a2222222-2222-4222-8222-222222222222")],
       primaryMetric: "conversion_rate",
       guardrails: ["support_ticket_volume"],
       baseline: null,
@@ -397,16 +414,18 @@ describe("lifecycle routes", () => {
     const transitionExperiment = vi
       .fn<LifecycleStore["transitionExperiment"]>()
       .mockResolvedValue({
-        id: "11111111-1111-4111-8111-111111111171",
+        id: ExperimentIdSchema.parse("11111111-1111-4111-8111-111111111171"),
         applicationId,
-        hypothesisId: "11111111-1111-4111-8111-111111111172",
+        hypothesisId: HypothesisIdSchema.parse(
+          "11111111-1111-4111-8111-111111111172",
+        ),
         title: "Retargeting pilot",
-        status: "won",
+        status: "won" as const,
         audience: "inactive users",
-        channel: "push",
+        channel: "push" as const,
         message: "Come back with a 10% credit.",
         mechanism: "Retargeting message frequency.",
-        assetIds: ["a3333333-3333-4333-8333-333333333333"],
+        assetIds: [AssetIdSchema.parse("a3333333-3333-4333-8333-333333333333")],
         primaryMetric: "reactivation_rate",
         guardrails: ["opt_out_rate"],
         baseline: 0.1,
@@ -428,6 +447,7 @@ describe("lifecycle routes", () => {
       createOpportunity: vi.fn(),
       createHypothesis: vi.fn(),
       createExperiment: vi.fn(),
+      materializeAgentCandidates: vi.fn(),
       transitionExperiment,
     } as LifecycleStore;
     const record = vi.fn<AuditStore["record"]>(async () => undefined);
@@ -458,12 +478,12 @@ describe("lifecycle routes", () => {
       applicationId,
       hypothesisId: "11111111-1111-4111-8111-111111111172",
       title: "Retargeting pilot",
-      status: "won",
+      status: "won" as const,
       audience: "inactive users",
-      channel: "push",
+      channel: "push" as const,
       message: "Come back with a 10% credit.",
       mechanism: "Retargeting message frequency.",
-      assetIds: ["a3333333-3333-4333-8333-333333333333"],
+      assetIds: [AssetIdSchema.parse("a3333333-3333-4333-8333-333333333333")],
       primaryMetric: "reactivation_rate",
       guardrails: ["opt_out_rate"],
       baseline: 0.1,
@@ -496,10 +516,10 @@ describe("lifecycle routes", () => {
       expect.objectContaining({
         eventType: "experiment.transitioned",
         applicationId,
-        actor: { kind: "human", id: operator.user.id },
+        actor: { kind: "human" as const, id: operator.user.id },
         metadata: {
           aggregateId: "11111111-1111-4111-8111-111111111171",
-          status: "won",
+          status: "won" as const,
           requestId,
         },
       }),
@@ -514,12 +534,12 @@ describe("lifecycle routes", () => {
         applicationId,
         hypothesisId: "11111111-1111-4111-8111-111111111192",
         title: "Retargeting pilot",
-        status: "won",
+        status: "won" as const,
         audience: "inactive users",
-        channel: "push",
+        channel: "push" as const,
         message: "Come back with a 10% credit.",
         mechanism: "Retargeting message frequency.",
-        assetIds: ["a3333333-3333-4333-8333-333333333333"],
+        assetIds: [AssetIdSchema.parse("a3333333-3333-4333-8333-333333333333")],
         primaryMetric: "reactivation_rate",
         guardrails: ["opt_out_rate"],
         baseline: 0.1,
@@ -541,6 +561,7 @@ describe("lifecycle routes", () => {
       createOpportunity: vi.fn(),
       createHypothesis: vi.fn(),
       createExperiment: vi.fn(),
+      materializeAgentCandidates: vi.fn(),
       transitionExperiment,
     } as LifecycleStore;
 
@@ -585,6 +606,7 @@ describe("lifecycle routes", () => {
         createOpportunity: vi.fn(),
         createHypothesis: vi.fn(),
         createExperiment: vi.fn(),
+        materializeAgentCandidates: vi.fn(),
         transitionExperiment,
       } as LifecycleStore;
       const response = await request(app({ lifecycle }))

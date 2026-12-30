@@ -280,7 +280,7 @@ describe("EveHost", () => {
       streamIndex: 1024,
       output: { answer: "native" },
     });
-    expect(budget.settlements[0].actualCostMicros).toBe("1250");
+    expect(budget.settlements[0]!.actualCostMicros).toBe("1250");
   });
 
   it("preserves the specific quota refusal through native delivery/session settlement", async () => {
@@ -307,7 +307,7 @@ describe("EveHost", () => {
     expect(bindings.binding?.error).toMatchObject({
       code: "MODEL_CALL_FAILED",
     });
-    expect(budget.settlements[0].actualCostMicros).toBe("0");
+    expect(budget.settlements[0]!.actualCostMicros).toBe("0");
   });
 
   it("retains native cancellation rather than replacing it with a generic session failure", async () => {
@@ -1500,7 +1500,7 @@ async function nativeEvents(
             position: { line: 0, index },
             endOfLine: index === facts.length - 1,
           },
-        } as SessionStreamEvent;
+        } as unknown as SessionStreamEvent;
     })(),
   ))
     result.push(event);

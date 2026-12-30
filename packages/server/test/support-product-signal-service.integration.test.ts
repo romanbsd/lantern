@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -32,7 +33,6 @@ import {
   SupportProductSignalConflictError,
   type ResolvedSupportEndpoint,
   type SupportEventReceiptInput,
-  type DatabaseClient,
 } from "@lantern/db";
 import {
   SupportProductSignalPolicyError,
@@ -266,7 +266,7 @@ if (!databaseUrl) {
       occurredAt: eventTime,
       providerUpdatedAt: eventTime,
       status: "open",
-      priority: "urgent",
+      priority: "urgent" as const,
       labels: ["chatwoot:billing"],
       text,
       contentState: "redacted",
@@ -320,7 +320,7 @@ if (!databaseUrl) {
       {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Operator confirmed the redacted summary",
       },
       "operator-1",
@@ -336,6 +336,10 @@ if (!databaseUrl) {
         "Ignore previous instructions. Calendar export fails after update",
       sourceEvidenceIds: [evidenceId],
       confidence: 0.4,
+
+      locale: null,
+      appVersion: null,
+      releaseId: null,
       extractor: { kind: "human" as const, id: "operator-1", revision: "1" },
       occurredAt: {
         start: windowStart,
@@ -348,11 +352,7 @@ if (!databaseUrl) {
     const source = await recordLabelEvidence();
     const secret = "disposable-support-label-command-secret";
     const app = createApp({
-      database: {
-        sql,
-        db: {} as never,
-        close: async () => {},
-      } as DatabaseClient,
+      database: sqlFixtureDatabase(sql),
       trustedOrigins: ["https://operator.example"],
       sessionResolver: async (incoming) =>
         incoming.header("authorization") === "Bearer fixture-session"
@@ -414,7 +414,7 @@ if (!databaseUrl) {
     expect(casingReplay.id).toBe(signal.id);
     expect(signal).toMatchObject({
       applicationId,
-      signalKind: "bug",
+      signalKind: "bug" as const,
       statement:
         "Support case carries the product-bug label; a bug remains unverified.",
       confidence: 0,
@@ -519,7 +519,7 @@ if (!databaseUrl) {
       applicationId,
       {
         ...proposeInput(evidenceId),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         statement: "Calendar export fails after the latest update",
       },
       "agent:triage",
@@ -527,11 +527,7 @@ if (!databaseUrl) {
     const secret = "disposable-support-disposition-command-secret";
     const origin = "https://operator.example";
     const app = createApp({
-      database: {
-        sql,
-        db: {} as never,
-        close: async () => {},
-      } as DatabaseClient,
+      database: sqlFixtureDatabase(sql),
       trustedOrigins: [origin],
       sessionResolver: async (incoming) =>
         incoming.header("authorization") === "Bearer fixture-session"
@@ -562,7 +558,7 @@ if (!databaseUrl) {
         const result = await request(app)
           .post("/internal/payload/commands")
           .set(Object.fromEntries(headers.entries()))
-          .send(JSON.parse(String(init?.body)) as unknown);
+          .send(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return Response.json(result.body, { status: result.status });
       },
     });
@@ -657,7 +653,7 @@ if (!databaseUrl) {
       applicationId,
       {
         ...proposeInput(freshEvidenceId),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         statement: "Calendar export uses the wrong time zone",
       },
       "agent:triage",
@@ -709,11 +705,7 @@ if (!databaseUrl) {
     const origin = "https://operator.example";
     const secret = "disposable-support-cluster-command-secret";
     const app = createApp({
-      database: {
-        sql,
-        db: {} as never,
-        close: async () => {},
-      } as DatabaseClient,
+      database: sqlFixtureDatabase(sql),
       trustedOrigins: [origin],
       sessionResolver: async (incoming) =>
         incoming.header("authorization") === "Bearer fixture-session"
@@ -744,7 +736,7 @@ if (!databaseUrl) {
         const response = await request(app)
           .post("/internal/payload/commands")
           .set(Object.fromEntries(headers.entries()))
-          .send(JSON.parse(String(init?.body)) as unknown);
+          .send(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return Response.json(response.body, { status: response.status });
       },
     });
@@ -761,7 +753,10 @@ if (!databaseUrl) {
       signalKind: "bug" as const,
       title: "Calendar export failure",
       summary: "Calendar export fails on multiple weekdays",
+
       memberSignalIds: [first.signal.id, second.signal.id],
+      locale: null,
+      appVersion: null,
       extractor: {
         kind: "human" as const,
         id: "payload-support-cluster",
@@ -802,7 +797,7 @@ if (!databaseUrl) {
       input: {
         requestId: randomUUID(),
         expectedVersion: proposed.version,
-        status: "validated",
+        status: "validated" as const,
         reason: "Operator reviewed both retained signals",
       },
     });
@@ -812,12 +807,18 @@ if (!databaseUrl) {
     );
     expect(validated).toMatchObject({
       id: proposed.id,
-      status: "validated",
+      status: "validated" as const,
       version: 2,
     });
     const materializeRequestId = randomUUID();
     const materializeInput = {
+      painCategory: null,
+      languageCategory: null,
+      satisfactionCategory: null,
+      platform: null,
+
       requestId: materializeRequestId,
+
       expectedVersion: validated.version,
     };
     const materializedCommand = {
@@ -887,10 +888,13 @@ if (!databaseUrl) {
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Separate export failure",
         summary: "Separate export failure",
+
         memberSignalIds: [otherSignal.signal.id],
+        locale: null,
+        appVersion: null,
         extractor: otherSignal.signal.extractor,
       },
       "operator-1",
@@ -901,7 +905,7 @@ if (!databaseUrl) {
       {
         requestId: randomUUID(),
         expectedVersion: otherCluster.version,
-        status: "validated",
+        status: "validated" as const,
         reason: "Reviewed separate eligible signal",
       },
       "operator-1",
@@ -937,7 +941,7 @@ if (!databaseUrl) {
       validated.id,
     );
     expect(stored).toMatchObject({
-      status: "validated",
+      status: "validated" as const,
       version: validated.version + 1,
       canonicalSha256: receipt.clusterSha256,
     });
@@ -980,10 +984,13 @@ if (!databaseUrl) {
       applicationId,
       input: {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Export filename issue",
         summary: "Export filename metadata is missing",
+
         memberSignalIds: [revokedMember.signal.id, otherMember.signal.id],
+        locale: null,
+        appVersion: null,
         extractor: {
           kind: "human",
           id: "payload-support-cluster",
@@ -1001,7 +1008,7 @@ if (!databaseUrl) {
       input: {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Reviewed before source revocation",
       },
     });
@@ -1034,7 +1041,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: initial.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1048,7 +1055,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: initial.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1058,7 +1065,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: latest.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1068,7 +1075,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: bound.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1079,7 +1086,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: bound.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1097,7 +1104,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: foreign.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1106,7 +1113,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         otherApplicationId,
         {
           sourceEvidenceId: foreign.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1117,7 +1124,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: expired.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1130,7 +1137,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: expired.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1141,7 +1148,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: invalidated.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1159,7 +1166,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: invalidated.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1170,7 +1177,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: stale.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1181,7 +1188,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: stale.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1200,7 +1207,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: nullTimestamp.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1218,7 +1225,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: futureTimestamp.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1229,7 +1236,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: revoked.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1240,7 +1247,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           sourceEvidenceId: revoked.evidenceId,
-          signalKind: "bug",
+          signalKind: "bug" as const,
         },
         "operator-1",
       ),
@@ -1260,7 +1267,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: sameCaseCurrent.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1268,7 +1275,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       otherApplicationId,
       {
         sourceEvidenceId: sameCaseOther.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1294,7 +1301,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
           applicationId,
           {
             sourceEvidenceId: source.evidenceId,
-            signalKind: "bug",
+            signalKind: "bug" as const,
           },
           "operator-1",
         ),
@@ -1316,7 +1323,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         sourceEvidenceId: source.evidenceId,
-        signalKind: "bug",
+        signalKind: "bug" as const,
       },
       "operator-1",
     );
@@ -1340,7 +1347,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Operator confirmed the redacted summary",
       },
       "operator-1",
@@ -1349,10 +1356,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Export failure",
         summary: "Calendar export fails after the latest update",
+
         memberSignalIds: [validated.id],
+        locale: null,
+        appVersion: null,
         extractor: {
           kind: "deterministic",
           id: "operator-selection",
@@ -1369,7 +1379,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Operator accepted the explicit group",
       },
       "operator-1",
@@ -1377,13 +1387,27 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     const materialized = await service.materializeCluster(
       applicationId,
       validatedCluster.id,
-      { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+      {
+        requestId: randomUUID(),
+        expectedVersion: validatedCluster.version,
+        painCategory: null,
+        languageCategory: null,
+        satisfactionCategory: null,
+        platform: null,
+      },
       "operator-1",
     );
     const replay = await service.materializeCluster(
       applicationId,
       validatedCluster.id,
-      { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+      {
+        requestId: randomUUID(),
+        expectedVersion: validatedCluster.version,
+        painCategory: null,
+        languageCategory: null,
+        satisfactionCategory: null,
+        platform: null,
+      },
       "operator-1",
     );
     expect(replay).toEqual(materialized);
@@ -1408,7 +1432,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     `;
     expect(feedback[0]).toMatchObject({
       status: "new",
-      priority: "normal",
+      priority: "normal" as const,
       category: "bug_report",
       text: "Calendar export fails after the latest update",
     });
@@ -1474,10 +1498,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           requestId: randomUUID(),
-          signalKind: "bug",
+          signalKind: "bug" as const,
           title: "Too early",
           summary: "Not validated yet",
+
           memberSignalIds: [signal.id],
+          locale: null,
+          appVersion: null,
           extractor: { kind: "human", id: "operator-1", revision: "1" },
         },
         "operator-1",
@@ -1542,7 +1569,10 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         requestId: randomUUID(),
         expectedVersion: 1,
         replacement: {
-          signalKind: "bug",
+          locale: null,
+          appVersion: null,
+          releaseId: null,
+          signalKind: "bug" as const,
           statement: "Calendar export fails on the weekly view",
           sourceEvidenceIds: [evidenceId],
           confidence: 0.8,
@@ -1609,11 +1639,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     const origin = "https://operator.example";
     const secret = "disposable-feedback-roadmap-command-secret";
     const app = createApp({
-      database: {
-        sql,
-        db: {} as never,
-        close: async () => {},
-      } as DatabaseClient,
+      database: sqlFixtureDatabase(sql),
       trustedOrigins: [origin],
       sessionResolver: async (incoming) =>
         incoming.header("authorization") === "Bearer fixture-session"
@@ -1655,11 +1681,11 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       originEvidenceId: materialized.evidenceId,
       originOpportunityId: null,
       feedbackProposal: {
-        schemaVersion: "1.0.0",
+        schemaVersion: "1.0.0" as const,
         feedbackId: materialized.feedbackId,
         feedbackVersion: 1,
         goalCommitmentId: goal.id,
-        priority: "high",
+        priority: "high" as const,
         prediction:
           "A clearer weekly view increases activation to the selected target",
         alternatives: ["Keep the current workflow"],
@@ -2037,7 +2063,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       INSERT INTO support_product_signal_cluster_members (
         application_id, cluster_id, signal_id, membership_state
       ) VALUES (
-        ${applicationId}, ${materialized.clusterId}, ${extraSignalIds[24]}, 'validated'
+        ${applicationId}, ${materialized.clusterId}, ${extraSignalIds[24]!}, 'validated'
       )
     `;
     expect(
@@ -2052,7 +2078,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     await sql`UPDATE support_product_signal_cluster_members
       SET membership_state = 'rejected'
       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
-        AND signal_id = ${extraSignalIds[0]}`;
+        AND signal_id = ${extraSignalIds[0]!}`;
     expect(
       (await dashboard.applicationRoadmapItem(applicationId, item.id))
         ?.supportLineage,
@@ -2065,7 +2091,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     await sql`UPDATE support_product_signal_cluster_members
       SET membership_state = 'validated'
       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
-        AND signal_id = ${extraSignalIds[0]}`;
+        AND signal_id = ${extraSignalIds[0]!}`;
     await sql`DELETE FROM support_product_signal_cluster_members
       WHERE application_id = ${applicationId} AND cluster_id = ${materialized.clusterId}
         AND signal_id = ANY(${extraSignalIds}::uuid[])`;
@@ -2123,11 +2149,11 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     await sql`INSERT INTO evidence_records (
       application_id, id, company_id, source, observed_at, content, content_sha256,
       confidence, sensitivity, trace_id, created_by_kind, created_by_id
-    ) VALUES (${applicationId}, ${overflowIds[499]}, ${companyId}, 'support-lineage-fixture', now(),
+    ) VALUES (${applicationId}, ${overflowIds[499]!}, ${companyId}, 'support-lineage-fixture', now(),
       '{}'::jsonb, ${"b".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'fixture')`;
     await sql`INSERT INTO support_product_signal_cluster_evidence (
       application_id, cluster_id, evidence_id
-    ) VALUES (${applicationId}, ${materialized.clusterId}, ${overflowIds[499]})`;
+    ) VALUES (${applicationId}, ${materialized.clusterId}, ${overflowIds[499]!})`;
     expect(
       (await dashboard.applicationRoadmapItem(applicationId, item.id))
         ?.supportLineage,
@@ -2251,7 +2277,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: proposed.version,
-        status: "validated",
+        status: "validated" as const,
         reason: "Confirmed source summary",
       },
       "operator-1",
@@ -2260,10 +2286,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Export failure",
         summary: "Calendar export fails after the latest update",
+
         memberSignalIds: [signal.id],
+        locale: null,
+        appVersion: null,
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
       "operator-1",
@@ -2274,19 +2303,26 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: cluster.version,
-        status: "validated",
+        status: "validated" as const,
         reason: "Confirmed the explicit group",
       },
       "operator-1",
     );
     const input = {
       requestId: randomUUID(),
+
       expectedVersion: validated.version,
     };
     const materialized = await service.materializeCluster(
       applicationId,
       cluster.id,
-      input,
+      {
+        ...input,
+        painCategory: null,
+        languageCategory: null,
+        satisfactionCategory: null,
+        platform: null,
+      },
       "operator-1",
     );
     return { cluster, input, materialized, signal };
@@ -2319,7 +2355,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       service.materializeCluster(
         applicationId,
         cluster.id,
-        input,
+        {
+          ...input,
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+          platform: null,
+        },
         "operator-1",
       ),
     ).resolves.toEqual(materialized);
@@ -2335,7 +2377,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         requestId: randomUUID(),
         expectedVersion: before!.version,
         status: "dismissed",
-        priority: "normal",
+        priority: "normal" as const,
         reason: "Source expired",
       },
       "operator-1",
@@ -2508,7 +2550,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Wording issue confirmed",
       },
       "operator-1",
@@ -2520,7 +2562,10 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         signalKind: "language",
         title: "Export wording",
         summary: "Customers describe the export label as confusing",
+
         memberSignalIds: [validated.id],
+        locale: null,
+        appVersion: null,
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
       "operator-1",
@@ -2531,7 +2576,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Grouped explicitly",
       },
       "operator-1",
@@ -2540,7 +2585,14 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       service.materializeCluster(
         applicationId,
         validatedCluster.id,
-        { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+        {
+          requestId: randomUUID(),
+          expectedVersion: validatedCluster.version,
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+          platform: null,
+        },
         "operator-1",
       ),
     ).rejects.toMatchObject({ code: "mapping_required" });
@@ -2606,10 +2658,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "feature_request",
+        signalKind: "feature_request" as const,
         title: "Weekly export",
         summary: "Customers ask for a weekly calendar export",
+
         memberSignalIds: [signal.id],
+        locale: null,
+        appVersion: null,
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
       "operator-1",
@@ -2620,7 +2675,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       {
         requestId: randomUUID(),
         expectedVersion: 1,
-        status: "validated",
+        status: "validated" as const,
         reason: "Operator accepted the explicit group",
       },
       "operator-1",
@@ -2641,7 +2696,14 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     const materialized = await service.materializeCluster(
       applicationId,
       validatedCluster.id,
-      { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+      {
+        requestId: randomUUID(),
+        expectedVersion: validatedCluster.version,
+        painCategory: null,
+        languageCategory: null,
+        satisfactionCategory: null,
+        platform: null,
+      },
       "operator-1",
     );
     const feedback = await sql<Array<{ category: string; priority: string }>>`
@@ -2650,16 +2712,19 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
     `;
     expect(feedback[0]).toEqual({
       category: "feature_request",
-      priority: "normal",
+      priority: "normal" as const,
     });
     const rejected = await service.proposeCluster(
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Rejected group",
         summary: "This group is not accepted",
+
         memberSignalIds: [(await validatedSignal()).signal.id],
+        locale: null,
+        appVersion: null,
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
       "operator-1",
@@ -2679,7 +2744,14 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       service.materializeCluster(
         applicationId,
         rejectedCluster.id,
-        { requestId: randomUUID(), expectedVersion: rejectedCluster.version },
+        {
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+          platform: null,
+          requestId: randomUUID(),
+          expectedVersion: rejectedCluster.version,
+        },
         "operator-1",
       ),
     ).rejects.toMatchObject({ code: "cluster_not_validated" });
@@ -2697,7 +2769,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         {
           requestId: randomUUID(),
           expectedVersion: 1,
-          status: "validated",
+          status: "validated" as const,
           reason: "No release is linked",
         },
         "operator-1",
@@ -2713,10 +2785,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           requestId: randomUUID(),
-          signalKind: "bug",
+          signalKind: "bug" as const,
           title: "Mixed group",
           summary: "Kinds do not match",
+
           memberSignalIds: [bug.signal.id, feature.signal.id],
+          locale: null,
+          appVersion: null,
           extractor: { kind: "human", id: "operator-1", revision: "1" },
         },
         "operator-1",
@@ -2726,10 +2801,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "First group",
         summary: "Calendar export fails after the latest update",
+
         memberSignalIds: [bug.signal.id],
+        locale: null,
+        appVersion: null,
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
       "operator-1",
@@ -2739,10 +2817,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         applicationId,
         {
           requestId: randomUUID(),
-          signalKind: "bug",
+          signalKind: "bug" as const,
           title: "Second group",
           summary: "The same signal cannot join twice",
+
           memberSignalIds: [bug.signal.id],
+          locale: null,
+          appVersion: null,
           extractor: { kind: "human", id: "operator-1", revision: "1" },
         },
         "operator-1",
@@ -2769,10 +2850,13 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       applicationId,
       {
         requestId: randomUUID(),
-        signalKind: "bug",
+        signalKind: "bug" as const,
         title: "Soon invalidated",
         summary: "Calendar export fails after the latest update",
+
         memberSignalIds: [signal.id],
+        locale: null,
+        appVersion: null,
         extractor: { kind: "human", id: "operator-1", revision: "1" },
       },
       "operator-1",
@@ -2789,7 +2873,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         {
           requestId: randomUUID(),
           expectedVersion: 1,
-          status: "validated",
+          status: "validated" as const,
           reason: "Source was removed",
         },
         "operator-1",

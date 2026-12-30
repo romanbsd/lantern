@@ -195,7 +195,9 @@ describe("PublicationCoordinator", () => {
         error instanceof AggregateError ? error : null,
       );
     expect(failure).toBeInstanceOf(AggregateError);
-    const errors = (failure?.errors ?? []) as readonly unknown[];
+    const errors = (
+      failure instanceof AggregateError ? failure.errors : []
+    ) as readonly unknown[];
     expect(errors.map((error) => (error as Error).message)).toEqual([
       "provider unavailable",
       "database unavailable",

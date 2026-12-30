@@ -8,7 +8,10 @@ import { requireTransactionHandle } from "../src/transaction-handle.js";
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 const APPLICATION_ID = "22222222-2222-4222-8222-222222222222";
 
-function evidenceRecord(source: string, content: unknown): Evidence {
+function evidenceRecord(
+  source: string,
+  content: Evidence["content"],
+): Evidence {
   return {
     id: "33333333-3333-4333-8333-333333333333",
     type: "evidence",
@@ -42,7 +45,7 @@ function handle(property: "begin" | "savepoint"): Sql {
     throw new Error("statement reached");
   }) as unknown as Sql;
   query.json = ((value: unknown) => value) as Sql["json"];
-  query[property] = (() => undefined) as never;
+  Object.assign(query, { [property]: () => undefined });
   return query;
 }
 

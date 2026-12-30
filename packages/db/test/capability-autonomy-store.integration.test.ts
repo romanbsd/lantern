@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  MoneyMicrosSchema,
   CapabilityAutonomyPolicyBodySchema,
   type CapabilityAutonomyActor,
   type CapabilityAutonomyPolicyBody,
@@ -323,7 +324,7 @@ if (!databaseUrl) {
       await expect(
         rawInsert({
           ...policy({ actionType: "constraint_post" }),
-          maxSpendPerActionMicros: "1",
+          maxSpendPerActionMicros: MoneyMicrosSchema.parse("1"),
         }),
       ).rejects.toThrow(/level_authority/);
       const body = policy({ actionType: "range_post" });

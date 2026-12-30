@@ -220,39 +220,73 @@ describe("support product signal policy", () => {
 
   it("requires an explicit category for pain, language, and satisfaction", () => {
     expect(() =>
-      feedbackCategoryForSignal({ signalKind: "pain", mapping: {} }),
+      feedbackCategoryForSignal({
+        signalKind: "pain",
+        mapping: {
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+        },
+      }),
     ).toThrow(expect.objectContaining({ code: "mapping_required" }));
     expect(
       feedbackCategoryForSignal({
         signalKind: "pain",
-        mapping: { painCategory: "usability" },
+        mapping: {
+          languageCategory: null,
+          satisfactionCategory: null,
+          painCategory: "usability",
+        },
       }),
     ).toBe("usability");
     expect(
       feedbackCategoryForSignal({
         signalKind: "language",
-        mapping: { languageCategory: "content" },
+        mapping: {
+          painCategory: null,
+          satisfactionCategory: null,
+          languageCategory: "content",
+        },
       }),
     ).toBe("content");
     expect(
       feedbackCategoryForSignal({
         signalKind: "satisfaction",
-        mapping: { satisfactionCategory: "other" },
+        mapping: {
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: "other",
+        },
       }),
     ).toBe("other");
-    expect(feedbackCategoryForSignal({ signalKind: "bug", mapping: {} })).toBe(
-      "bug_report",
-    );
+    expect(
+      feedbackCategoryForSignal({
+        signalKind: "bug",
+        mapping: {
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+        },
+      }),
+    ).toBe("bug_report");
     expect(
       feedbackCategoryForSignal({
         signalKind: "feature_request",
-        mapping: {},
+        mapping: {
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+        },
       }),
     ).toBe("feature_request");
     expect(
       feedbackCategoryForSignal({
         signalKind: "release_regression",
-        mapping: {},
+        mapping: {
+          painCategory: null,
+          languageCategory: null,
+          satisfactionCategory: null,
+        },
       }),
     ).toBe("bug_report");
   });

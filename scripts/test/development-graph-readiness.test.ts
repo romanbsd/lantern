@@ -57,9 +57,23 @@ function testTransport(
 }
 function probeClient() {
   return {
-    connect: vi.fn(async () => undefined),
+    connect: vi
+      .fn<
+        (
+          transport: object,
+          options: { timeout: number; signal: AbortSignal },
+        ) => Promise<void>
+      >()
+      .mockResolvedValue(undefined),
     close: vi.fn(async () => undefined),
-    listTools: vi.fn(async () => ({ tools: names.map((name) => ({ name })) })),
+    listTools: vi
+      .fn<
+        (
+          params: object,
+          options: { signal: AbortSignal; timeout: number },
+        ) => Promise<{ tools: { name: string }[] }>
+      >()
+      .mockResolvedValue({ tools: names.map((name) => ({ name })) }),
     callTool: vi.fn(async ({ name }: { name: string }) => {
       switch (name) {
         case "lantern_index_status":
@@ -705,7 +719,9 @@ describe("no provider spend without graph", () => {
           reason:
             "Cannot verify the local OCR runtime; run `ocr --version` and follow docs/ocr-local-repair.md before review dispatch",
         });
-        expect(report.result.reason).not.toContain("secret path");
+        expect(
+          "reason" in report.result ? report.result.reason : undefined,
+        ).not.toContain("secret path");
         expect(runner.mock.calls.map(([name]) => name)).toEqual(["preview"]);
         expect(graphProbe).not.toHaveBeenCalled();
       } finally {
@@ -743,7 +759,7 @@ describe("no provider spend without graph", () => {
         status: "not_reviewed",
         reason: "No changed files in the selected range",
       });
-      expect(report.preview).toMatchObject({
+      expect("preview" in report ? report.preview : undefined).toMatchObject({
         totalFiles: 0,
         reviewable: 0,
         excluded: 0,

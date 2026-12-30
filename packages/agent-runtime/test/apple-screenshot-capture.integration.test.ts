@@ -203,9 +203,11 @@ if (!databaseUrl) {
     const imageFetch = vi.fn<typeof fetch>(
       async () =>
         new Response(
-          options.badImage
-            ? Buffer.from("not an image")
-            : (options.imageBytes ?? png),
+          new Uint8Array(
+            options.badImage
+              ? Buffer.from("not an image")
+              : (options.imageBytes ?? png),
+          ),
           {
             headers: { "content-type": "image/png" },
           },

@@ -34,6 +34,7 @@ const privateHealth = [
     status: "ready",
   },
 ];
+/** @returns {Promise<readonly string[]>} */
 async function defaultRequiredRoles() {
   const { MARKETING_EVE_FLEET_ROLES } =
     await import("../packages/contracts/dist/index.js");

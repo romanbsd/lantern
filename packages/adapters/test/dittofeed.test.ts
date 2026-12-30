@@ -1,3 +1,4 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,7 +8,9 @@ import {
 } from "../src/dittofeed.js";
 import type { LifecycleDeliveryActionRequest } from "@lantern/contracts";
 
-const connectionId = "d1111111-1111-4111-8111-111111111111";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "d1111111-1111-4111-8111-111111111111",
+);
 const credential = {
   baseUrl: "https://dittofeed.example.com",
   apiKey: "api-key-12345678",
@@ -34,7 +37,11 @@ function journey(
     },
     localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
     frequencyCap: { max: 3, windowHours: 168 },
-    suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+    suppressionClasses: [
+      "unsubscribed" as const,
+      "complaint" as const,
+      "hard_bounce" as const,
+    ],
     measurement: {
       metricKey: "activation_rate",
       attributionWindowHours: 72,

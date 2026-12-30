@@ -1,3 +1,8 @@
+import {
+  AgentRunIdSchema,
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+} from "@lantern/contracts";
 import type { AppMarketRankCheckpoint } from "@lantern/contracts";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
@@ -9,9 +14,11 @@ import {
 const base: AppMarketRankCheckpoint = {
   id: "11111111-1111-4111-8111-111111111111",
   companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-  applicationId: "22222222-2222-4222-8222-222222222222",
-  evidenceId: "33333333-3333-4333-8333-333333333333",
-  runId: "44444444-4444-4444-8444-444444444444",
+  applicationId: ApplicationIdSchema.parse(
+    "22222222-2222-4222-8222-222222222222",
+  ),
+  evidenceId: EvidenceIdSchema.parse("33333333-3333-4333-8333-333333333333"),
+  runId: AgentRunIdSchema.parse("44444444-4444-4444-8444-444444444444"),
   storefront: "US",
   keyword: "mushroom growing",
   appleAppId: "123",
@@ -89,12 +96,14 @@ describe("app-market rank movement", () => {
       statements.push(statement);
       return statement.includes("SELECT") ? [row] : [];
     }) as unknown as Sql;
-    sql.begin = async (callback) => {
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       // postgres.js exposes a generic transaction callback; this fake preserves
       // the same tagged-template surface for deterministic store tests.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
       return callback(sql);
-    };
+    }) as unknown as typeof sql.begin;
     const store = new PostgresAppMarketRankStore(sql);
 
     await store.record([]);
@@ -112,19 +121,23 @@ describe("app-market rank movement", () => {
 
   it("refuses a batch spanning applications", async () => {
     const sql = (async () => []) as unknown as Sql;
-    sql.begin = async (callback) => {
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       // postgres.js exposes a generic transaction callback; this fake preserves
       // the same tagged-template surface for deterministic store tests.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
       return callback(sql);
-    };
+    }) as unknown as typeof sql.begin;
     await expect(
       new PostgresAppMarketRankStore(sql).record([
         base,
         {
           ...base,
           id: "55555555-5555-4555-8555-555555555555",
-          applicationId: "66666666-6666-4666-8666-666666666666",
+          applicationId: ApplicationIdSchema.parse(
+            "66666666-6666-4666-8666-666666666666",
+          ),
         },
       ]),
     ).rejects.toThrow("crosses application scope");

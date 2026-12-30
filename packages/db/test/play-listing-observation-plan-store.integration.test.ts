@@ -8,6 +8,7 @@ import type {
   RawArtifact,
 } from "@lantern/company-model";
 import {
+  IdempotencyKeySchema,
   ApplicationConfigurationSchema,
   ExperimentSchema,
   playListingCsvProvider,
@@ -431,7 +432,7 @@ if (!databaseUrl) {
       const frozenBefore =
         await sql`SELECT specification FROM experiments WHERE application_id=${applicationId}`;
       const listingInput = {
-        requestId: "prospective-listing-base",
+        requestId: IdempotencyKeySchema.parse("prospective-listing-base"),
         platform: "google_play" as const,
         externalAppId: "org.example.app",
         sourceRevision: "one",
@@ -519,7 +520,7 @@ if (!databaseUrl) {
         prospectiveApplicationId,
         {
           ...listingInput,
-          requestId: "prospective-metadata-refresh",
+          requestId: IdempotencyKeySchema.parse("prospective-metadata-refresh"),
           sourceRevision: "two",
           collectedAt: "2026-11-05T10:00:00Z",
         },

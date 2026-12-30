@@ -1,3 +1,4 @@
+import { EveFleetAgentKeySchema } from "@lantern/contracts";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ afterEach(async () => {
 
 function agent(key: string, port: number): EveFleetAgent {
   return eveFleetAgentFixture({
-    key,
+    key: EveFleetAgentKeySchema.parse(key),
     port,
     desiredRevision: 3,
     appliedRevision: 2,
@@ -46,6 +47,7 @@ describe("reconcileEveFleet", () => {
         listTasks: async () => [],
       },
       paths: {
+        runwispBinary: "/usr/bin/runwisp",
         startWorkerScript: "/opt/lantern/current/scripts/start-eve-worker",
         fleetEnvFile: "/etc/lantern/eve-fleet.env",
         workerSecretsDir: "/etc/lantern/eve-workers",
@@ -82,6 +84,7 @@ describe("reconcileEveFleet", () => {
         listTasks: async () => tasks,
       },
       paths: {
+        runwispBinary: "/usr/bin/runwisp",
         startWorkerScript: "/opt/lantern/current/scripts/start-eve-worker",
         fleetEnvFile: "/etc/lantern/eve-fleet.env",
         workerSecretsDir: "/etc/lantern/eve-workers",
@@ -130,6 +133,7 @@ describe("reconcileEveFleet", () => {
         listTasks: async () => tasks,
       },
       paths: {
+        runwispBinary: "/usr/bin/runwisp",
         startWorkerScript: "/opt/lantern/current/scripts/start-eve-worker",
         fleetEnvFile: "/etc/lantern/eve-fleet.env",
         workerSecretsDir: "/etc/lantern/eve-workers",
@@ -151,14 +155,15 @@ describe("reconcileEveFleet", () => {
         agent.desiredRevision,
       ]),
     );
-    expect(byKey.get("director")).toBe(5);
-    expect(byKey.get("researcher")).toBe(2);
+    expect(byKey.get(EveFleetAgentKeySchema.parse("director"))).toBe(5);
+    expect(byKey.get(EveFleetAgentKeySchema.parse("researcher"))).toBe(2);
   });
 
   it("fails closed on agent validation, reload errors, missing services, and health", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-reconcile-fail-"));
     temporaryDirectories.push(directory);
     const paths = {
+      runwispBinary: "/usr/bin/runwisp",
       startWorkerScript: "/opt/lantern/current/scripts/start-eve-worker",
       fleetEnvFile: "/etc/lantern/eve-fleet.env",
       workerSecretsDir: "/etc/lantern/eve-workers",

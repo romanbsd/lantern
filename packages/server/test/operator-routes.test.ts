@@ -1,6 +1,11 @@
+import type { JsonValue } from "@lantern/company-model";
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
+import { IdempotencyKeySchema } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import {
+  ExperimentIdSchema,
+  AssetIdSchema,
   ApplicationConfigurationSchema,
   MoneyMicrosSchema,
   ApplicationIdSchema,
@@ -26,7 +31,7 @@ const applicationId = ApplicationIdSchema.parse(
 );
 const reservationId = "b1111111-1111-4111-8111-111111111111";
 const approvalId = "c1111111-1111-4111-8111-111111111111";
-const assetId = "d1111111-1111-4111-8111-111111111111";
+const assetId = AssetIdSchema.parse("d1111111-1111-4111-8111-111111111111");
 const operator = {
   session: { id: "session-1", userId: "operator-1" },
   user: {
@@ -65,7 +70,7 @@ function reservation(status: "reserved" | "settled" | "released") {
   return {
     applicationId,
     reservationId,
-    idempotencyKey: "budget-request-00000001",
+    idempotencyKey: IdempotencyKeySchema.parse("budget-request-00000001"),
     billingMonth: "2026-08",
     estimatedCostMicros: "1000",
     actualCostMicros: status === "settled" ? "750" : null,
@@ -110,7 +115,9 @@ function database(
     }
     return [];
   }) as unknown as DatabaseClient["sql"];
-  sql.begin = async (callback) => {
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     const transaction = (async (
       strings: TemplateStringsArray,
       ...values: unknown[]
@@ -138,11 +145,10 @@ function database(
       }
       return [];
     }) as typeof sql;
-    // postgres.js exposes a highly generic callback result at this fake boundary.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
     return callback(transaction);
-  };
-  return { sql, db: {} as never, close: async () => {} };
+  }) as unknown as typeof sql.begin;
+  return sqlFixtureDatabase(sql);
 }
 
 function app(
@@ -163,8 +169,8 @@ function app(
     database: options.database ?? database(),
     applicationStore: options.applications ?? applicationStore(),
     budgetStore: { ...budgets, getBilledToolAttribution: async () => null },
-    assetReviewStore: options.assetReviews,
-    runControl: options.runControl,
+    ...(options.assetReviews ? { assetReviewStore: options.assetReviews } : {}),
+    ...(options.runControl ? { runControl: options.runControl } : {}),
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
@@ -308,7 +314,9 @@ describe("operator routes", () => {
       .set("Origin", trustedOrigin)
       .set("Idempotency-Key", "budget-request-00000001")
       .send({
-        applicationId: "e1111111-1111-4111-8111-111111111111",
+        applicationId: ApplicationIdSchema.parse(
+          "e1111111-1111-4111-8111-111111111111",
+        ),
         agentRunId: "f1111111-1111-4111-8111-111111111111",
         agentId: "analyst",
         toolId: "openai",
@@ -486,9 +494,11 @@ describe("operator routes", () => {
     const assetReviews: AssetReviewStore = {
       loadContext: async (requestedApplicationId, requestedAssetId) => ({
         asset: {
-          id: requestedAssetId,
-          applicationId: requestedApplicationId,
-          experimentId: "abababab-abab-4bab-8bab-abababababab",
+          id: AssetIdSchema.parse(requestedAssetId),
+          applicationId: ApplicationIdSchema.parse(requestedApplicationId),
+          experimentId: ExperimentIdSchema.parse(
+            "abababab-abab-4bab-8bab-abababababab",
+          ),
           status: "pending_approval",
           channel: "learn",
           format: "article",
@@ -551,10 +561,10 @@ describe("operator routes", () => {
         correlationId: null,
         provenance: [],
         role: input.role,
-        roleRevision: input.roleRevision,
+        roleRevision: input.roleRevision ?? null,
         capability: input.capability,
         status: "queued",
-        input: input.input,
+        input: input.input as JsonValue,
         parentRunId: null,
         startedAt: null,
         completedAt: null,
@@ -580,7 +590,9 @@ describe("operator routes", () => {
         asset: {
           id: assetId,
           applicationId,
-          experimentId: "16161616-1616-4616-8616-161616161616",
+          experimentId: ExperimentIdSchema.parse(
+            "16161616-1616-4616-8616-161616161616",
+          ),
           status: "pending_approval",
           channel: "learn",
           format: "article",
@@ -631,7 +643,9 @@ describe("operator routes", () => {
         applicationId,
         role: "quality-compliance-editor",
         capability: "marketing.quality",
-        idempotencyKey: `asset-quality:${assetId}:${requestId}`,
+        idempotencyKey: IdempotencyKeySchema.parse(
+          `asset-quality:${assetId}:${requestId}`,
+        ),
         input: expect.objectContaining({
           assetId,
           contentSha256: "a".repeat(64),

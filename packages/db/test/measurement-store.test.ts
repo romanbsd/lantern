@@ -680,7 +680,9 @@ function fakeDatabase(
     }
     return [];
   }) as unknown as Sql;
-  query.begin = async (callback) => callback(query as never) as never;
+  query.begin = (async (
+    callback: (transaction: typeof query) => Promise<unknown>,
+  ) => callback(query)) as unknown as typeof query.begin;
   query.json = vi.fn<Sql["json"]>();
   return { sql: query, queries };
 }

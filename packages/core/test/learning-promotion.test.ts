@@ -1,3 +1,8 @@
+import {
+  ApplicationIdSchema,
+  ExperimentIdSchema,
+  HypothesisIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import type { Experiment, LearningPromotionRequest } from "@lantern/contracts";
 import {
@@ -5,7 +10,9 @@ import {
   evaluateLearningPromotion,
 } from "../src/learning-promotion.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 
 describe("evaluateLearningPromotion", () => {
   it("admits an evidence-backed terminal learning", () => {
@@ -48,7 +55,9 @@ function request(
 ): LearningPromotionRequest {
   return {
     requestId: "55555555-5555-4555-8555-555555555555",
-    experimentId: "22222222-2222-4222-8222-222222222222",
+    experimentId: ExperimentIdSchema.parse(
+      "22222222-2222-4222-8222-222222222222",
+    ),
     applicability: "New users entering onboarding from organic search",
     validUntil: null,
     supersedesMemoryId: null,
@@ -58,9 +67,11 @@ function request(
 
 function experiment(overrides: Partial<Experiment> = {}): Experiment {
   return {
-    id: "22222222-2222-4222-8222-222222222222",
+    id: ExperimentIdSchema.parse("22222222-2222-4222-8222-222222222222"),
     applicationId,
-    hypothesisId: "33333333-3333-4333-8333-333333333333",
+    hypothesisId: HypothesisIdSchema.parse(
+      "33333333-3333-4333-8333-333333333333",
+    ),
     title: "Short onboarding",
     status: "won",
     audience: "New users",

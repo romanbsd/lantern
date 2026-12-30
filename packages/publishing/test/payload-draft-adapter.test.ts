@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import {
+  AssetIdSchema,
+  IdempotencyKeySchema,
   PayloadContentDraftSchema,
   type PayloadContentDraft,
   type PayloadDraftMutationInput,
@@ -17,7 +19,7 @@ import {
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const assetId = "22222222-2222-4222-8222-222222222222";
+const assetId = AssetIdSchema.parse("22222222-2222-4222-8222-222222222222");
 const content = {
   locale: "en-US",
   slug: "private-tracking",
@@ -233,7 +235,7 @@ describe("PayloadDraftAdapter", () => {
     const action = await actionFor(repository, {
       operation: "update",
       assetId,
-      idempotencyKey: "payload-draft-update-0001",
+      idempotencyKey: IdempotencyKeySchema.parse("payload-draft-update-0001"),
       expectedRemoteRevision: "revision-1",
       content: { ...content, body: "Updated body" },
     });
@@ -315,7 +317,7 @@ describe("PayloadDraftAdapter", () => {
       operation: "archive",
       assetId,
       locale: "en-US",
-      idempotencyKey: "payload-draft-archive-0001",
+      idempotencyKey: IdempotencyKeySchema.parse("payload-draft-archive-0001"),
       expectedRemoteRevision: "revision-1",
       reason: "Superseded",
     });

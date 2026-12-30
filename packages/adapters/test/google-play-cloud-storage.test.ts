@@ -212,7 +212,7 @@ describe("GooglePlayCloudStorageCollector", () => {
             },
           ],
         });
-      return new Response(body);
+      return new Response(new Uint8Array(body));
     });
 
     const report = await collector(fetchImplementation).collect(
@@ -465,7 +465,7 @@ describe("GooglePlayCloudStorageCollector", () => {
         async () =>
           new Response("provider failure", {
             status,
-            headers: status === 429 ? { "retry-after": "2" } : undefined,
+            headers: status === 429 ? { "retry-after": "2" } : {},
           }),
       )
         .collect(request("downloads"))
@@ -637,7 +637,7 @@ describe("GooglePlayCloudStorageCollector", () => {
             },
           ],
         });
-      return new Response(body);
+      return new Response(new Uint8Array(body));
     });
     await expect(
       collector(fetchImplementation).collect(request("downloads")),
@@ -678,7 +678,7 @@ describe("GooglePlayCloudStorageCollector", () => {
       const fetchImplementation = vi.fn<typeof fetch>(async (input) => {
         if (!String(input).includes("/download/"))
           return Response.json({ items: [metadata(name, body)] });
-        return new Response(responseBody, {
+        return new Response(new Uint8Array(responseBody), {
           headers:
             responseBody === body
               ? { "content-length": String(body.byteLength + 1) }
@@ -811,13 +811,16 @@ function exportFetch(
           },
         ],
       });
-    return new Response(downloadStatus === 200 ? body : "changed", {
-      status: downloadStatus,
-      headers:
-        downloadStatus === 200
-          ? { "content-length": String(body.byteLength) }
-          : {},
-    });
+    return new Response(
+      downloadStatus === 200 ? new Uint8Array(body) : "changed",
+      {
+        status: downloadStatus,
+        headers:
+          downloadStatus === 200
+            ? { "content-length": String(body.byteLength) }
+            : {},
+      },
+    );
   });
 }
 

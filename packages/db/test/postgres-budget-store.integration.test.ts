@@ -1,3 +1,4 @@
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -52,7 +53,9 @@ if (!testDatabaseUrl) {
     await sql.unsafe(`SET search_path TO ${quoteIdent(schemaName)}, public`);
   };
 
-  const applicationId1 = "a1111111-1111-4111-8111-111111111111";
+  const applicationId1 = ApplicationIdSchema.parse(
+    "a1111111-1111-4111-8111-111111111111",
+  );
   const applicationId2 = "a2222222-2222-4222-8222-222222222222";
   const applicationId3 = "a3333333-3333-4333-8333-333333333333";
   const experimentId1 = "e1111111-1111-4111-8111-111111111111";
@@ -235,11 +238,12 @@ if (!testDatabaseUrl) {
           name: "Dynamic Application",
           monthlyLimitMicros: MoneyMicrosSchema.parse("42000000"),
           timezone: "Europe/Riga",
-          configuration: {
+          configuration: ApplicationConfigurationSchema.parse({
             publicHost: null,
             locale: "en",
             productSummary: "A user-configured application.",
             analytics: {
+              firstPartyAnalyticsId: null,
               ga4PropertyId: null,
               searchConsoleSiteUrl: null,
             },
@@ -247,7 +251,7 @@ if (!testDatabaseUrl) {
               allowedTopics: ["education"],
               forbiddenTopics: ["unsupported claims"],
             },
-          },
+          }),
         },
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       );

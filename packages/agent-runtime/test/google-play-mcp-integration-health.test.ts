@@ -37,7 +37,7 @@ const connection: IntegrationConnection = {
   accountIdentity: `applications/${packageName}`,
   manifestRevision: googlePlayMcpAdapterRevision,
   enabled: true,
-  health: { status: "pending", code: null, message: null, retryAt: null },
+  health: { status: "unchecked", code: null, message: null, retryAt: null },
   lastCheckedAt: null,
   updatedAt: "2026-09-09T10:00:00Z",
 };

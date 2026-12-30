@@ -107,10 +107,10 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
       accept: "application/json",
       "content-type": "application/json",
     },
-    rawHeaders: pickHeaders(definition.rawHeaders, ["content-type"]),
+    rawHeaders: pickHeaders(definition.rawHeaders, ["content-type"]) ?? {},
     response:
       siteUrl === undefined
-        ? definition.response
+        ? definition.response!
         : replaceResponseValue(definition.response, siteUrl, replaySiteUrl),
   }));
   const serialized = JSON.stringify(sanitized);
@@ -133,16 +133,18 @@ function replaceResponseValue(
   response: Definition["response"],
   from: string,
   to: string,
-): Definition["response"] {
+): Required<Definition>["response"] {
   if (typeof response === "string") return response.replaceAll(from, to);
   const serialized = JSON.stringify(response);
-  return JSON.parse(serialized.replaceAll(from, to)) as Definition["response"];
+  return JSON.parse(
+    serialized.replaceAll(from, to),
+  ) as Required<Definition>["response"];
 }
 
 function pickHeaders(
-  headers: Definition["rawHeaders"] | Definition["reqheaders"],
+  headers: Definition["rawHeaders"],
   allowlist: readonly string[],
-): Definition["rawHeaders"] | Definition["reqheaders"] {
+): Definition["rawHeaders"] {
   if (!headers) return undefined;
   const retained = Object.entries(headers).filter(([name]) =>
     allowlist.includes(name.toLowerCase()),

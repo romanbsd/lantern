@@ -256,11 +256,11 @@ export function harness(
     policy?: SocialPublishFrequencyPolicy;
     hasUnresolvedPublication?: () => Promise<"clear" | "unresolved">;
     recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
-    withPublicationLock?: (
+    withPublicationLock?: <T>(
       companyId: string,
       accountIdentity: string,
-      fn: () => Promise<unknown>,
-    ) => Promise<unknown>;
+      fn: () => Promise<T>,
+    ) => Promise<T>;
     now?: () => Date;
   } = {},
 ) {
@@ -294,6 +294,13 @@ export function harness(
     postStatus,
     recentStatuses,
   };
+  const lock: {
+    withPublicationLock: NonNullable<typeof overrides.withPublicationLock>;
+  } = {
+    withPublicationLock:
+      overrides.withPublicationLock ?? (async (...[, , fn]) => fn()),
+  };
+  const lockScope = vi.spyOn(lock, "withPublicationLock");
   const dependencies = {
     reconcilePublication: vi.fn(
       overrides.reconcilePublication ??
@@ -344,18 +351,11 @@ export function harness(
     loadRecentPublishTimestamps: vi.fn(
       overrides.loadRecentPublishTimestamps ?? (async () => []),
     ),
-    policy: overrides.policy,
+    ...(overrides.policy ? { policy: overrides.policy } : {}),
     hasUnresolvedPublication: vi.fn(
       overrides.hasUnresolvedPublication ?? (async () => "clear" as const),
     ),
-    withPublicationLock: vi.fn(
-      overrides.withPublicationLock ??
-        (async (
-          _companyId: string,
-          _accountIdentity: string,
-          fn: () => Promise<unknown>,
-        ) => fn()),
-    ),
+    withPublicationLock: lock.withPublicationLock,
     createClient: vi.fn(() => client),
     now: overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
   };
@@ -363,6 +363,7 @@ export function harness(
     action: overrides.action ?? buildAction(),
     adapter: createSocialPublisherActionAdapter(dependencies),
     dependencies,
+    lockScope,
     recorded,
     verifyCredentials,
     postStatus,

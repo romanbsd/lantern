@@ -151,6 +151,11 @@ async function benchmarkRunner(args) {
   }
 }
 
+/**
+ * @param {ReturnType<typeof parseBenchmarkOptions>} options
+ * @param {(args: string[]) => Promise<{exitCode: number, elapsedMs: number, testCount?: number, testDigest?: string, errorCode?: string}>} [runner]
+ * @param {() => string} [readFingerprint]
+ */
 export async function runBenchmark(
   options,
   runner = benchmarkRunner,

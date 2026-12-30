@@ -96,12 +96,6 @@ class MemoryRunStore implements AgentRunStore {
       ? [this.run]
       : [];
   }
-  async listChildren(application: string, parentId: string) {
-    return this.run?.applicationId === application &&
-      this.run.parentRunId === parentId
-      ? [this.run]
-      : [];
-  }
   async markRunning(id: string) {
     return this.transition(id, "running", {
       startedAt: new Date().toISOString(),
@@ -113,14 +107,20 @@ class MemoryRunStore implements AgentRunStore {
   async markRetryQueued(id: string) {
     return this.transition(id, "queued");
   }
-  async completeIfRunning(id: string, output: unknown) {
+  async completeIfRunning(
+    id: string,
+    output: NonNullable<Run["output"]> | null,
+  ) {
     if (this.run?.id !== id || this.run.status !== "running") return null;
     return this.transition(id, "completed", {
       output,
       completedAt: new Date().toISOString(),
     });
   }
-  async recordCancelledOutput(id: string, output: unknown) {
+  async recordCancelledOutput(
+    id: string,
+    output: NonNullable<Run["output"]> | null,
+  ) {
     return this.transition(id, "cancelled", { output });
   }
   async fail(
@@ -332,7 +332,7 @@ describe("agent worker runtime", () => {
     const transport = new FakeTransport();
     const worker = new AgentWorkerRuntime(store, transport);
     worker.register("marketing.plan", async () => {
-      await store.requestCancellation(runId, "operator-1");
+      await store.requestCancellation(runId);
       return { planId: "paid-result" };
     });
     await worker.start();
@@ -361,7 +361,7 @@ describe("agent worker runtime", () => {
     // The run is cancelled after the provider returns but before completion;
     // completion must lose cleanly instead of throwing an invalid transition.
     store.completeIfRunning = async (id) => {
-      await store.requestCancellation(id, "operator-1");
+      await store.requestCancellation(id);
       return null;
     };
     await worker.start();

@@ -1,3 +1,8 @@
+import {
+  CampaignIdSchema,
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
+} from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -23,13 +28,21 @@ if (!databaseUrl) {
   const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const applicationId = "81111111-1111-4111-8111-111111111111";
   const otherApplicationId = "82222222-2222-4222-8222-222222222222";
-  const campaignId = "91111111-1111-4111-8111-111111111111";
+  const campaignId = CampaignIdSchema.parse(
+    "91111111-1111-4111-8111-111111111111",
+  );
   const opportunityId = "92222222-2222-4222-8222-222222222222";
   const hypothesisId = "93333333-3333-4333-8333-333333333333";
   const deliverableId = "94444444-4444-4444-8444-444444444444";
-  const artifactEvidenceId = "a1111111-1111-4111-8111-111111111111";
-  const testEvidenceId = "a2222222-2222-4222-8222-222222222222";
-  const foreignEvidenceId = "a3333333-3333-4333-8333-333333333333";
+  const artifactEvidenceId = EvidenceIdSchema.parse(
+    "a1111111-1111-4111-8111-111111111111",
+  );
+  const testEvidenceId = EvidenceIdSchema.parse(
+    "a2222222-2222-4222-8222-222222222222",
+  );
+  const foreignEvidenceId = EvidenceIdSchema.parse(
+    "a3333333-3333-4333-8333-333333333333",
+  );
   let sql: ReturnType<typeof postgres>;
 
   beforeAll(async () => {
@@ -209,7 +222,7 @@ if (!databaseUrl) {
       applicationId,
       first.id,
       {
-        requestId: "release-verify-001",
+        requestId: IdempotencyKeySchema.parse("release-verify-001"),
         expectedVersion: 1,
         artifactEvidenceId,
         testEvidenceIds: [testEvidenceId],
@@ -253,7 +266,7 @@ if (!databaseUrl) {
         applicationId,
         artifact.id,
         {
-          requestId: "release-verify-foreign",
+          requestId: IdempotencyKeySchema.parse("release-verify-foreign"),
           expectedVersion: 1,
           artifactEvidenceId: foreignEvidenceId,
           testEvidenceIds: [testEvidenceId],
@@ -266,7 +279,7 @@ if (!databaseUrl) {
       applicationId,
       artifact.id,
       {
-        requestId: "release-verify-mismatch",
+        requestId: IdempotencyKeySchema.parse("release-verify-mismatch"),
         expectedVersion: 1,
         artifactEvidenceId,
         testEvidenceIds: [testEvidenceId],
@@ -289,7 +302,7 @@ if (!databaseUrl) {
 
   function input(requestId: string, sha256: string, build: string) {
     return {
-      requestId,
+      requestId: IdempotencyKeySchema.parse(requestId),
       campaignId,
       platform: "google_play" as const,
       kind: "aab" as const,

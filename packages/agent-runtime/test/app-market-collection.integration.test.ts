@@ -1,3 +1,8 @@
+import {
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
+  OpportunityIdSchema,
+} from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -306,14 +311,14 @@ if (!databaseUrl) {
     await expect(
       lifecycleStore.ensureOpportunityCandidate({
         ...firstOpportunity,
-        id: "90909090-9090-4090-8090-909090909090",
+        id: OpportunityIdSchema.parse("90909090-9090-4090-8090-909090909090"),
         observedAt: "2026-09-20T00:01:00.000Z",
       }),
     ).resolves.toEqual({ opportunity: firstOpportunity, created: false });
     await expect(
       lifecycleStore.ensureOpportunityCandidate({
         ...firstOpportunity,
-        id: "91919191-9191-4191-8191-919191919191",
+        id: OpportunityIdSchema.parse("91919191-9191-4191-8191-919191919191"),
         observedAt: "2026-10-08T00:01:00.000Z",
         derivation: {
           ...firstOpportunity.derivation,
@@ -338,7 +343,9 @@ if (!databaseUrl) {
     const listingStore = new PostgresStoreListingStore(sql);
     const lifecycleStore = new PostgresLifecycleStore(sql);
     const rankHistory = new PostgresAppMarketRankStore(sql);
-    const listingEvidenceId = "93939393-9393-4939-8939-939393939393";
+    const listingEvidenceId = EvidenceIdSchema.parse(
+      "93939393-9393-4939-8939-939393939393",
+    );
     const listingContent = {
       defaultLocale: "en-US",
       localizations: [
@@ -394,7 +401,9 @@ if (!databaseUrl) {
     const selected = await listingStore.recordSnapshot(
       applicationId,
       {
-        requestId: "listing-context-integration-001",
+        requestId: IdempotencyKeySchema.parse(
+          "listing-context-integration-001",
+        ),
         platform: "apple_app_store",
         externalAppId: "456",
         sourceRevision: "apple-fixture-v1",
@@ -529,12 +538,16 @@ if (!databaseUrl) {
       ),
     ).resolves.toHaveLength(2);
 
-    const foreignEvidenceId = "95959595-9595-4959-8959-959595959595";
+    const foreignEvidenceId = EvidenceIdSchema.parse(
+      "95959595-9595-4959-8959-959595959595",
+    );
     await createListingEvidence(foreignEvidenceId, otherApplicationId, "999");
     const foreign = await listingStore.recordSnapshot(
       otherApplicationId,
       {
-        requestId: "listing-context-foreign-integration-001",
+        requestId: IdempotencyKeySchema.parse(
+          "listing-context-foreign-integration-001",
+        ),
         platform: "apple_app_store",
         externalAppId: "999",
         sourceRevision: "foreign-fixture-v1",

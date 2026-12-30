@@ -23,6 +23,8 @@ describe("pilot stage command relay", () => {
         requestId: crypto.randomUUID(),
       },
     });
+    if (command.type !== "growth_stage.approve")
+      throw new Error("Unexpected command");
     await service.execute(command, "staff-operator");
     expect(approve).toHaveBeenCalledExactlyOnceWith(
       review.applicationId,

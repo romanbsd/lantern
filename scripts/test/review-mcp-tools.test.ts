@@ -172,7 +172,7 @@ describe("review tool configuration", () => {
       mcp_servers: undefined,
     });
     expect(after.mcp_servers.unrelated).toEqual(before.mcp_servers.unrelated);
-    expect(after.mcp_servers.lantern_graph.args).toEqual([
+    expect(after.mcp_servers.lantern_graph!.args).toEqual([
       "/owner/.opencodereview/mcp-tools/review-mcp-server.mjs",
       "graph",
       "/canonical/lantern",
@@ -245,9 +245,8 @@ describe("Git identity, not directory name, scopes Lantern tools", () => {
       args: ["--tool-profile=analysis"],
     });
     expect(
-      backendConfiguration("memory", identity, canonical.root).env
-        .HINDSIGHT_MCP_PROJECT_CWD,
-    ).toBe(canonical.root);
+      backendConfiguration("memory", identity, canonical.root),
+    ).toHaveProperty("env.HINDSIGHT_MCP_PROJECT_CWD", canonical.root);
     for (const kind of Object.keys(reviewTools))
       expect(
         backendConfiguration(
@@ -389,10 +388,21 @@ describe("allowlisted read operations", () => {
   it("preserves cancellation and turns backend semantic failure into a detectable RPC failure", async () => {
     const client = {
       listTools: vi.fn(),
-      callTool: vi.fn(async () => ({
-        isError: true,
-        content: [{ type: "text", text: "backend detail must not leak" }],
-      })),
+      callTool: vi
+        .fn<
+          (
+            input: Record<string, unknown>,
+            schema: unknown,
+            options: { timeout: number; signal: AbortSignal },
+          ) => Promise<{
+            isError: true;
+            content: { type: "text"; text: string }[];
+          }>
+        >()
+        .mockResolvedValue({
+          isError: true,
+          content: [{ type: "text", text: "backend detail must not leak" }],
+        }),
     };
     const handlers = readOnlyHandlers(client, "codegraph", temporary());
     const signal = new AbortController().signal;
@@ -907,20 +917,20 @@ describe("allowlisted read operations", () => {
       }>;
     };
     expect(schema.type).toBe("object");
-    expect(schema.allOf).toBeUndefined();
-    expect(schema.dependentRequired).toBeUndefined();
-    expect(schema.$defs).toEqual({ scope: { type: "string" } });
+    expect(schema).not.toHaveProperty("allOf");
+    expect(schema).not.toHaveProperty("dependentRequired");
+    expect(schema).toHaveProperty("$defs", { scope: { type: "string" } });
     expect(schema.properties).toHaveProperty("query");
     expect(schema.properties).toHaveProperty("_reviewCursor");
     expect(schema.required).toBeUndefined();
     expect(schema.anyOf).toHaveLength(2);
-    expect(schema.anyOf[0].allOf?.[0]?.required).toEqual(["query"]);
-    expect(schema.anyOf[0].allOf?.[0]?.additionalProperties).toBe(false);
-    expect(schema.anyOf[0].allOf?.[0]?.allOf).toEqual([
+    expect(schema.anyOf[0]!.allOf?.[0]?.required).toEqual(["query"]);
+    expect(schema.anyOf[0]!.allOf?.[0]?.additionalProperties).toBe(false);
+    expect(schema.anyOf[0]).toHaveProperty("allOf.0.allOf", [
       { properties: { query: { minLength: 1 } } },
     ]);
-    expect(schema.anyOf[1].required).toEqual(["_reviewCursor"]);
-    expect(schema.anyOf[1].additionalProperties).toBe(false);
+    expect(schema.anyOf[1]!.required).toEqual(["_reviewCursor"]);
+    expect(schema.anyOf[1]).toHaveProperty("additionalProperties", false);
     expect(listed.tools[0]).not.toHaveProperty("outputSchema");
     expect(listed.tools[0]!.description).toContain(
       "five minutes after creation",

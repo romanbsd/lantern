@@ -10,7 +10,11 @@ import {
   it,
   vi,
 } from "vitest";
-import { ApplicationConfigurationSchema } from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  MoneyMicrosSchema,
+  ApplicationConfigurationSchema,
+} from "@lantern/contracts";
 import type { Run } from "@lantern/company-model";
 import {
   PostgresApplicationStore,
@@ -30,7 +34,7 @@ describePostgres(
   () => {
     const schema = `marketing_context_${randomBytes(5).toString("hex")}`;
     const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const applicationId = randomUUID();
+    const applicationId = ApplicationIdSchema.parse(randomUUID());
     let sql: ReturnType<typeof postgres>;
     let close: (() => Promise<void>) | undefined;
 
@@ -88,7 +92,7 @@ describePostgres(
         {
           slug: "context-other",
           name: "Other context app",
-          monthlyLimitMicros: "1000000",
+          monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
           timezone: "UTC",
           configuration: ApplicationConfigurationSchema.parse({
             productSummary: "Distinct other application's product",
@@ -177,7 +181,7 @@ describePostgres(
         companyId: runCompanyId,
         applicationId: runApplicationId,
         createdAt: new Date().toISOString(),
-        createdBy: { kind: "system", id: "test" },
+        createdBy: { kind: "service", id: "test" },
         traceId: randomUUID(),
         causationId: null,
         correlationId: null,
@@ -190,6 +194,7 @@ describePostgres(
           productContext: { productSummary: "forged" },
         },
         parentRunId: null,
+        completedAt: null,
         startedAt: new Date().toISOString(),
       });
       const invoke = async (

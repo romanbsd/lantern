@@ -55,7 +55,7 @@ describe("social export package requests", () => {
     expect(request.accountRef).toBe("mycologist-x-main");
     expect(request.destination).toBeNull();
     expect(request.scheduledAt).toBeNull();
-    expect(request.media[0].checksumSha256).toBe("a".repeat(64));
+    expect(request.media[0]!.checksumSha256).toBe("a".repeat(64));
   });
 
   it("rejects embedded media bytes and base64 payloads in copy", () => {
@@ -301,7 +301,7 @@ describe("social export package inputs", () => {
         supportedLocales: ["en-US"],
       },
     });
-    expect(input.context.media[0].assetRevisionId).toBe(assetRevisionId);
+    expect(input.context.media[0]!.assetRevisionId).toBe(assetRevisionId);
   });
 });
 

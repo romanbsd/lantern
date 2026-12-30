@@ -1,3 +1,12 @@
+import {
+  RoadmapItemIdSchema,
+  IntegrationConnectionIdSchema,
+} from "@lantern/contracts";
+import {
+  RepositoryBindingIdSchema,
+  IdempotencyKeySchema,
+  ApplicationIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import type { GitHubIssueProposalService } from "../src/github-issue-proposal-service.js";
@@ -5,12 +14,20 @@ import { testOperatorCommands } from "./helpers/command-services.js";
 
 const command = {
   type: "github_issue_create.propose",
-  applicationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  applicationId: ApplicationIdSchema.parse(
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  ),
   input: {
-    requestId: "issue-create-request-001",
-    bindingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-    roadmapItemId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-    writeConnectionId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    requestId: IdempotencyKeySchema.parse("issue-create-request-001"),
+    bindingId: RepositoryBindingIdSchema.parse(
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ),
+    roadmapItemId: RoadmapItemIdSchema.parse(
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    ),
+    writeConnectionId: IntegrationConnectionIdSchema.parse(
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    ),
     baseBranch: "release/next",
     title: "Create a focused issue",
     body: "Describe the requested change and its acceptance criteria.",

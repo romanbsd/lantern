@@ -82,7 +82,7 @@ function evidence(
     ],
     source: ATTRIBUTION_CONFIDENCE_EVIDENCE_SOURCE,
     observedAt: occurredAt,
-    content,
+    content: JSON.parse(JSON.stringify(content)) as Evidence["content"],
     contentSha256: canonicalSha256(content),
     confidence: 1,
     sensitivity: "internal",

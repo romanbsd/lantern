@@ -1,3 +1,4 @@
+import { MoneyMicrosSchema } from "@lantern/contracts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import type {
@@ -54,7 +55,7 @@ if (!databaseUrl) {
     permittedAudienceClasses: ["existing_users"],
     maxAudienceSize: null,
     timeWindows: null,
-    maxSpendPerActionMicros: "0",
+    maxSpendPerActionMicros: MoneyMicrosSchema.parse("0"),
     rollingSpendCeiling: null,
     evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
     effectiveFrom: "2026-01-01T00:00:00.000Z",
@@ -70,7 +71,7 @@ if (!databaseUrl) {
     impactClass: "external_mutation",
     riskClass: 1,
     reversible: true,
-    proposedSpendMicros: "0",
+    proposedSpendMicros: MoneyMicrosSchema.parse("0"),
     audienceClass: "existing_users",
     evidence: [{ id: evidenceId }],
     ...overrides,
@@ -150,7 +151,7 @@ if (!databaseUrl) {
       [oldEvidenceId, "2026-02-28T23:30:00.000Z"],
     ])
       await new PostgresEvidenceStore(sql).record(
-        evidence(id!, { observedAt }),
+        evidence(id!, { observedAt: observedAt! }),
       );
     service = new CapabilityAutonomyService(
       new PostgresCapabilityAutonomyStore(sql),
@@ -217,7 +218,7 @@ if (!databaseUrl) {
         human,
       );
       const requested = proposal({ actionType: "evidence_post" });
-      const [{ count: before }] = await sql<
+      const [{ count: before } = { count: "" }] = await sql<
         { count: string }[]
       >`SELECT count(*)::text AS count FROM company_events`;
       const preview = await service.preview(applicationId, requested);
@@ -251,7 +252,7 @@ if (!databaseUrl) {
       expect(
         await store.getRevision(applicationId, created.revision.id),
       ).toMatchObject({ status: "draft" });
-      const [{ count: after }] = await sql<
+      const [{ count: after } = { count: "" }] = await sql<
         { count: string }[]
       >`SELECT count(*)::text AS count FROM company_events`;
       expect(after).toBe(before);
@@ -504,7 +505,8 @@ if (!databaseUrl) {
       ).rejects.toThrow();
       const evaluation = await service.preview(applicationId, stale);
       expect(evaluation.reasons).toEqual(["evidence_stale"]);
-      expect(evaluation.constraints.effective?.requestedAt).toBe(
+      expect(evaluation.constraints.effective).toHaveProperty(
+        "requestedAt",
         "2026-06-01T12:00:00.000Z",
       );
       await expect(
@@ -538,8 +540,11 @@ if (!databaseUrl) {
             capability,
             actionType,
             autonomyLevel: "bounded_spend",
-            maxSpendPerActionMicros: "10",
-            rollingSpendCeiling: { ceilingMicros: "100", periodDays: 30 },
+            maxSpendPerActionMicros: MoneyMicrosSchema.parse("10"),
+            rollingSpendCeiling: {
+              ceilingMicros: MoneyMicrosSchema.parse("100"),
+              periodDays: 30,
+            },
           }),
           reason: "Verify fail-closed rolling accounting",
         },
@@ -548,7 +553,7 @@ if (!databaseUrl) {
       const proposed = proposal({
         capability,
         actionType,
-        proposedSpendMicros: "1",
+        proposedSpendMicros: MoneyMicrosSchema.parse("1"),
       });
       const before =
         await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${applicationId}`;

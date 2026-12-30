@@ -104,7 +104,7 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
   const apiKey = process.env.LANTERN_DAYTONA_API_KEY?.trim();
   const sanitized = definitions.map((definition) => ({
     ...definition,
-    reqheaders: undefined,
+    reqheaders: {},
     rawHeaders: { "content-type": "application/json" },
   }));
   const serialized = JSON.stringify(sanitized);

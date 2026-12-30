@@ -149,7 +149,7 @@ if (!databaseUrl) {
       ) VALUES (
         ${"89898989-8989-4898-8898-898989898989"}, ${companyId},
         ${applicationId}, ${runId}, 'service:opensoul', ${command().recipient},
-        'command', 'marketing.strategy', ${sql.json(command().input)}, 'schema',
+        'command', 'marketing.strategy', ${sql.json(command().input as Parameters<typeof sql.json>[0])}, 'schema',
         ${"f".repeat(64)}, ${command().idempotencyKey}, 0,
         ${"85858585-8585-4858-8858-858585858585"}, 'service',
         ${`opensoul:${command().openSoulAgentId}`}

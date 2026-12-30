@@ -48,7 +48,7 @@ beforeEach(() => {
       type: "content.completed",
       data: { kind: "result", phase: "reply", value: { summary: "saved" } },
       meta: { position: { line: 0, index: 0 } },
-    } as SessionStreamEvent,
+    } as unknown as SessionStreamEvent,
   ];
   sdk.stream.mockImplementation(() =>
     (async function* () {

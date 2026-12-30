@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ApplicationIdSchema,
   MarketScoutingCycleReceiptSchema,
   MarketScoutingPolicyConfigSchema,
   OperatorApplicationSchema,
@@ -9,7 +10,9 @@ import {
 import { MarketScoutingCommandService } from "../src/market-scouting-command-service.js";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
-const applicationId = "20000000-0000-4000-8000-000000000001";
+const applicationId = ApplicationIdSchema.parse(
+  "20000000-0000-4000-8000-000000000001",
+);
 const companyId = "30000000-0000-4000-8000-000000000001";
 const connectionId = "40000000-0000-4000-8000-000000000001";
 const scheduleId = "50000000-0000-4000-8000-000000000001";
@@ -140,8 +143,12 @@ function harness(withAuthority = true, withInjectedNow = true) {
   let cycleReceipts: MarketScoutingCycleReceipt[] = [];
   let pendingFindings: unknown[] = [];
   let currentApplication = application;
-  let currentConnection = connection;
-  const audit = vi.fn(async () => {});
+  let currentConnection: Omit<typeof connection, "enabled"> & {
+    enabled: boolean;
+  } = connection;
+  const audit = vi
+    .fn<(event: { eventType: string }) => Promise<void>>()
+    .mockResolvedValue(undefined);
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const getPolicy = vi.fn(async () => head);
   const listCycleReceipts = vi.fn(
@@ -160,7 +167,9 @@ function harness(withAuthority = true, withInjectedNow = true) {
       return selected.slice(0, limit);
     },
   );
-  const listCurrentFindings = vi.fn(async () => []);
+  const listCurrentFindings = vi.fn(
+    async (): Promise<Array<Record<string, unknown>>> => [],
+  );
   const countActiveCycles = vi.fn(async () => activeCycleCount);
   const activatePolicy = vi.fn(async (input) => {
     head = {

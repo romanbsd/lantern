@@ -40,7 +40,7 @@ describe("telemetry", () => {
       metricsPort: port,
     });
     expect(runtime.metricsUrl).toBe(`http://127.0.0.1:${String(port)}/metrics`);
-    const response = await fetch(runtime.metricsUrl);
+    const response = await fetch(runtime.metricsUrl!);
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("target_info");
     await expect(runtime.shutdown()).resolves.toBeUndefined();

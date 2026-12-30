@@ -4,6 +4,9 @@ import type {
   IntegrationConnection,
 } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  RepositoryBindingIdSchema,
+  RoadmapItemIdSchema,
   githubIssueCreateCapability,
   githubIssueCreateActionKind,
   githubIssueCreateAutonomyProfile,
@@ -36,14 +39,14 @@ import {
   ExternalActionExecutionError,
 } from "../src/external-action-runtime.js";
 
-const applicationId = randomUUID();
+const applicationId = ApplicationIdSchema.parse(randomUUID());
 const companyId = randomUUID();
-const bindingId = randomUUID();
+const bindingId = RepositoryBindingIdSchema.parse(randomUUID());
 const readConnectionId = randomUUID();
 const writeConnectionId = randomUUID();
 const actionId = randomUUID();
 const leaseId = randomUUID();
-const roadmapItemId = randomUUID();
+const roadmapItemId = RoadmapItemIdSchema.parse(randomUUID());
 const decisionId = randomUUID();
 const evidenceId = randomUUID();
 const nowMs = Date.UTC(2026, 9, 20, 12, 0, 0);
@@ -105,7 +108,7 @@ const action: ExternalAction = {
   capability: githubIssueCreateCapability,
   riskClass: 3,
   status: "executing",
-  request,
+  request: JSON.parse(JSON.stringify(request)) as ExternalAction["request"],
   requestSha256: gitHubIssueCreateRequestSha256(request),
   idempotencyKey: `github-issue:${randomUUID()}`,
   approvalId: randomUUID(),
@@ -271,8 +274,8 @@ function fixture(options: FixtureOptions = {}) {
   const calls: {
     url: string;
     method: string;
-    signal?: AbortSignal;
-    body?: string;
+    signal?: AbortSignal | undefined;
+    body?: string | undefined;
   }[] = [];
   const logs: Record<string, unknown>[] = [];
   let admissionSignal: AbortSignal | undefined;
@@ -313,10 +316,11 @@ function fixture(options: FixtureOptions = {}) {
         preparedWriteSecretRef: secretRef,
       });
       admissionSignal = input.beforeDispatch;
-      if (options.holdDispatch) return await options.holdDispatch.promise;
+      if (options.holdDispatch) await options.holdDispatch.promise;
       if (options.failDispatch) throw options.failDispatch;
       if (options.rejectDispatchWithUnknownError)
         throw new Error("private SQL callback detail");
+      return { ...input, dispatchStartedAt: new Date().toISOString() };
     },
   };
   const receipts = {
@@ -380,7 +384,7 @@ function fixture(options: FixtureOptions = {}) {
       url,
       method,
       signal: init?.signal as AbortSignal | undefined,
-      body,
+      ...(body === undefined ? {} : { body }),
     });
     const parsedUrl = new URL(url);
     expect(parsedUrl.origin).toBe("https://api.github.com");
@@ -473,19 +477,19 @@ function fixture(options: FixtureOptions = {}) {
     environment: privateEnvironment,
     fetchImpl,
     logger: {
-      info(fields) {
+      info(fields: unknown) {
         const safeFields = fields as Record<string, unknown>;
         logs.push(safeFields);
         if (safeFields.eventType === "github_issue.readback_verified")
           options.abortOnReadbackVerified?.abort();
       },
-      warn(fields) {
+      warn(fields: unknown) {
         logs.push(fields as Record<string, unknown>);
       },
-      error(fields) {
+      error(fields: unknown) {
         logs.push(fields as Record<string, unknown>);
       },
-      debug(fields) {
+      debug(fields: unknown) {
         logs.push(fields as Record<string, unknown>);
       },
     } as never,
@@ -494,11 +498,15 @@ function fixture(options: FixtureOptions = {}) {
   });
   const context = (
     overrides: Partial<Parameters<typeof adapter.execute>[0]> = {},
+    claim: Parameters<typeof adapter.execute>[0]["executionClaim"] | null = {
+      leaseId,
+      attempt: 1,
+    },
   ) => ({
     action,
     idempotencyKey: action.idempotencyKey,
     signal: new AbortController().signal,
-    executionClaim: { leaseId, attempt: 1 },
+    ...(claim ? { executionClaim: claim } : {}),
     ...overrides,
   });
   return {
@@ -644,9 +652,9 @@ describe("GitHub issue worker adapter", () => {
 
   it("refuses missing, foreign, or incomplete execution claims before receipt lookup", async () => {
     const f = fixture();
-    for (const claim of [undefined, { leaseId, attempt: 0 }]) {
+    for (const claim of [null, { leaseId, attempt: 0 }]) {
       await expect(
-        f.adapter.execute(f.context({ executionClaim: claim })),
+        f.adapter.execute(f.context({}, claim)),
       ).rejects.toMatchObject({
         retryable: false,
         outcomeUnknown: false,

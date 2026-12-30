@@ -4,6 +4,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  IdempotencyKeySchema,
+  ReleaseTrainIdSchema,
+  CampaignIdSchema,
+  EvidenceIdSchema,
+  ReleaseArtifactIdSchema,
   RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
   type ApplicationId,
   type CreateReleaseTrainRequest,
@@ -47,13 +52,23 @@ if (!databaseUrl) {
   const companyId = "fbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const applicationId = "83333333-3333-4333-8333-333333333333";
   const otherApplicationId = "84444444-4444-4444-8444-444444444444";
-  const campaignId = "95555555-5555-4555-8555-555555555555";
-  const otherCampaignId = "96666666-6666-4666-8666-666666666666";
-  const artifactId = "97777777-7777-4777-8777-777777777777";
-  const foreignArtifactId = "98888888-8888-4888-8888-888888888888";
+  const campaignId = CampaignIdSchema.parse(
+    "95555555-5555-4555-8555-555555555555",
+  );
+  const otherCampaignId = CampaignIdSchema.parse(
+    "96666666-6666-4666-8666-666666666666",
+  );
+  const artifactId = ReleaseArtifactIdSchema.parse(
+    "97777777-7777-4777-8777-777777777777",
+  );
+  const foreignArtifactId = ReleaseArtifactIdSchema.parse(
+    "98888888-8888-4888-8888-888888888888",
+  );
   const artifactEvidenceId = "a4444444-4444-4444-8444-444444444444";
   const foreignArtifactEvidenceId = "a4744444-4444-4444-8444-444444444444";
-  const gateEvidenceId = "a5555555-5555-4555-8555-555555555555";
+  const gateEvidenceId = EvidenceIdSchema.parse(
+    "a5555555-5555-4555-8555-555555555555",
+  );
   const externalActionId = "a6666666-6666-4666-8666-666666666666";
   const rollbackActionId = "a6777777-7777-4777-8777-777777777777";
   const artifactSha256 = "1".repeat(64);
@@ -283,7 +298,7 @@ if (!databaseUrl) {
     artifact = artifactId,
   ): CreateReleaseTrainRequest {
     return {
-      requestId,
+      requestId: IdempotencyKeySchema.parse(requestId),
       campaignId,
       artifactId: artifact,
       owner: { kind: "agent", id: "aso-release-manager" },
@@ -920,7 +935,7 @@ if (!databaseUrl) {
       capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       requestSha256: rollbackActionRequestSha256,
       authorization: {
-        trainId,
+        trainId: ReleaseTrainIdSchema.parse(trainId),
         campaignId,
         artifactId,
         artifactSha256,
@@ -2606,7 +2621,7 @@ if (!databaseUrl) {
           },
           providerState: "applied",
           providerReference: "track-1",
-          metrics: [{ metricKey: "crash_free_rate", value: 0.999, evidenceId }],
+          metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
           assessment: assessment(),
         },
       });

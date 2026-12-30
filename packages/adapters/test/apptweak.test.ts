@@ -1,3 +1,7 @@
+import {
+  IdempotencyKeySchema,
+  IntegrationConnectionIdSchema,
+} from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,8 +10,10 @@ import {
 } from "../src/apptweak.js";
 
 const request = {
-  connectionId: "55555555-5555-4555-8555-555555555555",
-  idempotencyKey: "keywords-2026-09-08",
+  connectionId: IntegrationConnectionIdSchema.parse(
+    "55555555-5555-4555-8555-555555555555",
+  ),
+  idempotencyKey: IdempotencyKeySchema.parse("keywords-2026-09-08"),
   accountIdentity: "accounts/lantern",
   keywords: ["microdosing", "mushroom growing"],
   country: "us",

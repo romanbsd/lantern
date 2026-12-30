@@ -6,6 +6,7 @@ import type {
   JsonValue,
 } from "@lantern/company-model";
 import {
+  ReleaseArtifactIdSchema,
   ApplicationConfigurationSchema,
   CampaignSchema,
   GooglePlayReleaseSubmissionActionRequestSchema,
@@ -31,7 +32,9 @@ const companyId = "11111111-1111-4111-8111-111111111111";
 const applicationId = "22222222-2222-4222-8222-222222222222";
 const connectionId = "33333333-3333-4333-8333-333333333333";
 const campaignId = "44444444-4444-4444-8444-444444444444";
-const artifactId = "55555555-5555-4555-8555-555555555555";
+const artifactId = ReleaseArtifactIdSchema.parse(
+  "55555555-5555-4555-8555-555555555555",
+);
 const packageName = "com.example.spore";
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "Private microdosing journal",
@@ -174,7 +177,7 @@ const connection: IntegrationConnection = {
   correlationId: null,
   provenance: [],
   scope: "application",
-  provider: googlePlayMcpProvider,
+  provider: googlePlayMcpProvider as typeof googlePlayMcpProvider,
   displayName: "Google Play MCP",
   capabilities: [
     googlePlayListingCollectionCapability,
@@ -236,7 +239,7 @@ function action(): ExternalAction {
 function harness(currentArtifact = artifact) {
   const recorded: Evidence[] = [];
   const submit = vi.fn(async () => ({
-    provider: googlePlayMcpProvider as const,
+    provider: googlePlayMcpProvider as typeof googlePlayMcpProvider,
     observedAt: "2026-09-10T00:03:00.000Z",
     kind: "release_submission" as const,
     packageName,
@@ -253,7 +256,9 @@ function harness(currentArtifact = artifact) {
   const getConnection = vi.fn(async () => connection);
   const getArtifact = vi.fn(async () => currentArtifact);
   const loadCampaign = vi.fn(async () => campaign);
-  const loadApplication = vi.fn(async () => application);
+  const loadApplication = vi.fn(
+    async (): Promise<typeof application | null> => application,
+  );
   const loadSecret = vi.fn(() => "service-account-json");
   const recordEvidence = vi.fn(
     async (evidence: Evidence): Promise<Evidence> => {

@@ -35,7 +35,7 @@ const connection: IntegrationConnection = {
 
 function checker(
   fetchImplementation: typeof fetch,
-  environment = {
+  environment: NodeJS.ProcessEnv = {
     LANTERN_APPTWEAK_API_KEY: "secret-key",
   },
 ) {

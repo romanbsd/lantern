@@ -168,7 +168,6 @@ function googlePlayRun(accountIdentity: string): Run {
     },
     output: null,
     error: null,
-    requestedBy: { kind: "service", id: "scheduler" },
     startedAt: "2026-09-08T16:00:00Z",
     completedAt: null,
   };

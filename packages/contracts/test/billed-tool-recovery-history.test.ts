@@ -1,3 +1,4 @@
+import { BilledToolCallIdSchema } from "../src/index.js";
 import { describe, expect, it } from "vitest";
 import {
   BilledToolRecoveryHistoryQuerySchema,
@@ -29,7 +30,10 @@ describe("recovery receipt history contracts", () => {
       [history.applicationId, { limit: 1, requestId: item.reservationId }],
       [
         history.applicationId,
-        { limit: 1, billedToolCallId: item.reservationId },
+        {
+          limit: 1,
+          billedToolCallId: BilledToolCallIdSchema.parse(item.reservationId),
+        },
       ],
     ] as const)
       expect(() =>

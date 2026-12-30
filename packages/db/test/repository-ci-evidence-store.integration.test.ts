@@ -1,3 +1,4 @@
+import { ApplicationIdSchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -26,8 +27,12 @@ if (!databaseUrl) {
   const schema = `lantern_repo_ci_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const applicationId = "61616161-6161-4161-8161-616161616161";
-  const otherApplicationId = "63636363-6363-4363-8363-636363636363";
+  const applicationId = ApplicationIdSchema.parse(
+    "61616161-6161-4161-8161-616161616161",
+  );
+  const otherApplicationId = ApplicationIdSchema.parse(
+    "63636363-6363-4363-8363-636363636363",
+  );
   const connectionId = "62626262-6262-4262-8262-626262626262";
   const otherConnectionId = "64646464-6464-4464-8464-646464646464";
   let sql: ReturnType<typeof postgres>;
@@ -392,7 +397,9 @@ if (!databaseUrl) {
     };
     let toolsBindingId: string;
 
-    const toolsApplicationId = "89898989-8989-4989-8989-898989898989";
+    const toolsApplicationId = ApplicationIdSchema.parse(
+      "89898989-8989-4989-8989-898989898989",
+    );
 
     beforeAll(async () => {
       await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
@@ -414,7 +421,7 @@ if (!databaseUrl) {
         ...mutation(requestId, toolsApplicationId),
         requestSha256: canonicalSha256({ requestId, ...policy, ...overrides }),
         companyId,
-        toolsApplicationId,
+        applicationId: toolsApplicationId,
         provider: "github",
         connectionId: "82828282-8282-4282-8282-828282828282",
         repositoryIdentity: "github://installations/1/repositories/2002",
@@ -444,7 +451,7 @@ if (!databaseUrl) {
         ...mutation(requestId, toolsApplicationId),
         requestSha256: canonicalSha256({ requestId, ...policy }),
         companyId,
-        toolsApplicationId,
+        applicationId: toolsApplicationId,
         provider: "github",
         connectionId: "82828282-8282-4282-8282-828282828282",
         repositoryIdentity: "github://installations/1/repositories/2002",
@@ -642,7 +649,7 @@ if (!databaseUrl) {
       await store.createBinding({
         ...mutation(
           "85858585-8585-4585-8585-858585858585",
-          doomedApplicationId,
+          ApplicationIdSchema.parse(doomedApplicationId),
         ),
         companyId,
         provider: "github",

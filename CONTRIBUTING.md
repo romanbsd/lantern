@@ -55,7 +55,9 @@ a clean checkout without local deployment files.
 )
 ```
 
-Run `pnpm lint` before submitting. CI runs the same check. The broader
+`pnpm typecheck` checks the workspace projects, then checks test fixtures and
+development scripts with `tsconfig.lint.json`. Run `pnpm lint` before submitting.
+CI runs both checks. The broader
 `pnpm check` includes formatting, lint, type checks,
 unused exports, unit and replay suites, workflow tests and shell checks.
 A default test run skips opt-in database tests.

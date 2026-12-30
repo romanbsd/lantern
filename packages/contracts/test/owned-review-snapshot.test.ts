@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  AgentRunIdSchema,
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  IntegrationConnectionIdSchema,
+  StoreListingSnapshotIdSchema,
   IsoDateTimeSchema,
   OwnedReviewRatingObservationContentSchema,
   OwnedReviewRatingObservationEvidenceContentSchema,
@@ -8,19 +13,27 @@ import {
   type OwnedReviewRatingObservationSourceEvidenceRef,
 } from "../src/index.js";
 
-const applicationId = "a0000000-0000-4000-8000-000000000001";
-const connectionId = "20000000-0000-4000-8000-000000000001";
-const snapshotId = "30000000-0000-4000-8000-000000000001";
+const applicationId = ApplicationIdSchema.parse(
+  "a0000000-0000-4000-8000-000000000001",
+);
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "20000000-0000-4000-8000-000000000001",
+);
+const snapshotId = StoreListingSnapshotIdSchema.parse(
+  "30000000-0000-4000-8000-000000000001",
+);
 const start = "2026-09-20T12:00:00.000Z";
 const sampled = "2026-10-20T12:00:00.000Z";
 const sourceRef = (
   id: string,
 ): OwnedReviewRatingObservationSourceEvidenceRef => ({
-  evidenceId: id,
+  evidenceId: EvidenceIdSchema.parse(id),
   contentSha256: "a".repeat(64),
   observedAt: sampled,
   sourceUpdatedAt: start,
-  collectionRunId: "40000000-0000-4000-8000-000000000001",
+  collectionRunId: AgentRunIdSchema.parse(
+    "40000000-0000-4000-8000-000000000001",
+  ),
 });
 
 const valid = (): OwnedReviewRatingObservationContent => ({
@@ -53,8 +66,8 @@ const valid = (): OwnedReviewRatingObservationContent => ({
   averageRating: 4,
   ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 0 },
   eligibleEvidenceIds: [
-    "50000000-0000-4000-8000-000000000001",
-    "50000000-0000-4000-8000-000000000002",
+    EvidenceIdSchema.parse("50000000-0000-4000-8000-000000000001"),
+    EvidenceIdSchema.parse("50000000-0000-4000-8000-000000000002"),
   ],
   sourceEvidenceRefs: [
     sourceRef("50000000-0000-4000-8000-000000000001"),
@@ -68,7 +81,9 @@ const numberedId = (n: number) =>
   `50000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
 
 function fullSample(): OwnedReviewRatingObservationContent {
-  const ids = Array.from({ length: 500 }, (_, index) => numberedId(index + 1));
+  const ids = Array.from({ length: 500 }, (_, index) =>
+    EvidenceIdSchema.parse(numberedId(index + 1)),
+  );
   return {
     ...valid(),
     coverageState: "partial",
@@ -213,7 +228,9 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
 
   it("requires canonical lower-case IDs and ascending unique evidence references", () => {
     const upper = valid();
-    upper.applicationId = applicationId.toUpperCase();
+    upper.applicationId = ApplicationIdSchema.parse(
+      applicationId.toUpperCase(),
+    );
     expectIssue(
       upper,
       ["applicationId"],
@@ -269,8 +286,9 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
     );
 
     const foreignEligibleId = valid();
-    foreignEligibleId.eligibleEvidenceIds[1] =
-      "50000000-0000-4000-8000-000000000004";
+    foreignEligibleId.eligibleEvidenceIds[1] = EvidenceIdSchema.parse(
+      "50000000-0000-4000-8000-000000000004",
+    );
     expectIssue(
       foreignEligibleId,
       [],
@@ -383,7 +401,7 @@ describe("OwnedReviewRatingObservationContentSchema", () => {
     );
 
     const unknownRefField = valid();
-    Object.assign(unknownRefField.sourceEvidenceRefs[0], {
+    Object.assign(unknownRefField.sourceEvidenceRefs[0]!, {
       text: "private review",
     });
     expectIssue(

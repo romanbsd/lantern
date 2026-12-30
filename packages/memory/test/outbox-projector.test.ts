@@ -191,6 +191,7 @@ function harness(task: MemoryOutboxTask, records: readonly MemoryRecord[]) {
     recall: vi.fn(async () => []),
     link: vi.fn(async () => undefined),
     reflect: vi.fn(async () => ""),
+    inspect: vi.fn(async () => ({ ids: [], indexSize: 0 })),
     health: vi.fn(async () => ({ ready: true })),
     close: vi.fn(async () => undefined),
   };

@@ -2,6 +2,13 @@ import type { ExternalActionCommandStore } from "../src/operator-command-types.j
 import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
+  ApplicationIdSchema,
+  CampaignIdSchema,
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
+  ObservationIdSchema,
+  ReleaseArtifactIdSchema,
+  ReleaseTrainIdSchema,
   ApplicationConfigurationSchema,
   CampaignSchema,
   GooglePlayOpenTestingActionRequestSchema,
@@ -50,13 +57,25 @@ import type { Evidence, ExternalAction } from "@lantern/company-model";
 import { ApprovalCommandService } from "../src/approval-command-service.js";
 import { ReleaseTrainCommandService } from "../src/release-train-command-service.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const otherApplicationId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const otherApplicationId = ApplicationIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const trainId = "33333333-3333-4333-8333-333333333333";
-const campaignId = "44444444-4444-4444-8444-444444444444";
-const artifactId = "55555555-5555-4555-8555-555555555555";
-const gateEvidenceId = "77777777-7777-4777-8777-777777777777";
+const trainId = ReleaseTrainIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
+const campaignId = CampaignIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
+const artifactId = ReleaseArtifactIdSchema.parse(
+  "55555555-5555-4555-8555-555555555555",
+);
+const gateEvidenceId = EvidenceIdSchema.parse(
+  "77777777-7777-4777-8777-777777777777",
+);
 const approvedActionId = "88888888-8888-4888-8888-888888888888";
 const proposedActionId = "99999999-9999-4999-8999-999999999999";
 const artifactSha256 = "a".repeat(64);
@@ -164,7 +183,9 @@ function detail(
     transitions,
     observations: [
       {
-        observationId: "aaaaaaaa-1111-4111-8111-111111111111",
+        observationId: ObservationIdSchema.parse(
+          "aaaaaaaa-1111-4111-8111-111111111111",
+        ),
         observedAt,
         stageKey: "beta-100",
         source: {
@@ -775,8 +796,8 @@ function commands(
       requestSha256: string;
       idempotencyKey: string;
     };
-    artifact?: Record<string, unknown> | null;
-    gate?: unknown;
+    artifact?: Partial<typeof submissionArtifact> | null;
+    gate?: Evidence | null;
   } = {},
 ) {
   const fake = fakeStore(
@@ -813,14 +834,17 @@ function commands(
   // key, and an approval flips the action in place. The list hands both back.
   const proposed: ExternalAction[] = [];
   const storedActions = (): readonly ExternalAction[] =>
-    [...actions, ...proposed] as readonly ExternalAction[];
+    [...actions, ...proposed] as unknown as readonly ExternalAction[];
   const audits: Recorded["audits"] = fake.recorded.audits;
   const audit = vi.fn(
     async (event: {
       eventType: string;
       metadata?: Record<string, unknown>;
     }) => {
-      audits.push({ eventType: event.eventType, metadata: event.metadata });
+      audits.push({
+        eventType: event.eventType,
+        ...(event.metadata ? { metadata: event.metadata } : {}),
+      });
     },
   );
   const recordedEvidence = fake.evidence;
@@ -882,6 +906,7 @@ function commands(
       options.artifact === null
         ? null
         : {
+            ...submissionArtifact,
             id: artifactId,
             applicationId,
             campaignId,
@@ -889,11 +914,12 @@ function commands(
             revision: 2,
             sha256: artifactSha256,
             status: "verified",
-            ci: { commitSha: "abcdef1234567890abcdef1234567890abcdef12" },
+
             ...(options.artifact ?? {}),
           },
   } satisfies Pick<ReleaseArtifactStore, "get">;
   const deliveryGateEvidence = {
+    record: vi.fn(async (evidence: Evidence) => evidence),
     get: async () =>
       options.gate === null ? null : (options.gate ?? gateEvidence()),
   } satisfies Pick<PostgresEvidenceStore, "get" | "record">;
@@ -997,7 +1023,9 @@ function command(overrides: Record<string, unknown>) {
 
 const providerEvidenceId = "31313131-3131-4131-8131-313131313131";
 const supersedingProviderEvidenceId = "61616161-6161-4161-8161-616161616161";
-const guardrailSampleEvidenceId = "51515151-5151-4151-8151-515151515151";
+const guardrailSampleEvidenceId = EvidenceIdSchema.parse(
+  "51515151-5151-4151-8151-515151515151",
+);
 
 /** Observed-at the provider release record carries, overridable per test. */
 const providerObservedAt = new Date().toISOString();
@@ -1658,7 +1686,11 @@ describe("release train command service", () => {
     for (const drifted of [
       { trainId: "12121212-1212-4212-8212-121212121212" },
       { campaignId: "13131313-1313-4313-8313-131313131313" },
-      { artifactId: "14141414-1414-4414-8414-141414141414" },
+      {
+        artifactId: ReleaseArtifactIdSchema.parse(
+          "14141414-1414-4414-8414-141414141414",
+        ),
+      },
       { artifactSha256: "f".repeat(64) },
       { stageKey: "internal" },
     ]) {
@@ -2295,7 +2327,7 @@ describe("release train command service", () => {
       applicationId,
       trainId,
       {
-        requestId: "guardrail-sample-request-01",
+        requestId: IdempotencyKeySchema.parse("guardrail-sample-request-01"),
         track: "beta",
         versionCode: submissionVersionCode,
         metricKey: "crash_free_rate",
@@ -2378,7 +2410,7 @@ describe("release train command service", () => {
   it("refuses a guardrail sample the train does not guard or roll out on", async () => {
     const { service, recorded } = commands();
     const sample = {
-      requestId: "guardrail-sample-request-02",
+      requestId: IdempotencyKeySchema.parse("guardrail-sample-request-02"),
       track: "beta",
       versionCode: submissionVersionCode,
       metricKey: "crash_free_rate",
@@ -2420,7 +2452,7 @@ describe("release train command service", () => {
   it("replays a guardrail sample recorded under the same request ID", async () => {
     const { service, recorded } = commands();
     const sample = {
-      requestId: "guardrail-sample-request-03",
+      requestId: IdempotencyKeySchema.parse("guardrail-sample-request-03"),
       track: "beta",
       versionCode: submissionVersionCode,
       metricKey: "crash_free_rate",
@@ -2538,7 +2570,9 @@ describe("release train command service", () => {
       detail: detail({ state: "rolling_out" }),
     });
     rememberProviderEvidence({
-      artifactId: "66666666-6666-4666-8666-666666666666",
+      artifactId: ReleaseArtifactIdSchema.parse(
+        "66666666-6666-4666-8666-666666666666",
+      ),
     });
     try {
       await expect(
@@ -3250,7 +3284,9 @@ describe("release train rollback authorization", () => {
   // reverts from.
   const pausedTrain = () =>
     detail({ state: "paused", pauseReason: "guardrail_breach", stageIndex: 2 });
-  const authorizationRequest = { requestId: "rollback-authorization-0001" };
+  const authorizationRequest = {
+    requestId: IdempotencyKeySchema.parse("rollback-authorization-0001"),
+  };
 
   it("mints a pending approval bound to the train's own rollout position", async () => {
     const { service, proposed, audit } = commands({ detail: pausedTrain() });
@@ -3353,7 +3389,7 @@ describe("release train rollback authorization", () => {
     const { service, proposed } = commands({ detail: pausedTrain() });
     // The composed key is what the external action carries, so the longest
     // request ID the contract accepts must still produce an acceptable key.
-    const requestId = `r${"a".repeat(199)}`;
+    const requestId = IdempotencyKeySchema.parse(`r${"a".repeat(199)}`);
 
     const result = await service.requestReleaseTrainRollbackAuthorization(
       applicationId,

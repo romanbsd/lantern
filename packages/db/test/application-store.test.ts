@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import {
   ApplicationConfigurationSchema,
@@ -69,10 +70,11 @@ function taggedSql(
       values,
     )) as unknown as DatabaseClient["sql"];
   sql.json = ((value: unknown) => value) as typeof sql.json;
-  sql.begin = async (callback) => {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     return callback(sql);
-  };
+  }) as unknown as typeof sql.begin;
   return sql;
 }
 
@@ -131,7 +133,9 @@ describe("PostgresApplicationStore", () => {
   it("creates the application, configuration, controls, and budget in one transaction", async () => {
     const statements: string[] = [];
     const sql = taggedSql(async () => []);
-    sql.begin = async (callback) => {
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       const transaction = taggedSql(async (statement) => {
         statements.push(statement);
         if (statement.includes("insert into applications")) {
@@ -139,10 +143,9 @@ describe("PostgresApplicationStore", () => {
         }
         return [];
       });
-      // postgres.js exposes a highly generic callback result at this fake boundary.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
       return callback(transaction);
-    };
+    }) as unknown as typeof sql.begin;
 
     const created = await new PostgresApplicationStore(sql).create(
       createInput,
@@ -166,8 +169,9 @@ describe("PostgresApplicationStore", () => {
 
   it("maps unique violations to a domain conflict and preserves other failures", async () => {
     const duplicateSql = taggedSql(async () => []);
-    duplicateSql.begin = async () =>
-      Promise.reject(Object.assign(new Error("duplicate"), { code: "23505" }));
+    vi.spyOn(duplicateSql, "begin").mockRejectedValue(
+      Object.assign(new Error("duplicate"), { code: "23505" }),
+    );
     await expect(
       new PostgresApplicationStore(duplicateSql).create(
         createInput,
@@ -176,7 +180,9 @@ describe("PostgresApplicationStore", () => {
     ).rejects.toBeInstanceOf(ApplicationConflictError);
 
     const failedSql = taggedSql(async () => []);
-    failedSql.begin = async () => Promise.reject(new Error("database offline"));
+    vi.spyOn(failedSql, "begin").mockRejectedValue(
+      new Error("database offline"),
+    );
     await expect(
       new PostgresApplicationStore(failedSql).create(
         createInput,
@@ -187,11 +193,11 @@ describe("PostgresApplicationStore", () => {
 
   it("fails when an insert unexpectedly returns no application", async () => {
     const sql = taggedSql(async () => []);
-    sql.begin = async (callback) => {
-      // postgres.js exposes a highly generic callback result at this fake boundary.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       return callback(taggedSql(async () => []));
-    };
+    }) as unknown as typeof sql.begin;
     await expect(
       new PostgresApplicationStore(sql).create(
         createInput,
@@ -280,7 +286,9 @@ describe("PostgresApplicationStore", () => {
   it("activates a ready application in one locked transaction", async () => {
     const statements: string[] = [];
     const sql = taggedSql(async () => []);
-    sql.begin = async (callback) => {
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       const transaction = taggedSql(async (statement) => {
         statements.push(statement);
         if (statement.includes("from applications p")) {
@@ -292,9 +300,9 @@ describe("PostgresApplicationStore", () => {
         }
         return [];
       });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
       return callback(transaction);
-    };
+    }) as unknown as typeof sql.begin;
 
     await expect(
       new PostgresApplicationStore(sql).transitionLifecycle(
@@ -315,7 +323,9 @@ describe("PostgresApplicationStore", () => {
   it("returns exact readiness failures without changing application status", async () => {
     let updated = false;
     const sql = taggedSql(async () => []);
-    sql.begin = async (callback) => {
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       const transaction = taggedSql(async (statement) => {
         if (statement.includes("from applications p")) {
           return [operatorRow(configuration)];
@@ -323,9 +333,9 @@ describe("PostgresApplicationStore", () => {
         if (statement.includes("update applications")) updated = true;
         return [];
       });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
       return callback(transaction);
-    };
+    }) as unknown as typeof sql.begin;
 
     const transition = new PostgresApplicationStore(sql).transitionLifecycle(
       applicationId,
@@ -334,6 +344,7 @@ describe("PostgresApplicationStore", () => {
     await expect(transition).rejects.toMatchObject({
       name: "ApplicationReadinessError",
       readiness: {
+        target: "activation",
         ready: false,
         issues: expect.arrayContaining([
           expect.objectContaining({ code: "activation.platform.missing" }),
@@ -346,7 +357,9 @@ describe("PostgresApplicationStore", () => {
 
   it("rejects activation when another active application owns the host", async () => {
     const sql = taggedSql(async () => []);
-    sql.begin = async (callback) => {
+    sql.begin = (async (
+      callback: (transaction: typeof sql) => Promise<unknown>,
+    ) => {
       const transaction = taggedSql(async (statement) => {
         if (statement.includes("from applications p")) {
           return [operatorRow(readyConfiguration)];
@@ -356,9 +369,9 @@ describe("PostgresApplicationStore", () => {
         }
         return [];
       });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
       return callback(transaction);
-    };
+    }) as unknown as typeof sql.begin;
 
     await expect(
       new PostgresApplicationStore(sql).transitionLifecycle(

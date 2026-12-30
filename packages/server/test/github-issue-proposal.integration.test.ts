@@ -1,3 +1,5 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
+import { ApplicationIdSchema, IdempotencyKeySchema } from "@lantern/contracts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { Writable } from "node:stream";
@@ -49,9 +51,9 @@ if (!databaseUrl) {
   const schema = `lantern_github_server_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
   const companyId = randomUUID();
-  const applicationId = randomUUID();
+  const applicationId = ApplicationIdSchema.parse(randomUUID());
   const foreignCompanyId = randomUUID();
-  const foreignApplicationId = randomUUID();
+  const foreignApplicationId = ApplicationIdSchema.parse(randomUUID());
   const evidenceId = randomUUID();
   const bindingId = randomUUID();
   const readConnectionId = randomUUID();
@@ -186,11 +188,7 @@ if (!databaseUrl) {
     await activatePolicy(new PostgresCapabilityAutonomyStore(sql));
     externalActions = new PostgresExternalActionStore(sql);
 
-    const database: DatabaseClient = {
-      sql,
-      db: {} as never,
-      close: async () => undefined,
-    };
+    const database: DatabaseClient = sqlFixtureDatabase(sql);
     const logger = createLogger({
       service: "github-server-integration",
       level: "debug",
@@ -235,7 +233,7 @@ if (!databaseUrl) {
     const item = RoadmapItemSchema.parse({
       id: itemId,
       applicationId,
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       requestSha256: "a".repeat(64),
       title: "Improve activation guidance",
       problem: "New users miss the first activation step",
@@ -249,7 +247,7 @@ if (!databaseUrl) {
       id: randomUUID(),
       applicationId,
       roadmapItemId: itemId,
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       requestSha256: "b".repeat(64),
       action: "propose",
       citedEvidenceId: evidenceId,
@@ -262,7 +260,7 @@ if (!databaseUrl) {
       id: randomUUID(),
       applicationId,
       roadmapItemId: itemId,
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       requestSha256: "c".repeat(64),
       action: "commit",
       citedEvidenceId: evidenceId,
@@ -294,7 +292,7 @@ if (!databaseUrl) {
     const draft = await autonomy.createDraft({
       applicationId,
       id: randomUUID(),
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       requestSha256: canonicalSha256({ policy, actor, reason }),
       policy,
       policySha256: canonicalSha256(policy),
@@ -306,7 +304,7 @@ if (!databaseUrl) {
       applicationId,
       revisionId: draft.result.revision.id,
       expectedActiveRevisionId: null,
-      requestId: randomUUID(),
+      requestId: IdempotencyKeySchema.parse(randomUUID()),
       requestSha256: canonicalSha256({
         revisionId: draft.result.revision.id,
       }),
@@ -334,7 +332,7 @@ if (!databaseUrl) {
       });
   }
 
-  async function counts(scopedApplicationId = applicationId) {
+  async function counts(scopedApplicationId: string = applicationId) {
     const [row] = await sql<
       {
         actions: number;
@@ -1187,7 +1185,7 @@ if (!databaseUrl) {
               : candidate,
           ),
         resolve: externalActions.resolve.bind(externalActions),
-      } as ExternalActionCommandStore;
+      } as unknown as ExternalActionCommandStore;
       const race = new ApprovalCommandService(
         new PostgresApplicationStore(sql),
         new PostgresAssetApprovalStore(sql),

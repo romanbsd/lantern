@@ -59,7 +59,9 @@ else
         connectionId: review.connectionId!,
         packageName: review.proposal.externalAppId,
         proposal: review.proposal,
-        previewDiff: review.proposal.diff,
+        previewDiff: JSON.parse(
+          JSON.stringify(review.proposal.diff),
+        ) as ExternalAction["request"],
       };
       const [clock] = await sql<
         { at: Date }[]
@@ -80,7 +82,9 @@ else
         capability,
         riskClass: 2,
         status: "pending_approval",
-        request,
+        request: JSON.parse(
+          JSON.stringify(request),
+        ) as ExternalAction["request"],
         requestSha256: canonicalSha256(request),
         idempotencyKey: randomUUID(),
         approvalId: randomUUID(),

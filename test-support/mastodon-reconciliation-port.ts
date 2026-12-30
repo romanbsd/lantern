@@ -8,7 +8,9 @@ import {
 import { createMastodonReconciler } from "../packages/agent-runtime/src/mastodon-reconciliation.js";
 import { createLogger } from "../packages/observability/src/index.js";
 /** Injectable unit port only; production PostgreSQL tests override this with the actual store. */
-export function mastodonReconciliationPortFixture(now: () => Date) {
+export function mastodonReconciliationPortFixture(
+  now: () => Date,
+): ReturnType<typeof createMastodonReconciler> {
   const starts = new Map<string, MastodonDispatchStarted>();
   const reconcile = createMastodonReconciler(
     {

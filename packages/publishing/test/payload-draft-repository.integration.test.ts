@@ -1,3 +1,10 @@
+import {
+  ApplicationIdSchema,
+  AssetIdSchema,
+  EvidenceIdSchema,
+  ExperimentIdSchema,
+  IdempotencyKeySchema,
+} from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -26,13 +33,19 @@ if (!databaseUrl) {
   const schema = `lantern_payload_draft_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const applicationId = "7abcdef1-abcd-4abc-8abc-abcdefabcdef";
-  const otherApplicationId = "72222222-2222-4222-8222-222222222222";
+  const applicationId = ApplicationIdSchema.parse(
+    "7abcdef1-abcd-4abc-8abc-abcdefabcdef",
+  );
+  const otherApplicationId = ApplicationIdSchema.parse(
+    "72222222-2222-4222-8222-222222222222",
+  );
   const hypothesisId = "73333333-3333-4333-8333-333333333333";
   const otherHypothesisId = "74444444-4444-4444-8444-444444444444";
-  const experimentId = "75555555-5555-4555-8555-555555555555";
+  const experimentId = ExperimentIdSchema.parse(
+    "75555555-5555-4555-8555-555555555555",
+  );
   const otherExperimentId = "76666666-6666-4666-8666-666666666666";
-  const assetId = "77777777-7777-4777-8777-777777777777";
+  const assetId = AssetIdSchema.parse("77777777-7777-4777-8777-777777777777");
   const otherAssetId = "78888888-8888-4888-8888-888888888888";
   const actionId = "79999999-9999-4999-8999-999999999999";
   let sql: ReturnType<typeof postgres>;
@@ -105,7 +118,7 @@ if (!databaseUrl) {
       mutation: {
         operation: "create",
         assetId,
-        idempotencyKey: "payload-draft-create-0001",
+        idempotencyKey: IdempotencyKeySchema.parse("payload-draft-create-0001"),
         content,
       },
       current: null,
@@ -200,7 +213,9 @@ if (!databaseUrl) {
         assetId,
         locale: "en-US",
         expectedRemoteRevision: "revision-1",
-        idempotencyKey: "payload-publication-publish-0001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "payload-publication-publish-0001",
+        ),
         scheduledFor: null,
         compensatesActionId: null,
       },
@@ -223,7 +238,7 @@ if (!databaseUrl) {
       capability: "payload_content_publication",
       riskClass: 2,
       status: "approved",
-      request,
+      request: JSON.parse(JSON.stringify(request)) as ExternalAction["request"],
       requestSha256,
       idempotencyKey: request.mutation.idempotencyKey,
       approvalId: null,
@@ -286,7 +301,7 @@ if (!databaseUrl) {
     const publications = new PostgresPayloadPublicationRepository(sql);
     const context = await publications.context(applicationId, assetId, "en-US");
     if (!context) throw new Error("Expected publication context");
-    const id = randomUUID();
+    const id = IdempotencyKeySchema.parse(randomUUID());
     const request = buildPayloadPublicationActionRequest({
       applicationId,
       applicationSlug: "payload-app",
@@ -319,7 +334,7 @@ if (!databaseUrl) {
       capability: "payload_content_publication",
       riskClass: 2,
       status: "approved",
-      request,
+      request: JSON.parse(JSON.stringify(request)) as ExternalAction["request"],
       requestSha256: canonicalSha256(request),
       idempotencyKey: id,
       approvalId: null,
@@ -485,17 +500,22 @@ if (!databaseUrl) {
       await sql`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND source = 'payload:mutation_receipt' AND correlation_id = ${id}`;
     expect(receiptRows).toHaveLength(1);
     // A late event-write fault must roll back the evidence, not leave an orphan receipt.
-    const rollbackId = randomUUID();
+    const rollbackId = AssetIdSchema.parse(randomUUID());
     const rollbackRequest = {
       ...request,
-      mutation: { ...request.mutation, idempotencyKey: rollbackId },
+      mutation: {
+        ...request.mutation,
+        idempotencyKey: IdempotencyKeySchema.parse(rollbackId),
+      },
     };
     const rollbackAction = {
       ...action,
       id: rollbackId,
       traceId: rollbackId,
       idempotencyKey: rollbackId,
-      request: rollbackRequest,
+      request: JSON.parse(
+        JSON.stringify(rollbackRequest),
+      ) as ExternalAction["request"],
       requestSha256: canonicalSha256(rollbackRequest),
     };
     await sql`INSERT INTO external_actions (application_id, id, company_id, action_type, request, idempotency_key, request_sha256,
@@ -585,7 +605,9 @@ if (!databaseUrl) {
       metric: "signup_conversion",
       value: 0.12,
       confidence: 0.8,
-      evidenceId: "70999999-9999-4999-8999-999999999999",
+      evidenceId: EvidenceIdSchema.parse(
+        "70999999-9999-4999-8999-999999999999",
+      ),
       measuredAt: "2026-09-06T10:00:00.000Z",
     });
     expect(outcome).toMatchObject({ variantId, metric: "signup_conversion" });

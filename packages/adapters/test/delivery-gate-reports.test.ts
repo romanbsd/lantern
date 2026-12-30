@@ -8,9 +8,7 @@ import {
   parseTestSummaryReport,
 } from "../src/delivery-gate-reports.js";
 
-function sarifDocument(
-  resultsOrder: readonly ["a", "b"] | readonly ["b", "a"],
-) {
+function sarifDocument(resultsOrder: readonly ("a" | "b")[]) {
   const results = {
     a: {
       ruleId: "no-eval",
@@ -59,7 +57,7 @@ function osvDocument() {
             vulnerabilities: [
               {
                 id: "GHSA-xxxx-yyyy-zzzz",
-                database_specific: { severity: "HIGH" },
+                database_specific: { severity: "HIGH" as const },
               },
             ],
           },
@@ -115,9 +113,9 @@ describe("parseSarifReport", () => {
 
   it("normalizes traversal and absolute paths to null instead of reflecting them", () => {
     const document = sarifDocument(["a", "a"]);
-    document.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri =
+    document.runs[0]!.results[0]!.locations[0]!.physicalLocation.artifactLocation.uri =
       "../../etc/passwd";
-    document.runs[0].results[1].locations[0].physicalLocation.artifactLocation.uri =
+    document.runs[0]!.results[1]!.locations[0]!.physicalLocation.artifactLocation.uri =
       "/etc/passwd";
     const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
     expect(result.source.findings.every((f) => f.path === null)).toBe(true);
@@ -125,9 +123,9 @@ describe("parseSarifReport", () => {
 
   it("rejects credential-bearing and scheme-prefixed URIs instead of reflecting them", () => {
     const document = sarifDocument(["a", "a"]);
-    document.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri =
+    document.runs[0]!.results[0]!.locations[0]!.physicalLocation.artifactLocation.uri =
       "https://user:s3cr3t@host.example/repo/file.ts";
-    document.runs[0].results[1].locations[0].physicalLocation.artifactLocation.uri =
+    document.runs[0]!.results[1]!.locations[0]!.physicalLocation.artifactLocation.uri =
       "s3://bucket/key?token=abc";
     const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
     expect(result.source.findings.every((f) => f.path === null)).toBe(true);
@@ -151,7 +149,7 @@ describe("parseSarifReport", () => {
 
   it("never propagates arbitrary properties such as secrets onto a finding", () => {
     const document = sarifDocument(["a", "b"]);
-    (document.runs[0].results[0] as Record<string, unknown>).properties = {
+    (document.runs[0]!.results[0] as Record<string, unknown>).properties = {
       "security-severity": "9.5",
       secretToken: "sk-super-secret-value",
       snippet: "const password = 'hunter2'",
@@ -307,14 +305,14 @@ describe("parseOsvScannerReport", () => {
 
   it("normalizes source paths and rejects traversal", () => {
     const document = osvDocument();
-    document.results[0].source.path = "../outside/lockfile.json";
+    document.results[0]!.source.path = "../outside/lockfile.json";
     const result = parseOsvScannerReport(Buffer.from(JSON.stringify(document)));
     expect(result.source.findings[0]?.path).toBeNull();
   });
 
   it("rejects credential-bearing and scheme-prefixed source paths", () => {
     const document = osvDocument();
-    document.results[0].source.path =
+    document.results[0]!.source.path =
       "https://user:s3cr3t@host.example/repo/package-lock.json";
     const result = parseOsvScannerReport(Buffer.from(JSON.stringify(document)));
     expect(result.source.findings[0]?.path).toBeNull();
@@ -329,10 +327,13 @@ describe("parseOsvScannerReport", () => {
           package: {},
           vulnerabilities: [
             null,
-            { id: "GHSA-1", database_specific: { severity: "MODERATE" } },
+            {
+              id: "GHSA-1",
+              database_specific: { severity: "MODERATE" as const },
+            },
             {
               id: "GHSA-2",
-              database_specific: { severity: "totally-unknown" },
+              database_specific: { severity: "totally-unknown" as const },
             },
           ],
         },
@@ -399,7 +400,7 @@ describe("parseCoverageSummaryReport", () => {
     const result = parseCoverageSummaryReport(
       Buffer.from(
         JSON.stringify({
-          status: "error",
+          status: "error" as const,
           total: {
             lines: { covered: 5, total: 10 },
           },
@@ -416,7 +417,7 @@ describe("parseTestSummaryReport", () => {
     const result = parseTestSummaryReport(
       Buffer.from(
         JSON.stringify({
-          status: "passed",
+          status: "passed" as const,
           passed: 10,
           failed: 0,
           skipped: 0,
@@ -434,7 +435,7 @@ describe("parseTestSummaryReport", () => {
     const result = parseTestSummaryReport(
       Buffer.from(
         JSON.stringify({
-          status: "passed",
+          status: "passed" as const,
           passed: 0,
           failed: 0,
           skipped: 0,
@@ -475,7 +476,7 @@ describe("parseTestSummaryReport", () => {
     const result = parseTestSummaryReport(
       Buffer.from(
         JSON.stringify({
-          status: "cancelled",
+          status: "cancelled" as const,
           passed: 3,
           failed: 0,
           skipped: 1,

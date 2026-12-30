@@ -1,7 +1,10 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  IntegrationConnectionIdSchema,
   ApplicationConfigurationSchema,
   OperatorApplicationSchema,
   appMarketAccountIdentity,
@@ -24,8 +27,12 @@ import { testOperatorCommands } from "./helpers/command-services.js";
 import { ScheduleCommandService } from "../src/schedule-command-service.js";
 
 const trustedOrigin = "https://trusted.example";
-const applicationId = "a1111111-1111-4111-8111-111111111111";
-const otherApplicationId = "a2222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "a1111111-1111-4111-8111-111111111111",
+);
+const otherApplicationId = ApplicationIdSchema.parse(
+  "a2222222-2222-4222-8222-222222222222",
+);
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const operator = {
   session: { id: "session-1", userId: "operator-1" },
@@ -112,6 +119,12 @@ function harness() {
     grantedScopes: [appMarketReadScope],
     capabilities: [appMarketCollectionCapability],
     manifestRevision: appMarketAdapterRevision,
+    createdBy: { kind: "human", id: "operator" },
+    traceId: companyId,
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    lastCheckedAt: null,
     enabled: true,
     health: { status: "healthy", code: null, message: null, retryAt: null },
     createdAt: "2026-09-04T00:00:00.000Z",
@@ -126,7 +139,7 @@ function harness() {
         : null,
   } as unknown as IntegrationConnectionStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
-  const database = { sql, db: {} as never, close: async () => {} };
+  const database = sqlFixtureDatabase(sql);
   const createRun = vi.fn(
     async (input) =>
       ({
@@ -383,7 +396,9 @@ describe("schedule routes", () => {
       applicationId,
       input: {
         requestId: "install-market-scans-0001",
-        connectionId: "e2222222-2222-4222-8222-222222222222",
+        connectionId: IntegrationConnectionIdSchema.parse(
+          "e2222222-2222-4222-8222-222222222222",
+        ),
         country: "US",
         marketKeyword: "mushroom growing",
         keywords: ["mushroom growing", "grow mushrooms"],
@@ -426,7 +441,9 @@ describe("schedule routes", () => {
           applicationId,
           input: {
             requestId: "install-market-scans-0002",
-            connectionId: "e2222222-2222-4222-8222-222222222222",
+            connectionId: IntegrationConnectionIdSchema.parse(
+              "e2222222-2222-4222-8222-222222222222",
+            ),
             country: "US",
             marketKeyword: "mushroom growing",
             keywords: ["mushroom growing"],
@@ -448,7 +465,9 @@ describe("schedule routes", () => {
       applicationId,
       input: {
         requestId: "install-market-scans-0003",
-        connectionId: "e2222222-2222-4222-8222-222222222222",
+        connectionId: IntegrationConnectionIdSchema.parse(
+          "e2222222-2222-4222-8222-222222222222",
+        ),
         country: "US",
         marketKeyword: "mushroom growing",
         keywords: ["mushroom growing"],
@@ -480,7 +499,9 @@ describe("schedule routes", () => {
           applicationId,
           input: {
             requestId: "install-market-scans-0004",
-            connectionId: "e2222222-2222-4222-8222-222222222222",
+            connectionId: IntegrationConnectionIdSchema.parse(
+              "e2222222-2222-4222-8222-222222222222",
+            ),
             country: "US",
             marketKeyword: "mushroom growing",
             keywords: ["mushroom growing"],

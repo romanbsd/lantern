@@ -589,7 +589,7 @@ suite("observed conversion readout production SQL", () => {
       } finally {
         await sql`UPDATE external_actions SET application_id=${applicationId},status=${oldAction!.status},
         request_sha256=${oldAction!.request_sha256},approved_request_sha256=${oldAction!.request_sha256},
-        approval_id=${approvalId},response=${sql.json(oldAction!.response)} WHERE id=${actionId}`;
+        approval_id=${approvalId},response=${sql.json(oldAction!.response as Parameters<typeof sql.json>[0])} WHERE id=${actionId}`;
         await sql`UPDATE external_action_approvals SET application_id=${applicationId},status=${oldApproval!.status},
         request_sha256=${oldApproval!.request_sha256} WHERE id=${approvalId}`;
       }

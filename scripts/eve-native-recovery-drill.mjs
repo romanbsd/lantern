@@ -74,6 +74,7 @@ export function recordNativeFailure(
   return primary;
 }
 
+/** @param {{firstAttempt?: Promise<unknown>, primaryError?: unknown, sql: {end(options?: {timeout: number}): Promise<void>}, logger: {error(value: unknown, message: string): void}}} options */
 export async function finishNativeRecovery({
   firstAttempt,
   sql,

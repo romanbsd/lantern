@@ -1,10 +1,13 @@
+import { ApplicationIdSchema } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { OperationalAlertTriageService } from "../src/operational-alert-triage-service.js";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 import { testOperatorServices } from "./helpers/command-services.js";
 
 const ids = {
-  application: "91919191-9191-4919-8919-919191919191",
+  application: ApplicationIdSchema.parse(
+    "91919191-9191-4919-8919-919191919191",
+  ),
   company: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   alert: "92929292-9292-4929-8929-929292929292",
   failed: "93939393-9393-4939-8939-939393939393",

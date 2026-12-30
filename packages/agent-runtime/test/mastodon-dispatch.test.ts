@@ -56,6 +56,12 @@ function fixture() {
     url: "https://social.example/@fixture/123",
     uri: "https://social.example/users/fixture/statuses/123",
     content: "private fixture body",
+    account: {
+      id: "42",
+      username: "fixture",
+      acct: "fixture",
+      url: "https://social.example/@fixture",
+    },
     created_at: "2026-10-07T12:00:01.000Z",
   };
   const recordInvocationSettlement = vi.fn<
@@ -134,7 +140,7 @@ describe("durable Mastodon dispatch boundary", () => {
   it("records local rejection settlement when result persistence fails, without replay", async () => {
     const t = fixture();
     t.invoke.mockRejectedValue(
-      new MastodonError("private body", "network", false),
+      new MastodonError("private body", "network", false, null),
     );
     t.finish.mockRejectedValue(new Error("database unavailable"));
     await expect(t.run()).rejects.toMatchObject({
@@ -288,7 +294,11 @@ describe("durable Mastodon dispatch boundary", () => {
   it("requires a claim before persistence or invocation", async () => {
     const t = fixture();
     await expect(
-      t.run({ ...t.context, executionClaim: undefined }),
+      t.run(
+        Object.fromEntries(
+          Object.entries(t.context).filter(([key]) => key !== "executionClaim"),
+        ) as typeof t.context,
+      ),
     ).rejects.toMatchObject({
       code: "social_publication_checkpoint_unavailable",
     });

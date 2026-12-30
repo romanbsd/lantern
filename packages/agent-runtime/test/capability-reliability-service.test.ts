@@ -30,15 +30,27 @@ function scorecard(recommendation = "downgrade") {
 
 function fakes() {
   const store = {
-    createConfig: vi.fn(async () => ({
-      config: {
-        id: "33333333-3333-4333-8333-333333333333",
-        version: 1,
-        configSha256: "b".repeat(64),
-        supersedesConfigId: null,
-      },
-      replayed: false,
-    })),
+    createConfig: vi
+      .fn<
+        (input: { requestSha256: string }) => Promise<{
+          config: {
+            id: string;
+            version: number;
+            configSha256: string;
+            supersedesConfigId: null;
+          };
+          replayed: boolean;
+        }>
+      >()
+      .mockResolvedValue({
+        config: {
+          id: "33333333-3333-4333-8333-333333333333",
+          version: 1,
+          configSha256: "b".repeat(64),
+          supersedesConfigId: null,
+        },
+        replayed: false,
+      }),
     activeConfig: vi.fn(async () => null),
     activeActionTypes: vi.fn(async () => ["add_label", "private_note"]),
     recompute: vi.fn(async () => ({ scorecard: scorecard(), created: true })),
@@ -105,7 +117,7 @@ describe("CapabilityReliabilityService", () => {
       id: "payload-user:2",
     });
     const [first, second] = store.createConfig.mock.calls.map(
-      ([call]) => (call as { requestSha256: string }).requestSha256,
+      ([call]) => call.requestSha256,
     );
     expect(first).not.toBe(second);
     expect(audit).toHaveBeenCalledWith(
@@ -245,7 +257,11 @@ describe("CapabilityReliabilitySafetyProjector", () => {
       setKill: vi.fn(async () => ({ replayed: false })),
     };
     const reliability = { recomputeCapability: vi.fn(async () => []) };
-    const alerts = { raise: vi.fn(async () => undefined) };
+    const alerts = {
+      raise: vi
+        .fn<(input: Record<string, unknown>) => Promise<void>>()
+        .mockResolvedValue(undefined),
+    };
     const audit = vi.fn(async () => undefined);
     const logger = createLogger({
       service: "reliability-test",

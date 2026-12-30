@@ -1,6 +1,7 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { enableBilledToolPolicy } from "../../../test-support/billed-tool-policy.js";
 import {
+  MoneyMicrosSchema,
   BudgetReservationRequestSchema,
   IdempotencyKeySchema,
 } from "@lantern/contracts";
@@ -233,7 +234,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     await store.dispatch(applicationId, settling.call.id);
     await store.stageOutcome(applicationId, settling.call.id, "c".repeat(64), {
       kind: "failure",
-      actualCostMicros: "0",
+      actualCostMicros: MoneyMicrosSchema.parse("0"),
       providerRequestId: null,
       errorCode: "fixture_failure",
       errorMessage: "private_provider_body",
@@ -543,7 +544,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     await store.dispatch(applicationId, call.id);
     await store.stageOutcome(applicationId, call.id, "a".repeat(64), {
       kind: "success",
-      actualCostMicros: "0",
+      actualCostMicros: MoneyMicrosSchema.parse("0"),
       providerRequestId: "private_request_identifier",
       result: { private: "private_provider_body" },
     });
@@ -870,7 +871,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     expect(executing.state).toBe("executing");
     const outcome = {
       kind: "success" as const,
-      actualCostMicros: "450",
+      actualCostMicros: MoneyMicrosSchema.parse("450"),
       providerRequestId: "provider-request-1",
       result: { items: [{ title: "public review" }] },
     };
@@ -960,7 +961,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     ).toMatchObject({ state: "authorized" });
     const [held] =
       await sql`SELECT status FROM budget_reservations WHERE id = ${heldId}`;
-    expect(held.status).toBe("reserved");
+    expect(held!.status).toBe("reserved");
     const [denied] = await sql<
       {
         id: string;
@@ -968,10 +969,10 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
         guards: { connectionAuthorized: boolean };
       }[]
     >`SELECT * FROM billed_tool_admissions WHERE billed_tool_call_id = ${call.id}`;
-    expect(denied.admitted).toBe(false);
-    expect(denied.guards.connectionAuthorized).toBe(false);
+    expect(denied!.admitted).toBe(false);
+    expect(denied!.guards.connectionAuthorized).toBe(false);
     await expect(
-      sql`DELETE FROM billed_tool_admissions WHERE id = ${denied.id}`,
+      sql`DELETE FROM billed_tool_admissions WHERE id = ${denied!.id}`,
     ).rejects.toMatchObject({ code: "23514" });
     await sql`UPDATE integration_connections SET enabled = true WHERE id = ${connectionId}`;
     await sql`UPDATE agent_runs SET status = 'cancelled', completed_at = now() WHERE id = ${runId}`;
@@ -1026,7 +1027,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       WHERE application_id = ${applicationId} AND status = 'active'`;
     await autonomy.retire({
       applicationId,
-      revisionId: policy.id,
+      revisionId: policy!.id,
       actor,
       reason: "test retirement",
       requestId: randomUUID(),
@@ -1143,7 +1144,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
         { pid: number }[]
       >`SELECT pg_backend_pid() AS pid`;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${applicationId}:capability-autonomy:market.research.public_data:billed_tool_call`}, 0))`;
-      signalLocked(backend.pid);
+      signalLocked(backend!.pid);
       await writeCommand;
       await tx`INSERT INTO capability_autonomy_commands
         (application_id, request_id, request_sha256, command, actor_kind, actor_id, result, created_at)
@@ -1298,8 +1299,8 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
         (application_id, id, billed_tool_call_id, reservation_id, request_sha256, capability,
          policy_revision_id, proposal, evaluation, guards, admitted, evaluated_at)
         SELECT application_id, ${id!}, billed_tool_call_id, reservation_id, request_sha256, capability,
-          policy_revision_id, ${sql.json({ ...seed.proposal, requestedAt: base })}, evaluation, guards, false,
-          ${base.replace(".000Z", suffix!)}::text::timestamptz FROM billed_tool_admissions WHERE id = ${seed.id}`;
+          policy_revision_id, ${sql.json({ ...seed!.proposal, requestedAt: base })}, evaluation, guards, false,
+          ${base.replace(".000Z", suffix!)}::text::timestamptz FROM billed_tool_admissions WHERE id = ${seed!.id}`;
     }
     expect(
       await sql`SELECT to_char(evaluated_at, 'US') AS micros FROM billed_tool_admissions
@@ -1317,7 +1318,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       actual.push(...page.items.map(({ admission }) => admission.id));
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
-    expect(actual.filter((id) => id !== seed.id)).toEqual([later, earlier]);
+    expect(actual.filter((id) => id !== seed!.id)).toEqual([later, earlier]);
     expect(actual).toHaveLength(3);
     await sql`UPDATE integration_connections SET enabled = true WHERE id = ${connectionId}`;
     await store.stageOutcome(applicationId, call.id, "f".repeat(64), {

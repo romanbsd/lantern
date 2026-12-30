@@ -1,3 +1,4 @@
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
@@ -47,7 +48,9 @@ if (!databaseUrl) {
           name: slug,
           monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
           timezone: "UTC",
-          configuration: { productSummary: "Budget audit integration test" },
+          configuration: ApplicationConfigurationSchema.parse({
+            productSummary: "Budget audit integration test",
+          }),
         },
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       );

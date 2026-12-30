@@ -389,7 +389,7 @@ export class RunWispUnixClient {
   }
 
   private async requestJson(method: string, path: string): Promise<unknown> {
-    let response: Response;
+    let response: Awaited<ReturnType<typeof undiciFetch>>;
     try {
       response = await this.fetchImpl(`http://runwisp.local${path}`, {
         method,

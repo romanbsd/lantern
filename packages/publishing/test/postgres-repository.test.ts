@@ -67,11 +67,11 @@ function sqlWith(
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) =>
     handler(strings.join("?").toLowerCase(), values)) as unknown as Sql;
   sql.json = ((value: unknown) => value) as typeof sql.json;
-  sql.begin = async (callback) => {
-    // postgres.js exposes a highly generic callback result at this fake boundary.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     return callback(sql);
-  };
+  }) as unknown as typeof sql.begin;
   return sql;
 }
 

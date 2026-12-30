@@ -1,3 +1,4 @@
+import type { JsonValue } from "@lantern/company-model";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import type { ExternalAction } from "@lantern/company-model";
@@ -259,7 +260,10 @@ if (!databaseUrl) {
       capability: githubIssueCreateCapability,
       riskClass: 3,
       status: "pending_approval",
-      request: context.request,
+      request: JSON.parse(JSON.stringify(context.request)) as Record<
+        string,
+        JsonValue
+      >,
       requestSha256: context.requestSha256,
       idempotencyKey: context.idempotencyKey,
       approvalId: randomUUID(),
@@ -296,7 +300,7 @@ if (!databaseUrl) {
       [githubIssueCreateCapability],
       5_000,
     );
-    if (claim.action.id !== action.id)
+    if (claim?.action.id !== action.id)
       throw new Error("GitHub dispatch fixture action was not claimed");
     const request = claim.action.request as { content: { marker: string } };
     return {

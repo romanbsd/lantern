@@ -1,3 +1,8 @@
+import {
+  ApplicationIdSchema,
+  CampaignIdSchema,
+  ReleaseArtifactIdSchema,
+} from "@lantern/contracts";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -5,9 +10,15 @@ import type { ReleaseArtifactStore } from "@lantern/db";
 import type { ReleaseArtifact } from "@lantern/contracts";
 import { createReleaseArtifactsRouter } from "../src/routes/release-artifacts.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const campaignId = "22222222-2222-4222-8222-222222222222";
-const artifactId = "33333333-3333-4333-8333-333333333333";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const campaignId = CampaignIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
+const artifactId = ReleaseArtifactIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const artifact: ReleaseArtifact = {
   id: artifactId,
   applicationId,
@@ -45,6 +56,7 @@ function harness() {
     revision: 2,
   }));
   const store: ReleaseArtifactStore = {
+    get: vi.fn(async () => null),
     list,
     register,
     verify,

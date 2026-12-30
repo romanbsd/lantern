@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Sql } from "postgres";
 import {
+  EvidenceIdSchema,
   ExperimentSchema,
   HypothesisSchema,
   ObservationSchema,
@@ -16,7 +17,9 @@ import {
 } from "../src/lifecycle-store.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
-const evidenceId = "22222222-2222-4222-8222-222222222222";
+const evidenceId = EvidenceIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const observationId = "33333333-3333-4333-8333-333333333333";
 const opportunityId = "44444444-4444-4444-8444-444444444444";
 const hypothesisId = "55555555-5555-4555-8555-555555555555";
@@ -61,9 +64,9 @@ const experiment = ExperimentSchema.parse({
   applicationId,
   hypothesisId,
   title: "Short onboarding",
-  status: "draft",
+  status: "draft" as const,
   audience: "new users",
-  channel: "product",
+  channel: "product" as const,
   message: "Show value in three steps.",
   mechanism: "Randomized variant.",
   assetIds: [],
@@ -171,12 +174,14 @@ function fakeSql(options: FakeOptions = {}) {
     }
     return [];
   }) as unknown as Sql;
-  sql.begin = async (callback) => {
+  sql.begin = (async (
+    callback: (transaction: typeof sql) => Promise<unknown>,
+  ) => {
     // postgres.js exposes a generic transaction callback; this fake preserves
     // the same tagged-template surface for deterministic store tests.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+
     return callback(sql);
-  };
+  }) as unknown as typeof sql.begin;
   sql.json = (value) => value as never;
   return { sql, statements };
 }
@@ -336,7 +341,7 @@ describe("PostgresLifecycleStore", () => {
     );
     const invalid = ExperimentSchema.parse({
       ...experiment,
-      status: "approved",
+      status: "approved" as const,
     });
     await expect(
       new PostgresLifecycleStore(fakeSql().sql).createExperiment(
@@ -360,7 +365,7 @@ describe("PostgresLifecycleStore", () => {
 
     const running = ExperimentSchema.parse({
       ...experiment,
-      status: "running",
+      status: "running" as const,
     });
     const outcomeState = fakeSql({ currentExperiment: running });
     const won = await new PostgresLifecycleStore(
@@ -379,7 +384,7 @@ describe("PostgresLifecycleStore", () => {
       actor,
     );
     expect(won).toMatchObject({
-      status: "won",
+      status: "won" as const,
       result: 0.47,
       decision: "scale",
     });
@@ -395,7 +400,7 @@ describe("PostgresLifecycleStore", () => {
   it("handles idempotent replay, conflicting reuse, and missing experiments", async () => {
     const recorded = ExperimentSchema.parse({
       ...experiment,
-      status: "approved",
+      status: "approved" as const,
     });
     const replay = new PostgresLifecycleStore(
       fakeSql({

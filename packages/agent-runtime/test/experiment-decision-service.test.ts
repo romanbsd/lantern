@@ -1,3 +1,9 @@
+import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  ExperimentIdSchema,
+  HypothesisIdSchema,
+} from "@lantern/contracts";
 import { randomUUID } from "node:crypto";
 import type {
   Experiment,
@@ -18,10 +24,16 @@ import {
   experimentDecisionMaxAgeHoursFromEnv,
 } from "../src/experiment-decision-service.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const experimentId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const experimentId = ExperimentIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const planId = "33333333-3333-4333-8333-333333333333";
-const evidenceId = "44444444-4444-4444-8444-444444444444";
+const evidenceId = EvidenceIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
 const snapshotId = "55555555-5555-4555-8555-555555555555";
 const bindingId = "66666666-6666-4666-8666-666666666666";
 const now = () => new Date("2026-09-20T12:00:00.000Z");
@@ -30,7 +42,9 @@ function experiment(status: Experiment["status"] = "running"): Experiment {
   return {
     id: experimentId,
     applicationId,
-    hypothesisId: "77777777-7777-4777-8777-777777777777",
+    hypothesisId: HypothesisIdSchema.parse(
+      "77777777-7777-4777-8777-777777777777",
+    ),
     title: "Lifecycle onboarding experiment",
     status,
     audience: "new users",
@@ -94,7 +108,7 @@ function measurement(
         significance: { confidenceLevel: 0.95 },
       },
     },
-  } as LifecycleMeasurementRecord;
+  } as unknown as LifecycleMeasurementRecord;
 }
 
 class MemoryDecisionStore implements ExperimentDecisionStore {

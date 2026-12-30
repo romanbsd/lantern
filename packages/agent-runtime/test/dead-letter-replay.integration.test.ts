@@ -117,12 +117,10 @@ describePostgres(
         connectionString: url,
         schema: queueSchema,
         supervise: false,
-        pollingIntervalSeconds: 0.5,
       });
       transport = new PgBossAgentTransport(boss, logger);
       resources.transport = transport;
       coordinator = new AgentRunCoordinator(runs, transport);
-      await transport.start();
     });
     afterAll(async () => {
       await resources.transport?.stop();
@@ -138,7 +136,7 @@ describePostgres(
       runtime.register(storeReportCollectionCapability, async () => {
         throw new NonRetryableAgentError("Read-only provider refused");
       });
-      await transport.work((job) => runtime.execute(job));
+      await runtime.start();
       const run = await create();
       await vi.waitFor(
         async () => {

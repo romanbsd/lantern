@@ -204,7 +204,7 @@ if (!databaseUrl) {
           async (input) => {
             const url = new URL(String(input));
             if (url.pathname.includes("/download/"))
-              return new Response(archive);
+              return new Response(new Uint8Array(archive));
             return Response.json({
               items:
                 url.searchParams.get("prefix") === "earnings/earnings_202610"

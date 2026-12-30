@@ -146,7 +146,9 @@ describe("bounded Mastodon checkpoint triage", () => {
         false,
       );
       expect(() =>
-        classifyExternalActionTriage(missing as ExternalActionTriageInput),
+        classifyExternalActionTriage(
+          missing as unknown as ExternalActionTriageInput,
+        ),
       ).toThrow();
     }
   });

@@ -58,7 +58,7 @@ function sanitizeRecording(definitions: Definition[]): Definition[] {
       "idempotency-key": unifapiVcrCallId,
       "unifapi-version": "2026-07-01",
     },
-    rawHeaders: pickResponseHeaders(definition.rawHeaders),
+    rawHeaders: pickResponseHeaders(definition.rawHeaders) ?? {},
   }));
 
   const serialized = JSON.stringify(sanitized);

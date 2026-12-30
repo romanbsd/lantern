@@ -45,7 +45,9 @@ function fakeSandbox(overrides: Record<string, unknown> = {}) {
 
 function fakeClient(sandbox = fakeSandbox()) {
   const client = {
-    create: vi.fn(async () => sandbox),
+    create: vi
+      .fn<(params: Record<string, unknown>) => Promise<typeof sandbox>>()
+      .mockResolvedValue(sandbox),
     get: vi.fn(async () => sandbox),
     list: vi.fn(async function* () {
       yield sandbox;

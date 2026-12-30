@@ -4,6 +4,9 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  RoadmapItemIdSchema,
   GoalCommitmentIdSchema,
   RoadmapItemSchema,
   type RoadmapItem,
@@ -42,9 +45,13 @@ if (!databaseUrl) {
   const schema = `lantern_goal_commitment_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "10000000-0000-4000-8000-000000000002";
-  const applicationId = "20000000-0000-4000-8000-000000000003";
+  const applicationId = ApplicationIdSchema.parse(
+    "20000000-0000-4000-8000-000000000003",
+  );
   const otherApplicationId = "20000000-0000-4000-8000-000000000004";
-  const evidenceId = "30000000-0000-4000-8000-000000000003";
+  const evidenceId = EvidenceIdSchema.parse(
+    "30000000-0000-4000-8000-000000000003",
+  );
   const otherApplicationEvidenceId = "30000000-0000-4000-8000-000000000004";
   const seriesId = "50000000-0000-4000-8000-000000000001";
   const mismatchedSeriesId = "50000000-0000-4000-8000-000000000002";
@@ -338,7 +345,7 @@ if (!databaseUrl) {
 
     const item = (
       await roadmapStore.createItem({
-        id: randomUUID(),
+        id: RoadmapItemIdSchema.parse(randomUUID()),
         applicationId,
         requestId: randomUUID(),
         requestSha256: "a".repeat(64),
@@ -500,7 +507,10 @@ if (!databaseUrl) {
     const { item, feedback, goal, goals, roadmap } = await proposalFixture();
     const [first, second] = await Promise.all([
       roadmap.createItem(item),
-      roadmap.createItem({ ...item, id: randomUUID() }),
+      roadmap.createItem({
+        ...item,
+        id: RoadmapItemIdSchema.parse(randomUUID()),
+      }),
     ]);
     expect(first.item).toEqual(second.item);
     expect([first.replayed, second.replayed].sort()).toEqual([false, true]);

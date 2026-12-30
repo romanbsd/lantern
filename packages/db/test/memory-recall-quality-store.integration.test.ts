@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
+  EvidenceIdSchema,
   customerVoiceEvidenceSource,
   customerVoiceItemStream,
   googlePlayConsoleProvider,
@@ -36,7 +37,9 @@ if (!databaseUrl) {
   const supersededId = "30000000-0000-4000-8000-000000000003";
   const replacementId = "30000000-0000-4000-8000-000000000004";
   const otherId = "30000000-0000-4000-8000-000000000005";
-  const evidenceId = "40000000-0000-4000-8000-000000000001";
+  const evidenceId = EvidenceIdSchema.parse(
+    "40000000-0000-4000-8000-000000000001",
+  );
   let setup: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
 
@@ -381,7 +384,7 @@ if (!databaseUrl) {
             ids.voiceReplacement!,
             ids.publicEvidence!,
             evidenceId,
-          ],
+          ].map((id) => EvidenceIdSchema.parse(id)),
           reason:
             "Current same-application evidence conflicts with this memory.",
         },
@@ -427,7 +430,7 @@ if (!databaseUrl) {
             contradictions: [
               {
                 memoryId: currentId,
-                evidenceIds: [citedEvidenceId],
+                evidenceIds: [EvidenceIdSchema.parse(citedEvidenceId)],
                 reason: "A stale or restricted citation must be refused.",
               },
             ],

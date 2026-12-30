@@ -9,6 +9,8 @@ import type {
   RawArtifact,
 } from "@lantern/company-model";
 import {
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
   ApplicationConfigurationSchema,
   ExperimentSchema,
   ExperimentMeasurementBindingSchema,
@@ -460,7 +462,7 @@ if (!databaseUrl) {
       for (const item of latestArtifacts)
         await sql`UPDATE metric_observations observation SET raw_artifact_id=${item.raw_artifact_id}::uuid FROM metric_series series WHERE observation.application_id=${prospectiveApplicationId} AND observation.series_id=series.id AND series.metric=${item.metric} AND observation.window_start<'2026-10-29T07:00:00Z'`;
 
-      const baseEvidenceId = randomUUID();
+      const baseEvidenceId = EvidenceIdSchema.parse(randomUUID());
       const emptyContent = {
         defaultLocale: "en-US",
         localizations: [
@@ -484,7 +486,7 @@ if (!databaseUrl) {
       await listings.recordSnapshot(
         prospectiveApplicationId,
         {
-          requestId: randomUUID(),
+          requestId: IdempotencyKeySchema.parse(randomUUID()),
           platform: "google_play",
           externalAppId: "org.example.app",
           sourceRevision: "fixture-v1",

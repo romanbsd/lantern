@@ -1,11 +1,13 @@
+import { ApplicationIdSchema, IdempotencyKeySchema } from "@lantern/contracts";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import {
+  IntegrationConnectionIdSchema,
   LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
   lifecycleMeasurementAdapterRevision,
 } from "@lantern/contracts";
-import { lifecycleMeasurementReadoutSha256 } from "@lantern/core";
+import { lifecycleMeasurementReadoutDigest } from "@lantern/core";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
@@ -20,8 +22,12 @@ import { createLifecycleMeasurementRouter } from "../src/routes/lifecycle-measur
 
 type Commands = Parameters<typeof createLifecycleMeasurementRouter>[0];
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
-const connectionId = "22222222-2222-4222-8222-222222222222";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "22222222-2222-4222-8222-222222222222",
+);
 const sourceEvidenceId = "33333333-3333-4333-8333-333333333333";
 const operator = {
   id: "operator-1",
@@ -33,33 +39,36 @@ function plan() {
   return {
     planKey: "onboarding-holdout",
     revision: 1,
-    connectionId,
+    connectionId: IntegrationConnectionIdSchema.parse(connectionId),
     journeyKey: "onboarding-day-1",
     journeyRevision: 1,
     eligiblePopulationSha256: "a".repeat(64),
-    assignedUnit: "account",
+    assignedUnit: "account" as const,
     allocation: { treatmentPercent: 90, holdoutPercent: 10 },
-    assignmentMethod: "deterministic_hash",
+    assignmentMethod: "deterministic_hash" as const,
     assignmentConfigurationSha256: "c3".repeat(32),
     // The plan declares when its timeline opens, and the snapshot below reads
     // its windows from that instant.
     firstExposureWindowStart: "2026-09-01T00:00:00.000Z",
     exposureWindowHours: 168,
     conversionWindowHours: 72,
-    primaryMetric: { metricKey: "activation_rate", direction: "increase" },
+    primaryMetric: {
+      metricKey: "activation_rate",
+      direction: "increase" as const,
+    },
     guardrails: [],
     minimumSamplePerArm: 500,
     minimumExposureCoveragePercent: 95,
     sampleRatioTolerancePercent: 5,
     dataLatencyAllowanceHours: 48,
     minimumConfidenceLevel: 0.95,
-    stopRule: { kind: "fixed_horizon", horizonHours: 240 },
+    stopRule: { kind: "fixed_horizon" as const, horizonHours: 240 },
   };
 }
 
 function snapshot() {
   const readout = {
-    provider: "statsig",
+    provider: "statsig" as const,
     adapterRevision: lifecycleMeasurementAdapterRevision("statsig"),
     providerSnapshotId: "b".repeat(64),
     sourceSha256: "c".repeat(64),
@@ -111,14 +120,16 @@ function snapshot() {
   };
   return {
     ...readout,
-    resultSha256: lifecycleMeasurementReadoutSha256(readout),
+    resultSha256: lifecycleMeasurementReadoutDigest(readout),
     sourceEvidenceIds: [sourceEvidenceId],
   };
 }
 
 function body(overrides: Record<string, unknown> = {}) {
   return {
-    idempotencyKey: "lifecycle-holdout-2026-09-12-0001",
+    idempotencyKey: IdempotencyKeySchema.parse(
+      "lifecycle-holdout-2026-09-12-0001",
+    ),
     snapshot: snapshot(),
     ...overrides,
   };
@@ -126,19 +137,27 @@ function body(overrides: Record<string, unknown> = {}) {
 
 function planBody(overrides: Record<string, unknown> = {}) {
   return {
-    idempotencyKey: "lifecycle-holdout-plan-2026-09-01-0001",
+    idempotencyKey: IdempotencyKeySchema.parse(
+      "lifecycle-holdout-plan-2026-09-01-0001",
+    ),
     plan: plan(),
     ...overrides,
   };
 }
 
-function decision(kind = "candidate_win") {
+function decision(
+  kind:
+    | "candidate_win"
+    | "continue"
+    | "inconclusive"
+    | "stop_harm" = "candidate_win",
+) {
   return {
     decision: kind,
     admissible: kind === "candidate_win",
     issues: [],
     allowedUses:
-      kind === "candidate_win" ? ["experiment_decision_evidence"] : [],
+      kind === "candidate_win" ? ["experiment_decision_evidence" as const] : [],
     evaluatorVersion: "1.0.0",
     treatmentExposed: 8550,
     holdoutExposed: 950,
@@ -152,7 +171,7 @@ describe("lifecycle measurement routes", () => {
         {
           planKey: "onboarding-holdout",
           revision: 1,
-          connectionId,
+          connectionId: IntegrationConnectionIdSchema.parse(connectionId),
           journeyKey: "onboarding-day-1",
           journeyRevision: 1,
           eligiblePopulationSha256: "a".repeat(64),
@@ -162,14 +181,8 @@ describe("lifecycle measurement routes", () => {
       results: [
         {
           evidenceId: sourceEvidenceId,
-          planKey: "onboarding-holdout",
-          planRevision: 1,
-          journeyKey: "onboarding-day-1",
-          journeyRevision: 1,
-          provider: "statsig",
-          providerSnapshotId: "b".repeat(64),
-          observedAt: "2026-09-12T00:00:00.000Z",
-          status: "complete",
+
+          ...snapshot(),
           decision: decision(),
           createdAt: "2026-09-12T00:00:01.000Z",
         },
@@ -208,7 +221,9 @@ describe("lifecycle measurement routes", () => {
     expect(ingestFn).toHaveBeenCalledWith(
       applicationId,
       expect.objectContaining({
-        idempotencyKey: "lifecycle-holdout-2026-09-12-0001",
+        idempotencyKey: IdempotencyKeySchema.parse(
+          "lifecycle-holdout-2026-09-12-0001",
+        ),
       }),
       operator.id,
     );
@@ -245,7 +260,7 @@ describe("lifecycle measurement routes", () => {
       plan: {
         planKey: "onboarding-holdout",
         revision: 1,
-        connectionId,
+        connectionId: IntegrationConnectionIdSchema.parse(connectionId),
         journeyKey: "onboarding-day-1",
         journeyRevision: 1,
         eligiblePopulationSha256: "a".repeat(64),
@@ -274,7 +289,7 @@ describe("lifecycle measurement routes", () => {
         plan: {
           planKey: "onboarding-holdout",
           revision: 1,
-          connectionId,
+          connectionId: IntegrationConnectionIdSchema.parse(connectionId),
           journeyKey: "onboarding-day-1",
           journeyRevision: 1,
           eligiblePopulationSha256: "a".repeat(64),

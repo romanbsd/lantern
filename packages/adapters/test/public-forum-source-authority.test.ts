@@ -10,7 +10,7 @@ const source = {
   provider: publicForumSourceProfile.provider,
   allowedHosts: [...publicForumSourceProfile.allowedHosts],
   discoveryUrls: [...publicForumSourceProfile.discoveryUrls],
-} as const;
+};
 
 describe("reviewed public forum source authority", () => {
   it("admits only the reviewed public Permies source with policy receipts", () => {
@@ -80,7 +80,11 @@ describe("reviewed public forum source authority", () => {
     (policy, connectionOrigin, reason) => {
       expect(
         resolvePublicForumSourceAuthority({
-          source: policy,
+          source: {
+            ...policy,
+            allowedHosts: Array.from(policy.allowedHosts),
+            discoveryUrls: Array.from(policy.discoveryUrls),
+          },
           connectionOrigin,
         }),
       ).toEqual({ status: "unsupported", reason });

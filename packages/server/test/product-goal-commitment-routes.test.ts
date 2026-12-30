@@ -41,6 +41,7 @@ function appFor(service: {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const errors: ErrorRequestHandler = (error, _request, response, _next) => {
     const classified = classifyHttpError(error);
+    if (!classified) throw error;
     response.status(classified.status).json(classified.body);
   };
   app.use(errors);
@@ -53,7 +54,9 @@ function service() {
       commitment: { id: goalCommitmentId },
       replayed: false,
     })),
-    getCommitment: vi.fn(async () => ({ id: goalCommitmentId })),
+    getCommitment: vi.fn(async (): Promise<{ id: string } | null> => ({
+      id: goalCommitmentId,
+    })),
     listCommitments: vi.fn(async () => [{ id: goalCommitmentId }]),
     createLink: vi.fn(async () => ({
       link: { id: randomUUID(), roadmapItemId, goalCommitmentId },

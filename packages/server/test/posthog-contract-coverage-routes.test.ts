@@ -32,7 +32,16 @@ function appWith(service: Partial<PosthogContractCoverageService>) {
 
 describe("PostHog contract coverage route", () => {
   it("returns only the scoped service report", async () => {
-    const report = { applicationId, status: "unknown", events: [] };
+    const report = {
+      applicationId,
+      eventSchemaVersion: "1.0.0",
+      eventSchemaSha256: "a".repeat(64),
+      evaluatedAt: "2026-09-30T00:00:00Z",
+      latestClosedDay: "2026-09-29",
+      truncated: false,
+      status: "unknown" as const,
+      events: [],
+    };
     const get = vi.fn(async () => report);
     const response = await request(appWith({ get })).get(
       `/api/applications/${applicationId}/posthog-contract-coverage`,

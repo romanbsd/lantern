@@ -19,7 +19,9 @@ function migrationSql() {
   const hashes = new Map<string, string>();
   const executedSources: string[] = [];
   const main = (async () => []) as unknown as DatabaseClient["sql"];
-  main.begin = async (callback) => {
+  main.begin = (async (
+    callback: (transaction: typeof main) => Promise<unknown>,
+  ) => {
     const transaction = (async (
       strings: TemplateStringsArray,
       ...values: unknown[]
@@ -34,14 +36,13 @@ function migrationSql() {
       }
       return [];
     }) as typeof main;
-    transaction.unsafe = async (source: string) => {
+    transaction.unsafe = (async (source: string) => {
       executedSources.push(source);
-      return [] as never;
-    };
-    // postgres.js exposes a highly generic callback result at this fake boundary.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+      return [];
+    }) as unknown as typeof transaction.unsafe;
+
     return callback(transaction);
-  };
+  }) as unknown as typeof main.begin;
   return { sql: main, hashes, executedSources };
 }
 

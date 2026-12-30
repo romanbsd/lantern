@@ -2,6 +2,7 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
+  AssetIdSchema,
   ApplicationConfigurationSchema,
   AssetReviewRequestSchema,
 } from "@lantern/contracts";
@@ -31,7 +32,7 @@ if (!databaseUrl) {
   const otherApplicationId = "32323232-3232-4323-8323-323232323232";
   const experimentId = "33333333-3333-4333-8333-333333333333";
   const hypothesisId = "44444444-4444-4444-8444-444444444444";
-  const assetId = "34343434-3434-4343-8343-343434343434";
+  const assetId = AssetIdSchema.parse("34343434-3434-4343-8343-343434343434");
   const approvalId = "35353535-3535-4353-8353-353535353535";
   const evidenceId = "36363636-3636-4363-8363-363636363636";
   const otherEvidenceId = "37373737-3737-4373-8373-373737373737";

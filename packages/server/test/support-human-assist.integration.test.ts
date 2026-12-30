@@ -1,3 +1,4 @@
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -56,16 +57,20 @@ if (!databaseUrl) {
         name: "Assist",
         monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
         timezone: "UTC",
-        configuration: {
+        configuration: ApplicationConfigurationSchema.parse({
           publicHost: null,
           locale: "en",
           productSummary: "Support assist test",
-          analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
+          analytics: {
+            firstPartyAnalyticsId: null,
+            ga4PropertyId: null,
+            searchConsoleSiteUrl: null,
+          },
           contentPolicy: {
             allowedTopics: ["support"],
             forbiddenTopics: ["secrets"],
           },
-        },
+        }),
       },
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     );
@@ -75,16 +80,20 @@ if (!databaseUrl) {
         name: "Other",
         monthlyLimitMicros: MoneyMicrosSchema.parse("1000000"),
         timezone: "UTC",
-        configuration: {
+        configuration: ApplicationConfigurationSchema.parse({
           publicHost: null,
           locale: "en",
           productSummary: "Other application",
-          analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
+          analytics: {
+            firstPartyAnalyticsId: null,
+            ga4PropertyId: null,
+            searchConsoleSiteUrl: null,
+          },
           contentPolicy: {
             allowedTopics: ["support"],
             forbiddenTopics: ["secrets"],
           },
-        },
+        }),
       },
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     );

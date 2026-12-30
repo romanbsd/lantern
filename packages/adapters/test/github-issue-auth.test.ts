@@ -100,7 +100,10 @@ function expectConstructorError(
 ) {
   let thrown: unknown;
   try {
-    new GitHubIssueInstallationAuthClient(credentials, { fetchImpl, now });
+    new GitHubIssueInstallationAuthClient(credentials, {
+      fetchImpl,
+      ...(now ? { now } : {}),
+    });
   } catch (error) {
     thrown = error;
   }

@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Run } from "@lantern/company-model";
@@ -105,7 +106,7 @@ function app(
     return [];
   }) as unknown as DatabaseClient["sql"];
   return createApp({
-    database: { sql, db: {} as never, close: async () => {} },
+    database: sqlFixtureDatabase(sql),
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
     runControl,

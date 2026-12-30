@@ -1,3 +1,4 @@
+import type { JsonValue } from "@lantern/company-model";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
@@ -53,7 +54,7 @@ function run(status: Run["status"] = "queued"): Run {
     role: "strategist",
     capability: "marketing.strategy",
     status,
-    input: command().input,
+    input: command().input as JsonValue,
     output: status === "completed" ? { summary: "Done" } : null,
     error: null,
     parentRunId: null,
@@ -191,7 +192,9 @@ function signedHeaders(
 function fixture() {
   const store = new MemoryOpenSoulStore();
   let currentRun = run();
-  const create = vi.fn(async () => currentRun);
+  const create = vi
+    .fn<(input: Record<string, unknown>) => Promise<typeof currentRun>>()
+    .mockResolvedValue(currentRun);
   const get = vi.fn(async () => currentRun);
   const cancel = vi.fn(async () => (currentRun = run("cancelled")));
   const app = createApp({

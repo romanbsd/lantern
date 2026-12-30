@@ -1,3 +1,4 @@
+import { sqlFixtureDatabase } from "../../../test-support/sql-fixture-database.js";
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import {
@@ -75,13 +76,17 @@ function harness() {
     companyId: vi.fn(async () => companyId),
     list: vi.fn(async () => []),
   } as unknown as ApplicationStore;
-  const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
+  const audit = {
+    record: vi.fn(async () => {}),
+    search: vi.fn(),
+    purgeOlderThan: vi.fn(),
+  } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
   return {
     store,
     audit,
     app: createApp({
-      database: { sql, db: {} as never, close: async () => {} },
+      database: sqlFixtureDatabase(sql),
       applicationStore,
       creativeVariantStore: store,
       audit,

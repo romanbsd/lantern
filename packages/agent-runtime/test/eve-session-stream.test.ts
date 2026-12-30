@@ -18,7 +18,7 @@ function fact(
     data,
     scope: { turnId: "turn-1" },
     meta: { position: { line, index }, endOfLine },
-  } as SessionStreamEvent;
+  } as unknown as SessionStreamEvent;
 }
 async function collect(events: SessionStreamEvent[], cursor = 0) {
   const result: EveStreamEvent[] = [];
@@ -60,7 +60,7 @@ describe("Eve v27 transport normalization", () => {
       ),
     ]);
     expect(events.map((e) => e.cursor)).toEqual([1024, 1025, 1026, 2048]);
-    expect(events[1].boundary).toBeUndefined();
+    expect(events[1]!.boundary).toBeUndefined();
     expect(events[2]).toMatchObject({
       type: "result.completed",
       data: { result: { answer: "saved" } },
@@ -120,14 +120,14 @@ describe("Eve v27 transport normalization", () => {
         3,
       ),
     ]);
-    expect(output[0].data?.requests).toEqual([
+    expect(output[0]!.data?.requests).toEqual([
       {
         prompt: "Approve?",
         requestId: "question-1",
         interactionId: "question-1",
       },
     ]);
-    expect(output[1].data?.resolutions).toEqual([{ requestId: "question-1" }]);
+    expect(output[1]!.data?.resolutions).toEqual([{ requestId: "question-1" }]);
     expect(output.slice(2).map((e) => e.data?.actions)).toEqual([
       [{ kind: "tool-call", toolName: "unifapi.public_data" }],
       [{ kind: "tool-call", toolName: "ungranted-agent" }],
@@ -156,7 +156,7 @@ describe("Eve v27 transport normalization", () => {
       "provider.content_observed",
       "message.completed",
     ]);
-    expect(output[2].data?.message).toBe("final");
+    expect(output[2]!.data?.message).toBe("final");
   });
   it("refuses unavailable results and unsupported cursor positions rather than claiming success", async () => {
     await expect(

@@ -40,7 +40,7 @@ function listenerOutput(wildcardPort?: number) {
 
 function fixture(overrides: Record<string, unknown> = {}) {
   return {
-    platform: "linux",
+    platform: "linux" as const,
     now: () => new Date("2026-09-30T12:00:00Z"),
     command: async (name: string) => ({
       ok: true,
@@ -95,7 +95,7 @@ describe("G2 native VPS preflight", () => {
   it("refuses an incomplete or non-loopback fleet map before fetching it", async () => {
     const requests: string[] = [];
     const invalid = endpoints();
-    invalid.researcher.health = "https://example.com/eve/v1/health";
+    invalid.researcher!.health = "https://example.com/eve/v1/health";
     const report = await runG2VpsPreflight(
       fixture({
         readEndpoints: async () => JSON.stringify(invalid),
@@ -110,10 +110,10 @@ describe("G2 native VPS preflight", () => {
     ).toBe(false);
     expect(report.passed).toBe(false);
     expect(requests).toHaveLength(3); // Only the fixed private service checks.
-    expect(requests).not.toContain(invalid.researcher.health);
+    expect(requests).not.toContain(invalid.researcher!.health);
 
-    invalid.researcher.health = "http://127.0.0.1:20201/eve/v1/health";
-    invalid.researcher.url = "http://example.com:20201";
+    invalid.researcher!.health = "http://127.0.0.1:20201/eve/v1/health";
+    invalid.researcher!.url = "http://example.com:20201";
     const wrongBase = await runG2VpsPreflight(
       fixture({ readEndpoints: async () => JSON.stringify(invalid) }),
     );

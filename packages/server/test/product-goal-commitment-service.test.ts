@@ -1,3 +1,12 @@
+import {
+  RoadmapItemGoalCommitmentLinkIdSchema,
+  RoadmapItemIdSchema,
+} from "@lantern/contracts";
+import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  GoalCommitmentIdSchema,
+} from "@lantern/contracts";
 import { randomUUID } from "node:crypto";
 import type {
   GoalCommitment,
@@ -12,10 +21,14 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { ProductGoalCommitmentService } from "../src/product-goal-commitment-service.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const roadmapItemId = "22222222-2222-4222-8222-222222222222";
-const evidenceId = "33333333-3333-4333-8333-333333333333";
+const evidenceId = EvidenceIdSchema.parse(
+  "33333333-3333-4333-8333-333333333333",
+);
 const seriesId = "44444444-4444-4444-8444-444444444444";
 const now = () => new Date("2026-09-20T12:00:00.000Z");
 
@@ -40,8 +53,8 @@ class MemoryGoalCommitmentStore implements ProductGoalCommitmentStore {
     createdAt: string;
   }) {
     const commitment: GoalCommitment = {
-      id: input.id,
-      applicationId: input.applicationId,
+      id: GoalCommitmentIdSchema.parse(input.id),
+      applicationId: ApplicationIdSchema.parse(input.applicationId),
       requestId: input.requestId,
       requestSha256: input.requestSha256,
       goalSlug: input.goalSlug,
@@ -61,8 +74,10 @@ class MemoryGoalCommitmentStore implements ProductGoalCommitmentStore {
       targetValue: input.targetValue,
       evaluationWindowDays: input.evaluationWindowDays,
       baseline: null,
-      citedEvidenceId: input.citedEvidenceId,
-      supersedesCommitmentId: input.supersedesCommitmentId,
+      citedEvidenceId: EvidenceIdSchema.parse(input.citedEvidenceId),
+      supersedesCommitmentId: input.supersedesCommitmentId
+        ? GoalCommitmentIdSchema.parse(input.supersedesCommitmentId)
+        : null,
       createdBy: input.createdBy,
       createdAt: input.createdAt,
     };
@@ -96,7 +111,13 @@ class MemoryGoalCommitmentStore implements ProductGoalCommitmentStore {
     createdBy: string;
     createdAt: string;
   }) {
-    const link: RoadmapItemGoalCommitmentLink = { ...input };
+    const link: RoadmapItemGoalCommitmentLink = {
+      ...input,
+      applicationId: ApplicationIdSchema.parse(input.applicationId),
+      roadmapItemId: RoadmapItemIdSchema.parse(input.roadmapItemId),
+      goalCommitmentId: GoalCommitmentIdSchema.parse(input.goalCommitmentId),
+      id: RoadmapItemGoalCommitmentLinkIdSchema.parse(input.id),
+    };
     this.links.push(link);
     return { link, replayed: false };
   }
@@ -151,7 +172,7 @@ function linkInput(
 ): RoadmapItemGoalCommitmentLinkCreateInput {
   return {
     requestId: randomUUID(),
-    goalCommitmentId: randomUUID(),
+    goalCommitmentId: GoalCommitmentIdSchema.parse(randomUUID()),
     ...patch,
   };
 }
@@ -266,7 +287,7 @@ describe("ProductGoalCommitmentService", () => {
 
   it("links a roadmap item to a goal commitment with a deterministic digest", async () => {
     const { service, store, audit } = harness();
-    const commitmentId = randomUUID();
+    const commitmentId = GoalCommitmentIdSchema.parse(randomUUID());
     const result = await service.createLink(
       applicationId,
       roadmapItemId,
@@ -293,7 +314,7 @@ describe("ProductGoalCommitmentService", () => {
 
   it("lists links scoped to the application by roadmap item and by commitment", async () => {
     const { service } = harness();
-    const commitmentId = randomUUID();
+    const commitmentId = GoalCommitmentIdSchema.parse(randomUUID());
     await service.createLink(
       applicationId,
       roadmapItemId,
@@ -303,7 +324,9 @@ describe("ProductGoalCommitmentService", () => {
     await service.createLink(
       applicationId,
       "55555555-5555-4555-8555-555555555555",
-      linkInput({ goalCommitmentId: randomUUID() }),
+      linkInput({
+        goalCommitmentId: GoalCommitmentIdSchema.parse(randomUUID()),
+      }),
       "operator-1",
     );
 

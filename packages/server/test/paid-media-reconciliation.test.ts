@@ -1,3 +1,4 @@
+import { IntegrationConnectionIdSchema } from "@lantern/contracts";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -18,11 +19,27 @@ import {
 const applicationA = "11111111-1111-4111-8111-111111111111";
 const applicationB = "66666666-6666-4666-8666-666666666666";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const connectionId = "55555555-5555-4555-8555-555555555555";
+const connectionId = IntegrationConnectionIdSchema.parse(
+  "55555555-5555-4555-8555-555555555555",
+);
 const bindingId = "77777777-7777-4777-8777-777777777777";
 const identity = "adport://google/accounts/1234567890";
 
 const connection = {
+  type: "integration_connection",
+  schemaVersion: "1.0.0",
+  createdAt: "2026-10-01T00:00:00Z",
+  createdBy: { kind: "human", id: "operator" },
+  traceId: companyId,
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+  displayName: "Paid media",
+  secretRef: null,
+  manifestRevision: "1.0.0",
+  updatedAt: "2026-10-01T00:00:00Z",
+  lastCheckedAt: null,
+  health: { status: "healthy", code: null, message: null, retryAt: null },
   id: connectionId,
   companyId,
   applicationId: applicationA,
@@ -35,13 +52,15 @@ const connection = {
 } as IntegrationConnection;
 
 const bindingInput = {
+  ceilingWarningPercent: 80,
+  enabled: true,
   connectionId,
-  upstreamProvider: "google",
+  upstreamProvider: "google" as const,
   providerAccountId: "1234567890",
   currency: "USD",
   reportingTimezone: "America/New_York",
-  attributionModel: "data_driven",
-  attributionWindow: "30d_click_1d_view",
+  attributionModel: "data_driven" as const,
+  attributionWindow: "30d_click_1d_view" as const,
   allowedCampaignIds: ["111"],
   monthlySpendCeilingMicros: 100_000_000,
 };

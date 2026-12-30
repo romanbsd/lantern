@@ -8,7 +8,9 @@ import {
 describe("database role provisioning", () => {
   it("parameterizes every password and reapplies least-privilege grants", async () => {
     const taggedValues: unknown[][] = [];
-    const unsafe = vi.fn(async () => []);
+    const unsafe = vi
+      .fn<(input: Record<string, unknown>) => Promise<never[]>>()
+      .mockResolvedValue([]);
     const transaction = Object.assign(
       async (_strings: TemplateStringsArray, ...values: unknown[]) => {
         taggedValues.push(values);

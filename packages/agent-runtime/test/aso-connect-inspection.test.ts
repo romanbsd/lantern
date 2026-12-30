@@ -4,6 +4,10 @@ import type {
   Run,
 } from "@lantern/company-model";
 import {
+  ApplicationIdSchema,
+  EvidenceIdSchema,
+  StoreListingProposalIdSchema,
+  StoreListingSnapshotIdSchema,
   asoConnectAccountIdentity,
   asoConnectAdapterRevision,
   asoConnectCapability,
@@ -17,10 +21,14 @@ import { AsoConnectError } from "@lantern/adapters";
 import { createAsoConnectInspectionHandler } from "../src/aso-connect-inspection.js";
 import { isNonRetryableAgentError } from "../src/execution-error.js";
 
-const applicationId = "11111111-1111-4111-8111-111111111111";
+const applicationId = ApplicationIdSchema.parse(
+  "11111111-1111-4111-8111-111111111111",
+);
 const companyId = "22222222-2222-4222-8222-222222222222";
 const connectionId = "33333333-3333-4333-8333-333333333333";
-const proposalId = "44444444-4444-4444-8444-444444444444";
+const proposalId = StoreListingProposalIdSchema.parse(
+  "44444444-4444-4444-8444-444444444444",
+);
 const bundleId = "com.example.spore";
 const appleAppId = "123456789";
 
@@ -37,7 +45,7 @@ const connection: IntegrationConnection = {
   correlationId: null,
   provenance: [],
   scope: "application",
-  provider: asoConnectProvider,
+  provider: asoConnectProvider as typeof asoConnectProvider,
   displayName: "Spore ASO Connect",
   capabilities: [asoConnectCapability],
   secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
@@ -55,7 +63,9 @@ const proposal: StoreListingProposal = {
   applicationId,
   platform: "apple_app_store",
   externalAppId: appleAppId,
-  baseSnapshotId: "66666666-6666-4666-8666-666666666666",
+  baseSnapshotId: StoreListingSnapshotIdSchema.parse(
+    "66666666-6666-4666-8666-666666666666",
+  ),
   baseRevisionSha256: "a".repeat(64),
   targetContent: {
     defaultLocale: "en-US",
@@ -78,20 +88,20 @@ const proposal: StoreListingProposal = {
   targetContentSha256: "b".repeat(64),
   diff: [
     {
-      op: "replace",
-      path: "/localizations/0/subtitle",
-      before: null,
-      after: "Mindful microdosing",
+      type: "CHANGE",
+      path: ["localizations", 0, "subtitle"],
+      oldValue: null,
+      value: "Mindful microdosing",
     },
   ],
-  evidenceIds: ["77777777-7777-4777-8777-777777777777"],
+  evidenceIds: [EvidenceIdSchema.parse("77777777-7777-4777-8777-777777777777")],
   opportunityIds: [],
   status: "current",
   createdBy: "operator",
   createdAt: "2026-09-09T10:00:00Z",
 };
 
-function run(operation: Record<string, unknown>): Run {
+function run(operation: Record<string, Run["input"]>): Run {
   return {
     id: "88888888-8888-4888-8888-888888888888",
     type: "run",
@@ -130,8 +140,9 @@ describe("ASO Connect inspection", () => {
   it("loads only a current scoped proposal and persists immutable validation evidence", async () => {
     const recorded: Evidence[] = [];
     const inspect = vi.fn(async () => ({
-      provider: asoConnectProvider,
-      adapterRevision: asoConnectAdapterRevision,
+      provider: asoConnectProvider as typeof asoConnectProvider,
+      adapterRevision:
+        asoConnectAdapterRevision as typeof asoConnectAdapterRevision,
       observedAt: "2026-09-09T10:05:00Z",
       kind: "metadata_validation" as const,
       proposalId,
@@ -413,8 +424,9 @@ describe("ASO Connect inspection", () => {
       },
       loadConfiguration: async () => configuration,
       inspect: async ({ bundleId: actualBundleId, locale }) => ({
-        provider: asoConnectProvider,
-        adapterRevision: asoConnectAdapterRevision,
+        provider: asoConnectProvider as typeof asoConnectProvider,
+        adapterRevision:
+          asoConnectAdapterRevision as typeof asoConnectAdapterRevision,
         observedAt: "2026-09-09T10:05:00Z",
         kind: "current_metadata",
         bundleId: actualBundleId,

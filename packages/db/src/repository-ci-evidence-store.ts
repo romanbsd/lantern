@@ -104,7 +104,7 @@ export class RepositoryCiConflictError extends Error {
  * row while the earlier run's evidence remains untouched.
  */
 export async function recordRepositoryCiItemInTransaction(
-  transaction: Sql,
+  transaction: Sql | TransactionSql,
   input: RepositoryCiItemState,
 ): Promise<"created" | "updated" | "unchanged" | "stale"> {
   const evidence = await recordEvidenceInTransaction(
@@ -550,10 +550,7 @@ export class PostgresRepositoryCiEvidenceStore implements RepositoryCiEvidenceSt
     input: RepositoryCiItemState,
   ): Promise<"created" | "updated" | "unchanged" | "stale"> {
     return this.sql.begin((rawTransaction) =>
-      recordRepositoryCiItemInTransaction(
-        rawTransaction as unknown as Sql,
-        input,
-      ),
+      recordRepositoryCiItemInTransaction(rawTransaction, input),
     );
   }
 

@@ -10,7 +10,13 @@ import {
   ReleaseTrainConflictError,
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/core";
-import { RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY } from "@lantern/contracts";
+import {
+  CampaignIdSchema,
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
+  ReleaseArtifactIdSchema,
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+} from "@lantern/contracts";
 import { ApprovalCommandService } from "../src/approval-command-service.js";
 import { ReleaseTrainCommandService } from "../src/release-train-command-service.js";
 
@@ -26,9 +32,15 @@ if (!databaseUrl) {
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "fccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const applicationId = "85555555-5555-4555-8555-555555555555";
-  const campaignId = "95555555-5555-4555-8555-555555555556";
-  const artifactId = "97777777-7777-4777-8777-777777777778";
-  const artifactEvidenceId = "a4444444-4444-4444-8444-444444444445";
+  const campaignId = CampaignIdSchema.parse(
+    "95555555-5555-4555-8555-555555555556",
+  );
+  const artifactId = ReleaseArtifactIdSchema.parse(
+    "97777777-7777-4777-8777-777777777778",
+  );
+  const artifactEvidenceId = EvidenceIdSchema.parse(
+    "a4444444-4444-4444-8444-444444444445",
+  );
   const submissionActionId = "a6666666-6666-4666-8666-666666666667";
   const artifactSha256 = "2".repeat(64);
   const submissionRequestSha256 = "7".repeat(64);
@@ -46,7 +58,7 @@ if (!databaseUrl) {
     requiresApproval = true,
   ): Parameters<PostgresReleaseTrainStore["create"]>[1] {
     return {
-      requestId,
+      requestId: IdempotencyKeySchema.parse(requestId),
       campaignId,
       artifactId,
       owner: { kind: "agent", id: "aso-release-manager" },
@@ -321,7 +333,9 @@ if (!databaseUrl) {
 
   it("mints one pending approval per request ID against the real store", async () => {
     const trainId = await pausedTrain("rollback-authorization-create-1");
-    const requestId = "rollback-authorization-request-1";
+    const requestId = IdempotencyKeySchema.parse(
+      "rollback-authorization-request-1",
+    );
 
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
@@ -392,7 +406,11 @@ if (!databaseUrl) {
       commands.requestReleaseTrainRollbackAuthorization(
         applicationId,
         trainId,
-        { requestId: "rollback-authorization-request-2" },
+        {
+          requestId: IdempotencyKeySchema.parse(
+            "rollback-authorization-request-2",
+          ),
+        },
         "operator-1",
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_not_required" });
@@ -414,7 +432,11 @@ if (!databaseUrl) {
       commands.requestReleaseTrainRollbackAuthorization(
         applicationId,
         trainId,
-        { requestId: "rollback-authorization-request-7" },
+        {
+          requestId: IdempotencyKeySchema.parse(
+            "rollback-authorization-request-7",
+          ),
+        },
         "operator-1",
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_not_pending" });
@@ -432,7 +454,11 @@ if (!databaseUrl) {
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
       trainId,
-      { requestId: "rollback-authorization-request-8" },
+      {
+        requestId: IdempotencyKeySchema.parse(
+          "rollback-authorization-request-8",
+        ),
+      },
       "operator-1",
     );
     await commands.resolveExternalAction(
@@ -454,7 +480,9 @@ if (!databaseUrl) {
         applicationId,
         trainId,
         {
-          requestId: "rollback-command-later-pause-1",
+          requestId: IdempotencyKeySchema.parse(
+            "rollback-command-later-pause-1",
+          ),
           expectedRevision: 5,
           action: "start_rollback",
           reason: "Crash-free rate breached",
@@ -470,7 +498,9 @@ if (!databaseUrl) {
 
   it("replays the minted approval after the train moved to another stage", async () => {
     const trainId = await pausedTrain("rollback-authorization-create-4");
-    const requestId = "rollback-authorization-request-4";
+    const requestId = IdempotencyKeySchema.parse(
+      "rollback-authorization-request-4",
+    );
     const first = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
       trainId,
@@ -510,7 +540,11 @@ if (!databaseUrl) {
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
       trainId,
-      { requestId: "rollback-authorization-request-3" },
+      {
+        requestId: IdempotencyKeySchema.parse(
+          "rollback-authorization-request-3",
+        ),
+      },
       "operator-1",
     );
 
@@ -521,7 +555,7 @@ if (!databaseUrl) {
         applicationId,
         trainId,
         {
-          requestId: "rollback-command-unapproved",
+          requestId: IdempotencyKeySchema.parse("rollback-command-unapproved"),
           expectedRevision: 2,
           action: "start_rollback",
           reason: "Crash-free rate breached",
@@ -541,7 +575,7 @@ if (!databaseUrl) {
       applicationId,
       trainId,
       {
-        requestId: "rollback-command-approved",
+        requestId: IdempotencyKeySchema.parse("rollback-command-approved"),
         expectedRevision: 2,
         action: "start_rollback",
         reason: "Crash-free rate breached",
@@ -574,7 +608,11 @@ if (!databaseUrl) {
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
       trainId,
-      { requestId: "rollback-authorization-retry-request-1" },
+      {
+        requestId: IdempotencyKeySchema.parse(
+          "rollback-authorization-retry-request-1",
+        ),
+      },
       "operator-1",
     );
     await commands.resolveExternalAction(
@@ -584,7 +622,7 @@ if (!databaseUrl) {
       "approver-1",
     );
     const request = {
-      requestId: "rollback-command-retry-1",
+      requestId: IdempotencyKeySchema.parse("rollback-command-retry-1"),
       expectedRevision: 2,
       action: "start_rollback",
       reason: "Crash-free rate breached",
@@ -625,7 +663,11 @@ if (!databaseUrl) {
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
       trainId,
-      { requestId: "rollback-authorization-binding-request-1" },
+      {
+        requestId: IdempotencyKeySchema.parse(
+          "rollback-authorization-binding-request-1",
+        ),
+      },
       "operator-1",
     );
     await commands.resolveExternalAction(
@@ -677,7 +719,9 @@ if (!databaseUrl) {
         applicationId,
         trainId,
         {
-          requestId: "rollback-command-stale-decision-1",
+          requestId: IdempotencyKeySchema.parse(
+            "rollback-command-stale-decision-1",
+          ),
           expectedRevision: 3,
           action: "start_rollback",
           reason: "Crash-free rate breached",
@@ -703,7 +747,7 @@ if (!databaseUrl) {
     const trainId = await pausedTrain("rollback-authorization-create-5");
     // The composed key is what the external action stores, so the longest
     // request ID the contract accepts must still land an acceptable key.
-    const requestId = `r${"a".repeat(199)}`;
+    const requestId = IdempotencyKeySchema.parse(`r${"a".repeat(199)}`);
 
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
@@ -723,7 +767,9 @@ if (!databaseUrl) {
 
   it("reports one of two concurrent mints as the replay", async () => {
     const trainId = await pausedTrain("rollback-authorization-create-6");
-    const requestId = "rollback-authorization-request-6";
+    const requestId = IdempotencyKeySchema.parse(
+      "rollback-authorization-request-6",
+    );
 
     const [first, second] = await Promise.all([
       commands.requestReleaseTrainRollbackAuthorization(
@@ -755,7 +801,9 @@ if (!databaseUrl) {
 
   it("replays a committed approval the racing request's lookup missed", async () => {
     const trainId = await pausedTrain("rollback-authorization-create-7");
-    const requestId = "rollback-authorization-request-7";
+    const requestId = IdempotencyKeySchema.parse(
+      "rollback-authorization-request-7",
+    );
     const committed = await commands.requestReleaseTrainRollbackAuthorization(
       applicationId,
       trainId,

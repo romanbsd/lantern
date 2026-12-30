@@ -10,7 +10,7 @@ function fakeSql(
     handler(strings.join("?"), values)) as unknown as Sql;
   sql.json = ((value: unknown) => value) as Sql["json"];
   sql.begin = (async (callback: (transaction: Sql) => Promise<unknown>) =>
-    callback(sql)) as Sql["begin"];
+    callback(sql)) as unknown as typeof sql.begin;
   return sql;
 }
 

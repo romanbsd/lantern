@@ -105,7 +105,9 @@ if (!databaseUrl) {
       .set("x-forwarded-for", `192.0.2.${String(customerCount)}`)
       .send({ email, password: "correct-horse-battery-staple" });
     expect(signedIn.status).toBe(200);
-    const cookies = signedIn.headers["set-cookie"] as string[];
+    const header = signedIn.headers["set-cookie"];
+    if (!header) throw new Error("Sign-in returned no session cookie");
+    const cookies: string[] = Array.isArray(header) ? header : [header];
     const cookie = cookies.map((value) => value.split(";", 1)[0]).join("; ");
     const workspace = await request(app)
       .post("/api/account/workspace")
