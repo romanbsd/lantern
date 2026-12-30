@@ -17,7 +17,7 @@
   "dependencies": {
     "@lantern/config": "workspace:*",
     "@lantern/observability": "workspace:*",
-    "openai": "^7.80.0"
+    "openai": "^7.82.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3",
