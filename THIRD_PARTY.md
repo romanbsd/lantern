@@ -28,7 +28,7 @@ Inspected upstreams and current adoption status:
 | AdClaw             | `25bf9601f30f069dc5c24f4845abc9ce120d809b` | Apache-2.0                       | Integration patterns assessed only; no material incorporated            |
 | ASO Connect        | `7ecb8d977694e71e9cbd548415e78cf89307a946` | AGPL-3.0                         | Optional pinned MCP adapter; separate service boundary                  |
 | app-market-mcp     | `1ba0b15b2177228d0c86d1a330653316f2b1b50c` | MIT                              | Optional read-only market-intelligence MCP adapter                      |
-| mcp-factory        | `0f34222ae85207c95b04c94a6d51dad18fb28cff` | First-party (see note)           | Optional provider MCP servers built into the worker image               |
+| mcp-factory        | `6ea2d55d065a8402f604c93b3bd34320553d3d61` | MIT                              | Optional provider MCP servers built into the worker image               |
 
 ### Vendored submodules
 
@@ -44,14 +44,13 @@ license file; the revisions below are the ones this repository pins.
 | `vendor/aso-skills`         | `ed3ede48e242866a85b9bb88c5bcdb1771cbc655` | MIT                              | `vendor/aso-skills/LICENSE`                         |
 | `vendor/brandcrew`          | `aa3f03a30acba59a787f78218592fd182547ffab` | MIT                              | `vendor/brandcrew/LICENSE`                          |
 | `vendor/marketing-agent-os` | `bc59a063363f8a1cfbfa8d1d1c11e29f1675fb54` | Apache-2.0 plus upstream notices | `vendor/marketing-agent-os/LICENSE` and `NOTICE.md` |
-| `vendor/mcp-factory`        | `0f34222ae85207c95b04c94a6d51dad18fb28cff` | Workspace MIT, see note          | `third_party/mcp-factory.NOTICE.md`                 |
+| `vendor/mcp-factory`        | `6ea2d55d065a8402f604c93b3bd34320553d3d61` | MIT                              | `vendor/mcp-factory/LICENSE`                        |
 | `vendor/opensoul`           | `32c1d1cbcb84bffbca39068367ef1ec33daa33c2` | MIT                              | `vendor/opensoul/LICENSE`                           |
 | `vendor/pulse-cmo`          | `04626391e581f30dd3cfd89b5dab772292ec1d0c` | MIT                              | `vendor/pulse-cmo/LICENSE`                          |
 
-**mcp-factory note:** The upstream workspace declares MIT. Some provider
-manifests omit the license field and the repository has no top-level license
-file. Check [the distribution note](third_party/mcp-factory.NOTICE.md) before
-shipping worker images or binaries.
+**mcp-factory note:** The worker image includes the MIT license and copyright
+notice for the three provider binaries and the bundled Google Play configuration.
+See the [distribution note](third_party/mcp-factory.NOTICE.md) for the image path.
 
 ### Named first adapters (inspection targets only)
 
@@ -96,7 +95,7 @@ license notice, and validation. Full notes live in
 
 ### AWS SDK for JavaScript S3 client
 
-- Package: `@aws-sdk/client-s3` version `3.1127.0`, Apache-2.0.
+- Package: `@aws-sdk/client-s3` version `3.1198.0`, Apache-2.0.
 - Lantern files: `packages/adapters/src/s3-artifact-blob-store.ts`.
 - Use: official S3 protocol client only; Lantern owns application scoping,
   content addressing, integrity verification, metadata authority, and policy.
@@ -105,7 +104,7 @@ license notice, and validation. Full notes live in
 
 ### Recharts
 
-- Package: `recharts` version `3.10.1`, MIT.
+- Package: `recharts` version `3.11.3`, MIT.
 - Lantern file: `apps/cms/src/operator-ui/chart.tsx`.
 - Use: chart rendering behind one Lantern-owned wrapper; page and domain code
   remain independent of Recharts.

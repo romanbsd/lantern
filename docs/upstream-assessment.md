@@ -200,7 +200,7 @@ pending.
 
 - Source: in-house `https://github.com/romanbsd/mcp_factory`, vendored as the
   `vendor/mcp-factory` submodule at
-  `0f34222ae85207c95b04c94a6d51dad18fb28cff`. The Play package is `0.2.0`. See the
+  `6ea2d55d065a8402f604c93b3bd34320553d3d61`. The Play package is `0.2.0`. See the
   [provider notice](../third_party/mcp-factory.NOTICE.md) for licensing scope.
 - Reviewed replacement of the prior Lantern pin
   `3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`: the histories diverged at

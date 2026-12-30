@@ -129,6 +129,7 @@ COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
 COPY --from=build --chown=node:node /workspace/packages ./packages
 COPY --from=mcp-factory-build --chmod=755 /out/ /usr/local/bin/
+COPY --from=mcp-factory-build --chmod=644 /source/LICENSE /usr/share/licenses/mcp-factory/LICENSE
 COPY --from=mcp-factory-build --chmod=644 \
   /source/google-play-mcp/config.toml /usr/local/bin/config.toml
 COPY --from=firepanda-build --chmod=755 /out/firepanda /usr/local/bin/firepanda

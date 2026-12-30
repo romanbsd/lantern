@@ -1,9 +1,18 @@
 # Lantern
 
-Lantern helps a small team run growth experiments across a portfolio of apps.
-It can collect evidence and draft changes while you decide what goes live.
-Each experiment keeps the original evidence, the approved action and the
-measured outcome together, so your team can see what worked and why.
+**Run product marketing across your apps without hiring a full team.**
+
+Lantern gives solo founders and small studios a self-hosted way to replace
+the day-to-day work of a product marketing team. It reads customer reviews,
+compares store listings, drafts campaigns and measures which changes bring
+people back.
+
+Say you’ve just shipped a feature customers kept asking for. Lantern can
+find the reviews that explain why it matters, compare how competing apps
+describe it and draft a launch campaign using your product’s approved claims.
+**You choose what goes live.** After launch, Lantern keeps the campaign,
+the customer feedback and the results together so you can decide what to
+try next.
 
 [![What can Lantern do on its own? Configured jobs collect reviews, compare results and draft campaigns. Operators approve traffic changes, publication and submissions. People reply to customers, activate ads and merge code.](docs/images/operator-control.svg)](#where-lantern-stands)
 

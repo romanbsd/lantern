@@ -1,16 +1,12 @@
-# mcp-factory notice
+# mcp-factory distribution notice
 
-`vendor/mcp-factory` points at the maintainer's own repository
-<https://github.com/romanbsd/mcp_factory>, pinned at revision
-`0f34222ae85207c95b04c94a6d51dad18fb28cff`.
+Lantern builds three provider binaries from [MCP Factory at `6ea2d55`](https://github.com/romanbsd/mcp_factory/tree/6ea2d55d065a8402f604c93b3bd34320553d3d61)
+under the [MIT License](https://github.com/romanbsd/mcp_factory/blob/6ea2d55d065a8402f604c93b3bd34320553d3d61/LICENSE).
 
-The workspace manifest declares MIT. The core library, provider-auth and
-Google Analytics manifests inherit that declaration. Google Play and App Store
-Connect omit the license field at this revision. There is no standalone
-upstream LICENSE file in the pinned tree.
+- `google-play-mcp` and its `config.toml`
+- `google-analytics-mcp`
+- `app-store-connect-mcp`
 
-The worker build copies three provider binaries from the separate Rust build
-stage. Before distributing those binaries or the worker image, obtain the
-maintainer's explicit terms for the two undeclared packages and preserve the
-corresponding copyright and license notices. The Lantern license covers the
-Lantern integration code.
+The [worker image](../Dockerfile) includes the upstream copyright notice and
+MIT license text at `/usr/share/licenses/mcp-factory/LICENSE`. When distributing
+these binaries separately, include the upstream `LICENSE` file with them.
