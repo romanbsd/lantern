@@ -35,6 +35,8 @@ image availability, model access or account permissions.
 
 ## Follow one decision
 
+![From evidence and a holdout comparison to an approved action and its outcome.](images/lantern.jpg)
+
 Read [the policy test](../packages/core/test/experiment-decision-policy.test.ts)
 beside [the evaluator](../packages/core/src/experiment-decision-policy.ts).
 Look for the calls that request `scale` for a running experiment.

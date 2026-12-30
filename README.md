@@ -1,15 +1,16 @@
 # Lantern
 
 Lantern helps a small team run growth experiments across a portfolio of apps.
-It keeps the evidence, decision, approved action and measured outcome together
-so the next person or agent can see why a change was made and whether it worked.
+It can collect evidence and draft changes while you decide what goes live.
+Each experiment keeps the original evidence, the approved action and the
+measured outcome together, so your team can see what worked and why.
+
+[![What can Lantern do on its own? Configured jobs collect reviews, compare results and draft campaigns. Operators approve traffic changes, publication and submissions. People reply to customers, activate ads and merge code.](docs/images/operator-control.svg)](#where-lantern-stands)
 
 **Pre-1.0 · Self-hosted · [AGPL-3.0-only](LICENSE)**
 
 [Try it locally](docs/getting-started.md) · [Browse the docs](docs/README.md) ·
 [Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
-
-[![Lantern collects evidence, compares an experiment with its holdout, asks for approval of an exact action and uses the outcome to inform the next experiment.](docs/images/lantern.jpg)](docs/getting-started.md#follow-one-decision)
 
 ## What does a decision look like?
 
@@ -21,8 +22,9 @@ an operator reviews a separate GrowthBook proposal that specifies the exact spli
 
 [![Experiment flow. A refused scale request leaves traffic alone. An accepted decision can support a separate preview, approval, write and readback in GrowthBook.](docs/images/experiment-flow.svg)](docs/images/experiment-flow.svg)
 
-Try the [decision example](docs/getting-started.md) without a database, API key
-or model call. The [operator guide](docs/growthbook-experiment-operations.md)
+[See the experiment cycle](docs/images/lantern.jpg) or try the
+[decision example](docs/getting-started.md#follow-one-decision) without a
+database, API key or model call. The [operator guide](docs/growthbook-experiment-operations.md)
 covers the provider side.
 
 ## Where Lantern stands
