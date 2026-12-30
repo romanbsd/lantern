@@ -169,7 +169,7 @@ export class PostgresMastodonRecoveryAcceptanceStore {
       await insertCompanyEvent(tx, {
         companyId: action.companyId,
         applicationId,
-        runId: action.runId ?? null,
+        runId: action.runId,
         eventType: "external_action.succeeded",
         aggregateType: "external_action",
         aggregateId: action.id,

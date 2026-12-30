@@ -16,7 +16,7 @@ export type ApplicationExecutionState = {
 };
 
 export async function loadApplicationExecutionState(
-  database: DatabaseClient,
+  database: Pick<DatabaseClient, "sql">,
   applicationId: string,
 ): Promise<ApplicationExecutionState | null> {
   const rows = await database.sql<

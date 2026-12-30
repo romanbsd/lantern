@@ -97,7 +97,7 @@ describe("classifyHttpError", () => {
       expect(classifyHttpError(error)).toMatchObject({ status, eventType });
     },
   );
-  it.each([
+  it.each<[Error, number, string]>([
     [new ApplicationConflictError("duplicate"), 409, "http.request.conflict"],
     [new ApplicationNotFoundError("missing"), 404, "http.request.not_found"],
     [

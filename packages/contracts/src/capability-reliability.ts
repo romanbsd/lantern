@@ -101,7 +101,7 @@ export const CapabilityReliabilityConfigRevisionSchema = z
   .refine(
     (revision) =>
       (revision.status === "superseded") === (revision.supersededAt !== null),
-    { message: "supersededAt must be set exactly when superseded" },
+    { error: "supersededAt must be set exactly when superseded" },
   );
 export type CapabilityReliabilityConfigRevision = z.infer<
   typeof CapabilityReliabilityConfigRevisionSchema
@@ -126,7 +126,7 @@ export const ReliabilityActionFactSchema = z
       .object({ linked: CountSchema, resolved: CountSchema })
       .strict()
       .refine((value) => value.resolved <= value.linked, {
-        message: "resolved evidence cannot exceed linked evidence",
+        error: "resolved evidence cannot exceed linked evidence",
       })
       .nullable(),
     outcome: z
@@ -154,7 +154,7 @@ export const ReliabilityActionFactSchema = z
         fact.evidence === null &&
         fact.outcome === null &&
         fact.cost === null),
-    { message: "invalid records carry no outcome" },
+    { error: "invalid records carry no outcome" },
   );
 export type ReliabilityActionFact = z.infer<typeof ReliabilityActionFactSchema>;
 
@@ -187,7 +187,7 @@ export const ReliabilitySourceFactsSchema = z
   .refine(
     (facts) =>
       facts.mapping.actionType === "supported" || !facts.actions.length,
-    { message: "unsupported mappings cannot carry action facts" },
+    { error: "unsupported mappings cannot carry action facts" },
   );
 export type ReliabilitySourceFacts = z.infer<
   typeof ReliabilitySourceFactsSchema
@@ -394,7 +394,7 @@ export const CapabilityReliabilityScorecardSchema = z
     (scorecard) =>
       Date.parse(scorecard.windowStart) < Date.parse(scorecard.windowEnd) &&
       scorecard.sourceWatermarks.cutoff === scorecard.windowEnd,
-    { message: "window must be non-empty and end at the source cutoff" },
+    { error: "window must be non-empty and end at the source cutoff" },
   );
 export type CapabilityReliabilityScorecard = z.infer<
   typeof CapabilityReliabilityScorecardSchema
@@ -419,7 +419,7 @@ export const CapabilityReliabilityDecisionSchema = z
   .refine(
     (decision) => decision.applyKill === (decision.killRequestId !== null),
     {
-      message: "killRequestId is set exactly when the decision applies a kill",
+      error: "killRequestId is set exactly when the decision applies a kill",
     },
   );
 export type CapabilityReliabilityDecision = z.infer<

@@ -56,6 +56,16 @@ if (!databaseUrl) {
   const schema = `lantern_signals_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  // Keep ordinary evidence inside retention while preserving whole UTC days.
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const day = 86_400_000;
+  const start = today.getTime() - 2 * day;
+  const windowStart = new Date(start).toISOString();
+  const windowEnd = new Date(start + day).toISOString();
+  const eventTime = new Date(start + day / 2).toISOString();
+  const receiptTime = new Date(start + day / 2 + 1_000).toISOString();
+  const correctionTime = new Date(start + 1.5 * day).toISOString();
   const applicationId = "a5151515-a515-4151-8151-a51515151515";
   const otherApplicationId = "52525252-5252-4252-8252-525252525252";
   const connectionId = "61616161-6161-4161-8161-616161616161";
@@ -253,8 +263,8 @@ if (!databaseUrl) {
       isPrivate: false,
       providerConversationId: "private-conversation-fixture-555",
       providerMessageId: randomUUID().replaceAll("-", "").slice(0, 12),
-      occurredAt: "2026-09-01T12:00:00.000Z",
-      providerUpdatedAt: "2026-09-01T12:00:00.000Z",
+      occurredAt: eventTime,
+      providerUpdatedAt: eventTime,
       status: "open",
       priority: "urgent",
       labels: ["chatwoot:billing"],
@@ -280,7 +290,7 @@ if (!databaseUrl) {
       providerMessageId: normalized.providerMessageId,
       occurredAt: normalized.occurredAt,
       providerUpdatedAt: normalized.providerUpdatedAt,
-      receivedAt: "2026-09-01T12:00:01.000Z",
+      receivedAt: receiptTime,
       lifecycle: "recorded",
       contentState: "redacted",
       reasonCode: null,
@@ -328,8 +338,8 @@ if (!databaseUrl) {
       confidence: 0.4,
       extractor: { kind: "human" as const, id: "operator-1", revision: "1" },
       occurredAt: {
-        start: "2026-09-01T00:00:00.000Z",
-        end: "2026-09-02T00:00:00.000Z",
+        start: windowStart,
+        end: windowEnd,
       },
     };
   }
@@ -578,7 +588,7 @@ if (!databaseUrl) {
           },
         }),
         payload: { logger: { warn: () => {} } },
-      } as never;
+      };
       return handler(payloadRequest);
     };
 
@@ -1352,7 +1362,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       "operator-1",
     );
     expect(cluster.distinctSourceCount).toBe(1);
-    expect(cluster.firstSeenAt).toBe("2026-09-01T12:00:00.000Z");
+    expect(cluster.firstSeenAt).toBe(eventTime);
     const validatedCluster = await service.dispositionCluster(
       applicationId,
       cluster.id,
@@ -1538,8 +1548,8 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
           confidence: 0.8,
           extractor: { kind: "human", id: "operator-1", revision: "2" },
           occurredAt: {
-            start: "2026-09-01T00:00:00.000Z",
-            end: "2026-09-02T00:00:00.000Z",
+            start: windowStart,
+            end: windowEnd,
           },
         },
       },
@@ -2150,7 +2160,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       signalIds: [],
       sourceEvidenceIds: [],
     });
-    await sql`UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00.000Z' WHERE application_id = ${applicationId} AND id = ${sourceId}`;
+    await sql`UPDATE evidence_records SET expires_at = now() - interval '1 day' WHERE application_id = ${applicationId} AND id = ${sourceId}`;
     const decision = {
       requestId: randomUUID(),
       action: "commit",
@@ -2201,7 +2211,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       "operator-1",
     );
     await sql`
-      UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00.000Z'
+      UPDATE evidence_records SET expires_at = now() - interval '1 day'
        WHERE application_id = ${applicationId} AND id = ${evidenceId}
     `;
     const recalled = await service.getSignal(applicationId, signal.id);
@@ -2291,7 +2301,7 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       (item) => item.id === materialized.feedbackId,
     );
     expect(before?.text).toBe("Calendar export fails after the latest update");
-    await sql`UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00Z'
+    await sql`UPDATE evidence_records SET expires_at = now() - interval '1 day'
       WHERE application_id = ${applicationId} AND id = ${evidenceId}`;
     expect(
       (await service.getCluster(applicationId, cluster.id)).recallBlocked,
@@ -2360,14 +2370,14 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
         schemaVersion: "1.0.0",
         companyId,
         applicationId,
-        createdAt: "2026-09-01T12:00:00.000Z",
+        createdAt: eventTime,
         createdBy: { kind: "service", id: "test" },
         traceId: randomUUID(),
         causationId: null,
         correlationId: null,
         provenance: [],
         source: "customer_voice:chatwoot:support_summary",
-        observedAt: "2026-09-01T12:00:00.000Z",
+        observedAt: eventTime,
         content,
         contentSha256: canonicalSha256(content),
         confidence: 1,
@@ -2442,8 +2452,8 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
             content: correctedContent,
             contentSha256: canonicalSha256(correctedContent),
           },
-          sourceUpdatedAt: "2026-09-02T12:00:00.000Z",
-          seenAt: "2026-09-02T12:00:00.000Z",
+          sourceUpdatedAt: correctionTime,
+          seenAt: correctionTime,
         });
       } else {
         await voice.requestPrivacyAction({
@@ -2549,14 +2559,14 @@ ${"f".repeat(64)}, ${revokedMember.evidenceId}, ${revokedMember.evidenceId},
       schemaVersion: "1.0.0",
       companyId,
       applicationId,
-      createdAt: "2026-09-01T12:00:00.000Z",
+      createdAt: eventTime,
       createdBy: { kind: "service", id: "test" },
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
       provenance: [],
       source: "market_claim:test",
-      observedAt: "2026-09-01T12:00:00.000Z",
+      observedAt: eventTime,
       content,
       contentSha256: createHash("sha256")
         .update(JSON.stringify(content))

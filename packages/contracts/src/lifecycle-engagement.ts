@@ -62,11 +62,11 @@ const LifecycleLocalePolicySchema = z
   })
   .strict()
   .refine((value) => uniqueValues(value.allowedLocales), {
-    message: "allowedLocales must be unique",
+    error: "allowedLocales must be unique",
     path: ["allowedLocales"],
   })
   .refine((value) => value.allowedLocales.includes(value.primaryLocale), {
-    message: "primaryLocale must be included in allowedLocales",
+    error: "primaryLocale must be included in allowedLocales",
     path: ["primaryLocale"],
   });
 
@@ -92,7 +92,7 @@ const LifecycleMeasurementSchema = z
     guardrailKeys: z
       .array(z.string().trim().min(1).max(120))
       .max(20)
-      .refine(uniqueValues, { message: "guardrailKeys must be unique" }),
+      .refine(uniqueValues, { error: "guardrailKeys must be unique" }),
     evidenceCutoffAt: IsoDateTimeSchema,
   })
   .strict();
@@ -129,7 +129,7 @@ export const LifecycleJourneyDraftSchema = z
       .min(1)
       .max(LifecycleSuppressionClassSchema.options.length)
       .refine(uniqueValues, {
-        message: "suppressionClasses must be unique",
+        error: "suppressionClasses must be unique",
       }),
     measurement: LifecycleMeasurementSchema,
     connectionId: IntegrationConnectionIdSchema,
@@ -270,7 +270,7 @@ export const LifecycleDeletionReconciliationSchema = z
     (value) =>
       value.requested === value.deleted + value.notFound + value.failed,
     {
-      message: "requested must equal deleted + notFound + failed",
+      error: "requested must equal deleted + notFound + failed",
       path: ["requested"],
     },
   );

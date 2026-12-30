@@ -785,8 +785,7 @@ function achieved(
       after.historicalPhases.length === 0 &&
       canonicalSha256(after.variations) ===
         canonicalSha256(mutation.variations) &&
-      phase !== null &&
-      phase.name === "initial" &&
+      phase?.name === "initial" &&
       phase.dateStarted === mutation.plannedStart &&
       phase.coverage === mutation.coverage &&
       phase.targetingCondition === mutation.targetingCondition &&

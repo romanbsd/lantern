@@ -8,7 +8,8 @@ import type {
 import { EvidenceIdempotencyConflictError } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
 import { createDeliveryGatesRouter } from "../src/routes/delivery-gates.js";
-import type { OperatorCommandService } from "../src/operator-command-service.js";
+
+type Commands = Parameters<typeof createDeliveryGatesRouter>[0];
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const evidenceId = "33333333-3333-4333-8333-333333333333" as EvidenceId;
@@ -228,14 +229,7 @@ describe("delivery gate routes", () => {
   });
 });
 
-function deliveryGateApp(
-  commands: Partial<
-    Pick<
-      OperatorCommandService,
-      "evaluateDeliveryGateReport" | "getDeliveryGateEvaluation"
-    >
-  >,
-) {
+function deliveryGateApp(commands: Partial<Commands>) {
   const app = express();
   app.use(express.json({ limit: "500kb" }));
   app.use((_request, response, next) => {
@@ -244,7 +238,7 @@ function deliveryGateApp(
   });
   app.use(
     "/api/applications/:applicationId/delivery-gate-evaluations",
-    createDeliveryGatesRouter(commands as OperatorCommandService),
+    createDeliveryGatesRouter(commands as Commands),
   );
   const errors: ErrorRequestHandler = (
     error,

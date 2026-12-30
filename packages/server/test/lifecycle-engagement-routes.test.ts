@@ -5,7 +5,6 @@ import type { LifecycleAudienceDryRunResult } from "@lantern/contracts";
 import { IntegrationConnectionNotFoundError } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
 import { createLifecycleEngagementRouter } from "../src/routes/lifecycle-engagement.js";
-import type { OperatorCommandService } from "../src/operator-command-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const operator = {
@@ -195,7 +194,7 @@ describe("lifecycle engagement routes", () => {
 });
 
 function lifecycleApp(
-  commands: Pick<OperatorCommandService, "evaluateLifecycleAudienceDryRun">,
+  commands: Parameters<typeof createLifecycleEngagementRouter>[0],
 ) {
   const app = express();
   app.use(express.json({ limit: "100kb" }));
@@ -205,7 +204,7 @@ function lifecycleApp(
   });
   app.use(
     "/applications/:applicationId/lifecycle",
-    createLifecycleEngagementRouter(commands as OperatorCommandService),
+    createLifecycleEngagementRouter(commands),
   );
   const errors: ErrorRequestHandler = (
     error,

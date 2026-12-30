@@ -12,9 +12,7 @@ it.each([
   "/api/%2561uth/reset-password/private-token",
   "/api/auth/reset-password/%invalid",
 ])("redacts authentication credentials before routing: %s", (path) => {
-  expect(templatedPath({ path } as Parameters<typeof templatedPath>[0])).toBe(
-    "/api/auth/:redacted",
-  );
+  expect(templatedPath({ path, baseUrl: "" })).toBe("/api/auth/:redacted");
 });
 
 function appWithCapturedLogs() {

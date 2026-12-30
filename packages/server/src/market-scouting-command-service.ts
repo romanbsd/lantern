@@ -158,8 +158,7 @@ export class MarketScoutingCommandService {
             };
         const matches =
           supported &&
-          connection !== null &&
-          connection.applicationId === applicationId &&
+          connection?.applicationId === applicationId &&
           connection.companyId === companyId &&
           connection.scope === "application" &&
           connection.provider === source.provider &&

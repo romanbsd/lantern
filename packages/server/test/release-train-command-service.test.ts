@@ -1,3 +1,4 @@
+import type { ExternalActionCommandStore } from "../src/operator-command-types.js";
 import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
@@ -36,6 +37,8 @@ import {
   type ReleaseTrainCommandStoreInput,
   type ReleaseTrainObservationStoreInput,
   type ReleaseTrainStore,
+  type ReleaseArtifactStore,
+  type PostgresEvidenceStore,
 } from "@lantern/db";
 import {
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
@@ -873,7 +876,7 @@ function commands(
       action.status = status;
       return action;
     },
-  } as never;
+  } as unknown as ExternalActionCommandStore;
   const releaseArtifacts = {
     get: async () =>
       options.artifact === null
@@ -889,11 +892,11 @@ function commands(
             ci: { commitSha: "abcdef1234567890abcdef1234567890abcdef12" },
             ...(options.artifact ?? {}),
           },
-  } as never;
+  } satisfies Pick<ReleaseArtifactStore, "get">;
   const deliveryGateEvidence = {
     get: async () =>
       options.gate === null ? null : (options.gate ?? gateEvidence()),
-  } as never;
+  } satisfies Pick<PostgresEvidenceStore, "get" | "record">;
   const releaseTrainEvidence = {
     get: async (requestedApplicationId: string, id: string) => {
       if (requestedApplicationId !== applicationId) return null;
@@ -951,7 +954,10 @@ function commands(
       matching.sort((left, right) => observedAt(right) - observedAt(left));
       return matching[0] ?? null;
     },
-  } as never;
+  } as unknown as Pick<
+    PostgresEvidenceStore,
+    "get" | "getNewestReleaseObservation" | "record"
+  >;
   const trains = new ReleaseTrainCommandService(
     applications,
     externalActions,

@@ -58,11 +58,8 @@ jobs:
         run: pnpm test
 
   lint:
-    # Current baseline has pre-existing findings from the dependency update.
-    # Surface them without blocking unrelated contributions.
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v7

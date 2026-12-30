@@ -10,7 +10,7 @@ export const AccountAuthCapabilitiesSchema = z
   .strict()
   .refine(
     (value) => !value.registrationEnabled || value.emailVerificationRequired,
-    { message: "Public registration requires verified email" },
+    { error: "Public registration requires verified email" },
   );
 export type AccountAuthCapabilities = z.infer<
   typeof AccountAuthCapabilitiesSchema

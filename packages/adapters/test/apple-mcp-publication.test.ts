@@ -1,3 +1,4 @@
+import type { LanternLogger } from "@lantern/observability";
 import { describe, expect, it, vi } from "vitest";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -363,7 +364,8 @@ rl.on('line', line => {
     const callTool = vi.fn(async () =>
       result("different-id", "en-US", "appInfoLocalizations"),
     );
-    const logger = { warn: vi.fn(), info: vi.fn() } as never;
+    const warn = vi.fn();
+    const logger = { warn, info: vi.fn() } as unknown as LanternLogger;
     const writer = new AppleMcpPublicationWriter({ callTool }, scope(), logger);
     await expect(
       writer.callTool("asc_update_app_info_localization", {
@@ -380,9 +382,7 @@ rl.on('line', line => {
     expect(callTool.mock.calls[0]?.[1]).toMatchObject({
       data: { attributes: { subtitle: null } },
     });
-    expect(
-      (logger as { warn: ReturnType<typeof vi.fn> }).warn,
-    ).toHaveBeenCalledWith(
+    expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: "adapter.apple_mcp.publication_reconciliation_required",
         tool: "appInfoLocalizations_updateInstance",
@@ -403,7 +403,8 @@ rl.on('line', line => {
         },
       },
     }));
-    const logger = { warn: vi.fn(), info: vi.fn() } as never;
+    const warn = vi.fn();
+    const logger = { warn, info: vi.fn() } as unknown as LanternLogger;
     const writer = new AppleMcpPublicationWriter({ callTool }, scope(), logger);
     let rejection: unknown;
     try {
@@ -422,11 +423,9 @@ rl.on('line', line => {
     });
     expect(callTool).toHaveBeenCalledTimes(1);
     expect(
-      `${String(rejection)} ${JSON.stringify(rejection)} ${JSON.stringify((rejection as Error & { cause?: unknown }).cause)} ${JSON.stringify((logger as { warn: ReturnType<typeof vi.fn> }).warn.mock.calls)}`,
+      `${String(rejection)} ${JSON.stringify(rejection)} ${JSON.stringify((rejection as Error & { cause?: unknown }).cause)} ${JSON.stringify(warn.mock.calls)}`,
     ).not.toContain(secret);
-    expect(
-      (logger as { warn: ReturnType<typeof vi.fn> }).warn,
-    ).toHaveBeenCalledWith(
+    expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         errorCode: "invalid_json",
         err: expect.anything(),
@@ -440,7 +439,8 @@ rl.on('line', line => {
     const callTool = vi.fn(async () => {
       throw new Error(secret);
     });
-    const logger = { warn: vi.fn(), info: vi.fn() } as never;
+    const warn = vi.fn();
+    const logger = { warn, info: vi.fn() } as unknown as LanternLogger;
     const writer = new AppleMcpPublicationWriter({ callTool }, scope(), logger);
     let rejection: unknown;
     try {
@@ -457,11 +457,9 @@ rl.on('line', line => {
       retryable: false,
     });
     expect(
-      `${String(rejection)} ${JSON.stringify(rejection)} ${JSON.stringify((rejection as Error & { cause?: unknown }).cause)} ${JSON.stringify((logger as { warn: ReturnType<typeof vi.fn> }).warn.mock.calls)}`,
+      `${String(rejection)} ${JSON.stringify(rejection)} ${JSON.stringify((rejection as Error & { cause?: unknown }).cause)} ${JSON.stringify(warn.mock.calls)}`,
     ).not.toContain(secret);
-    expect(
-      (logger as { warn: ReturnType<typeof vi.fn> }).warn,
-    ).toHaveBeenCalledWith(
+    expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         errorCode: "transport_failure",
         err: expect.anything(),
@@ -477,7 +475,8 @@ rl.on('line', line => {
       content: [{ type: "text" as const, text: secret }],
       structuredContent: { status: 403, error: secret },
     }));
-    const logger = { warn: vi.fn(), info: vi.fn() } as never;
+    const warn = vi.fn();
+    const logger = { warn, info: vi.fn() } as unknown as LanternLogger;
     const writer = new AppleMcpPublicationWriter({ callTool }, scope(), logger);
     let rejection: unknown;
     try {
@@ -496,11 +495,9 @@ rl.on('line', line => {
       message: expect.stringContaining("HTTP 403"),
     });
     expect(
-      `${String(rejection)} ${JSON.stringify(rejection)} ${JSON.stringify((rejection as Error & { cause?: unknown }).cause)} ${JSON.stringify((logger as { warn: ReturnType<typeof vi.fn> }).warn.mock.calls)}`,
+      `${String(rejection)} ${JSON.stringify(rejection)} ${JSON.stringify((rejection as Error & { cause?: unknown }).cause)} ${JSON.stringify(warn.mock.calls)}`,
     ).not.toContain(secret);
-    expect(
-      (logger as { warn: ReturnType<typeof vi.fn> }).warn,
-    ).toHaveBeenCalledWith(
+    expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         errorCode: "provider_error",
         providerStatus: 403,

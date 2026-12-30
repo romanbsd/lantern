@@ -126,8 +126,7 @@ function createCurrentPublicDiscussionEvidenceVerifier(
       parsed.data.externalKeySha256,
     );
     return (
-      current !== null &&
-      current.lifecycle === "active" &&
+      current?.lifecycle === "active" &&
       current.evidenceId === evidence.id &&
       current.sourceUpdatedAt === parsed.data.capturedAt
     );

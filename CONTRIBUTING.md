@@ -55,8 +55,8 @@ a clean checkout without local deployment files.
 )
 ```
 
-Run `pnpm lint` separately. CI currently reports baseline lint findings as
-advisory. The broader `pnpm check` includes formatting, lint, type checks,
+Run `pnpm lint` before submitting. CI runs the same check. The broader
+`pnpm check` includes formatting, lint, type checks,
 unused exports, unit and replay suites, workflow tests and shell checks.
 A default test run skips opt-in database tests.
 

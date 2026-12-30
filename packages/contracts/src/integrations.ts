@@ -37,7 +37,7 @@ const UniqueStringsSchema = z
   .array(z.string().trim().min(1).max(200))
   .max(100)
   .refine((values) => new Set(values).size === values.length, {
-    message: "Values must be unique",
+    error: "Values must be unique",
   });
 
 const IntegrationConnectionInputObjectSchema = z
@@ -74,7 +74,7 @@ export const IntegrationConnectionPatchSchema =
     .partial()
     .strict()
     .refine((value) => Object.keys(value).length > 0, {
-      message: "At least one field must be supplied",
+      error: "At least one field must be supplied",
     });
 export type IntegrationConnectionPatch = z.infer<
   typeof IntegrationConnectionPatchSchema

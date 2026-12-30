@@ -562,7 +562,7 @@ describe("lifecycle routes", () => {
     expect(transitionExperiment).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it.each<[string, Error]>([
     [
       "LifecycleReferenceError",
       new LifecycleReferenceError(

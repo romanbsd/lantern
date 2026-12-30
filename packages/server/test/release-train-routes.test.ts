@@ -15,7 +15,8 @@ import {
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
 import { createReleaseTrainsRouter } from "../src/routes/release-trains.js";
-import type { OperatorCommandService } from "../src/operator-command-service.js";
+
+type Commands = Parameters<typeof createReleaseTrainsRouter>[0];
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const trainId = "22222222-2222-4222-8222-222222222222";
@@ -567,19 +568,7 @@ describe("release train routes", () => {
   });
 });
 
-function releaseTrainApp(
-  commands: Partial<
-    Pick<
-      OperatorCommandService,
-      | "listReleaseTrains"
-      | "createReleaseTrain"
-      | "getReleaseTrain"
-      | "commandReleaseTrain"
-      | "recordReleaseTrainObservation"
-      | "requestReleaseTrainRollbackAuthorization"
-    >
-  >,
-) {
+function releaseTrainApp(commands: Partial<Commands>) {
   const app = express();
   app.use(express.json({ limit: "500kb" }));
   app.use((_request, response, next) => {
@@ -588,7 +577,7 @@ function releaseTrainApp(
   });
   app.use(
     "/api/applications/:applicationId/release-trains",
-    createReleaseTrainsRouter(commands as OperatorCommandService),
+    createReleaseTrainsRouter(commands as Commands),
   );
   const errors: ErrorRequestHandler = (
     error,

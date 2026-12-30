@@ -1,3 +1,4 @@
+import { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "@lantern/observability";
 import {
@@ -31,7 +32,7 @@ describe("Mnemon backend configuration", () => {
       expect(
         () =>
           new MnemonDerivedMemoryBackend({
-            pool: {} as never,
+            pool: new Pool(),
             logger: createLogger({ service: "test", level: "silent" }),
             allowRlsBypass: true,
           }),
@@ -43,7 +44,7 @@ describe("Mnemon backend configuration", () => {
 
   it("defaults to keyword retrieval and validates environment options", () => {
     const logger = createLogger({ service: "test", level: "silent" });
-    const pool = {} as never;
+    const pool = new Pool();
     expect(mnemonBackendOptionsFromEnv({}, logger, pool)).toMatchObject({
       pool,
       schema: "mnemon_lantern",

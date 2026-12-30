@@ -668,7 +668,7 @@ export class ExternalActionProposalService {
           return proposeExternalAction({
             externalActions: this.externalActions,
             action,
-            notBefore: input.scheduledAt ?? null,
+            notBefore: input.scheduledAt,
           });
         },
       );
@@ -1038,8 +1038,7 @@ export class ExternalActionProposalService {
 
     const packageName =
       application.configuration.packageIdentifiers.androidPackageName;
-    const track =
-      application.configuration.stores.googlePlayOpenTestingTrack ?? null;
+    const track = application.configuration.stores.googlePlayOpenTestingTrack;
     const connectedPackage = safeGooglePlayPackage(connection.accountIdentity);
     const readiness = evaluateReleaseCampaignReadiness({
       application: {

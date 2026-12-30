@@ -16,8 +16,9 @@ import {
   LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
-import type { OperatorCommandService } from "../src/operator-command-service.js";
 import { createLifecycleMeasurementRouter } from "../src/routes/lifecycle-measurement.js";
+
+type Commands = Parameters<typeof createLifecycleMeasurementRouter>[0];
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const connectionId = "22222222-2222-4222-8222-222222222222";
@@ -430,16 +431,7 @@ describe("lifecycle measurement routes", () => {
   });
 });
 
-function measurementApp(
-  commands: Partial<
-    Pick<
-      OperatorCommandService,
-      | "listLifecycleMeasurements"
-      | "ingestLifecycleMeasurementResult"
-      | "recordLifecycleMeasurementPlan"
-    >
-  >,
-) {
+function measurementApp(commands: Partial<Commands>) {
   const app = express();
   app.use(express.json({ limit: "100kb" }));
   app.use((_request, response, next) => {
@@ -448,7 +440,7 @@ function measurementApp(
   });
   app.use(
     "/applications/:applicationId/lifecycle",
-    createLifecycleMeasurementRouter(commands as OperatorCommandService),
+    createLifecycleMeasurementRouter(commands as Commands),
   );
   const errors: ErrorRequestHandler = (
     error,

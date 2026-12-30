@@ -4,7 +4,7 @@ import postgres from "postgres";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDatabaseClient } from "@lantern/db";
-import type { LanternDatabase } from "@lantern/db";
+
 import { createLogger, type LanternLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import {
@@ -410,13 +410,14 @@ if (!databaseUrl) {
 }
 
 describe("public authentication configuration", () => {
-  it("refuses public signup when no managed email sender is configured", () => {
+  it("refuses public signup when no managed email sender is configured", async () => {
     const logger = createLogger({
       service: "auth-email-config-test",
       level: "silent",
     });
+    const database = createDatabaseClient("postgres://localhost/lantern_test");
     expect(() =>
-      createAuth({} as LanternDatabase, {
+      createAuth(database.db, {
         secret: "integration-test-secret-with-at-least-32-characters",
         baseUrl: origin,
         trustedOrigins: [origin],
@@ -424,6 +425,7 @@ describe("public authentication configuration", () => {
         logger: logger as LanternLogger,
       }),
     ).toThrow("Public registration requires authentication email delivery");
+    await database.close();
   });
 });
 

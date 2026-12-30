@@ -8,7 +8,12 @@ import { operatorFrom } from "../http.js";
 import type { LifecycleOpsCommandService } from "../lifecycle-ops-command-service.js";
 
 export function createLifecycleMeasurementRouter(
-  commands: LifecycleOpsCommandService,
+  commands: Pick<
+    LifecycleOpsCommandService,
+    | "listLifecycleMeasurements"
+    | "recordLifecycleMeasurementPlan"
+    | "ingestLifecycleMeasurementResult"
+  >,
 ): Router {
   const router = Router({ mergeParams: true });
 

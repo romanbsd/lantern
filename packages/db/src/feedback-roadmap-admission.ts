@@ -98,7 +98,7 @@ export async function roadmapAdmissionReasons(
   if (proposal && !(await goalAvailable(tx, item, stage)))
     reasons.push("feedback_goal_unavailable");
   const sources = (
-    await hydrateSupportSources(tx as unknown as Sql, sourceIds, {
+    await hydrateSupportSources(tx, sourceIds, {
       metadataOnly: true,
     })
   ).filter((source) => source.applicationId === item.applicationId);

@@ -19,7 +19,7 @@ const RepoRelativePathSchema = z
       !value.startsWith("/") &&
       !value.includes("\\") &&
       !value.split("/").some((segment) => segment === "." || segment === ".."),
-    { message: "Path must be repository-relative without traversal" },
+    { error: "Path must be repository-relative without traversal" },
   );
 
 const HttpsCredentialFreeUrlSchema = z.url().superRefine((value, context) => {
@@ -135,7 +135,7 @@ const DeliveryGateCoverageCountsSchema = z
   })
   .strict()
   .refine((value) => value.covered <= value.total, {
-    message: "covered cannot exceed total",
+    error: "covered cannot exceed total",
   });
 
 const DeliveryGateCoverageSourceSchema = z

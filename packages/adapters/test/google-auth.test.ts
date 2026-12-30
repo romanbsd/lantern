@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getClient } = vi.hoisted(() => ({ getClient: vi.fn() }));
+const { getAccessToken, configure } = vi.hoisted(() => ({
+  getAccessToken: vi.fn(),
+  configure: vi.fn(),
+}));
 
 vi.mock("google-auth-library", () => ({
-  GoogleAuth: class {
-    getClient = getClient;
+  JWT: class {
+    constructor(options: unknown) {
+      configure(options);
+    }
+    getAccessToken = getAccessToken;
   },
 }));
 
@@ -28,7 +34,7 @@ const credentials = JSON.stringify({
 });
 
 describe("createGoogleServiceAccountTokenProvider", () => {
-  beforeEach(() => getClient.mockReset());
+  beforeEach(() => vi.clearAllMocks());
 
   it.each([
     ["malformed JSON", "not-json", ["https://example.com/scope"]],
@@ -49,24 +55,24 @@ describe("createGoogleServiceAccountTokenProvider", () => {
     );
   });
 
-  it.each([
-    ["string", "access-token"],
-    ["object", { token: "access-token" }],
-  ])("returns a %s access token", async (_name, token) => {
-    getClient.mockResolvedValue({ getAccessToken: async () => token });
+  it("uses only the validated service account fields and requested scopes", async () => {
+    getAccessToken.mockResolvedValue({ token: "access-token" });
     const provider = createGoogleServiceAccountTokenProvider(
       credentials,
       ["https://example.com/scope"],
       errorFactory,
     );
-
+    expect(configure).toHaveBeenCalledWith({
+      email: "collector@spore.example",
+      key: "private-key",
+      keyId: "key-id",
+      scopes: ["https://example.com/scope"],
+    });
     await expect(provider.getAccessToken()).resolves.toBe("access-token");
   });
 
   it("classifies absent tokens as authentication failures", async () => {
-    getClient.mockResolvedValue({
-      getAccessToken: async () => ({ token: null }),
-    });
+    getAccessToken.mockResolvedValue({ token: null });
     const provider = createGoogleServiceAccountTokenProvider(
       credentials,
       ["https://example.com/scope"],

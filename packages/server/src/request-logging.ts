@@ -71,7 +71,11 @@ const capturedTemplatedPaths = new WeakMap<object, string>();
 // rather than the resolved request path, so raw path segments that carry
 // external/provider identifiers (Chatwoot conversation/message ids, etc.)
 // never reach telemetry spans or logs.
-export function templatedPath(request: Parameters<RequestHandler>[0]): string {
+export function templatedPath(
+  request: Pick<Parameters<RequestHandler>[0], "path" | "baseUrl"> & {
+    route?: unknown;
+  },
+): string {
   const redacted = redactUnmatchedPath(request.path);
   if (redacted === "/api/auth/:redacted") return redacted;
   const captured = capturedTemplatedPaths.get(request);

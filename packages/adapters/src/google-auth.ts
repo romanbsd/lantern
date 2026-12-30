@@ -1,4 +1,4 @@
-import { GoogleAuth } from "google-auth-library";
+import { JWT } from "google-auth-library";
 import { z } from "zod";
 
 export type GoogleAccessTokenProvider = {
@@ -30,27 +30,20 @@ export function createGoogleServiceAccountTokenProvider(
   } catch (error) {
     throw errorFactory("configuration", error);
   }
-  const auth = new GoogleAuth({
-    credentials: {
-      client_email: credentials.client_email,
-      private_key: credentials.private_key,
-      ...(credentials.private_key_id
-        ? { private_key_id: credentials.private_key_id }
-        : {}),
-    },
+  const client = new JWT({
+    email: credentials.client_email,
+    key: credentials.private_key,
+    ...(credentials.private_key_id
+      ? { keyId: credentials.private_key_id }
+      : {}),
     scopes: [...scopes],
   });
   return {
     async getAccessToken() {
       try {
-        const client = await auth.getClient();
-        const token = await client.getAccessToken();
-        const value = typeof token === "string" ? token : token.token;
+        const { token: value } = await client.getAccessToken();
         if (!value)
-          throw errorFactory(
-            "authentication",
-            new Error("Google authentication returned no access token"),
-          );
+          throw new Error("Google authentication returned no access token");
         return value;
       } catch (error) {
         throw errorFactory("authentication", error);

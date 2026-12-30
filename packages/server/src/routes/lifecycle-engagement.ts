@@ -7,7 +7,7 @@ import { operatorFrom } from "../http.js";
 import type { LifecycleOpsCommandService } from "../lifecycle-ops-command-service.js";
 
 export function createLifecycleEngagementRouter(
-  commands: LifecycleOpsCommandService,
+  commands: Pick<LifecycleOpsCommandService, "evaluateLifecycleAudienceDryRun">,
 ): Router {
   const router = Router({ mergeParams: true });
 

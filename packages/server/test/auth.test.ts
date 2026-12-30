@@ -1,4 +1,3 @@
-import type { Request } from "express";
 import { describe, expect, it, vi } from "vitest";
 import {
   resolveOperatorSession,
@@ -23,12 +22,12 @@ describe("resolveSession", () => {
       options: { emailAndPassword: { requireEmailVerification: true } },
       api: { getSession },
     } as unknown as LanternAuth;
-    const request = { headers: {} } as Request;
-    const grants = { hasGrant: vi.fn().mockResolvedValue(true) };
+    const request = { headers: {} };
+    const hasGrant = vi.fn().mockResolvedValue(true);
     await expect(
-      resolveOperatorSession(auth, request, grants),
+      resolveOperatorSession(auth, request, hasGrant),
     ).resolves.toBeNull();
-    expect(grants.hasGrant).not.toHaveBeenCalled();
+    expect(hasGrant).not.toHaveBeenCalled();
     getSession.mockResolvedValue({
       session: { id: "verified-session", userId: "owner" },
       user: {
@@ -59,7 +58,7 @@ describe("resolveSession", () => {
         "x-forwarded-for": ["127.0.0.1", "127.0.0.2"],
         "x-undefined": undefined,
       },
-    } as Request;
+    };
 
     await expect(resolveSession(auth, request)).resolves.toEqual({
       session: { id: "session-1", userId: "user-1" },
@@ -79,9 +78,7 @@ describe("resolveSession", () => {
       options,
       api: { getSession: vi.fn().mockResolvedValue(null) },
     } as unknown as LanternAuth;
-    await expect(
-      resolveSession(auth, { headers: {} } as Request),
-    ).resolves.toBeNull();
+    await expect(resolveSession(auth, { headers: {} })).resolves.toBeNull();
   });
 });
 describe("resolveOperatorSession", () => {
@@ -100,7 +97,7 @@ describe("resolveOperatorSession", () => {
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);
     const auth = { options, api: { getSession } } as unknown as LanternAuth;
-    const request = { headers: { cookie: "session=opaque" } } as Request;
+    const request = { headers: { cookie: "session=opaque" } };
     await expect(
       resolveOperatorSession(auth, request, hasGrant),
     ).resolves.toMatchObject({ user: { id: "opaque/auth-user" } });
@@ -122,7 +119,7 @@ describe("resolveOperatorSession", () => {
       },
     } as unknown as LanternAuth;
     await expect(
-      resolveOperatorSession(auth, { headers: {} } as Request, async () => {
+      resolveOperatorSession(auth, { headers: {} }, async () => {
         throw new Error("database unavailable");
       }),
     ).rejects.toThrow("database unavailable");

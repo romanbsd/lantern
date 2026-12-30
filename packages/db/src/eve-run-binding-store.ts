@@ -315,7 +315,7 @@ function mapBinding(row: BindingRow): EveRunBinding {
         : { accounting: EveUsageAccountingSchema.parse(row.usage_accounting) }),
     },
     output: row.output ?? null,
-    completedMessage: row.completed_message ?? null,
+    completedMessage: row.completed_message,
     error: row.error ?? null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),

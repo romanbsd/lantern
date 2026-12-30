@@ -1,3 +1,4 @@
+import type { LanternLogger } from "@lantern/observability";
 import { describe, expect, it } from "vitest";
 import {
   DittofeedCredentialError,
@@ -395,7 +396,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       info: (context: unknown) => logs.push(context),
       error: (context: unknown) => logs.push(context),
       child: () => logger,
-    } as never;
+    } as unknown as LanternLogger;
     const client = new DittofeedLifecycleDeliveryClient(1_000, fetch, logger);
     await client.sendTest({
       request: actionRequest({
@@ -448,7 +449,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     const warnings: Array<Record<string, unknown>> = [];
     const logger = {
       warn: (context: Record<string, unknown>) => warnings.push(context),
-    } as never;
+    } as unknown as LanternLogger;
     const outcome = await new DittofeedLifecycleDeliveryClient(
       1_000,
       fetch,

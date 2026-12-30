@@ -78,7 +78,7 @@ const googlePlayPackageName = z
     (value) =>
       GooglePlayAccountIdentitySchema.safeParse(`applications/${value}`)
         .success,
-    { message: "External app ID must be a valid Google Play package name" },
+    { error: "External app ID must be a valid Google Play package name" },
   );
 
 export const OwnedReviewRatingObservationContentSchema = z

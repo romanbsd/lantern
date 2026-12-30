@@ -1,3 +1,4 @@
+import { createLogger } from "@lantern/observability";
 import { describe, expect, it } from "vitest";
 import type {
   CollectionCursor,
@@ -90,11 +91,7 @@ describe("paid-media adport client factory", () => {
       credentials: { google: { refresh_token: "test-only-secret" } },
     }),
   };
-  const logger = {
-    info: () => undefined,
-    warn: () => undefined,
-    error: () => undefined,
-  } as never;
+  const logger = createLogger({ service: "test", level: "silent" });
   it("uses the same pinned executable and scoped secret boundary for server and worker", () => {
     expect(
       createPaidMediaAdportClient({

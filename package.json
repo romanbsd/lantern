@@ -28,7 +28,7 @@
     "test": "./scripts/test.sh",
     "test:watch": "vitest",
     "format:check": "prettier --check .",
-    "lint": "eslint .",
+    "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js .",
     "generate": "node packages/company-model/scripts/generate.mjs",
     "generate:check": "node packages/company-model/scripts/generate.mjs --check",
     "migrate": "./scripts/migrate.sh",

@@ -10,7 +10,8 @@ import type {
   SupportEventStore,
 } from "@lantern/db";
 import { createIntegrationConnectionsRouter } from "../src/routes/integration-connections.js";
-import type { OperatorCommandService } from "../src/operator-command-service.js";
+
+type Commands = Parameters<typeof createIntegrationConnectionsRouter>[1];
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const connectionId = "22222222-2222-4222-8222-222222222222";
@@ -39,7 +40,7 @@ function endpointView(
   };
 }
 
-function appWith(commands: Partial<OperatorCommandService>) {
+function appWith(commands: Partial<Commands>) {
   const store = {
     list: vi.fn(async () => []),
   } as unknown as IntegrationConnectionStore;
@@ -54,7 +55,7 @@ function appWith(commands: Partial<OperatorCommandService>) {
     "/applications/:applicationId/integration-connections",
     createIntegrationConnectionsRouter(
       store,
-      commands as OperatorCommandService,
+      commands as Commands,
       supportEvents,
       "https://lantern.example.com",
     ),

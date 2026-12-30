@@ -1,3 +1,4 @@
+import type { LanternLogger } from "@lantern/observability";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -465,7 +466,7 @@ describe("adport read-only adapter", () => {
     const logger = {
       info: () => undefined,
       error: (fields: unknown) => void logged.push(fields),
-    } as never;
+    } as unknown as LanternLogger;
     const error = await failure(
       client(fake.executable, { logger }).listAccounts(),
     );

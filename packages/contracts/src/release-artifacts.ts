@@ -26,7 +26,7 @@ export const ReleaseCiProvenanceSchema = z
     workflow: z.string().trim().min(1).max(300),
     runId: z.string().trim().min(1).max(300),
     runUrl: z.url().refine((value) => value.startsWith("https://"), {
-      message: "CI run URL must use HTTPS",
+      error: "CI run URL must use HTTPS",
     }),
     commitSha: CommitShaSchema,
     ref: z.string().trim().min(1).max(500),
@@ -42,7 +42,7 @@ export const RegisterReleaseArtifactRequestSchema = z
     version: z.string().trim().min(1).max(100),
     build: z.string().trim().min(1).max(100),
     downloadUrl: z.url().refine((value) => value.startsWith("https://"), {
-      message: "Artifact URL must use HTTPS",
+      error: "Artifact URL must use HTTPS",
     }),
     sha256: Sha256Schema,
     byteSize: z

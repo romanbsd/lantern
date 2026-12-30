@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { ChatwootSupportThemeSensor } from "../src/index.js";
-import type { CustomerVoiceSensorError } from "../src/index.js";
 
 const accountIdentity = "https://support.example.com/api/v1/accounts/42";
 
@@ -219,13 +218,13 @@ describe("ChatwootSupportThemeSensor", () => {
 
     await expect(
       retryable.collectPage({ accountIdentity, cursor: null, pageSize: 10 }),
-    ).rejects.toMatchObject<CustomerVoiceSensorError>({
+    ).rejects.toMatchObject({
       retryable: true,
       statusCode: 503,
     });
     await expect(
       permanent.collectPage({ accountIdentity, cursor: null, pageSize: 10 }),
-    ).rejects.toMatchObject<CustomerVoiceSensorError>({
+    ).rejects.toMatchObject({
       retryable: false,
       statusCode: 401,
     });

@@ -243,8 +243,7 @@ export async function loadSnapshotRatingObservations(
           evidenceObservedAt: row.evidence_observed_at,
         });
         const contextMatches =
-          content !== null &&
-          content.applicationId === snapshot.applicationId &&
+          content?.applicationId === snapshot.applicationId &&
           content.listingSnapshotId === snapshot.id &&
           content.listingRevisionSha256 === snapshot.revisionSha256 &&
           content.platform === snapshot.platform &&

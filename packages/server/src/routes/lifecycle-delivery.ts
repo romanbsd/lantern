@@ -7,7 +7,10 @@ import { operatorFrom } from "../http.js";
 import type { ExternalActionProposalService } from "../external-action-proposal-service.js";
 
 export function createLifecycleDeliveryRouter(
-  proposals: ExternalActionProposalService,
+  proposals: Pick<
+    ExternalActionProposalService,
+    "previewLifecycleDelivery" | "proposeLifecycleDelivery"
+  >,
 ): Router {
   const router = Router({ mergeParams: true });
 

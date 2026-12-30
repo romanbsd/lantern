@@ -28,7 +28,7 @@ export const GROWTHBOOK_RESULTS_MAX_BODY_BYTES = 512 * 1_024;
 const MetricMappingSchema = z
   .record(z.string().trim().min(2).max(200), z.string().trim().min(1).max(200))
   .refine((mapping) => Object.keys(mapping).length > 0, {
-    message: "metricMappings must contain at least the primary metric",
+    error: "metricMappings must contain at least the primary metric",
   });
 
 export const growthBookMeasurementCredentialSchema = z
@@ -57,7 +57,7 @@ export const growthBookMeasurementCredentialSchema = z
   .strict()
   .refine((value) => value.holdoutVariationId !== value.treatmentVariationId, {
     path: ["treatmentVariationId"],
-    message: "treatment and holdout variations must be distinct",
+    error: "treatment and holdout variations must be distinct",
   });
 
 export type GrowthBookMeasurementCredential = z.infer<

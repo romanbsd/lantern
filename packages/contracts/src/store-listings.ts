@@ -114,7 +114,7 @@ export const StoreListingScreenshotSchema = z
   .refine(
     (value) => (value.width === undefined) === (value.height === undefined),
     {
-      message: "Screenshot dimensions must be supplied together",
+      error: "Screenshot dimensions must be supplied together",
     },
   );
 export type StoreListingScreenshot = z.infer<

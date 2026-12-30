@@ -42,7 +42,7 @@ const UniqueStrings = <T extends z.ZodType<string>>(
     .array(schema)
     .max(maximum)
     .refine((items) => new Set(items).size === items.length, {
-      message: "Values must be unique",
+      error: "Values must be unique",
     });
 
 export const Ga4CollectionInputObjectSchema = z.object({

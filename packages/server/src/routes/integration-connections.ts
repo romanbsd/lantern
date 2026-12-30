@@ -19,7 +19,16 @@ import type { IntegrationConnectionCommandService } from "../integration-connect
 
 export function createIntegrationConnectionsRouter(
   store: IntegrationConnectionStore,
-  commands: IntegrationConnectionCommandService,
+  commands: Pick<
+    IntegrationConnectionCommandService,
+    | "createIntegrationConnection"
+    | "updateIntegrationConnection"
+    | "setIntegrationConnectionEnabled"
+    | "checkIntegrationConnection"
+    | "listIntegrationConnectionEndpoints"
+    | "createIntegrationConnectionEndpoint"
+    | "setIntegrationConnectionEndpointEnabled"
+  >,
   supportEvents?: SupportEventStore,
   webhookPublicBaseUrl = "",
 ): Router {

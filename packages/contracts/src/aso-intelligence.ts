@@ -34,7 +34,7 @@ const UniqueKeywordsSchema = z
     ...new Set(keywords.map((keyword) => keyword.toLowerCase())),
   ])
   .refine((keywords) => keywords.length > 0, {
-    message: "At least one keyword is required",
+    error: "At least one keyword is required",
   });
 
 export const AppTweakKeywordMetricsCollectionInputSchema = z

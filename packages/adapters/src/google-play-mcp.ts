@@ -1352,8 +1352,8 @@ function metadataSignature(
       .map((item) => ({
         locale: item.locale,
         name: item.name,
-        shortDescription: item.shortDescription ?? null,
-        fullDescription: item.fullDescription ?? null,
+        shortDescription: item.shortDescription,
+        fullDescription: item.fullDescription,
       })),
   );
 }

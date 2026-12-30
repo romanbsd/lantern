@@ -1,3 +1,4 @@
+import type { LanternLogger } from "@lantern/observability";
 import { describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import type {
@@ -135,7 +136,7 @@ describe("integration health capability", () => {
       const warnings: Array<Record<string, unknown>> = [];
       const logger = {
         warn: (fields: Record<string, unknown>) => warnings.push(fields),
-      } as never;
+      } as unknown as LanternLogger;
       const output = await createIntegrationHealthHandler({
         store,
         registry,

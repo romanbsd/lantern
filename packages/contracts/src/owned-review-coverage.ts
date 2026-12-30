@@ -41,7 +41,7 @@ export const OwnedReviewCrashLocaleGroupSchema = z
       value.matchedEvidenceIds.every((id) =>
         value.eligibleEvidenceIds.includes(id),
       ),
-    { message: "Locale-group counts and evidence IDs must agree" },
+    { error: "Locale-group counts and evidence IDs must agree" },
   );
 export type OwnedReviewCrashLocaleGroup = z.infer<
   typeof OwnedReviewCrashLocaleGroupSchema
@@ -64,7 +64,7 @@ export const OwnedReviewCrashMentionsSchema = z
       value.matchedReviewCount <= value.eligibleReviewCount &&
       value.matchedEvidenceIds.length === value.matchedReviewCount &&
       uniqueEvidenceIds(value.matchedEvidenceIds),
-    { message: "Crash-term review counts and evidence IDs must agree" },
+    { error: "Crash-term review counts and evidence IDs must agree" },
   );
 export type OwnedReviewCrashMentions = z.infer<
   typeof OwnedReviewCrashMentionsSchema
@@ -177,7 +177,7 @@ export const OwnedReviewCoverageSchema = z
         value.windowEnd === value.sampledAt
       );
     },
-    { message: "Owned-review counts, mean, evidence and window must agree" },
+    { error: "Owned-review counts, mean, evidence and window must agree" },
   );
 export type OwnedReviewCoverage = z.infer<typeof OwnedReviewCoverageSchema>;
 

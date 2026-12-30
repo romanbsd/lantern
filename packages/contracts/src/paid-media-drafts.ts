@@ -71,11 +71,11 @@ export const PaidMediaAudienceSchema = z
   })
   .strict()
   .refine((value) => value.ageMax === null || value.ageMax >= value.ageMin, {
-    message: "ageMax must not be below ageMin",
+    error: "ageMax must not be below ageMin",
     path: ["ageMax"],
   })
   .refine((value) => value.estimatedSizeMax >= value.estimatedSizeMin, {
-    message: "estimatedSizeMax must not be below estimatedSizeMin",
+    error: "estimatedSizeMax must not be below estimatedSizeMin",
     path: ["estimatedSizeMax"],
   });
 

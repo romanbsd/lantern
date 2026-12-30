@@ -315,7 +315,7 @@ export const PayloadMutationReceiptSchema = z
       value.status ===
       (value.operation === "unpublish" ? "draft" : "published"),
     {
-      message: "Receipt operation and provider status disagree",
+      error: "Receipt operation and provider status disagree",
       path: ["status"],
     },
   );

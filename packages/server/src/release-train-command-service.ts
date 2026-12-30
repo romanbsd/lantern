@@ -1028,9 +1028,7 @@ export class ReleaseTrainCommandService {
           // Resuming re-enters the rollout on the strength of a recorded
           // observation, so its citation is re-checked inside the write.
           providerEvidenceGuard: releaseTrainProviderEvidenceGuard(
-            latest !== null && latest.source.kind === "provider"
-              ? latest.source.reference
-              : null,
+            latest?.source.kind === "provider" ? latest.source.reference : null,
           ),
           // The same observation carried the guardrail samples that cleared the
           // pause, so each of them is re-checked too.

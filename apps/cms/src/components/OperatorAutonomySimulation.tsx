@@ -76,8 +76,7 @@ export function OperatorAutonomySimulation({
       draft.policy.actionType === actionType,
   );
   const resultScoped =
-    result !== null &&
-    result.applicationId === applicationId &&
+    result?.applicationId === applicationId &&
     result.proposal.capability === capability &&
     result.proposal.actionType === actionType;
   const fresh =

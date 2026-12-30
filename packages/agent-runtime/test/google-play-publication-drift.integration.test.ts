@@ -25,7 +25,6 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresStoreListingStore,
   canonicalSha256,
-  type DatabaseClient,
 } from "@lantern/db";
 import { GooglePlayMcpListingCollector } from "@lantern/adapters";
 import { createGooglePlayPublicationActionAdapter } from "../src/google-play-publication-actions.js";
@@ -233,8 +232,6 @@ else {
     });
     const database = {
       sql,
-      db: {} as DatabaseClient["db"],
-      close: async () => {},
     };
     const adapter = createGooglePlayPublicationActionAdapter({
       connections: new PostgresIntegrationConnectionStore(sql),

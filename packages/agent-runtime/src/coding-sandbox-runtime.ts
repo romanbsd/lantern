@@ -1333,8 +1333,7 @@ function assertCodingConnection(
   binding: { repositoryIdentity: string },
 ): asserts connection is IntegrationConnection & { secretRef: string } {
   const usable =
-    connection !== null &&
-    connection.scope === "application" &&
+    connection?.scope === "application" &&
     connection.applicationId === applicationId &&
     connection.provider === githubProvider &&
     connection.accountIdentity === binding.repositoryIdentity &&

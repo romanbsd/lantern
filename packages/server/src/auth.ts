@@ -188,7 +188,7 @@ export function createAuthHandler(auth: LanternAuth): RequestHandler {
   };
 }
 
-function requestHeaders(request: Request): Headers {
+function requestHeaders(request: Pick<Request, "headers">): Headers {
   const headers = new Headers();
   for (const [key, raw] of Object.entries(request.headers)) {
     if (raw === undefined) continue;
@@ -200,7 +200,7 @@ function requestHeaders(request: Request): Headers {
 
 export async function resolveSession(
   auth: LanternAuth,
-  request: Request,
+  request: Pick<Request, "headers">,
 ): Promise<AuthSession | null> {
   const result = await auth.api.getSession({
     headers: requestHeaders(request),
@@ -225,7 +225,7 @@ export async function resolveSession(
 
 export async function resolveOperatorSession(
   auth: LanternAuth,
-  request: Request,
+  request: Pick<Request, "headers">,
   hasGrant: (userId: string) => Promise<boolean>,
 ): Promise<AuthSession | null> {
   const session = await resolveSession(auth, request);

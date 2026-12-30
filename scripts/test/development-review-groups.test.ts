@@ -157,7 +157,10 @@ describe("exact grouped review evidence", () => {
         }),
       }).status,
     ).toBe("clean");
-    const childPath = grouped.groups[0]!;
+    const paths: readonly string[] = grouped.groups;
+    const childPath = paths.at(0);
+    if (typeof childPath !== "string")
+      throw new Error("Missing review group path");
     const child = readGroupArtifact(f.root, childPath);
     child.reviewPacket.sha256 = "0".repeat(64);
     writeFileSync(childPath, JSON.stringify(child));

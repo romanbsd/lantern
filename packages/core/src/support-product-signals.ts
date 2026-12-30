@@ -311,10 +311,10 @@ export function feedbackCategoryForSignal(input: {
         );
       }
       return input.mapping.satisfactionCategory;
-    default: {
-      const _exhaustive: never = input.signalKind;
-      return _exhaustive;
-    }
+    default:
+      throw new Error("Unsupported support signal kind", {
+        cause: input.signalKind satisfies never,
+      });
   }
 }
 

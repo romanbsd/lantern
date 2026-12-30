@@ -1,6 +1,7 @@
-import type { NextFunction, Request, Response } from "express";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LanternDatabase } from "@lantern/db";
+import express from "express";
+import request from "supertest";
+import { createDatabaseClient } from "@lantern/db";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LanternLogger } from "@lantern/observability";
 
 const mocks = vi.hoisted(() => ({
@@ -23,6 +24,9 @@ import {
 } from "../src/auth.js";
 
 describe("authentication integration", () => {
+  const database = createDatabaseClient("postgres://localhost/lantern_test");
+  const { db } = database;
+  afterAll(() => database.close());
   const logger = {
     debug: vi.fn(),
     info: vi.fn(),
@@ -38,7 +42,7 @@ describe("authentication integration", () => {
 
   it("opens registration only with verification and delegates recovery and transaction safety", async () => {
     const send = vi.fn().mockResolvedValue(undefined);
-    const auth = createAuth({} as LanternDatabase, {
+    const auth = createAuth(db, {
       secret: "a-secure-development-secret-32-chars",
       baseUrl: "https://lantern.example.com",
       trustedOrigins: ["https://lantern.example.com"],
@@ -109,7 +113,7 @@ describe("authentication integration", () => {
 
   it("refuses public signup without a mail sender before creating an auth runtime", () => {
     expect(() =>
-      createAuth({} as LanternDatabase, {
+      createAuth(db, {
         secret: "a-secure-development-secret-32-chars",
         baseUrl: "https://lantern.example.com",
         trustedOrigins: [],
@@ -121,7 +125,6 @@ describe("authentication integration", () => {
   });
 
   it("delegates passwords and sessions to Better Auth with safe defaults", () => {
-    const db = {} as LanternDatabase;
     const auth = createAuth(db, {
       secret: "a-secure-development-secret-32-chars",
       baseUrl: "https://lantern.example.com",
@@ -152,7 +155,7 @@ describe("authentication integration", () => {
   });
 
   it("does not forward arbitrary Better Auth arguments into logs", () => {
-    createAuth({} as LanternDatabase, {
+    createAuth(db, {
       secret: "a-secure-development-secret-32-chars",
       baseUrl: "https://lantern.example.com",
       trustedOrigins: ["https://lantern.example.com"],
@@ -216,10 +219,17 @@ describe("authentication integration", () => {
   it("forwards rejected Better Auth handlers to Express error handling", async () => {
     const failure = new Error("auth handler failed");
     mocks.toNodeHandler.mockReturnValue(async () => Promise.reject(failure));
-    const next = vi.fn() as NextFunction;
+    const next = vi.fn<(error: unknown) => void>();
     const handler = createAuthHandler({} as LanternAuth);
 
-    handler({} as Request, {} as Response, next);
+    const app = express();
+    app.use((req, res) => {
+      handler(req, res, (error: unknown) => {
+        next(error);
+        res.sendStatus(500);
+      });
+    });
+    await request(app).get("/").expect(500);
     await vi.waitFor(() => expect(next).toHaveBeenCalledWith(failure));
   });
 });

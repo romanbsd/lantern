@@ -49,6 +49,12 @@ const config = {
   },
 };
 const text = (value: string) => ({ content: [{ type: "text", text: value }] });
+// The probe client records connect() without starting a subprocess.
+function testTransport(
+  server: ConstructorParameters<typeof StdioClientTransport>[0],
+) {
+  return new StdioClientTransport(server);
+}
 function probeClient() {
   return {
     connect: vi.fn(async () => undefined),
@@ -181,7 +187,7 @@ describe("fresh OCR graph readiness", () => {
     const result = await graphReadiness({
       config,
       client,
-      transportFactory: () => ({}),
+      transportFactory: testTransport,
     });
     expect(result.status).toBe("ready");
     expect(
@@ -215,7 +221,7 @@ describe("fresh OCR graph readiness", () => {
 
   it("uses the configured transport and verifies actual graph operations before closing it", async () => {
     const client = probeClient(),
-      transportFactory = vi.fn(() => ({}));
+      transportFactory = vi.fn(testTransport);
     const result = await graphReadiness({
       config,
       client,
@@ -313,7 +319,7 @@ describe("fresh OCR graph readiness", () => {
       const readiness = graphReadiness({
         config,
         client,
-        transportFactory: () => ({}),
+        transportFactory: testTransport,
       });
       await vi.advanceTimersByTimeAsync(20000);
       const result = await readiness;
@@ -426,7 +432,7 @@ describe("fresh OCR graph readiness", () => {
           : text(`project: ${graphProject}\nstatus: ready\n`),
       );
     await expect(
-      graphReadiness({ config, client, transportFactory: () => ({}) }),
+      graphReadiness({ config, client, transportFactory: testTransport }),
     ).rejects.toThrow();
     expect(client.close).toHaveBeenCalledOnce();
   });
@@ -457,7 +463,7 @@ describe("fresh OCR graph readiness", () => {
       .mockImplementation(() => true);
     try {
       await expect(
-        graphReadiness({ config, client, transportFactory: () => ({}) }),
+        graphReadiness({ config, client, transportFactory: testTransport }),
       ).rejects.toThrow("primary admission failure");
       expect(stderr).toHaveBeenCalledWith(
         "Graph readiness cleanup failed: cleanup failure\n",
@@ -477,7 +483,7 @@ describe("fresh OCR graph readiness", () => {
         .mockImplementation(() => true);
       try {
         await expect(
-          graphReadiness({ config, client, transportFactory: () => ({}) }),
+          graphReadiness({ config, client, transportFactory: testTransport }),
         ).rejects.toBe(failure);
       } finally {
         stderr.mockRestore();

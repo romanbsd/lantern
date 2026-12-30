@@ -37,7 +37,7 @@ export const AppMarketOperationSchema = z.discriminatedUnion("kind", [
     .refine(
       (value) => value.appId !== undefined || value.bundleId !== undefined,
       {
-        message: "appId or bundleId is required",
+        error: "appId or bundleId is required",
       },
     ),
   z.object({ kind: z.literal("market_map"), keyword: KeywordSchema }).strict(),

@@ -70,10 +70,7 @@ export class EveFleetService {
           (agent) => agent.runtime?.processState === "running",
         ).length,
         unhealthy: snapshots.filter(
-          (agent) =>
-            agent.enabled &&
-            agent.runtime !== null &&
-            agent.runtime.health === "fail",
+          (agent) => agent.enabled && agent.runtime?.health === "fail",
         ).length,
         drift: snapshots.filter((agent) => agent.drift).length,
         supervisorReachable,

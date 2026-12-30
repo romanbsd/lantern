@@ -71,7 +71,7 @@ export const AutonomyTimeWindowSchema = z
   })
   .strict()
   .refine((window) => window.start < window.end, {
-    message: "Window end must follow start; split overnight windows in two",
+    error: "Window end must follow start; split overnight windows in two",
   });
 export type AutonomyTimeWindow = z.infer<typeof AutonomyTimeWindowSchema>;
 
@@ -92,7 +92,7 @@ export function isIanaTimeZone(value: string): boolean {
 export const AutonomyTimeWindowsSchema = z
   .object({
     timezone: z.string().min(1).max(64).refine(isIanaTimeZone, {
-      message: "Unknown IANA timezone",
+      error: "Unknown IANA timezone",
     }),
     windows: z.array(AutonomyTimeWindowSchema).min(1).max(28),
   })
@@ -139,7 +139,7 @@ export const AutonomyRollingSpendSnapshotSchema = z
     (snapshot) =>
       Date.parse(snapshot.asOf) - Date.parse(snapshot.windowStart) ===
       snapshot.periodDays * 86_400_000,
-    { message: "Rolling spend snapshot must cover the exact UTC period" },
+    { error: "Rolling spend snapshot must cover the exact UTC period" },
   );
 export type AutonomyRollingSpendSnapshot = z.infer<
   typeof AutonomyRollingSpendSnapshotSchema
@@ -212,7 +212,7 @@ export const CapabilityAutonomyPolicyBodySchema = z
       .min(1)
       .max(AudienceClassSchema.options.length)
       .refine((classes) => new Set(classes).size === classes.length, {
-        message: "permittedAudienceClasses must be unique",
+        error: "permittedAudienceClasses must be unique",
       }),
     maxAudienceSize: z.number().int().min(0).nullable(),
     timeWindows: AutonomyTimeWindowsSchema.nullable(),
@@ -593,7 +593,7 @@ export const AutonomyEvaluationSchema = z
               (blocked) => blocked === reason,
             ),
         )),
-    { message: "disposition does not match reasons" },
+    { error: "disposition does not match reasons" },
   );
 export type AutonomyEvaluation = z.infer<typeof AutonomyEvaluationSchema>;
 

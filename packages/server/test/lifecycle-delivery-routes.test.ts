@@ -4,10 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { LifecycleDeliveryPreview } from "@lantern/contracts";
 import type { ExternalAction } from "@lantern/company-model";
 import { classifyHttpError } from "../src/http-errors.js";
-import {
-  LifecycleDeliveryNotReadyError,
-  type OperatorCommandService,
-} from "../src/operator-command-service.js";
+import { LifecycleDeliveryNotReadyError } from "../src/operator-command-service.js";
 import { createLifecycleDeliveryRouter } from "../src/routes/lifecycle-delivery.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -191,10 +188,7 @@ describe("lifecycle delivery routes", () => {
 });
 
 function lifecycleApp(
-  commands: Pick<
-    OperatorCommandService,
-    "previewLifecycleDelivery" | "proposeLifecycleDelivery"
-  >,
+  commands: Parameters<typeof createLifecycleDeliveryRouter>[0],
 ) {
   const app = express();
   app.use(express.json({ limit: "100kb" }));
@@ -204,7 +198,7 @@ function lifecycleApp(
   });
   app.use(
     "/applications/:applicationId/lifecycle",
-    createLifecycleDeliveryRouter(commands as OperatorCommandService),
+    createLifecycleDeliveryRouter(commands),
   );
   const errors: ErrorRequestHandler = (
     error,

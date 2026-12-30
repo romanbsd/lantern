@@ -7,7 +7,7 @@ import type {
 } from "@lantern/company-model";
 import type { Sql } from "postgres";
 import type { ArtifactBlobStore } from "@lantern/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CollectionCursorConflictError,
   MAX_COLLECTION_CURSOR_BYTES,
@@ -681,6 +681,6 @@ function fakeDatabase(
     return [];
   }) as unknown as Sql;
   query.begin = async (callback) => callback(query as never) as never;
-  query.json = (value: never) => value as never;
+  query.json = vi.fn<Sql["json"]>();
   return { sql: query, queries };
 }

@@ -344,7 +344,7 @@ export class PostgresPaidMediaDraftStore {
         ? [
             ...new Set(
               [
-                configuration.hosts.primary ?? configuration.publicHost ?? null,
+                configuration.hosts.primary ?? configuration.publicHost,
                 ...configuration.hosts.additional,
               ].filter((host): host is string => host !== null),
             ),

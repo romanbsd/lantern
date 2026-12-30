@@ -1,3 +1,4 @@
+import type { ExternalActionCommandStore } from "../src/operator-command-types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dittofeedAdapterRevision,
@@ -11,6 +12,10 @@ import type { ExternalAction } from "@lantern/company-model";
 import {
   IntegrationConnectionNotFoundError,
   canonicalSha256,
+  type ApplicationStore,
+  type IntegrationConnectionStore,
+  type LifecycleDeliveryStore,
+  type PostgresEvidenceStore,
 } from "@lantern/db";
 import {
   ExternalActionProposalService,
@@ -137,7 +142,7 @@ function createService(options: {
       },
     ],
     companyId: async () => companyId,
-  } as never;
+  } as unknown as ApplicationStore;
   const externalActions = {
     list: async () => options.existingActions ?? [],
     propose: async (action: ExternalAction) => {
@@ -148,11 +153,11 @@ function createService(options: {
     resolve: async () => {
       throw new Error("not used");
     },
-  } as never;
+  } as unknown as ExternalActionCommandStore;
   const connections = {
     get: async () =>
       options.connection === undefined ? connection() : options.connection,
-  } as never;
+  } as unknown as IntegrationConnectionStore;
   const engagementEvidence = {
     get: async (_applicationId: string, id: string) =>
       options.evidence === undefined
@@ -169,7 +174,7 @@ function createService(options: {
     record: async () => {
       throw new Error("not used");
     },
-  } as never;
+  } as unknown as Pick<PostgresEvidenceStore, "record" | "get">;
   const lifecycleDelivery = {
     latestRevision: async () => options.latestRevision ?? null,
     recordRevision: async (input: unknown) => {
@@ -199,7 +204,7 @@ function createService(options: {
       };
     },
     attachCommandAction: async () => undefined,
-  } as never;
+  } as unknown as LifecycleDeliveryStore;
   const service = new ExternalActionProposalService(
     applications,
     externalActions,

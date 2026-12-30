@@ -47,8 +47,7 @@ export const SearchConsoleSiteUrlSchema = z
   .min(1)
   .max(2_048)
   .refine(isSearchConsoleSiteUrl, {
-    message:
-      "siteUrl must be an exact http(s) URL-prefix or sc-domain property",
+    error: "siteUrl must be an exact http(s) URL-prefix or sc-domain property",
   });
 
 const UniqueStrings = <T extends z.ZodType<string>>(
@@ -59,7 +58,7 @@ const UniqueStrings = <T extends z.ZodType<string>>(
     .array(schema)
     .max(maximum)
     .refine((items) => new Set(items).size === items.length, {
-      message: "Values must be unique",
+      error: "Values must be unique",
     });
 
 export const SearchConsoleReportDefinitionObjectSchema = z.object({

@@ -1,3 +1,4 @@
+import { Pool } from "pg";
 import type { MemoryRecord } from "@lantern/company-model";
 import { createMnemon } from "@romanbsd/mnemon-core";
 import { createLogger } from "@lantern/observability";
@@ -108,7 +109,7 @@ vi.mock("@romanbsd/mnemon-core", () => ({
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const logger = createLogger({ service: "test", level: "silent" });
-const pool = { query: mocks.poolQuery } as never;
+const pool = Object.assign(new Pool(), { query: mocks.poolQuery });
 
 describe("MnemonDerivedMemoryBackend runtime boundary", () => {
   beforeEach(() => {

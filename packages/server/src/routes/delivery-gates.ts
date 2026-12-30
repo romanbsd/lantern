@@ -8,7 +8,10 @@ import { operatorFrom } from "../http.js";
 import type { LifecycleOpsCommandService } from "../lifecycle-ops-command-service.js";
 
 export function createDeliveryGatesRouter(
-  commands: LifecycleOpsCommandService,
+  commands: Pick<
+    LifecycleOpsCommandService,
+    "evaluateDeliveryGateReport" | "getDeliveryGateEvaluation"
+  >,
 ): Router {
   const router = Router({ mergeParams: true });
 

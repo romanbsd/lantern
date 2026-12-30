@@ -12,7 +12,16 @@ import { operatorFrom } from "../http.js";
 import type { ReleaseTrainCommandService } from "../release-train-command-service.js";
 
 export function createReleaseTrainsRouter(
-  commands: ReleaseTrainCommandService,
+  commands: Pick<
+    ReleaseTrainCommandService,
+    | "listReleaseTrains"
+    | "createReleaseTrain"
+    | "getReleaseTrain"
+    | "commandReleaseTrain"
+    | "recordReleaseTrainObservation"
+    | "recordReleaseTrainGuardrailSample"
+    | "requestReleaseTrainRollbackAuthorization"
+  >,
 ): Router {
   const router = Router({ mergeParams: true });
 

@@ -1,3 +1,4 @@
+import type { MarketScoutingPendingFindingsProjection } from "@lantern/db";
 import type { Evidence } from "@lantern/company-model";
 import {
   MarketScoutingPolicyConfigSchema,
@@ -203,7 +204,7 @@ function setupProjector(
         },
       ],
     },
-  } as never;
+  } as MarketScoutingPendingFindingsProjection;
   const currentApplication = {
     id: applicationId,
     companyId,

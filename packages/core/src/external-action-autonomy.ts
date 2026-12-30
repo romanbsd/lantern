@@ -36,9 +36,7 @@ type MastodonAuthority = {
 function isStringArray(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
-    (value as readonly unknown[]).every(
-      (item: unknown) => typeof item === "string",
-    )
+    (value as readonly unknown[]).every((item) => typeof item === "string")
   );
 }
 /** Same connection rule for publisher preflight and the locked admission read. */

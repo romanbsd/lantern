@@ -159,7 +159,7 @@ export const LifecycleMeasurementMetricKeySchema = z
             !LifecycleMeasurementHexTokenPattern.test(segment),
         ),
     {
-      message:
+      error:
         "identifier segments must contain a letter and must not carry a long digit run or an opaque token",
     },
   );
@@ -509,7 +509,7 @@ export const LifecycleMeasurementVersionSchema = z
       );
     },
     {
-      message:
+      error:
         "a calculation version must not be shaped like a telephone, account, or subject number",
     },
   );
@@ -552,7 +552,7 @@ export const LifecycleMeasurementKeySchema = LifecycleJourneyKeySchema.refine(
     !LifecycleMeasurementHexTokenPattern.test(value) &&
     !LifecycleMeasurementSubjectReferencePattern.test(value),
   {
-    message:
+    error:
       "key must contain a letter, must not carry a long digit run or an opaque token, and must not name a recipient",
   },
 );
@@ -573,7 +573,7 @@ export const LifecycleMeasurementProviderSchema =
       !/\d{7}/.test(value) &&
       !LifecycleMeasurementHexTokenPattern.test(value),
     {
-      message:
+      error:
         "provider must be a provider name, not a recipient reference or an opaque token",
     },
   );
@@ -620,7 +620,7 @@ export const LifecycleMeasurementExperimentReferenceSchema = z
       !/\d{7}/.test(value) &&
       !spellsReference(value.split(/[._:/-]/)),
     {
-      message:
+      error:
         "an experiment reference must contain a letter, must not carry a long digit run, and must not name a recipient in any of its parts",
     },
   );
@@ -688,7 +688,7 @@ export const LifecycleMeasurementAllocationSchema = z
     (value) =>
       Math.abs(value.treatmentPercent + value.holdoutPercent - 100) < 1e-9,
     {
-      message: "treatmentPercent and holdoutPercent must total 100",
+      error: "treatmentPercent and holdoutPercent must total 100",
       path: ["holdoutPercent"],
     },
   );
@@ -827,7 +827,7 @@ const LifecycleMeasurementPlanObjectSchema = z
         (guardrails) =>
           new Set(guardrails.map((guardrail) => guardrail.metricKey)).size ===
           guardrails.length,
-        { message: "guardrail metric keys must be unique" },
+        { error: "guardrail metric keys must be unique" },
       ),
     /**
      * The sample the plan requires of each arm before a verdict may rest on it.
@@ -1087,7 +1087,7 @@ export const LifecycleMeasurementProviderResultSchema = z
         (guardrails) =>
           new Set(guardrails.map((guardrail) => guardrail.metricKey)).size ===
           guardrails.length,
-        { message: "guardrail metric keys must be unique" },
+        { error: "guardrail metric keys must be unique" },
       ),
     /**
      * The stopping rule the provider reports for its own calculation, recorded
