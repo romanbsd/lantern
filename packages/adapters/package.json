@@ -27,7 +27,7 @@
     "typecheck": "tsc --incremental -p tsconfig.json --noEmit --tsBuildInfoFile .turbo/typecheck.tsbuildinfo"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
     "@daytona/sdk": "^0.226.1",
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
