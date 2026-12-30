@@ -74,6 +74,8 @@ suite("observed conversion readout production SQL", () => {
     }
     await sql`INSERT INTO applications(id,company_id,slug,name,status,default_monthly_budget_micros)
       VALUES(${applicationId},${companyId},${`readout-${applicationId.slice(0, 8)}`},'Readout fixture','active',1000000)`;
+    // Local clocks fall back during the Oct 24 UTC export. A UTC day still lasts 24 hours.
+    await sql`SET TIME ZONE 'Asia/Jerusalem'`;
     await seedPublicationAndExperiment();
   }, 120_000);
 

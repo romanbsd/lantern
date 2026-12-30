@@ -1,3 +1,4 @@
+import { utcFixtureTime } from "../../../test-support/utc-fixture-time.js";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -19,6 +20,7 @@ import {
 import { IdempotencyConflictError } from "../src/budget-store.js";
 
 const databaseUrl = databaseUrlForTests();
+const atUtc = utcFixtureTime();
 
 function providerReference(kind: "conversation" | "message", value: string) {
   return createHash("sha256").update(`${kind}:${value}`).digest("hex");
@@ -130,7 +132,7 @@ if (!databaseUrl) {
       endpoint,
       actorId: "operator-1",
       traceId: randomUUID(),
-      requestedAt: "2026-09-01T00:00:00.000Z",
+      requestedAt: atUtc(0),
       // Each call represents a distinct physical request, so it gets its own
       // idempotency key by default (rather than one shared, colliding key).
       idempotencyKey: randomUUID(),
@@ -140,8 +142,8 @@ if (!databaseUrl) {
         status: "open",
         priority: "high",
         labels: ["chatwoot:billing"],
-        createdAt: "2026-08-30T00:00:00.000Z",
-        updatedAt: "2026-08-30T01:00:00.000Z",
+        createdAt: atUtc(-2),
+        updatedAt: atUtc(-2, "01:00:00.000Z"),
         embeddedMessageCount: 3,
         responseSha256: createHash("sha256")
           .update("conversation-response-fixture")
@@ -159,7 +161,7 @@ if (!databaseUrl) {
       endpoint,
       actorId: "operator-1",
       traceId: randomUUID(),
-      requestedAt: "2026-09-01T00:00:00.000Z",
+      requestedAt: atUtc(0),
       // Each call represents a distinct physical request, so it gets its own
       // idempotency key by default (rather than one shared, colliding key).
       idempotencyKey: randomUUID(),
@@ -170,8 +172,8 @@ if (!databaseUrl) {
         providerMessageId: providerReference("message", "90210"),
         direction: "incoming",
         isPrivate: false,
-        occurredAt: "2026-08-30T00:00:00.000Z",
-        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+        occurredAt: atUtc(-2),
+        providerUpdatedAt: atUtc(-2),
         contentState: "redacted",
         text: "hello [redacted-email]",
         redactions: { email: 1 },
@@ -442,7 +444,7 @@ if (!databaseUrl) {
     await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,
-        providerUpdatedAt: "2026-08-30T03:00:00.000Z",
+        providerUpdatedAt: atUtc(-2, "03:00:00.000Z"),
         text: "newer [redacted-email]",
       }),
     );
@@ -474,13 +476,13 @@ if (!databaseUrl) {
     const first = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId: providerReference("message", "90211"),
-        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+        providerUpdatedAt: atUtc(-2),
       }),
     );
     const second = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId: providerReference("message", "90211"),
-        providerUpdatedAt: "2026-08-30T02:00:00.000Z",
+        providerUpdatedAt: atUtc(-2, "02:00:00.000Z"),
         text: "edited [redacted-email]",
       }),
     );
@@ -513,13 +515,13 @@ if (!databaseUrl) {
     const current = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,
-        providerUpdatedAt: "2026-08-30T02:00:00.000Z",
+        providerUpdatedAt: atUtc(-2, "02:00:00.000Z"),
       }),
     );
     const stale = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,
-        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+        providerUpdatedAt: atUtc(-2),
         text: "stale [redacted-email]",
       }),
     );
@@ -551,7 +553,7 @@ if (!databaseUrl) {
     const current = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,
-        providerUpdatedAt: "2026-08-30T02:00:00.000Z",
+        providerUpdatedAt: atUtc(-2, "02:00:00.000Z"),
       }),
     );
     // Simulate the cited evidence being close to its own expiry, well before
@@ -563,7 +565,7 @@ if (!databaseUrl) {
     const stale = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,
-        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+        providerUpdatedAt: atUtc(-2),
       }),
     );
     expect(stale.current).toBe(false);
@@ -593,7 +595,7 @@ if (!databaseUrl) {
     );
     const endpoint = await resolveEndpoint(store, sporeId, endpointId);
     const providerMessageId = providerReference("message", "90213");
-    const sameTimestamp = "2026-08-30T05:00:00.000Z";
+    const sameTimestamp = atUtc(-2, "05:00:00.000Z");
     const first = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,
@@ -642,7 +644,7 @@ if (!databaseUrl) {
     );
     const endpoint = await resolveEndpoint(store, sporeId, endpointId);
     const providerMessageId = providerReference("message", "90221");
-    const sameTimestamp = "2026-08-30T06:00:00.000Z";
+    const sameTimestamp = atUtc(-2, "06:00:00.000Z");
     const first = await store.recordMessageRead(
       messageInput(endpoint, {
         providerMessageId,

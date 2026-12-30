@@ -765,7 +765,7 @@ async function loadDailySeries(
        AND observation.window_start >= ${startDay}::timestamptz
        AND observation.window_end <= ${endExclusive}::timestamptz
        AND observation.window_start = date_trunc('day', observation.window_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-       AND observation.window_end = observation.window_start + interval '1 day'
+       AND observation.window_end = observation.window_start + interval '24 hours'
        AND observation.window_end <= ${now.toISOString()}::timestamptz
      ORDER BY observation.window_start, observation.normalized_at DESC, observation.id DESC
   `;
@@ -928,8 +928,8 @@ async function loadReportingCoverage(
     ? await loadDailySeries(
         tx,
         applicationId,
-        "1970-01-01",
-        now.toISOString().slice(0, 10),
+        "1970-01-01T00:00:00.000Z",
+        `${now.toISOString().slice(0, 10)}T00:00:00.000Z`,
         now,
         discoveryStream,
       )

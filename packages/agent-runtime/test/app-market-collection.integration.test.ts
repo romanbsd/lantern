@@ -3,6 +3,7 @@ import {
   IdempotencyKeySchema,
   OpportunityIdSchema,
 } from "@lantern/contracts";
+import { utcFixtureTime } from "../../../test-support/utc-fixture-time.js";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -28,6 +29,7 @@ import { createAppMarketCollectionHandler } from "../src/app-market-collection.j
 import { isNonRetryableAgentError } from "../src/execution-error.js";
 
 const databaseUrl = databaseUrlForTests();
+const atUtc = utcFixtureTime();
 
 if (!databaseUrl) {
   describe.skip("app-market-mcp PostgreSQL integration", () => {
@@ -82,7 +84,7 @@ if (!databaseUrl) {
     ) VALUES (
       ${runId}, ${companyId}, ${applicationId}, 'growth-analyst',
       'aso.market.collect.app_market', 'running', '{}',
-          ${`schedule:${scheduleId}:2026-09-09T00:00:00.000Z`},
+          ${`schedule:${scheduleId}:${atUtc(-1)}`},
           ${runId}, 'human', 'operator-1', now()
         )`;
     await sql`
@@ -106,7 +108,7 @@ if (!databaseUrl) {
           schemaRef: "urn:lantern:test",
           schemaHash: "a".repeat(64),
         })},
-        '2026-09-16T08:00:00Z', '2026-09-16T08:00:00Z', ${runId}, 'operator-1'
+        ${atUtc(6, "08:00:00Z")}, ${atUtc(6, "08:00:00Z")}, ${runId}, 'operator-1'
       )
     `;
   });
@@ -126,7 +128,7 @@ if (!databaseUrl) {
       schemaVersion: "1.0.0",
       companyId,
       applicationId,
-      createdAt: "2026-09-09T00:00:00.000Z",
+      createdAt: atUtc(-1),
       createdBy: { kind: "human", id: "operator-1" },
       traceId: runId,
       causationId: null,
@@ -143,8 +145,8 @@ if (!databaseUrl) {
         "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
       enabled: true,
       health: { status: "healthy", code: null, message: null, retryAt: null },
-      lastCheckedAt: "2026-09-09T00:00:00.000Z",
-      updatedAt: "2026-09-09T00:00:00.000Z",
+      lastCheckedAt: atUtc(-1),
+      updatedAt: atUtc(-1),
     };
     const handler = createAppMarketCollectionHandler({
       connections: { get: async () => connection },
@@ -162,7 +164,7 @@ if (!databaseUrl) {
         provider: "app-market-mcp",
         adapterRevision:
           "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
-        observedAt: "2026-09-09T00:01:00.000Z",
+        observedAt: atUtc(-1, "00:01:00.000Z"),
         country: "US",
         kind: "app_store_market_map",
         coverageLimit: 200,
@@ -176,7 +178,7 @@ if (!databaseUrl) {
           ],
         },
       }),
-      now: () => new Date("2026-09-09T00:02:00.000Z"),
+      now: () => new Date(atUtc(-1, "00:02:00.000Z")),
     });
     const run = {
       id: runId,
@@ -184,7 +186,7 @@ if (!databaseUrl) {
       schemaVersion: "1.0.0",
       companyId,
       applicationId,
-      createdAt: "2026-09-09T00:00:00.000Z",
+      createdAt: atUtc(-1),
       createdBy: { kind: "human", id: "operator-1" },
       traceId: runId,
       causationId: null,
@@ -201,7 +203,7 @@ if (!databaseUrl) {
         operation: { kind: "market_map", keyword: "mushroom growing" },
       },
       parentRunId: null,
-      startedAt: "2026-09-09T00:00:30.000Z",
+      startedAt: atUtc(-1, "00:00:30.000Z"),
       completedAt: null,
       output: null,
       error: null,
@@ -271,7 +273,7 @@ if (!databaseUrl) {
     ]);
     await sql`
       UPDATE agent_runs
-         SET status = 'completed', completed_at = '2026-09-09T00:02:00Z'
+         SET status = 'completed', completed_at = ${atUtc(-1, "00:02:00Z")}
        WHERE application_id = ${applicationId} AND id = ${runId}
     `;
     const listing = await new PostgresDashboardStore(sql).applicationListing(
@@ -282,10 +284,7 @@ if (!databaseUrl) {
         scheduleId,
         name: "Weekly market scan",
         operation: "market_map",
-        state:
-          Date.now() < Date.parse("2026-09-16T00:01:00.000Z")
-            ? "healthy"
-            : "stale",
+        state: "healthy",
         evidenceCount: 1,
         rankCheckpointCount: 2,
         observedRankCount: 2,
@@ -298,7 +297,7 @@ if (!databaseUrl) {
       FROM evidence_records WHERE application_id = ${applicationId}`;
     expect(evidence).toMatchObject({
       source: "aso:app_market:app_store_market_map",
-      expiresAt: new Date("2026-09-16T00:01:00.000Z"),
+      expiresAt: new Date(atUtc(6, "00:01:00.000Z")),
       content: {
         epistemicStatus: "source_claim",
         provider: "app-market-mcp",
@@ -312,17 +311,17 @@ if (!databaseUrl) {
       lifecycleStore.ensureOpportunityCandidate({
         ...firstOpportunity,
         id: OpportunityIdSchema.parse("90909090-9090-4090-8090-909090909090"),
-        observedAt: "2026-09-20T00:01:00.000Z",
+        observedAt: atUtc(10, "00:01:00.000Z"),
       }),
     ).resolves.toEqual({ opportunity: firstOpportunity, created: false });
     await expect(
       lifecycleStore.ensureOpportunityCandidate({
         ...firstOpportunity,
         id: OpportunityIdSchema.parse("91919191-9191-4191-8191-919191919191"),
-        observedAt: "2026-10-08T00:01:00.000Z",
+        observedAt: atUtc(28, "00:01:00.000Z"),
         derivation: {
           ...firstOpportunity.derivation,
-          cooldownUntil: "2026-11-05T00:01:00.000Z",
+          cooldownUntil: atUtc(56, "00:01:00.000Z"),
         },
       }),
     ).resolves.toMatchObject({ created: true });
@@ -381,14 +380,14 @@ if (!databaseUrl) {
           schemaVersion: "1.0.0",
           companyId,
           applicationId: scopeApplicationId,
-          createdAt: "2026-09-09T00:00:00.000Z",
+          createdAt: atUtc(-1),
           createdBy: { kind: "service", id: "apple-listing-fixture" },
           traceId: runId,
           causationId: null,
           correlationId: null,
           provenance: [],
           source: "aso:apple_store_listing",
-          observedAt: "2026-09-09T00:00:00.000Z",
+          observedAt: atUtc(-1),
           content,
           contentSha256: canonicalSha256(content),
           confidence: 1,
@@ -408,7 +407,7 @@ if (!databaseUrl) {
         externalAppId: "456",
         sourceRevision: "apple-fixture-v1",
         sourceUpdatedAt: null,
-        collectedAt: "2026-09-09T00:00:00.000Z",
+        collectedAt: atUtc(-1),
         evidenceIds: [listingEvidenceId],
         content: listingContent,
       },
@@ -420,7 +419,7 @@ if (!databaseUrl) {
       schemaVersion: "1.0.0",
       companyId,
       applicationId,
-      createdAt: "2026-09-09T00:00:00.000Z",
+      createdAt: atUtc(-1),
       createdBy: { kind: "human", id: "operator-1" },
       traceId: runId,
       causationId: null,
@@ -437,14 +436,14 @@ if (!databaseUrl) {
         "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
       enabled: true,
       health: { status: "healthy", code: null, message: null, retryAt: null },
-      lastCheckedAt: "2026-09-09T00:00:00.000Z",
-      updatedAt: "2026-09-09T00:00:00.000Z",
+      lastCheckedAt: atUtc(-1),
+      updatedAt: atUtc(-1),
     };
     const collect = vi.fn(async () => ({
       provider: "app-market-mcp" as const,
       adapterRevision:
         "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c" as const,
-      observedAt: "2026-09-09T00:01:00.000Z",
+      observedAt: atUtc(-1, "00:01:00.000Z"),
       country: "US",
       kind: "app_store_market_map" as const,
       coverageLimit: 200,
@@ -470,7 +469,7 @@ if (!databaseUrl) {
       listingContext: { listings: listingStore, evidence: evidenceStore },
       loadConfiguration,
       collect,
-      now: () => new Date("2026-09-09T00:02:00.000Z"),
+      now: () => new Date(atUtc(-1, "00:02:00.000Z")),
     });
     const boundRun = {
       id: runId,
@@ -478,7 +477,7 @@ if (!databaseUrl) {
       schemaVersion: "1.0.0",
       companyId,
       applicationId,
-      createdAt: "2026-09-09T00:00:30.000Z",
+      createdAt: atUtc(-1, "00:00:30.000Z"),
       createdBy: { kind: "human", id: "operator-1" },
       traceId: runId,
       causationId: null,
@@ -496,7 +495,7 @@ if (!databaseUrl) {
         listingContext: { snapshotId: selected.id, locale: "en-US" },
       },
       parentRunId: null,
-      startedAt: "2026-09-09T00:00:30.000Z",
+      startedAt: atUtc(-1, "00:00:30.000Z"),
       completedAt: null,
       output: null,
       error: null,
@@ -552,7 +551,7 @@ if (!databaseUrl) {
         externalAppId: "999",
         sourceRevision: "foreign-fixture-v1",
         sourceUpdatedAt: null,
-        collectedAt: "2026-09-09T00:00:00.000Z",
+        collectedAt: atUtc(-1),
         evidenceIds: [foreignEvidenceId],
         content: listingContent,
       },
@@ -583,7 +582,7 @@ if (!databaseUrl) {
       listingContext: { listings: listingStore, evidence: evidenceStore },
       loadConfiguration,
       collect: foreignCollect,
-      now: () => new Date("2026-09-09T00:02:00.000Z"),
+      now: () => new Date(atUtc(-1, "00:02:00.000Z")),
     });
     await expect(
       foreignHandler({

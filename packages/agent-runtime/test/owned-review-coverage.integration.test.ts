@@ -1,3 +1,4 @@
+import { utcFixtureTime } from "../../../test-support/utc-fixture-time.js";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -37,8 +38,9 @@ import {
 import { createGooglePlayListingCollectionHandler } from "../src/google-play-listing-collection.js";
 
 const databaseUrl = databaseUrlForTests();
+const atUtc = utcFixtureTime();
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const now = new Date("2026-10-18T00:00:00Z");
+const now = new Date(atUtc(0));
 
 async function waitForDatabaseBlocker(
   observer: ReturnType<typeof postgres>,
@@ -200,7 +202,7 @@ if (!databaseUrl) {
                       : (review.locale ?? undefined),
                   lastModified: {
                     seconds: String(
-                      Date.parse(review.updatedAt ?? "2026-10-17T12:00:00Z") /
+                      Date.parse(review.updatedAt ?? atUtc(-1, "12:00:00Z")) /
                         1000,
                     ),
                   },
@@ -321,10 +323,10 @@ if (!databaseUrl) {
         { id: "above-upper-bound", rating: 5 },
       ]);
       const timestamps = new Map([
-        ["lower-bound", "2026-09-18T00:00:00.000000Z"],
-        ["below-lower-bound", "2026-09-17T23:59:59.999999Z"],
-        ["upper-bound", "2026-10-18T00:00:00.000000Z"],
-        ["above-upper-bound", "2026-10-18T00:00:00.000001Z"],
+        ["lower-bound", atUtc(-30, "00:00:00.000000Z")],
+        ["below-lower-bound", atUtc(-31, "23:59:59.999999Z")],
+        ["upper-bound", atUtc(0, "00:00:00.000000Z")],
+        ["above-upper-bound", atUtc(0, "00:00:00.000001Z")],
       ]);
       for (const [reviewId, timestamp] of timestamps) {
         const externalKeySha256 = createHash("sha256")
@@ -368,8 +370,8 @@ if (!databaseUrl) {
           .digest("hex");
         const sourceUpdatedAt =
           index === 2
-            ? "2026-10-17T23:59:00.123456Z"
-            : `2026-10-17T23:59:00.${String(501 - index).padStart(6, "0")}Z`;
+            ? atUtc(-1, "23:59:00.123456Z")
+            : atUtc(-1, `23:59:00.${String(501 - index).padStart(6, "0")}Z`);
         await sql`UPDATE customer_voice_items
           SET source_updated_at = ${sourceUpdatedAt}::text::timestamptz
           WHERE application_id = ${f.applicationId}
@@ -437,7 +439,7 @@ if (!databaseUrl) {
           `${googlePlayConsoleProvider}\napplications/com.example.reviews\nreview-2`,
         )
         .digest("hex");
-      await sql`UPDATE customer_voice_items SET source_updated_at = '2026-10-17T23:59:00.123456Z'
+      await sql`UPDATE customer_voice_items SET source_updated_at = ${atUtc(-1, "23:59:00.123456Z")}
         WHERE application_id = ${f.applicationId} AND connection_id = ${f.connectionId}
           AND external_key_sha256 = ${microsecondKey}`;
       const listingConnectionId = randomUUID();
@@ -691,7 +693,7 @@ if (!databaseUrl) {
       });
       expect(fullContent.sourceEvidenceRefs).toContainEqual(
         expect.objectContaining({
-          sourceUpdatedAt: "2026-10-17T23:59:00.123456Z",
+          sourceUpdatedAt: atUtc(-1, "23:59:00.123456Z"),
         }),
       );
       expect(fullContent.overflowEvidenceRef).toMatchObject({
@@ -1093,7 +1095,7 @@ if (!databaseUrl) {
       `;
       if (!additionalReview)
         throw new Error("Missing post-snapshot review fixture");
-      await sql`UPDATE customer_voice_items SET source_updated_at = '2026-10-17T23:59:59.999999Z'::text::timestamptz
+      await sql`UPDATE customer_voice_items SET source_updated_at = ${atUtc(-1, "23:59:59.999999Z")}::text::timestamptz
         WHERE application_id = ${f.applicationId} AND current_evidence_id = ${additionalReview.evidence_id}`;
       const resampled = await listingStore.recordCollectedSnapshot(
         f.applicationId,
@@ -1831,7 +1833,7 @@ if (!databaseUrl) {
         {
           id: "one",
           rating: 1,
-          updatedAt: "2026-10-17T13:00:00Z",
+          updatedAt: atUtc(-1, "13:00:00Z"),
           text: "The app works well.",
         },
       ]);
@@ -1877,7 +1879,7 @@ if (!databaseUrl) {
         },
       });
       await f.collect([
-        { id: "one", rating: 5, updatedAt: "2026-10-17T13:00:00Z" },
+        { id: "one", rating: 5, updatedAt: atUtc(-1, "13:00:00Z") },
       ]);
       expect(await f.read()).toMatchObject({
         reviewCount: 0,
@@ -1896,9 +1898,9 @@ if (!databaseUrl) {
       const f = await fixture();
       await f.collect([{ id: "one", rating: 5 }]);
       await f.collect([
-        { id: "one", rating: 1, updatedAt: "2026-10-17T13:00:00Z" },
+        { id: "one", rating: 1, updatedAt: atUtc(-1, "13:00:00Z") },
       ]);
-      await sql`UPDATE evidence_records SET expires_at = '2026-10-17T20:00:00Z' WHERE application_id = ${f.applicationId}
+      await sql`UPDATE evidence_records SET expires_at = ${atUtc(-1, "20:00:00Z")} WHERE application_id = ${f.applicationId}
         AND id IN (SELECT current_evidence_id FROM customer_voice_items WHERE application_id = ${f.applicationId} AND connection_id = ${f.connectionId})`;
       expect(await f.read()).toMatchObject({
         reviewCount: 0,
@@ -1923,7 +1925,7 @@ if (!databaseUrl) {
     it("shows stale and failed sources without inventing current success", async () => {
       const f = await fixture();
       await f.collect([{ id: "one", rating: 3 }]);
-      const later = new Date("2026-10-20T00:00:00Z");
+      const later = new Date(atUtc(2));
       expect(
         await f.store.ownedReviewCoverage(f.applicationId, later),
       ).toMatchObject({ state: "stale", reviewCount: 1 });
@@ -1941,7 +1943,7 @@ if (!databaseUrl) {
       });
       await f.rebind("com.example.changed");
       const fetchPage = await f.collect([
-        { id: "new-account", rating: 2, updatedAt: "2026-10-16T00:00:00Z" },
+        { id: "new-account", rating: 2, updatedAt: atUtc(-2) },
       ]);
       const url = new URL(String(fetchPage.mock.calls[0]?.[0]));
       expect(url.pathname).toContain("com.example.changed");
@@ -1954,7 +1956,7 @@ if (!databaseUrl) {
           "applications/com.example.changed",
         ),
       );
-      expect(cursor?.watermarkAt).toBe("2026-10-16T00:00:00.000Z");
+      expect(cursor?.watermarkAt).toBe(atUtc(-2));
       expect(await f.read()).toMatchObject({
         reviewCount: 1,
         averageRating: 2,
@@ -2104,7 +2106,7 @@ if (!databaseUrl) {
         connectionId: f.connectionId,
         externalKeySha256: content.externalKeySha256,
         lifecycle: "active",
-        sourceUpdatedAt: "2026-10-17T13:00:00Z",
+        sourceUpdatedAt: atUtc(-1, "13:00:00Z"),
         seenAt: now.toISOString(),
         evidence: {
           ...original,
@@ -2157,9 +2159,9 @@ if (!databaseUrl) {
       });
     }, 30_000);
     it.each([
-      ["2026-09-18T00:00:00Z", 1],
-      ["2026-09-17T23:59:59Z", 0],
-      ["2026-10-19T00:00:00Z", 0],
+      [atUtc(-30), 1],
+      [atUtc(-31, "23:59:59Z"), 0],
+      [atUtc(1), 0],
     ] as const)(
       "honors the retained window for %s",
       async (updatedAt, reviewCount) => {
@@ -2167,7 +2169,7 @@ if (!databaseUrl) {
         await f.collect([{ id: "windowed-review", rating: 4, updatedAt }]);
         expect(await f.read()).toMatchObject({
           reviewCount,
-          windowStart: "2026-09-18T00:00:00.000Z",
+          windowStart: atUtc(-30),
           windowEnd: now.toISOString(),
         });
       },
