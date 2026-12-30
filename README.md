@@ -9,14 +9,17 @@ so the next person or agent can see why a change was made and whether it worked.
 [Try it locally](docs/getting-started.md) · [Browse the docs](docs/README.md) ·
 [Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
+[![Lantern collects evidence, compares an experiment with its holdout, asks for approval of an exact action and uses the outcome to inform the next experiment.](docs/images/lantern.jpg)](docs/getting-started.md#follow-one-decision)
+
 ## What does a decision look like?
 
-Suppose a new onboarding flow appears to improve retention. Lantern can collect
-the results, compare them with a predeclared holdout and record a recommendation.
-An operator can inspect the evidence and decide whether to scale. If the
-measurement is stale or the result is still `continue`, the policy refuses
-scaling. Even an accepted decision needs a separate, approved request to change
-traffic in GrowthBook.
+Suppose more people come back after trying a new onboarding flow. Should
+you increase its share of traffic? Lantern checks the result against the
+experiment’s holdout and records why it accepted or refused the request.
+A stale measurement or a `continue` verdict blocks scaling. To change traffic,
+an operator reviews a separate GrowthBook proposal that specifies the exact split.
+
+[![Experiment flow. A refused scale request leaves traffic alone. An accepted decision can support a separate preview, approval, write and readback in GrowthBook.](docs/images/experiment-flow.svg)](docs/images/experiment-flow.svg)
 
 Try the [decision example](docs/getting-started.md) without a database, API key
 or model call. The [operator guide](docs/growthbook-experiment-operations.md)
@@ -60,6 +63,8 @@ Compose v2, a provider key and reviewed prices. Follow the
 [the contributor setup](CONTRIBUTING.md) for local builds and tests.
 
 ## How it works
+
+[![Component map. The dashboard sends commands to the API. PostgreSQL queues work for a worker, which calls provider adapters or delegates to Eve agents and records the outcome.](docs/images/component-map.svg)](docs/images/component-map.svg)
 
 Operators use the [dashboard](apps/cms) or HTTP API. The
 [server](packages/server) validates scope and records work in PostgreSQL.

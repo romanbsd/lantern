@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="706" viewBox="0 0 1160 706" role="img" aria-labelledby="title desc">
+  <title id="title">Where Lantern runs a job</title>
+  <desc id="desc">Operators use Payload or the API. The server records the command and enqueues a job in Lantern PostgreSQL. A worker claims it and invokes a scoped adapter or an Eve role. Adapters reach providers. Eve roles use the model and call Lantern tools. The worker persists evidence in Lantern PostgreSQL. Payload stores users and content separately.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 10 5 0 10 2.4 5Z" fill="#183744"/>
+    </marker>
+    <marker id="back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 10 5 0 10 2.4 5Z" fill="#137370"/>
+    </marker>
+    <style>
+      text { font-family: Helvetica, Arial, sans-serif; fill: #112b38; }
+      .title { font-size: 36px; font-weight: bold; }
+      .name { font-size: 25px; font-weight: bold; }
+      .body { font-size: 21px; }
+      .tag { font-size: 17px; font-weight: bold; letter-spacing: 2px; fill: #116c6b; }
+      .ink { fill: #143645; }
+      .white { fill: #fff9eb; }
+      .edge { fill: none; stroke: #183744; stroke-width: 3; marker-end: url(#tip); }
+      .return { fill: none; stroke: #137370; stroke-width: 3; stroke-dasharray: 8 6; marker-end: url(#back); }
+      .card { fill: #fffdf7; stroke: #193746; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="1160" height="706" rx="24" fill="#fff8e9"/>
+  <text x="40" y="48" class="tag">COMPONENT MAP  /  SELF-HOSTED RUNTIME</text>
+  <text x="40" y="101" class="title">Where Lantern runs a job</text>
+  <path d="M40 127H1120" stroke="#c9bcaa" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="40" y="164" width="284" height="109" rx="14" class="card"/>
+    <text x="182" y="208" class="name">Operator dashboard</text>
+    <text x="182" y="243" class="body">Payload CMS</text>
+    <rect x="438" y="164" width="284" height="109" rx="14" class="ink"/>
+    <text x="580" y="208" class="name white">Lantern API</text>
+    <text x="580" y="243" class="body white">Scope and permissions</text>
+    <rect x="836" y="164" width="284" height="109" rx="14" class="ink"/>
+    <text x="978" y="208" class="name white">Worker</text>
+    <text x="978" y="243" class="body white">Jobs and recovery</text>
+    <rect x="40" y="369" width="284" height="108" rx="14" fill="#d7eeea"/>
+    <text x="182" y="412" class="name">Payload database</text>
+    <text x="182" y="447" class="body">Accounts and content</text>
+    <rect x="438" y="369" width="284" height="108" rx="14" fill="#d7eeea"/>
+    <text x="580" y="412" class="name">Lantern PostgreSQL</text>
+    <text x="580" y="447" class="body">Run ledger and pg-boss</text>
+    <rect x="836" y="369" width="284" height="108" rx="14" class="card"/>
+    <text x="978" y="412" class="name">Provider adapters</text>
+    <text x="978" y="447" class="body">Scoped reads and writes</text>
+    <rect x="40" y="562" width="284" height="105" rx="14" fill="#ffd9b7"/>
+    <text x="182" y="605" class="name">OpenAI</text>
+    <text x="182" y="640" class="body">Model inference</text>
+    <rect x="438" y="562" width="284" height="105" rx="14" class="card"/>
+    <text x="580" y="605" class="name">Eve agents</text>
+    <text x="580" y="640" class="body">Role-specific tools</text>
+    <rect x="836" y="562" width="284" height="105" rx="14" fill="#ffd9b7"/>
+    <text x="978" y="605" class="name">External services</text>
+    <text x="978" y="640" class="body">Stores, analytics, email</text>
+    <path class="edge" d="M325 218H429"/>
+    <text x="381" y="201" font-size="17">command</text>
+    <path class="edge" d="M182 274V358"/>
+    <path class="edge" d="M520 274V358"/>
+    <text x="473" y="321" font-size="19">queue</text>
+    <path class="edge" d="M652 368V313H780V218H827"/>
+    <text x="739" y="300" font-size="18">claim</text>
+    <path class="return" d="M918 274V337H757V401H731"/>
+    <text x="854" y="326" font-size="18" style="fill:#116c6b">save outcome</text>
+    <path class="edge" d="M1026 274V358"/>
+    <path class="edge" d="M1092 274V289H1137V516H660V553"/>
+    <text x="690" y="505" font-size="18">delegate</text>
+    <path stroke="#fff8e9" stroke-width="16" d="M978 490V540"/>
+    <path class="edge" d="M978 478V553"/>
+    <path class="edge" d="M437 616H333"/>
+    <path stroke="#fff8e9" stroke-width="16" d="M756 487V545"/>
+    <path class="edge" d="M722 616H756V440H826"/>
+    <text x="778" y="650" font-size="18">tool call</text>
+  </g>
+</svg>
