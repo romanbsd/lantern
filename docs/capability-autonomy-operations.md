@@ -11,12 +11,10 @@ M13-S01u now requires an active policy and bound approval for Mastodon publisher
 writes, with current canonical evidence and lease checks. Missing policy or hard
 denial prevents even previously approved work from publishing. Use the exact
 tuple `social.publication.publish.mastodon` / `publish_status`; a rolling-spend
-ceiling is currently unsupported for this profile and fails closed. See
-[deployment boundary and refusal handling](slice-m13-s01u-mastodon-dispatch-admission.md).
+ceiling is currently unsupported for this profile and fails closed.
 M13-S01k enforces atomic
 admission for `market.research.public_data` / `billed_tool_call`: an active
-operator-reviewed policy is mandatory before UnifAPI dispatch. See
-[setup, refusal and recovery](slice-m13-s01k-billed-tool-dispatch-admission.md).
+operator-reviewed policy is mandatory before UnifAPI dispatch.
 Billed-tool rolling accounting is
 available for read-only previews and simulations when attribution is complete.
 Activating a policy does not bypass existing approvals, budgets, application
@@ -29,21 +27,18 @@ history of approval-bound publisher admission decisions. Filter by canonical
 action ID and allowed/refused decision; inspect historical policy, evidence,
 lease/attempt and guards separately from current action state. A permitted receipt
 does not prove publication or authorize retry. No matching receipt is not proof
-of provider inactivity: preflight refusals can occur before admission. See
-[Mastodon history and API](slice-m13-s01v-mastodon-admission-history.md).
+of provider inactivity: preflight refusals can occur before admission.
 Filtering that page by canonical action ID also displays selected-action refusal
 triage, independently of decision filters and pagination. It distinguishes
 preflight-class codes without a current-attempt admission, recorded admission
 refusals, failures with an allowed receipt and reconciliation-required state.
 This is advisory checkpoint inference; no receipt is not proof of no write, and
-no triage result authorizes retry. Unknown error strings are redacted. See
-[triage limits and operator interpretation](slice-m13-s01w-mastodon-refusal-triage.md).
+no triage result authorizes retry. Unknown error strings are redacted.
 
 The selected triage card also shows current-attempt immutable Mastodon dispatch
 intents and safe provider results. Intent is not proof of network delivery;
 missing result and `uncertain` require reconciliation, not replay. A response
 digest is not an attributable business outcome. Legacy absence remains unknown.
-See [dispatch checkpoint semantics](slice-m13-s01x-mastodon-dispatch-checkpoints.md).
 
 The same card shows current-attempt read-only recovery observations linked to an
 uncertain dispatch/result. A unique candidate is a heuristic provider source
@@ -55,20 +50,15 @@ digest-bound attribution judgment as immutable canonical evidence, without
 accepting publication success or clearing the guard. Expired unanswered intents
 can now be explicitly quarantined with immutable local gap provenance; this
 neither fabricates a provider result nor enables missing-result recovery reads
-yet. See [gap quarantine](slice-m13-s01ac-mastodon-dispatch-gap-quarantine.md).
+yet.
 Explicit human acceptance can verify a result-bound attributed status and
 atomically materialize historical publication success, never a new POST or
-permission change. See
-[verified publication acceptance](slice-m13-s01ab-mastodon-verified-publication-acceptance.md),
-[operator recovery attribution](slice-m13-s01aa-mastodon-recovery-attribution.md),
-[operator recovery reads](slice-m13-s01z-mastodon-operator-recovery-reads.md) and
-[reconciliation observations and limits](slice-m13-s01y-mastodon-reconciliation-observations.md).
+permission change.
 
 For the existing billed public-read tool, **View billed-tool admission history
 and refusal diagnostics** opens a read-only, paginated history. Historical
 decisions and policy/accounting provenance are shown separately from current
 call/reservation state. It exposes no replay, cancellation or execution controls.
-See [admission diagnostics](slice-m13-s01l-admission-diagnostics.md).
 
 Enter an audit reason, select **Review pause** or **Review resume**, inspect the
 application and capability, then confirm. The pause applies to every action
@@ -96,8 +86,7 @@ paired canonical evidence/observation IDs and digests, and skipped-result count.
 Do not sum the same call cost per link or treat source claims as verified facts.
 Zero usable results still cost money. A missing receipt means projection is
 unverified or incomplete, not provider inactivity or permission to replay.
-The receipt grants no dispatch, release or approval authority. See
-[cost-to-evidence receipts](slice-m13-s01r-billed-research-evidence-receipts.md).
+The receipt grants no dispatch, release or approval authority.
 
 ## Record and review a policy draft
 
@@ -112,19 +101,14 @@ accounting snapshot, previews and simulations return `deny` with
 now supply canonical billed-tool snapshots when attribution is complete; other
 action kinds and unclassified exposure still refuse. Human approval cannot turn that
 evaluation into an authorization; activating a policy does not create accounting.
-See [the rolling-spend slice](slice-m13-s01g-rolling-spend-evaluation.md) for
-snapshot validation and the remaining ledger/dispatch work.
 M13-S01h now records canonical billed-tool cost identities before dispatch, but
 does not itself enforce a rolling ceiling. M13-S01i consumes those identities in authoritative rolling snapshots for previews
 and simulations. Unattributed historical calls cannot gain
 fresh execution authority; they are not automatically remapped using today's
-policy. See [cost attribution and migration behavior](slice-m13-s01h-billed-tool-cost-attribution.md).
-See [rolling accounting rules and limitations](slice-m13-s01i-billed-tool-rolling-spend.md)
-before interpreting a checked preview as evidence of accounting readiness.
+policy.
 M13-S01j excludes newly classified Eve model costs from billed-tool rolling
 ceilings while retaining them in monthly budget totals. Legacy and manual costs
-are not inferred from names and can still make a preview unavailable. See
-[model-cost upgrade behavior](slice-m13-s01j-model-cost-classification.md).
+are not inferred from names and can still make a preview unavailable.
 
 Choose **Review draft** to compare the proposed body against the currently
 displayed active policy, then **Confirm draft**. Edits require a new review.
@@ -217,8 +201,7 @@ never evidence bodies. Its readback is bound to the exact submitted ID set and
 server clock. Internal/confidential/restricted records are deliberately excluded
 until a sensitivity-aware authorization contract exists. Public source claims
 are not proof of truth or action relevance; these snapshots remain advisory,
-historical eligibility diagnostics and do not grant dispatch permission. See
-[M13-S01s](slice-m13-s01s-canonical-autonomy-evidence.md).
+historical eligibility diagnostics and do not grant dispatch permission.
 
 Canonical Payload commands are `capability_autonomy.draft.create`,
 `capability_autonomy.revision.activate`, `capability_autonomy.revision.retire`,
@@ -254,8 +237,7 @@ The result is an advisory historical policy snapshot. It does not verify current
 connection grants, campaign/content readiness, schedule or provider state; it
 does not create approval, reserve money or publish. Existing execution-level
 policies require reversible actions, so this irreversible profile cannot earn
-approval-free execution through those policies. See
-[M13-S01t](slice-m13-s01t-action-bound-mastodon-policy-preview.md).
+approval-free execution through those policies.
 
 The real-PostgreSQL mounted-application tests exercise the production router
 registration, authentication gate, trusted-origin gate, signed Payload relay,
@@ -350,8 +332,7 @@ call's ID in the existing recovery form; opening the link makes no request.
 Executing, ambiguous, settling, preparing, legacy and unsupported calls remain
 read-only. Restart at **Back to oldest held calls** to revisit newly changed
 holds before a cursor. The call-centric queue is not a complete budget ledger
-or a provider-reconciliation tool. See
-[held-call discovery](slice-m13-s01n-held-billed-tool-recovery-queue.md).
+or a provider-reconciliation tool.
 
 The admission-history workspace now includes **Recover an unused billed-tool
 reservation**. Enter the canonical call UUID, preview its current state, review
@@ -364,28 +345,24 @@ or changes policy, approvals or stop controls.
 Unknown responses retain the exact request UUID and command. Retry that saved
 request; copy the displayed command before leaving the mounted page. A verified
 receipt proves the historical accounting release, not current dispatch authority.
-See [the recovery slice](slice-m13-s01m-unexecuted-billed-tool-recovery.md) for
-atomicity, typed refusals and limitations.
 
 Use **Read recovery receipts** from the held-call queue, or **Look up a saved
 recovery request receipt** from the recovery form, to independently read back an
 exact request ID. Compare its call/reservation, actor, reason and snapshot with
 the saved command. A missing receipt is not proof of failure or safe replay;
 an unavailable read is an error, not an empty history. This history never sends
-a command and does not persist or reconstruct your saved request. See
-[receipt readback](slice-m13-s01o-recovery-receipt-history.md).
+a command and does not persist or reconstruct your saved request.
 
 Choose **Call diagnostic checkpoints** from a held-call or receipt row to join
 safe current accounting and historical admission/recovery facts for one call.
 Attached and attributed holds are shown independently; missing records and
 unknown costs are never treated as zero or no provider activity. Outcome bodies
 and session text are excluded. This is read-only, not a complete transition
-timeline or a reconciliation command. See
-[call checkpoints](slice-m13-s01p-billed-call-diagnostic-checkpoints.md).
+timeline or a reconciliation command.
 
 Draft simulation now shows **Current/Draft policy: ledger completeness** for
 billed-tool rolling ceilings. Blocked reads identify unknown exposure or invalid
 settlement with a total count and at most 25 scoped reservation IDs; truncation is
 explicit. Complete diagnostic text is not an execution grant, and missing/error
 diagnostics are not complete accounting. Do not reclassify or release unknown
-costs from this view. See [ledger blockers](slice-m13-s01q-rolling-spend-completeness-diagnostics.md).
+costs from this view.

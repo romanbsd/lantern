@@ -401,7 +401,7 @@ Set `LANTERN_LIFECYCLE_MEASUREMENT_TIMEOUT_MS` in `/etc/lantern/worker.env`
 (default `30000`). Generic endpoints must implement Lantern's pinned
 `GET /api/v1/measurement-aggregates` aggregate envelope. GrowthBook connections
 use its official experiment-results REST endpoint and the credential shape in
-[the GrowthBook adapter guide](growthbook-measurement-adapter.md). Lantern sends
+[the GrowthBook section](operations-runbook.md). Lantern sends
 the precommitted plan identity and windows, retains no recipient identifiers,
 and does not calculate statistical significance. A connection alone does not
 start collection: schedule or enqueue `lifecycle.measurement.collect` with the

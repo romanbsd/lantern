@@ -1,8 +1,7 @@
 # Coding sandbox operations
 
-Runbook for Daytona-isolated coding jobs (M15-S02a). For the design, see
-[the slice plan](parallel-slice-m15-s02a-daytona-coding-sandbox.md). The
-capability is **tested only**: see the plan for its honest status.
+Daytona jobs return a patch for review. Treat sandbox support as test-stage.
+Verify isolation and cleanup with a disposable account before relying on it.
 
 ## Enable the worker capability
 

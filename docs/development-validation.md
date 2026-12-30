@@ -1,7 +1,6 @@
 # Run stable, serialized slice validation
 
-The [fast development pilot](development-fast-path.md) decides **when** full
-validation is due. This runner still defines **what** complete acceptance means:
+[Maintainer guidance](../AGENTS.md) defines when full validation is due. This runner still defines **what** complete acceptance means:
 all three phases and exact current review proof. Focused task receipts do not
 grant that acceptance. Use `dev:batch validate` to run this gate and settle the
 shared batch ledger together.
@@ -217,7 +216,6 @@ database. Verified corrections preserve independent expectations:
 Runner regressions cover phase order, database URL guard/redaction, overlap,
 unchanged-input review validation, missing/failed test evidence, source drift,
 partial acceptance refusal, rerun linkage and actual SQL lock release/contention.
-Final execution evidence is recorded in [development workflow](development-workflow.md).
 
 ## Current verification and review blocker
 

@@ -431,5 +431,3 @@ reconciliation, attribution-aware outcomes, and negative/refusal tests.
 - [ASO Copilot](https://github.com/Aero25x/ASO-Copilot)
 - [AppAgent](https://github.com/ngo275/app-agent)
 - [ASO Skills](https://github.com/Eronred/aso-skills)
-- [Autonomous-company integration architecture](autonomous-company-integration-architecture.md)
-- [Autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md)

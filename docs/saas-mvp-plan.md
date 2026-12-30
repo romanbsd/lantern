@@ -69,9 +69,6 @@ not duplicated business validation in a new portal.
 
 ### SaaS-S01 / #206 — account, workspace and staff-access boundary
 
-Exact implementation specification:
-[saas-s01-account-workspace-boundary.md](saas-s01-account-workspace-boundary.md).
-
 Add canonical private-workspace ownership, idempotent same-account provisioning,
 and fresh database-backed staff grants. A new Better Auth account is not a
 platform operator. Provide an audited local grant/revoke utility; no first-user
@@ -116,8 +113,7 @@ No billed execution is enabled yet. Freeze exact owned paths before promotion.
 
 ### SaaS-S03 / #208 — canonical token and cost usage
 
-Depends on S02. Exact bounded specification:
-[model usage accounting](saas-s03-model-usage-accounting.md). The current owned
+Depends on S02. The current owned
 model dispatch is EveHost; the older direct OpenAI executor no longer exists.
 Extend existing accounting, not a second monetary ledger. Persist immutable
 normalized step/cumulative observations with canonical company/application/run,
@@ -149,8 +145,7 @@ bodies, keys or other tenants' activity. No invoicing or payment code.
 
 ### SaaS-S04 / #209 — aggregate managed-model spending admission
 
-Exact bounded specification and trusted-host operations:
-[workspace spending admission](saas-s04-workspace-spending.md).
+See the [operator runbook](saas-operations.md) for workspace controls.
 
 Depends on S03. Introduce server-controlled workspace ceilings, initially zero,
 and enforce both workspace and application limits before each billed dispatch.
@@ -169,11 +164,8 @@ budget look compliant. No automatic replay of an ambiguous paid invocation.
 Exit: real PostgreSQL concurrent multi-app reservations, retries, late usage,
 actual-cost overruns, revocation and period rollover prove the financial
 invariants. Customer paid execution stays disabled until this gate is accepted.
-Sol owns this financial design and must freeze a bounded spec before todo.
 
 ### SaaS-S05 / #210 — customer dashboard and governed execution
-
-Exact specification: [private research workspace](saas-s05-customer-research-workspace.md).
 
 Depends on S02–S04. Expose owned apps, jobs, usage and remaining limits through
 bounded tenant projections. Allow only reviewed customer command types and
@@ -201,8 +193,6 @@ downloads, exports, memory or replay. One tenant cannot alter another's fleet or
 connections. No live provider effect is implied by local fixture proofs.
 
 ### SaaS-S06 / #211 — public registration and release acceptance
-
-Implementation contract: [verified accounts and local release gate](saas-s06-registration-release-gate.md).
 
 Depends on S05. Exercise the full two-customer path with real auth cookies and
 rendered customer pages. Include signup interruption, duplicate submissions,

@@ -1,8 +1,18 @@
 # Lantern documentation
 
-This directory contains the public technical documentation. Internal planning,
-slice specifications, pilot evidence, and business strategy documents are kept
-outside the published repository.
+## Start here
+
+| I want to…            | Start with                                                                                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Evaluate Lantern      | [Capabilities and limits](../README.md#where-lantern-stands) and [first run](getting-started.md)                                                                                  |
+| Understand a decision | [Decision ledger](experiment-decision-ledger-plan.md), [materialization](experiment-decision-materialization-plan.md) and [provider actions](growthbook-experiment-operations.md) |
+| Change the code       | [Contributor setup](../CONTRIBUTING.md), [agent entry points](../AGENTS.md) and [development seams](development-seams.md)                                                         |
+| Operate a deployment  | [Local runbook](operations-runbook.md), [emergency stop](platform-emergency-stop-operations.md) and [fleet recovery](eve-fleet-operations.md)                                     |
+| Evaluate a release    | [Source release checks](releasing.md) and [live proof requirements](g2-production-proofing.md)                                                                                    |
+
+Plans describe design intent and may include unfinished work. Check the
+implementation and the relevant operator runbook for the action you intend to
+take. Smoke tests can contact live services.
 
 ## Architecture
 

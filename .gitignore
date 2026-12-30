@@ -15,15 +15,17 @@ coverage/
 .codegraph/
 .mermaid/
 .eve/
+.runwisp/
 .output/
-var/tools/
+/var/
 .claude/
 .codex/
 .worktrees/
 .lantern-dev/
 /kanban/
-/var/development-backups/
 .turbo/
 
 # Internal planning/specs kept locally, not published
 docs/internal/
+docs/pilot-evidence/
+docs/superpowers/

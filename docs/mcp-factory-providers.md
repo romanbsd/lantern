@@ -92,8 +92,7 @@ raw localization updates and two raw locale creates, bound to the fresh app,
 version, app-info and localization IDs and approved target locales. Unknown
 responses, identity mismatches and transport failures require reconciliation;
 there is no fallback to ASO Connect writes. Result evidence includes both the
-ASO readback source and MCP execution transport. See
-[the write slice](slice-mcp-apple-approved-writes.md). Do not use
+ASO readback source and MCP execution transport. Do not use
 `metadata_apply`: it is a multi-operation workflow and defaults to writing
 without explicit `dryRun:true`.
 ASO Skills and `app-market-mcp` retain their knowledge and public-market roles.

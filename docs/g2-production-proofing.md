@@ -119,7 +119,7 @@ errors remain errors.
 
 ## Gate decision
 
-The [W03a delivery checks](slice-w03a-public-delivery-proof.md) require persisted
+The W03a delivery checks require persisted
 public-page observations tied to the approved canonical URL and provider document.
 Publication must be indexable HTML; compensation must confirm 404 or 410, not an
 outage or access denial. Missing or malformed observations fail closed. These

@@ -1,5 +1,29 @@
 # AGENTS.md
 
+## Working from a public clone
+
+Start with the [support boundaries](README.md#where-lantern-stands) and
+[contributor commands](CONTRIBUTING.md). For a normal fork or local patch,
+use the issue or user request as the scope. The shared board, internal specs,
+review services and host-specific automation below apply to participating
+maintainer checkouts only. A fresh clone needs none of those services.
+
+1. Inspect the working tree, name the behavior to preserve and find a refusal
+   test beside the success case. Keep unrelated work out of the diff.
+2. Follow one change through the relevant boundaries. For example, trace
+   [the experiment route](packages/server/src/routes/experiment-decisions.ts) →
+   [decision service](packages/agent-runtime/src/experiment-decision-service.ts) →
+   [policy](packages/core/src/experiment-decision-policy.ts) and its
+   [tests](packages/core/test/experiment-decision-policy.test.ts).
+   Check [provider actions](packages/agent-runtime/src/growthbook-experiment-actions.ts)
+   separately. An accepted internal decision grants no provider access.
+3. Use synthetic data and local tests by default. Keep provider calls, paid
+   work, releases and deployments within explicit task authorization. Keep
+   secrets and raw private data out of tool output, patches and reports.
+4. Build changed exports, run focused tests and name the commands, results,
+   skipped checks and remaining uncertainty in the handoff. Update the
+   [public index](docs/README.md) when adding an operator or contributor guide.
+
 ## Mission
 
 Build an autonomous multi-application company around:
@@ -86,7 +110,7 @@ not required unless requested.
   idempotency, retry/reconciliation, rate limits, policy hooks, and failure
   behavior.
 
-## Shared local task board
+## Shared local task board (maintainer checkouts)
 
 - Development status/ownership lives in the git-ignored `kanban/` directory at
   the repository root. Always pass `--dir` explicitly, including from worktrees;
@@ -111,6 +135,9 @@ not required unless requested.
   rationale, and the graph holds code structure; do not duplicate mutable task status.
 
 ## Implementation and testing
+
+The following review and task orchestration procedures apply to maintainers
+using the shared board. Public contributors follow [the PR checklist](CONTRIBUTING.md#pull-requests).
 
 - For a small task (about 15 minutes of implementation), cap initial research and
   planning at three minutes, freeze one outcome and exact owned paths, and defer

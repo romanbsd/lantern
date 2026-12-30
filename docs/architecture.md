@@ -7,13 +7,10 @@ multiple applications. Spore and Mycologist are the initial applications. The
 same records, APIs, policies, queues, and adapters are designed to accept another
 application without adding application-specific orchestration code.
 
-Execution sequencing and claim levels live in the
-[autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
-The [reconciled implementation plan](reconciled-autonomous-company-plan.md) is
-historical sequencing provenance. The broader
-[autonomous-company research](autonomous-company-integration-architecture.md)
-is an input to this design, not a statement that every researched component is
-already deployed.
+For current [capabilities and limits](../README.md#where-lantern-stands),
+start with the project overview. This document also describes proposed
+interfaces. Use the [production drill](g2-production-proofing.md) to evaluate
+live deployment claims.
 
 ## Architectural position
 
@@ -1241,7 +1238,7 @@ invokes `edits_insert`, `edits_details_get`, `edits_listings_list`, and
 Verified images and raw source receipts use the existing object store, with scoped
 PostgreSQL metadata and exact snapshot references. Fresh immutable observations
 can share a state revision without rewriting historical evidence or invalidating
-unchanged-state proposals. See [capture limits and proof boundaries](slice-m08-google-play-screenshot-capture.md).
+unchanged-state proposals.
 The temporary
 edit is never validated or committed, and ambiguous cleanup fails closed.
 Read-only collection can migrate from the existing native Google Play adapter
@@ -1364,8 +1361,7 @@ from the MVP audit surface.
 
 Stable ports freeze buy-vs-build. Lantern owns policy, digest, approval, budget,
 reconciliation, and evidence. The product behind a port is a pinned adapter;
-provider objects never enter domain models. First products and rejects match the
-[milestone named-adapters table](autonomous-mobile-app-company-milestone-plan.md#named-first-adapters).
+provider objects never enter domain models. The table below lists the initial provider choices and their limits.
 
 | Port                 | Lantern owns                   | First product                                              | Must not own                                   |
 | -------------------- | ------------------------------ | ---------------------------------------------------------- | ---------------------------------------------- |
@@ -1391,8 +1387,7 @@ evidence. Message bodies, contacts, senders, attachments, and arbitrary
 provider labels stay outside Lantern and Mnemon. The adapter is implemented and
 fixture-tested; credentialed real-service verification remains pending.
 
-The broader [Chatwoot integration specification](lantern-chatwoot-integration-spec.md)
-extends this seam in explicit authority stages: passive webhooks, scoped
+Lantern separates Chatwoot capabilities into stages: passive webhooks, scoped
 read-only investigation, human-assist mutations, controlled AgentBot replies,
 and product-learning projection. Human-assist mutations (M16-S01c-a) are
 `support.human_assist.propose` commands. They create a pending `ExternalAction`
@@ -1423,7 +1418,7 @@ derived support-signal ledger: redacted support evidence can be proposed,
 validated, and explicitly clustered, and only a validated cluster can be
 materialized into canonical `ProductFeedback` with `sourceKind=support_summary`.
 Support volume, labels, and message counts do not set priority or prove cause.
-See [M16-S01e-a](parallel-slice-m16-s01e-support-product-signals.md). Raw payloads and
+Raw payloads and
 attachments use restricted configurable retention and never enter general
 prompts or Mnemon. Customer-visible writes use collision-free idempotency and
 resulting-state reconciliation after ambiguous responses.
@@ -1441,8 +1436,7 @@ The native GrowthBook reader is a provider adapter behind the existing
 `LifecycleMeasurementResultsPort`; it does not bypass normalized evidence and
 admission. It reads the official experiment-results endpoint, pins assignment
 configuration and the measurement window, and maps provider statistics into
-the shared result contract. See
-[M10-S01c](growthbook-measurement-adapter.md). Approval-gated feature and
+the shared result contract. Approval-gated feature and
 experiment writes are a separate capability with a separate secret. See
 [M14-S03a](growthbook-experiment-operations.md). GrowthBook remains the
 runtime flag evaluator; Lantern does not evaluate flags for mobile users.
@@ -2161,8 +2155,7 @@ deterministic without creating duplicate campaigns or partial calendar state.
 
 ### Capability reliability and safety downgrades
 
-M13-S02a ([slice plan](parallel-slice-m13-s02a-capability-reliability-scorecards.md))
-scores each exact `(application, capability, actionType)` from authoritative
+[Capability reliability](capability-reliability-operations.md) scores each exact `(application, capability, actionType)` from authoritative
 records only. Those records are external actions classified by a pinned
 strict-schema registry, approvals, attribution assessments, evidence, and
 capability-attributed `operational_alerts`, all read as of an explicit cutoff.
@@ -2183,8 +2176,7 @@ alert never re-enables a capability; re-enabling stays human-only.
 
 ### Daytona-isolated coding jobs
 
-M15-S02a ([slice plan](parallel-slice-m15-s02a-daytona-coding-sandbox.md),
-[runbook](coding-sandbox-operations.md)) turns an admitted coding request into
+The [coding sandbox](coding-sandbox-operations.md) turns an admitted coding request into
 a reviewable patch artifact. It never pushes a branch, opens a PR, or alters
 the external repository.
 
@@ -2485,9 +2477,7 @@ next / Paperclip fork first” narrative:
    Ads MCPs), and in-house product feedback.
 
 The Paperclip fork and thin client remain scheduled work but are not on the G2
-critical path. Dependency-ordered slices, named adapters, and the
-production-proofing backlog live in the
-[autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
+critical path. See the [production drill](g2-production-proofing.md) for the current gate.
 
 The later autonomous company adds engineering, review, QA, release, support,
 finance, and operations as capabilities using the same `Run`, `AgentMessage`,

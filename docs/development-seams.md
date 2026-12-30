@@ -138,8 +138,7 @@ regenerating a tracked seed; never reuse that report as acceptance.
 
 Examples and regressions: `packages/runwisp/test/client.test.ts`,
 `packages/runwisp/test/renderConfig.test.ts`, `packages/runwisp/test/reliability.test.ts`,
-`scripts/test/render-eve-fleet-seed.test.ts` and
-[W02h actual-host evidence](slice-w02h-runwisp-canonical-recovery.md#accepted-local-evidence).
+`scripts/test/render-eve-fleet-seed.test.ts`.
 
 ## Native queue proof recipe
 
@@ -162,8 +161,7 @@ advertising readiness. Validate shell mode before seeding a fixture. Attempt bot
 runtime and pool cleanup, aggregating failures with the primary fault. Shared
 failure recording must preserve the caller's component/event identity. Examples:
 [native queue worker](../scripts/eve-native-queue-worker.mjs),
-[regressions](../scripts/test/eve-native-queue.test.ts) and
-[accepted proof](slice-w02i-real-queue-recovery.md#accepted-evidence).
+[regressions](../scripts/test/eve-native-queue.test.ts).
 
 ## Native cancellation and refusal recipe
 
@@ -184,8 +182,7 @@ reservation absence and backend state. An unbound intent is not provider dispatc
 One Eve session may own multiple underlying Workflow rows. Require the original
 session and compare role-scoped IDs before/after a no-dispatch case rather than
 assuming one row. Rehydrate JSON effect evidence with the scoped validator after
-refusal; whitespace line counts are not evidence. See
-[W02j evidence and remaining boundary](slice-w02j-native-cancellation.md).
+refusal; whitespace line counts are not evidence.
 
 ## Native unknown-creation recipe
 
@@ -202,5 +199,4 @@ for the configured late-result cancellation barrier. Require unique database
 rows explicitly; counter/listener/drain faults and primary/cleanup failures make
 the proof incomplete. Test foreign get/cancel through the real coordinator with
 full before/after original state and no foreign state, not forged private runs.
-Behavioral examples: `scripts/test/eve-native-ambiguity.test.ts`;
-[accepted native proof and next bootstrap gap](slice-w02k-native-ambiguity.md).
+Behavioral examples: `scripts/test/eve-native-ambiguity.test.ts`.

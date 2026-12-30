@@ -4,6 +4,9 @@
 kanban
 var
 docs/internal
+docs/pilot-evidence
+docs/superpowers
+**/.vitest
 vendor/*
 !vendor/mcp-factory
 !vendor/mcp-factory/**

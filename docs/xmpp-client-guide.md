@@ -4,9 +4,7 @@ This guide describes the client side of the XMPP Agent Gateway ProtoXEP:
 discovering a gateway, selecting an agent endpoint and immutable API version,
 retrieving a tool schema, invoking the tool, and recovering its result.
 
-The
-[ProtoXEP source](../protoxep-xmpp-agent-gateway.xml)
-is authoritative. This guide intentionally focuses on the normal caller flow
+The XMPP Agent Gateway ProtoXEP is authoritative. This guide intentionally focuses on the normal caller flow
 and does not replace the protocol's normative requirements, schemas, security
 considerations, or error rules.
 

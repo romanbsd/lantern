@@ -57,14 +57,14 @@ Locked decisions that supersede earlier draft wording:
 
 ## Restart / Workflow caveats
 
-The [bounded local mid-turn drill](slice-w02a-eve-inflight-restart-drill.md)
+The bounded local mid-turn drill
 reproduces non-completion within 60 seconds after process replacement on
 Eve 0.77.0's local Workflow world. It records one fixture effect and reattaches
 the same session without replay. This is not a diagnosis of the cause or a
 PostgreSQL/RunWisp recovery certificate. Drain active turns before replacement;
 ordinary fixture continuity and healthy processes do not close W02.
 
-[W02c](slice-w02c-persistent-workflow-recovery.md) adds a pinned shutdown patch
+W02c adds a pinned shutdown patch
 that awaits Workflow closure before exit. The authenticated PostgreSQL fixture
 now proves same-session local recovery with one checkpoint effect. Production
 world selection is unchanged; native RunWisp/binding/accounting proof remains
@@ -76,15 +76,15 @@ RunWisp must supervise the actual server, not `eve start`'s CLI/child tree:
 the W02h native experiments repeatedly observed stopped exit `-1` and truncated
 drains through that tree. The direct server recorded expected SIGTERM exit `143`
 and clean retained logs. This is disposable Ubuntu proof, not production recovery
-certification; see [W02h](slice-w02h-runwisp-canonical-recovery.md).
+certification.
 
-[W02d](slice-w02d-workflow-queue-ownership.md) provides an explicit, serialized
+W02d provides an explicit, serialized
 preparation command using the common database and a pinned queue-ownership patch.
 It prevents upstream bootstrap/startup from adopting or deleting Lantern's
 pg-boss jobs. Fleet world selection remains unchanged pending authenticated
 interruption and native fleet/accounting proof.
 
-[W02e](slice-w02e-role-isolated-workflow.md) adds opt-in role storage policies,
+W02e adds opt-in role storage policies,
 an SDK-loadable adapter and fail-closed recovery, locally accepted at `065fdc6`.
 Its PostgreSQL/instance proof
 does not yet certify interrupted Eve HTTP sessions or the native fleet.

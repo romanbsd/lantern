@@ -4,20 +4,13 @@ This runbook covers local Docker setup, configuration, and provider fixtures. Fo
 
 ## Run locally with Docker
 
-Requirements: Docker with Compose v2.
+Use the [first-run guide](getting-started.md) to initialize the local secrets,
+review model prices, check Compose and create the first operator. Node.js 24–26
+runs the initializer. Compose v2 requires a nonempty `OPENAI_API_KEY` for the
+RunWisp service. An empty key blocks interpolation before containers start.
+The gateway binds to loopback by default. After sign-in, open
+[Operations](http://localhost:8080/operations) for local health and fleet views.
 
-The gateway binds only to loopback by default. Signed-in staff can monitor
-local service health at `/operations`, alongside portfolio attention and fleet
-views.
-
-```sh
-./scripts/docker-local.sh
-```
-
-On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the operator shell at <http://localhost:8080/>. Unauthenticated visits go to Payload login at `/admin`. Payload asks you to create the first operator on an empty database.
-
-The generated file has independent random DB/auth secrets and imports only an
-explicitly approved existing `OPENAI_API_KEY` from the invoking environment.
 Run `./scripts/docker-local.sh doctor` for offline configuration checks and
 `./scripts/docker-local.sh check` for local service/schema/fleet checks. Review
 the nominal example model prices before enabling any model actions. Routine work

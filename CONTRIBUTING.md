@@ -17,36 +17,67 @@ recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 ## Development setup
 
-Requirements:
-
-- Node.js 24–26 (see `package.json` engines)
-- pnpm 12.6.0 (`corepack enable`)
-- Docker with Compose v2 for the local stack
-- PostgreSQL 18 with pgvector for integration tests
-
-Clone with submodules; several adapters and the worker image pin `vendor/`
-revisions:
+Use Node.js 24–26 (CI uses 26), Git and the version of pnpm pinned in
+[package.json](package.json). Check `pnpm --version` before installing. Build
+from a recursive checkout because the build also compiles a vendor adapter.
 
 ```sh
 git clone --recurse-submodules https://github.com/romanbsd/lantern.git
-git submodule update --init --recursive
+cd lantern
+pnpm install --frozen-lockfile
+./scripts/build.sh --runtime-only
+pnpm exec vitest run packages/core/test/experiment-decision-policy.test.ts
 ```
 
-Then:
+This [first test](docs/getting-started.md#follow-one-decision) runs locally
+without credentials. Rebuild after changing shared packages. Other packages
+load their compiled exports from `dist/`. In an existing clone, restore the pinned
+revisions with `git submodule update --init --recursive`.
+
+### Full build and checks
+
+The CMS build validates two database URLs and two secrets. Run the following
+from the root in a subshell using the build-only values from
+[CI](.github/workflows/ci.yml). Keep them out of deployed environments. Use
+a clean checkout without local deployment files.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
+(
+  set -e
+  export PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build
+  export LANTERN_DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build
+  export PAYLOAD_SECRET=build-only-placeholder-value-32-characters
+  export LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters
+  pnpm build
+  pnpm generate:check
+  pnpm typecheck
+  pnpm test
+)
 ```
 
-The full local gate is `pnpm check`. Use focused tests while iterating and run
-the full build, serialized PostgreSQL suites, and quality gate before asking for
-review.
+Run `pnpm lint` separately. CI currently reports baseline lint findings as
+advisory. The broader `pnpm check` includes formatting, lint, type checks,
+unused exports, unit and replay suites, workflow tests and shell checks.
+A default test run skips opt-in database tests.
+
+For documentation, run `node scripts/check-doc-links.mjs` after staging the
+intended files. The checker verifies relative inline link paths against the
+Git index. Review anchors and external URLs separately.
 
 ## Tests
+
+Use a **disposable PostgreSQL 18 database with pgvector**. The suites create
+and drop database objects. Keep the opt-in scoped to one command. For example,
+with an isolated fixture named `lantern_test` and its URL already exported as
+`DATABASE_URL`, run this from the built workspace.
+
+```sh
+LANTERN_INTEGRATION_TESTS=1 pnpm exec vitest run --no-file-parallelism packages/db/test/growthbook-experiment-store.integration.test.ts
+```
+
+Run suites serially to avoid races installing extensions. The
+[validation guide](docs/development-validation.md) includes a local database
+fixture and the maintainer release checks.
 
 - Add behavior-rich tests for authorization, isolation, accounting, lifecycle,
   idempotency, cancellation, stale-memory conflicts, corrections, ambiguous
@@ -71,6 +102,11 @@ review.
 - Keep changes small and focused. Preserve unrelated work.
 
 ## Pull requests
+
+A useful first change is a refusal case in an existing policy test, a sanitized
+provider fixture or a reproducible setup fix. Search existing issues first.
+Include the starting revision, what you expected, the observed behavior and a
+minimal reproducer. For sensitive issues use [private reporting](SECURITY.md).
 
 1. Branch from `master` and keep the change scoped.
 2. Include tests and update public docs in `docs/` when behavior changes.

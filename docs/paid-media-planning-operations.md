@@ -139,7 +139,7 @@ Use a campaign UUID, approved creative asset UUID and content SHA-256,
 configured conversion event and metric-series UUID, and the selected binding
 UUID. Money fields are canonical integer-micros **strings** (for example,
 `"1000000"` is one currency unit); `spendSemanticsRevision` must match the
-binding's provider. The [M12-S02a contract](parallel-slice-m12-s02a-paid-media-draft-simulation.md)
+binding's provider. The [draft simulator](../packages/core/src/paid-media-draft-simulation.ts)
 explains the conservative worst-case formula and rejection reasons.
 
 For automation, the application API remains available:

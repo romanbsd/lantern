@@ -1,305 +1,97 @@
 # Lantern
 
-Lantern is an open-source, multi-application **autonomous growth lab**: a shared
-operating system for a small portfolio of products. It connects evidence
-collection, measurement, experiment decisions, content and store operations,
-lifecycle delivery, support intelligence, paid-media planning, and bounded
-engineering work behind one application-scoped control plane.
+Lantern helps a small team run growth experiments across a portfolio of apps.
+It keeps the evidence, decision, approved action and measured outcome together
+so the next person or agent can see why a change was made and whether it worked.
 
-The core rule is simple: **models propose and interpret; deterministic code
-enforces scope, policy, budgets, approvals, accounting, and idempotency.**
-Consequential external effects are approval-gated, attributable, and reconciled
-instead of being blindly retried.
+**Pre-1.0 · Self-hosted · [AGPL-3.0-only](LICENSE)**
 
-- License: **AGPL-3.0-only** — see [LICENSE](LICENSE)
-- Status: active development, pre-1.0; interfaces may change
-- Security reports: [SECURITY.md](SECURITY.md)
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+[Try it locally](docs/getting-started.md) · [Browse the docs](docs/README.md) ·
+[Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
-## Why Lantern
+## What does a decision look like?
 
-Most growth tools optimize one funnel inside one product. Lantern is built for a
-portfolio: every record, run, credential, budget, artifact, memory operation, and
-external action is scoped to an explicit application or company. Cross-project
-memory can carry only validated abstract patterns, never raw facts or analytics.
+Suppose a new onboarding flow appears to improve retention. Lantern can collect
+the results, compare them with a predeclared holdout and record a recommendation.
+An operator can inspect the evidence and decide whether to scale. If the
+measurement is stale or the result is still `continue`, the policy refuses
+scaling. Even an accepted decision needs a separate, approved request to change
+traffic in GrowthBook.
 
-The design keeps four authorities separate:
+Try the [decision example](docs/getting-started.md) without a database, API key
+or model call. The [operator guide](docs/growthbook-experiment-operations.md)
+covers the provider side.
 
-| Authority              | Owns                                                                |
-| ---------------------- | ------------------------------------------------------------------- |
-| PostgreSQL             | Canonical operational state, scope, evidence, approvals, accounting |
-| Deterministic services | Policy, authorization, budgets, statistics, idempotency             |
-| Agents and models      | Proposals, interpretation, drafting, bounded tool use               |
-| Derived memory         | Rebuildable recall, never the system of record                      |
+## Where Lantern stands
 
-## Current capabilities
+Lantern is in active development. You can run the operator dashboard, API,
+worker and agent fleet on your own infrastructure. Interfaces can change.
+The [production proof drill](docs/g2-production-proofing.md) describes the
+live evidence still needed before relying on unattended operation.
 
-### Portfolio control plane
+| Area                  | Available today                                                                                                              | Where the workflow stops                                                                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Portfolio             | Manage applications, product packs, monthly budgets, schedules, runs and audit history. Inspect fleet health and pause work. | Customer workspaces have separate access. Public signup defaults to closed. [SaaS operations](docs/saas-operations.md)                                                  |
+| Measurement           | Collect GA4, Search Console, PostHog, store and customer feedback evidence. Check event coverage, funnels and retention.     | Coverage depends on the connected source and configured events. [Evidence collection](docs/authoritative-evidence-collection-plan.md)                                   |
+| Experiments           | Record plans and revisions, evaluate holdouts, review decisions and promote findings into memory.                            | GrowthBook writes require a separate credential, approval and readback. [Decision ledger](docs/experiment-decision-ledger-plan.md)                                      |
+| Content and lifecycle | Draft and review campaigns, export social posts, schedule delivery and measure outcomes.                                     | Mastodon publishing binds approval to the request. Ambiguous results need reconciliation. [Operator controls](docs/capability-autonomy-operations.md)                   |
+| App stores            | Compare Apple and Google listings, track keywords and reviews, stage artifacts and manage Google Play open testing.          | Submissions require approval of the exact artifacts. Live store changes still need production proof. [Provider setup](docs/mcp-factory-providers.md)                    |
+| Support               | Collect Chatwoot themes, investigate conversations and turn reviewed signals into product feedback.                          | Approved actions cover private notes, labels, assignment, status and handoff. Customer replies remain with staff.                                                       |
+| Paid media            | Reconcile spend, version drafts and simulate worst-case costs.                                                               | Provider previews can validate a draft. Activation, spend reservation and provider writes remain out of scope. [Planning guide](docs/paid-media-planning-operations.md) |
+| Engineering           | Collect GitHub CI evidence, create approved issues and produce reviewable patches in isolated Daytona jobs.                  | Coding jobs cannot push, open pull requests, merge or release. [Sandbox runbook](docs/coding-sandbox-operations.md)                                                     |
 
-- Applications and companies with their own configuration, product pack, and
-  monthly spending ceiling.
-- Operator dashboard for portfolio attention, runs, budgets, approvals, external
-  actions, evidence, events, audit, fleet health, and capability reliability.
-- Customer account portal at `/account`, separate from the Payload staff
-  dashboard. Public registration is closed by default.
-- One canonical command path: authenticated UI and HTTP routes delegate to
-  domain services; the CMS relays commands and never becomes a second mutation
-  authority.
+## Get started
 
-### Durable execution
-
-- Application-scoped runs, durable schedules, leases, bounded batch sizes,
-  retries, dead-letter states, cancellation, and recovery.
-- PostgreSQL remains authoritative; the worker owns queued work and external
-  adapters. The HTTP process never invokes agent work inline.
-- Idempotency keys, exact-digest approvals, ambiguous-outcome reconciliation, and
-  additive corrections instead of silent rewrites.
-
-### Evidence and measurement
-
-- Immutable evidence records with provenance, sensitivity, and canonical
-  references.
-- Raw artifacts inline in PostgreSQL or in an S3-compatible content-addressed
-  tier, with digest and size verification on read.
-- Collectors for GA4, Search Console, Google Play, App Store Connect, PageSpeed,
-  PostHog aggregate observations, GrowthBook experiment results, customer voice,
-  Mastodon mentions, support investigation, and GitHub repository CI evidence.
-- Contract-managed analytics: event contracts, catalog coverage, per-event firing
-  coverage, funnels, and bounded day-N retention aggregates.
-
-### Growth and learning loop
-
-- Opportunities, hypotheses, experiments, and measured outcomes tied to
-  application-scoped evidence.
-- Experiment decision ledger with immutable plans, revisions, admissions, and
-  snapshots.
-- Deterministic holdout evaluation (`inconclusive`, `continue`, `stop-harm`,
-  `candidate-win`) and operator accept/reject/defer decisions.
-- Learning promotion and scheduled invalidation: accepted learnings can become
-  canonical memory, then be superseded when their evidence window expires.
-- Roadmap items and goal commitments with evidence-cited propose/commit/reject
-  policy and supersession history.
-- Approval-gated GrowthBook experiment mutations (create, targeting, stop,
-  rollback) using a separate write credential, exact request binding, and
-  provider-readback reconciliation. Accepted decisions never execute provider
-  writes themselves.
-
-### Content, campaigns, and social
-
-- Application-scoped campaigns, reusable templates, deliverables, and
-  calendar-oriented edits.
-- Typed content drafts, versioned review policy, asset review lineage, and
-  model-assisted critique that never replaces the deterministic policy path.
-- Deterministic social export packages with approved reviews, locale matches,
-  destination checks, and conflict-free schedules.
-- Approval-gated Mastodon publication with exact request binding and
-  reconciliation; not autonomous provider publishing.
-
-### Store and release operations
-
-- Apple App Store Connect and Google Play listing snapshots, immutable revisions,
-  exact deterministic diffs, and stale-base proposal refusal.
-- ASO keyword intelligence (AppTweak), owned-review ingestion, rank history, and
-  evidence-derived opportunity candidates.
-- Release staging, artifact validation, gated Google Play open testing, and
-  read-only release lifecycle observation.
-- Apple/Google metadata and binary submissions remain approval-gated and bound to
-  exact artifacts. Live storefront mutation is behind the G2 production-proof
-  gate.
-
-### Lifecycle delivery
-
-- Provider-neutral delivery boundary with application-scoped readiness,
-  scheduling, delivery gates, and holdout measurement.
-- Consequential delivery is bound to approved state, records evidence, and
-  reconciles ambiguous outcomes; read-only observations stay separate from
-  publishing actions.
-- Global claim stop and per-capability kill switches.
-
-### Support and customer voice
-
-- In-house product-feedback intake with no customer identity fields.
-- Deterministic redaction of direct identifiers and sensitive health terms before
-  immutable customer-voice evidence is stored.
-- Read-only Chatwoot support-theme collection and support investigation with
-  immutable conversation/message evidence.
-- Operator-validated support signals and clusters materialized into canonical
-  product feedback with exact provenance.
-- Approval-gated Chatwoot human-assist actions (private notes, Lantern-owned
-  labels, assignment, status, handoff) that are not customer-visible.
-
-### Paid-media planning
-
-- Read-only paid-media spend reconciliation and application-scoped account and
-  campaign bindings.
-- Provider-neutral local drafts with immutable revisions and deterministic
-  worst-case spend simulation.
-- Preview, create, revise, withdraw, and list drafts through the canonical
-  command path.
-- Deliberately **planning-only** today: no provider writes, ad activation, or
-  spend reservation.
-
-### Engineering workflow
-
-- Durable coding jobs bound to an exact application, repository, base commit, and
-  immutable sandbox policy.
-- Daytona-isolated execution with bounded resources, no volumes or SSH, and
-  block-all network by default.
-- Validated patch, manifest, and transcript artifacts stored through the shared
-  artifact backend; the job verifies cleanup.
-- Approval-gated GitHub issue creation from explicitly committed roadmap items,
-  plus read-only repository CI evidence for issues, pull requests, reviews, and
-  check runs.
-- The coding workflow does **not** push changes, open pull requests, merge, or
-  publish.
-
-### Agent fleet and memory
-
-- Eve role fleet for director, researcher, growth analyst, ASO/release manager,
-  content strategist, creative producer, quality/compliance editor, and lifecycle
-  manager.
-- RunWisp process lifecycle and generated fleet configuration; desired state lives
-  in PostgreSQL.
-- XMPP agent tool protocol for discovery, manifests, task delegation, progress,
-  and results.
-- Mnemon-derived memory with application/company scoping, canonical hydration,
-  citation checks, and a documented namespace. Derived memory is rebuildable from
-  PostgreSQL.
-- Privacy-safe recall telemetry, stale/superseded classification against
-  canonical state, and aggregate retrieval-quality rates for operators.
-
-### Operations and deployment
-
-- Local Docker Compose stack, native Ubuntu + systemd deployment, and a
-  commit-addressed Git-push release receiver with guarded migrations, atomic
-  activation, health checks, rollback, and backup boundaries.
-- Structured logging, durable audit events, OpenTelemetry, readiness endpoints,
-  backup/recovery drills, and an operator emergency stop.
-- Product packs under `products/` keep product facts, terminology, claims, and
-  safety policy versioned outside prompts.
-
-## Architecture at a glance
-
-Lantern is a pnpm monorepo. A typical request flows:
-
-```text
-operator UI / API
-  -> packages/server command and domain services
-  -> PostgreSQL (canonical state, evidence, audit)
-  -> packages/agent-runtime worker and durable schedule
-  -> packages/adapters provider/artifact boundary
-  -> evidence + measurements + resulting state
-  -> dashboard read model / derived memory projection
-```
-
-| Component                                                                                   | Responsibility                                                     |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `apps/cms`                                                                                  | Next.js + Payload operator dashboard, account portal, content site |
-| `packages/server`                                                                           | Express HTTP control plane and command dispatcher                  |
-| `packages/agent-runtime`                                                                    | Worker, collectors, capabilities, schedules, safety projectors     |
-| `packages/db`                                                                               | PostgreSQL schema, migrations, stores, integration boundaries      |
-| `packages/contracts`                                                                        | Shared Zod schemas and API/feature contracts                       |
-| `packages/core`                                                                             | Domain policy and deterministic evaluators                         |
-| `packages/company-model`                                                                    | Canonical company-data schema, generated types, validation         |
-| `packages/adapters`                                                                         | Provider clients and artifact storage                              |
-| `packages/publishing`                                                                       | Content, social export, and publication coordination               |
-| `packages/memory`                                                                           | Canonical memory integration and derived recall boundary           |
-| `packages/eve-fleet`, `packages/runwisp`                                                    | Eve fleet recovery CLI and process reconciliation                  |
-| `apps/eve-marketing-team`                                                                   | Eve role-agent definitions                                         |
-| `packages/observability`, `packages/config`, `packages/models`, `packages/product-policies` | Logging/audit, configuration, model integration, product policy    |
-| `deploy/`                                                                                   | Docker, systemd, Nginx, and Git-push deployment assets             |
-
-## Quick start
-
-Requirements: Node.js 24–26, pnpm 12.6.0, Docker with Compose v2. PostgreSQL
-with pgvector is required for integration tests.
+From a Git checkout with **Node.js 24–26**, try the configuration check in a
+fresh clone. It uses only Node and a POSIX shell.
 
 ```sh
 git clone --recurse-submodules https://github.com/romanbsd/lantern.git
 cd lantern
-./scripts/docker-local.sh
+env -u OPENAI_API_KEY ./scripts/docker-local.sh init
+./scripts/docker-local.sh doctor
 ```
 
-The first run creates `.env.compose` from `.env.compose.example`, builds the
-images, starts the databases and services, waits for health checks, and serves
-the operator shell at <http://localhost:8080/>. Unauthenticated visits go to
-Payload login at `/admin`; Payload asks you to create the first operator on an
-empty database. The customer portal is `/account`; local service and fleet health
-is `/operations`.
+Expect `init` to create a private `.env.compose` file. **`doctor` exits 2 on a
+fresh configuration** and lists the missing key and unreviewed example prices.
+That completes the offline check. The full Compose stack requires Docker with
+Compose v2, a provider key and reviewed prices. Follow the
+[first-run guide](docs/getting-started.md) to reach the dashboard, or use
+[the contributor setup](CONTRIBUTING.md) for local builds and tests.
 
-For native development:
+## How it works
 
-```sh
-corepack enable
-pnpm install --frozen-lockfile
-pnpm build
-pnpm typecheck
-pnpm test
-```
+Operators use the [dashboard](apps/cms) or HTTP API. The
+[server](packages/server) validates scope and records work in PostgreSQL.
+The [worker](packages/agent-runtime) claims durable jobs and calls
+[provider adapters](packages/adapters). Agents can propose changes. Code
+checks authority, budgets and approval before dispatch, then records the
+outcome. If delivery is uncertain, inspect the recorded attempt before retrying.
 
-Configuration lives in `.env.example` and `.env.compose.example`. Every runtime
-secret accepts either `NAME` or `NAME_FILE`, never both; `_FILE` references are
-preferred on a VPS. See the [local operations runbook](docs/operations-runbook.md)
-for Docker details, provider fixtures, and the full configuration surface.
+PostgreSQL owns evidence, approvals, accounting and fleet state. Derived memory
+can be rebuilt from it. Product facts, terminology and claims policies live in
+[versioned product packs](products). See the [architecture](docs/architecture.md)
+and [agent guide](AGENTS.md) for the code paths and invariants.
 
-## Operating boundaries and current status
+## Where help is needed
 
-Lantern is intentionally conservative about external effects:
+- **Live verification.** Reproduce a specific adapter against a test account,
+  including failure and recovery. Document which operations you exercised.
+  The [S3 smoke test](docs/artifact-s3-live-smoke.md) shows the expected scope.
+- **Recovery and measurement.** Improve coverage for interrupted agent work,
+  missing observations and stale evidence. Start with the
+  [fleet notes](docs/eve-self-hosting-notes.md) or [learning lifecycle](docs/evidence-learning-lifecycle-plan.md).
+- **Self-hosting.** Rehearse installation and recovery on a clean host and report
+  the first failing step with redacted output. See [Ubuntu deployment](docs/VPS_DEPLOYMENT.md)
+  and [emergency stop](docs/platform-emergency-stop-operations.md).
 
-- **Public registration, billing, and teams** are deferred; a local rehearsal is
-  not public-production acceptance.
-- **Store mutations** are not enabled before the G2 production-proof gate.
-  Listing reads, staging, and gated open-testing paths are implemented; live
-  storefront proof is separate.
-- **Paid media** is planning and reconciliation only; drafts do not reserve spend
-  or contact providers.
-- **Coding jobs** produce reviewable patches and stop there; they do not push,
-  open pull requests, merge, or publish.
-- **Support writes** are limited to exact-approval, non-customer-visible human
-  assist actions.
-- Many adapters are read-only; live provider paths require credentials and are
-  exercised by smoke tests. Passing local tests is not production proof.
+Billing, teams, self-service integration setup and automated retention remain
+open. Additional publishing destinations, ad activation and pull-request
+automation would each need their own permissions, budget and recovery design.
 
-## Possible future directions
+## License and community
 
-These are directions under consideration, not commitments or a roadmap promise:
-
-- **Deeper autonomous-company operation**: transport-neutral durable agent
-  contracts, a company-wide operating model, and additional departments beyond
-  the current growth/marketing roles.
-- **Broader provider write coverage**: paid-media activation and spend
-  reservation, more social publishing targets, broader support automation,
-  GitHub pull-request creation, and coding-sandbox pull requests.
-- **Production proof**: the G2 live gate, real-service smoke coverage for each
-  adapter, and end-to-end proof of live store, release, and lifecycle paths.
-- **Deeper analytics and learning**: broader funnel and instrumentation-gap
-  remediation, cross-project abstract-pattern learning, and richer experiment
-  readouts beyond the current bounded aggregates.
-- **SaaS maturation**: billing, teams, public onboarding, and retention controls.
-- **More portfolio coverage**: additional product packs and application types on
-  the same scoped control plane.
-
-## Documentation
-
-- [Documentation index](docs/README.md)
-- [Local operations runbook](docs/operations-runbook.md)
-- [Architecture](docs/architecture.md)
-- [Native Ubuntu deployment](docs/VPS_DEPLOYMENT.md)
-- [Git-push deployment](docs/git-push-deployment.md)
-- [SaaS operations](docs/saas-operations.md)
-- [Eve fleet operations](docs/eve-fleet-operations.md)
-- [Capability autonomy](docs/capability-autonomy-operations.md)
-- [Paid-media planning](docs/paid-media-planning-operations.md)
-- [Platform emergency stop](docs/platform-emergency-stop-operations.md)
-- [Development seams](docs/development-seams.md)
-
-## Contributing, security, and license
-
-- [CONTRIBUTING.md](CONTRIBUTING.md) — development setup, tests, and pull requests
-- [SECURITY.md](SECURITY.md) — private vulnerability reporting
-- [THIRD_PARTY.md](THIRD_PARTY.md) — vendored submodules, licenses, and notices
-- [LICENSE](LICENSE) — GNU Affero General Public License v3.0
-
-Lantern is licensed under **AGPL-3.0-only**. If you run a modified version as a
-network service, the AGPL requires you to offer its corresponding source under
-the same license.
+See the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md)
+and [security policy](SECURITY.md). Lantern is licensed under the
+[GNU Affero General Public License v3.0 only](LICENSE). See [third-party notices](THIRD_PARTY.md)
+for dependencies and pinned submodules.
